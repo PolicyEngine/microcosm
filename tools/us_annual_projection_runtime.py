@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import sys
 import time
 from importlib import metadata
@@ -14,6 +13,7 @@ import pandas as pd
 
 from microcosm.frame.adapters.policyengine_us import us_dataset_through
 from tools import us_household_measures as measures
+from tools.us_annual_projection_aggregates import reported_person
 
 
 def _earlier_inputs(
@@ -30,6 +30,8 @@ def _earlier_inputs(
             raise ValueError(f"{path} does not store lookback year {year}")
         for entity, current in tables.items():
             earlier = store[entity].reset_index(drop=True)
+            if entity == "person":
+                earlier = reported_person(earlier)
             key = f"{entity}_id"
             if not current.columns.equals(earlier.columns) or not current[key].equals(
                 earlier[key]
@@ -156,6 +158,9 @@ def check_runtime(
     tables, stored = measures.read_h5_tables(paths[year])
     if stored != year:
         raise ValueError(f"expected {year}, H5 states {stored}")
+    # Give every period explicit reported inputs. In policyengine-us 2.180.7
+    # an explicit source can mask a later fallback under the public name.
+    tables["person"] = reported_person(tables["person"])
     history = {
         earlier: _earlier_inputs(paths[earlier], earlier, tables)
         for earlier in sorted(paths)
@@ -190,7 +195,9 @@ def _checked_batches(tables, batch_households):
     try:
         yield from measures.household_batches(tables, batch_households)
     except Exception as error:
-        raise ValueError("Cannot form whole-household batches") from error
+        raise ValueError(
+            f"Cannot form whole-household batches ({type(error).__name__})"
+        ) from None
 
 
 def _score_batches(tables, year, calculate, batch_households, sidecar_path, evidence):
@@ -204,14 +211,20 @@ def _score_batches(tables, year, calculate, batch_households, sidecar_path, evid
         try:
             sidecar = measures.read_sidecar(sidecar_path)
         except (ValueError, TypeError) as error:
-            raise ValueError("Invalid household measures file") from error
+            raise ValueError(
+                f"Invalid household measures file ({type(error).__name__})"
+            ) from None
         ids = tables["household"][measures.HOUSEHOLD_ID].to_numpy()
         try:
             comparison["checks"] = measures.check_household_measures(sidecar, ids, year)
         except measures.HouseholdMeasuresError as error:
-            # Keep the coverage counts, omit the shared validator's examples.
-            message = re.sub(r" \(first: [^)]+\)", "", str(error))
-            raise ValueError(message) from error
+            message = "Invalid household measures"
+            if (
+                measures.HOUSEHOLD_ID in sidecar
+                and sidecar[measures.HOUSEHOLD_ID].duplicated().any()
+            ):
+                message = "Household IDs appear more than once"
+            raise ValueError(f"{message} ({type(error).__name__})") from None
         sidecar = sidecar.set_index(measures.HOUSEHOLD_ID)
         comparison.update(
             relative_to="absolute multi-year engine value",
@@ -236,7 +249,9 @@ def _score_batches(tables, year, calculate, batch_households, sidecar_path, evid
         try:
             values = calculate(batch, year)
         except Exception as error:
-            raise ValueError("Household batch calculation failed") from error
+            raise ValueError(
+                f"Household batch calculation failed ({type(error).__name__})"
+            ) from None
         elapsed = time.perf_counter() - start
         evidence["batch_seconds"].append(elapsed)
         for name in variables:

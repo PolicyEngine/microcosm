@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 
 import numpy as np
 import pandas as pd
@@ -17,6 +18,37 @@ from microcosm.frame import (
     apply_scale,
 )
 from tools.us_annual_projection_weights import check_weights
+
+SOCIAL_SECURITY_COLUMNS = {
+    "social_security_retirement": "social_security_retirement_reported",
+    "social_security_disability": "social_security_disability_reported",
+    "social_security_survivors": "social_security_survivors_reported",
+    "social_security_dependents": "social_security_dependents_reported",
+}
+
+
+def reported_names(names: Collection[str], *, require_all: bool = True) -> list[str]:
+    """Check the stored spelling before resolving names in their original order.
+
+    A receipt can cover just the factored subset of the person columns.
+    """
+    old = SOCIAL_SECURITY_COLUMNS.keys() & set(names)
+    new = {key for key, value in SOCIAL_SECURITY_COLUMNS.items() if value in names}
+    if old & new:
+        raise ValueError("Both names are present for the same Social Security amount.")
+    if old and new:
+        raise ValueError("The Social Security columns mix old and reported names.")
+    if require_all and (old or new) and old | new != SOCIAL_SECURITY_COLUMNS.keys():
+        raise ValueError("A Social Security column is missing.")
+    return [SOCIAL_SECURITY_COLUMNS.get(name, name) for name in names]
+
+
+def reported_person(table: pd.DataFrame) -> pd.DataFrame:
+    """Relabel only the person table, without copying its data blocks."""
+    columns = reported_names(table.columns)
+    result = table.copy(deep=False)
+    result.columns = columns
+    return result
 
 
 def _links(tables: dict[str, pd.DataFrame]) -> Frame:
@@ -38,7 +70,9 @@ def _links(tables: dict[str, pd.DataFrame]) -> Frame:
             {"household": Weights(weights, WeightKind.CALIBRATED)},
         )
     except (ValueError, TypeError) as error:
-        raise ValueError("Invalid entity IDs, memberships or weights") from error
+        raise ValueError(
+            f"Invalid entity IDs, memberships or weights ({type(error).__name__})"
+        ) from None
 
 
 def _total(values: np.ndarray, weights: np.ndarray) -> float:
@@ -188,12 +222,16 @@ def check_aggregates(
     limit = tolerances["max_total_relative_error"]
     index_limit = tolerances.get("max_index_factor_relative_error", limit)
     for entity, table in base.items():
+        projected = annual[entity]
+        if entity == "person":
+            table = reported_person(table)
+            projected = reported_person(projected)
         carried = evidence["carried"][entity] = {}
         weighted = None
         for name in table:
             if name == "household_weight":
                 continue
-            source, actual = table[name], annual[entity][name]
+            source, actual = table[name], projected[name]
             if name not in factors:
                 carried[name] = source.equals(actual)
                 if not carried[name]:
@@ -206,7 +244,9 @@ def check_aggregates(
                         current.resolve_weights(entity).values,
                     )
                 except ValueError as error:
-                    raise ValueError(f"Cannot resolve {entity} weights") from error
+                    raise ValueError(
+                        f"Cannot resolve {entity} weights ({type(error).__name__})"
+                    ) from None
             series = _series(receipt, name) if receipt is not None else None
             parts, max_row_error, signs_preserved = _totals(
                 source, actual, *weighted, factors[name], series

@@ -1318,3 +1318,225 @@ def test_weighted_differences(inputs, tmp_path, size):
     assert benefits["weighted_reference_total"] == 0
     assert benefits["weighted_difference_share"] is None
     assert benefits["weighted_absolute_difference_share"] is None
+
+
+_BENEFITS = tuple(
+    f"social_security_{component}"
+    for component in ("retirement", "disability", "survivors", "dependents")
+)
+_REPORTED = tuple(f"{name}_reported" for name in _BENEFITS)
+_OLD_SAMPLE = {"benefits": _BENEFITS}
+
+
+def _rename_projections(inputs, *, declare=True, grow=None):
+    """Reproduce a newer export with either spelling in the manifest."""
+    path = inputs["candidate"] / "annual_manifest.json"
+    manifest = read_json(path)
+    for year in (2026, 2027):
+        entry = manifest["artifacts"][projected_key(year)]
+        h5 = path.parent / entry["path"]
+        with pd.HDFStore(h5, "a") as store:
+            people = store["person"].rename(
+                columns=dict(zip(_BENEFITS, _REPORTED, strict=True))
+            )
+            if grow:
+                pin = entry["projection_receipt"]
+                receipt_path = path.parent / pin["path"]
+                receipt = read_json(receipt_path)
+                factor = receipt["factors"]["employment_income_before_lsr"]
+                # Exercise receipts in each spelling against the same base.
+                name = grow if year == 2026 else grow.removesuffix("_reported")
+                receipt["column_series"][name] = "cpi"
+                receipt["factors"][name] = factor
+                write_json(receipt_path, receipt)
+                pin["sha256"] = sha256(receipt_path)
+                people[grow] = people[grow].astype("float64") * factor
+            store.put("person", people, format="fixed")
+        if declare:
+            entry["columns"]["person"] = list(people)
+        entry["sha256"] = sha256(h5)
+    write_json(path, manifest)
+
+
+@pytest.mark.parametrize(
+    ("sample", "rename", "declare"),
+    [
+        (_OLD_SAMPLE, False, False),
+        (_OLD_SAMPLE, True, False),
+        (_OLD_SAMPLE, True, True),
+        ({"benefits": _REPORTED}, False, True),
+    ],
+    indirect=["sample"],
+    ids=["old", "renamed", "renamed-manifest", "reported"],
+)
+def test_accepts_social_security_names(inputs, rename, declare):
+    if rename:
+        _rename_projections(inputs, declare=declare)
+    assert runner.main(inputs["argv"]) == 0
+    assert read_json(inputs["report"])["status"] == "passed"
+    base = read_json(inputs["candidate"] / "annual_manifest.json")["artifacts"][
+        LOCAL_DATASET_KEY
+    ]
+    original = _BENEFITS if _BENEFITS[0] in base["columns"]["person"] else _REPORTED
+    for year, row in read_json(inputs["evidence"])["years"].items():
+        names = _REPORTED if rename and year != "2024" else original
+        checks = row["checks"]
+        assert checks["schema"]["social_security_columns"] == list(names)
+        for name in _REPORTED:
+            assert checks["input_aggregates"]["carried"]["person"][name] is True
+
+
+@pytest.mark.parametrize("sample", [_OLD_SAMPLE], indirect=True)
+def test_renamed_lookback_keeps_only_changed_inputs(inputs):
+    _rename_projections(inputs)
+    current, _ = measures.read_h5_tables(
+        inputs["candidate"] / f"{projected_key(2026)}.h5"
+    )
+    earlier = inputs["root"] / f"{LOCAL_DATASET_KEY}.h5"
+    original = current["person"][_REPORTED[0]].copy()
+    current["person"][_REPORTED[0]] *= 2
+    changed = runtime_impl._earlier_inputs(earlier, 2024, current)
+    assert changed["person"][_REPORTED[0]].equals(original)
+    assert set(changed["person"]).isdisjoint((*_BENEFITS, *_REPORTED[1:]))
+
+
+@pytest.mark.parametrize("sample", [_OLD_SAMPLE], indirect=True)
+@pytest.mark.parametrize("name", _BENEFITS)
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        ("both", "Both names are present for the same Social Security amount."),
+        ("mixed", "The Social Security columns mix old and reported names."),
+        ("missing", "A Social Security column is missing."),
+    ],
+)
+def test_refuses_invalid_social_security_names(inputs, capsys, name, damage, reason):
+    with pd.HDFStore(inputs["candidate"] / f"{projected_key(2026)}.h5", "a") as store:
+        people = store["person"]
+        if damage == "both":
+            people[f"{name}_reported"] = people[name]
+        elif damage == "mixed":
+            people = people.rename(columns={name: f"{name}_reported"})
+        else:
+            people = people.drop(columns=name)
+        store.put("person", people, format="fixed")
+    _repin(inputs)
+    _refused(inputs, capsys, "schema", reason)
+
+
+@pytest.mark.parametrize("sample", [_OLD_SAMPLE], indirect=True)
+@pytest.mark.parametrize("damage", ["renamed", "missing", "additional", "order"])
+def test_only_the_four_person_names_can_change(inputs, capsys, damage):
+    _rename_projections(inputs)
+    with pd.HDFStore(inputs["candidate"] / f"{projected_key(2026)}.h5", "a") as store:
+        people = store["person"]
+        if damage == "renamed":
+            people = people.rename(columns={"age": "age_reported"})
+        elif damage == "missing":
+            people = people.drop(columns="age")
+        elif damage == "additional":
+            people["age_reported"] = people.age
+        else:
+            people = people.rename(
+                columns={_REPORTED[0]: _REPORTED[1], _REPORTED[1]: _REPORTED[0]}
+            )
+        store.put("person", people, format="fixed")
+    _repin(inputs)
+    _refused(
+        inputs, capsys, "schema", "Stored column names or order differ from the base"
+    )
+
+
+@pytest.mark.parametrize("sample", [_OLD_SAMPLE], indirect=True)
+@pytest.mark.parametrize("name", _REPORTED)
+def test_renamed_carried_value_is_checked(inputs, capsys, name):
+    _rename_projections(inputs)
+    with pd.HDFStore(inputs["candidate"] / f"{projected_key(2026)}.h5", "a") as store:
+        people = store["person"]
+        people[name] *= 2
+        store.put("person", people, format="fixed")
+    _repin(inputs)
+    _refused(
+        inputs, capsys, "input_aggregates", f"carried person.{name} differs from base"
+    )
+
+
+@pytest.mark.parametrize("sample", [_OLD_SAMPLE], indirect=True)
+@pytest.mark.parametrize("name", _REPORTED)
+def test_renamed_growth_and_dtype_are_checked(inputs, capsys, monkeypatch, name):
+    def uprating(columns, years, *, system):
+        totals, indices, mapping = signed_uprating(columns, years, system=system)
+        if name in columns:
+            mapping[name] = "cpi"
+        return totals, indices, mapping
+
+    monkeypatch.setattr(runner.aging, "uprating_series", uprating)
+    _rename_projections(inputs, grow=name)
+    assert runner.main(inputs["argv"]) == 0
+    for year, row in read_json(inputs["evidence"])["years"].items():
+        checks = row["checks"]
+        assert name in checks["input_aggregates"]["totals"]
+        if year != "2024":
+            assert checks["schema"]["promoted"] == [
+                {"entity": "person", "column": name, "base": "float32"}
+            ]
+    path = inputs["candidate"] / "projection_2026.json"
+    receipt = read_json(path)
+    receipt["factors"][name] *= 2
+    write_json(path, receipt)
+    _repin(inputs, receipt=True)
+    evidence = _refused(inputs, capsys, "input_aggregates", f"{name} index factor")
+    result = evidence["years"]["2026"]["checks"]["input_aggregates"]
+    assert f"{name} maximum row relative error" in result["error"]
+    with pd.HDFStore(inputs["candidate"] / f"{projected_key(2026)}.h5", "a") as store:
+        store.put("person", store["person"].astype({name: "float32"}), format="fixed")
+    _repin(inputs)
+    _refused(inputs, capsys, "schema", f"{name} is float32, expected float64")
+
+
+@pytest.mark.parametrize("error", [RecursionError, ValueError])
+def test_calculation_error_exposes_only_type(
+    inputs, sidecars, capsys, monkeypatch, error
+):
+    def fail(*_):
+        raise error("private household 987654321")
+
+    monkeypatch.setitem(globals(), "_calculate", fail)
+    assert runner.main(inputs["argv"]) == 1
+    assert not inputs["report"].exists()
+    captured = capsys.readouterr()
+    expected = f"Household batch calculation failed ({error.__name__})"
+    for output in (inputs["evidence"].read_text(), captured.out + captured.err):
+        assert expected in output
+        assert "987654321" not in output
+        assert "private household" not in output
+
+
+@pytest.mark.parametrize(
+    ("site", "expected"),
+    [
+        ("Frame", "Invalid entity IDs, memberships or weights"),
+        ("resolve_weights", "Cannot resolve person weights"),
+        ("household_batches", "Cannot form whole-household batches"),
+        ("read_sidecar", "Invalid household measures file"),
+        ("check_household_measures", "Invalid household measures"),
+    ],
+)
+def test_redacted_failures_keep_the_exception_type(
+    inputs, sidecars, monkeypatch, capsys, site, expected
+):
+    def fail(*args, **kwargs):
+        raise measures.HouseholdMeasuresError("private household 987654321")
+
+    if site == "Frame":
+        monkeypatch.setattr(aggregates, site, fail)
+    elif site == "resolve_weights":
+        monkeypatch.setattr(aggregates.Frame, site, fail)
+    else:
+        monkeypatch.setattr(measures, site, fail)
+    assert runner.main(inputs["argv"]) == 1
+    captured = capsys.readouterr()
+    for output in (inputs["evidence"].read_text(), captured.out + captured.err):
+        assert f"{expected} (HouseholdMeasuresError)" in output
+        assert "987654321" not in output
+        assert "private household" not in output

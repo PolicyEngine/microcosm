@@ -26,6 +26,7 @@ def acceptance_inputs(
     id_offset=0,
     raking: str | None = None,
     person_dtypes: dict[str, str] | None = None,
+    benefits: tuple[str, ...] = (),
 ) -> dict:
     """Use the assembler fixture's gates and the builder fixture's population."""
     root = tmp_path / "package"
@@ -43,6 +44,14 @@ def acceptance_inputs(
             for female in (False, True)
         )
     frame = aging.local_frame(households, id_offset=id_offset)
+    if benefits:
+        frame = frame.with_columns(
+            "person",
+            **{
+                name: (frame.person.person_id * i).astype("float32")
+                for i, name in enumerate(benefits, 1)
+            },
+        )
     if person_dtypes:
         # A column the builder only carries, such as a survey vintage.
         if "source_year" in person_dtypes:

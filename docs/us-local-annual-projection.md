@@ -46,10 +46,11 @@ candidate. The candidate directory holds only:
 - `microcosm_us_<year>_acs_local.h5` and `projection_<year>.json` for each
   projected year.
 
-Each projected year is written in the base's layout: the same six fixed-format
-tables, with the same columns in the same order and the same rows, the same
-metadata row and root attributes (the `block_v1` location attributes when the
-base has them), and `_time_period` set to the year. The builder checks the
+Each projected year has the base's six fixed-format tables, column order,
+rows, metadata row and root attributes (the `block_v1` location attributes
+when the base has them), with `_time_period` set to the year. Acceptance
+allows the four Social Security person columns to change names together
+as described below. The builder checks the
 written file round trip, its stored column order, its metadata row and its
 root attributes. It also checks that policyengine-us's `USSingleYearDataset`
 opens the file at its year.
@@ -251,7 +252,16 @@ step.
    its receipts. It cannot establish whether the target method is right.
    The runner checks the H5 and receipt digests, stored and native-loader
    years, all six fixed tables, column order, dtypes, row counts, metadata and root
-   attributes. It reads from the installed US model which columns scale, by
+   attributes. The evidence lists each file's actual Social Security names
+   under `schema.social_security_columns`. Only `social_security_retirement`,
+   `social_security_disability`, `social_security_survivors` and
+   `social_security_dependents` can also appear with the suffix `_reported`.
+   A file with these columns must use one complete set. The runner refuses
+   both names for one benefit, mixed sets and missing columns. It matches
+   the two spellings in manifests and receipts and uses the reported names
+   for carried values and totals. Column positions and type checks still apply.
+
+   The runner reads from the installed US model which columns scale, by
    which series, whether each series is a national total or an index, and
    its levels in 2024 and the projected year. It refuses a receipt that
    differs on any of these, or whose years aren't integers. A projected
@@ -313,7 +323,12 @@ step.
    It does not run or certify that wrapper.
 
    **Loader assumption.** Acceptance supplies the current file and all
-   earlier declared files. For the 2024, 2026, 2027 family the engine
+   earlier declared files. It uses the `_reported` inputs for all years in
+   memory so the engine can run each benefit formula. In policyengine-us
+   2.180.7 an old name in an initial dataset supplies a fallback for the
+   reported input. A later assignment to the old name overrides the
+   formula. The H5 files are read only.
+   For the 2024, 2026, 2027 family the engine
    extends 2024 only through 2025. A County Files loader must reproduce
    that layout to match the accepted policy lookbacks. A declared 2025
    file supplies its own inputs. The evidence lists declared and extended
@@ -355,7 +370,10 @@ step.
    no passing report. Only a complete pass
    writes the schema-1 `us_annual_projection_acceptance` report, including
    the tolerances and SHA-256 digests of the evidence and candidate
-   manifest. Errors outside an individual check use `runner_error`.
+   manifest. For failures forming or calculating batches, reading or
+   validating household measures, linking entities or resolving weights,
+   the runner reports the exception type and omits its original message.
+   Errors outside an individual check use `runner_error`.
    The validator does not grade the extra summary fields. The report's
    `model` must contain exactly `version`, `commit` and
    `source_tree_sha256`. Keep the evidence separately for review. The

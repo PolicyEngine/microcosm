@@ -161,3 +161,80 @@ def test_runner_scores_base_and_projections_on_installed_engine(tmp_path, monkey
                 # Only the base has the same input history in both runs.
                 if year == 2024:
                     assert record[field]["value"] == 0
+
+
+def test_social_security_household_results_match_native_inputs(tmp_path, monkeypatch):
+    import policyengine_us
+    from policyengine_us.data import USMultiYearDataset, USSingleYearDataset
+
+    from tools.us_annual_projection_aggregates import SOCIAL_SECURITY_COLUMNS
+
+    years = (2024, 2025)
+    paths = {}
+    frame = local_frame(default_households()[:3])
+    # Use distinct, nonzero inputs for each component, row and year.
+    for reported in (False, True):
+        names = (
+            SOCIAL_SECURITY_COLUMNS.values() if reported else SOCIAL_SECURITY_COLUMNS
+        )
+        paths[reported] = {}
+        for year in years:
+            columns = {
+                name: (frame.person.person_id + year) * i
+                for i, name in enumerate(names, 1)
+            }
+            paths[reported][year] = write_local_base(
+                tmp_path / f"{year}-{reported}.h5",
+                frame.with_columns("person", **columns),
+                period=year,
+            )
+
+    simulate = policyengine_us.Microsimulation
+    variables = (
+        *measures.EARNINGS_VARIABLES,
+        *measures.COMPONENT_VARIABLES,
+        measures.NET_INCOME_VARIABLE,
+    )
+
+    def results(simulation):
+        return {
+            (year, name): np.asarray(
+                simulation.calculate(name, year, map_to="household")
+            )
+            for year in years
+            for name in (*SOCIAL_SECURITY_COLUMNS, *variables)
+        }
+
+    def native(reported):
+        dataset = USMultiYearDataset(
+            datasets=[
+                USSingleYearDataset(file_path=str(paths[reported][year]))
+                for year in years
+            ]
+        )
+        return results(
+            simulate(dataset=dataset, spm=dict(measures.US_RELEASE_SPM_SELECTION))
+        )
+
+    expected = native(False)
+    assert all(
+        expected[year, name].any() for year in years for name in SOCIAL_SECURITY_COLUMNS
+    )
+    observed = [native(True)]
+
+    def capture(*, dataset, **kwargs):
+        for table in dataset.datasets.values():
+            assert set(SOCIAL_SECURITY_COLUMNS.values()) <= set(table.person)
+            assert not set(SOCIAL_SECURITY_COLUMNS).intersection(table.person)
+        simulation = simulate(dataset=dataset, **kwargs)
+        observed.append(results(simulation))
+        return simulation
+
+    monkeypatch.setattr(policyengine_us, "Microsimulation", capture)
+    for base, projected in ((False, False), (False, True), (True, True)):
+        family = {2024: paths[base][2024], 2025: paths[projected][2025]}
+        runtime.check_runtime(family, 2025, _installed_versions(), {})
+    assert len(observed) == 4
+    for actual in observed:
+        for key, values in expected.items():
+            np.testing.assert_array_equal(actual[key], values)

@@ -30,7 +30,11 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools import us_household_measures as measures
-from tools.us_annual_projection_aggregates import check_aggregates
+from tools.us_annual_projection_aggregates import (
+    SOCIAL_SECURITY_COLUMNS,
+    check_aggregates,
+    reported_names,
+)
 from tools.us_annual_projection_demographics import check_demographics
 from tools.us_annual_projection_runtime import check_runtime
 
@@ -236,6 +240,10 @@ def _receipt(
     years = receipt["year"], receipt["base_year"]
     if any(type(at) is not int for at in years) or years != (year, base_year):
         raise ValueError(f"{path.name} year/base_year mismatch")
+    for field in ("column_series", "factors"):
+        values = receipt[field]
+        names = reported_names(values, require_all=False)
+        receipt[field] = dict(zip(names, values.values(), strict=True))
     return receipt
 
 
@@ -317,13 +325,28 @@ def _measures_source(
         raise ValueError("Household measures sidecar SHA-256 mismatch")
 
 
+def _comparison_columns(columns: dict) -> dict:
+    """Keep the stored inventory for evidence and compare only person aliases."""
+    if not isinstance(columns.get("person"), list):
+        raise ValueError("Expected a list of person columns")
+    return {**columns, "person": reported_names(columns["person"])}
+
+
 def _sources(args, manifest, evidence):
     """Authenticate the external base and each candidate before reading H5s."""
     reference = manifest["base"]
     base_year = reference["year"]
     if manifest.get("layout") != aging.LOCAL_LAYOUT or base_year != 2024:
         raise ValueError("Expected a fixed_nullable local family based on 2024")
-    entries = candidate._year_artifacts(manifest, reference, reference["dataset"])
+    # The shared validator compares every artifact's columns with the base
+    # before opening any files. Give it the same names as the H5 comparisons.
+    artifacts = {
+        key: {**entry, "columns": _comparison_columns(entry["columns"])}
+        for key, entry in manifest["artifacts"].items()
+    }
+    entries = candidate._year_artifacts(
+        {**manifest, "artifacts": artifacts}, reference, reference["dataset"]
+    )
     if any(not 1000 <= year <= 9999 for year in entries):
         raise ValueError("Expected four-digit annual years")
     sidecars = {}
@@ -394,7 +417,11 @@ def _base_schema(args, base, schema):
         if field in dataset and dataset[field] != actual:
             raise ValueError(f"Base build dataset.{field} differs from the H5")
     for record in (dataset, release["artifacts"][base["dataset"]]):
-        for field in ("rows", "columns", "dtypes"):
+        if "columns" in record and _comparison_columns(
+            record["columns"]
+        ) != _comparison_columns(schema["columns"]):
+            raise ValueError("Base build's declared columns differ from the H5")
+        for field in ("rows", "dtypes"):
             if field in record and record[field] != schema[field]:
                 raise ValueError(f"Base build's declared {field} differ from the H5")
 
@@ -418,11 +445,16 @@ def _base_schema(args, base, schema):
             or set(tables) != set(US_SCHEMA.entities)
         ):
             raise ValueError("Base schema manifest names another H5 or table inventory")
+        columns = {
+            name: [c["name"] for c in table["columns"]]
+            for name, table in tables.items()
+        }
+        if _comparison_columns(columns) != _comparison_columns(schema["columns"]):
+            raise ValueError("Base columns differ from schema manifest")
         for name, table in tables.items():
             if (
                 table["storage"] != "fixed"
                 or table["rows"] != schema["rows"][name]
-                or [c["name"] for c in table["columns"]] != schema["columns"][name]
                 or [c["dtype"] for c in table["columns"]] != schema["dtypes"][name]
             ):
                 raise ValueError(f"Base {name} differs from schema manifest")
@@ -435,7 +467,7 @@ def _model_uprating(columns: dict, base_year: int, year: int) -> dict[str, dict]
     projection's. It can't see an edited checkout that keeps its version.
     """
     totals, indices, mapping = aging.uprating_series(
-        [name for names in columns.values() for name in names],
+        [name for names in _comparison_columns(columns).values() for name in names],
         (base_year, year),
         system=None,
     )
@@ -481,7 +513,10 @@ def _check_dtypes(schema: dict, original: dict, uprated: dict) -> None:
         for name, stored, base in zip(
             columns, schema["dtypes"][entity], original["dtypes"][entity], strict=True
         ):
-            expected = "float64" if name in uprated else base
+            key = (
+                SOCIAL_SECURITY_COLUMNS.get(name, name) if entity == "person" else name
+            )
+            expected = "float64" if key in uprated else base
             if stored != expected:
                 wrong.append(f"{entity}.{name} is {stored}, expected {expected}")
             elif stored != base:
@@ -516,7 +551,16 @@ def _schema(
             entity: aging._stored_columns(store, entity)
             for entity in US_SCHEMA.entities
         }
-        if schema["columns"] != entry["columns"]:
+        schema["social_security_columns"] = [
+            name
+            for name in schema["columns"]["person"]
+            if name in SOCIAL_SECURITY_COLUMNS
+            or name in SOCIAL_SECURITY_COLUMNS.values()
+        ]
+        columns = _comparison_columns(schema["columns"])
+        if columns != _comparison_columns(entry["columns"]) or (
+            original is not None and columns != _comparison_columns(original["columns"])
+        ):
             raise ValueError("Stored column names or order differ from the base")
         tables = {
             entity: store[entity].reset_index(drop=True)
@@ -531,7 +575,7 @@ def _schema(
     if schema["rows"] != entry["rows"]:
         raise ValueError("Stored row counts differ from the manifest")
     if original is not None:
-        for field in ("root_attributes", "rows", "columns"):
+        for field in ("root_attributes", "rows"):
             if schema[field] != original[field]:
                 raise ValueError(f"Stored {field} differ from the base")
         _check_dtypes(schema, original, uprated or {})
