@@ -8646,12 +8646,20 @@ def checkpoint_families(args) -> str:
     return families
 
 
+def _calibration_code() -> dict:
+    try:
+        return _repo_code_identity(allow_dirty=True)
+    except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+        raise SystemExit(
+            "Calibrate records the code identity and needs a git checkout "
+            "with git installed."
+        ) from exc
+
+
 @_local_gate_stage("calibrate")
-def do_calibrate(args) -> None:
-    # The checkout's code identity as this stage starts, before it loads or
-    # solves anything. The write reads it again and refuses if the commit or
-    # the dirty state changed in between (review of #1311).
-    code = _repo_code_identity(allow_dirty=True)
+def do_calibrate(args, *, code: dict | None = None) -> None:
+    if code is None:
+        code = _calibration_code()
     from microcosm.calibrate import write_calibration_diagnostics
 
     identity = _verify_run_identity(args)
@@ -8754,6 +8762,24 @@ def do_calibrate(args) -> None:
                 "refusing to warm-start from it. Delete it to recalibrate."
             )
         warm, done = saved["weights"], int(saved["epochs_done"])
+        try:
+            solved_by = json.loads(str(saved["weights_solved_by"]))
+        except (KeyError, ValueError):
+            solved_by = None
+        if (
+            not isinstance(solved_by, dict)
+            or not solved_by.get("commit")
+            or not isinstance(solved_by.get("dirty"), bool)
+            or (
+                done < args.epochs
+                and (solved_by["commit"], solved_by["dirty"])
+                != (code["commit"], code["dirty"])
+            )
+        ):
+            raise SystemExit(
+                "Missing or incompatible solver identity in weights_latest.npz. "
+                "Recalibrate without --resume."
+            )
         if len(warm) != n_households:
             raise SystemExit(
                 f"weights_latest.npz carries {len(warm)} weights but the "
@@ -8768,6 +8794,11 @@ def do_calibrate(args) -> None:
             and _stamped_settings(previous.get("solver_settings")) == settings
             and previous.get("weights_sha256") == _weights_digest(warm)
         ):
+            if previous.get("weights_solved_by") != solved_by:
+                raise SystemExit(
+                    "The solver identity in calibration_summary.json does not "
+                    "match weights_latest.npz. Recalibrate without --resume."
+                )
             # The summary's evidence must be what this code computes from the
             # checkpoint and these weights. Otherwise the shortcut ships what
             # an older build wrote, such as county reliability grades that
@@ -8810,6 +8841,7 @@ def do_calibrate(args) -> None:
                 identity,
                 settings,
                 code=code,
+                weights_solved_by=solved_by,
             )
             county_surface.write_reports(
                 args.checkpoint_dir, previous, identity=identity
@@ -8839,6 +8871,7 @@ def do_calibrate(args) -> None:
             staging_sha256=np.str_(identity["staging_sha256"]),
             run_identity_sha256=np.str_(stamp),
             solver_settings=np.str_(json.dumps(settings, sort_keys=True)),
+            weights_solved_by=np.str_(json.dumps(code, sort_keys=True)),
         )
 
     started = time.time()
@@ -8874,6 +8907,7 @@ def do_calibrate(args) -> None:
         "run_identity_sha256": stamp,
         "solver_settings": settings,
         "weights_sha256": _weights_digest(result.weights),
+        "weights_solved_by": code,
         "households": n_households,
         "n_targets": result.problem.n_targets,
         "families": families,
@@ -9707,7 +9741,13 @@ def _streamed_calibrated_tables(
 
 
 def _write_calibrated_artifact(
-    args, weights: np.ndarray, identity: dict, settings: dict, *, code: dict
+    args,
+    weights: np.ndarray,
+    identity: dict,
+    settings: dict,
+    *,
+    code: dict,
+    weights_solved_by: dict | None = None,
 ) -> None:
     """Write the consumer-ready calibrated H5 with verified attachment.
 
@@ -9718,7 +9758,8 @@ def _write_calibrated_artifact(
     ``USSingleYearDataset``/``Microsimulation`` consumer loads the published
     file directly. The nullable staging H5 remains the archival nullable
     truth; every fill is recorded in the run's consumer manifest. ``code`` is
-    the code identity the calibrate stage read when it started;
+    the code identity read at invocation start. A completed resume supplies
+    the original solver separately in ``weights_solved_by``.
     ``consumer_export.json`` records it, and this function writes neither that
     file nor the H5 unless the checkout still has that commit and dirty state
     just before the H5.
@@ -9897,10 +9938,11 @@ def _write_calibrated_artifact(
                     "assignment_file": snap["assignment_file"],
                 },
                 "live_stored_inputs": live_provenance,
-                # The code that wrote these bytes, as read when the stage
+                # The code that wrote these bytes, as read when the invocation
                 # started. The build's ID names the packaging code, so
                 # package refuses any other writer.
                 "code": code,
+                "weights_solved_by": weights_solved_by or code,
                 "note": (
                     "The engine-pass contract (input-schema projection + "
                     "reviewed-null default fill) is applied to the published "
@@ -10873,16 +10915,13 @@ def _repo_code_identity(allow_dirty: bool) -> dict[str, object]:
 
 
 def _require_unchanged_code(started: dict) -> None:
-    """Refuse to write the calibrated artifact from a checkout that moved.
+    """Compare commit and dirty state at the H5 write with invocation start.
 
-    ``consumer_export.json`` records the code identity the calibrate stage
-    read when it started. A solve can run for hours, so just before calibrate
-    writes the H5 the checkout must still be at that commit and in that dirty
-    state; otherwise the record would name code other than the code that ran.
-    The branch's name may change: it names no code.
+    These two reads cannot detect a checkout that moved back or edits
+    within a tree that stayed dirty. Branch names do not identify code.
     """
 
-    now = _repo_code_identity(allow_dirty=True)
+    now = _calibration_code()
     if (now["commit"], now["dirty"]) != (started["commit"], started["dirty"]):
         raise SystemExit(
             "The checkout changed while calibrate ran: it started at "
@@ -16053,6 +16092,7 @@ def _local_resource_plan(
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    code = _calibration_code() if "calibrate" in args.stages else None
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and the checkpoint directory keeps it,
     # with the stages this invocation finished, beside the other invocations'
@@ -16087,7 +16127,7 @@ def main(argv: list[str] | None = None) -> int:
                 invocation.add(["materialize"])
             if "calibrate" in args.stages:
                 _start_local_stage(telemetry, args, "calibrate")
-                do_calibrate(args)
+                do_calibrate(args, code=code)
                 invocation.add(["calibrate"])
             if "qa" in args.stages:
                 _start_local_stage(telemetry, args, "qa")

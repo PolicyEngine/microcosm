@@ -12377,7 +12377,7 @@ def test_calibrate_writes_nothing_from_a_checkout_that_changed(
     )
 
     if refusal is None:
-        with pytest.raises(subprocess.CalledProcessError):
+        with pytest.raises(SystemExit, match="Calibrate records .*git checkout"):
             module.do_calibrate(args)
     else:
         with pytest.raises(SystemExit, match=refusal):
@@ -12398,7 +12398,7 @@ def test_calibrate_reads_the_code_before_it_solves(tmp_path: Path, monkeypatch) 
         [subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])],
     )
 
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(SystemExit, match="Calibrate records .*git checkout"):
         module.do_calibrate(args)
     assert events == ["git"]
     assert not (args.checkpoint_dir / "weights_latest.npz").exists()
@@ -16372,3 +16372,82 @@ def test_a_staging_file_that_changes_while_the_chunks_are_written_is_refused(
     assert not any(directory.exists() for directory in recorded["chunk directories"])
     runs = {run for run, _acs in _runs_by_population(stand_ins.call_log(log_directory))}
     assert stand_ins.CHUNK_ENGINE_RUN not in runs
+
+
+def test_all_reads_code_before_materialize(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    module = _load_tool_module()
+    moved = {**_STARTED_CODE, "commit": "b" * 40, "sha": "b" * 9}
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE, moved]
+    )
+    args.stages = ["materialize", "calibrate", "qa", "finalize", "package"]
+    monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    monkeypatch.setattr(
+        module, "do_materialize", lambda *a, **kw: events.append("materialize")
+    )
+    with pytest.raises(SystemExit, match="started at a{40} .*now at b{40}"):
+        module.main([])
+    assert events == ["git", "materialize", "solve", "prepare", "git"]
+    assert not args.out_h5.exists()
+
+
+def test_completed_resume_preserves_solver_identity(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    writer = {**_STARTED_CODE, "commit": "b" * 40, "sha": "b" * 9}
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE] * 2 + [writer] * 3
+    )
+    module.do_calibrate(args)
+    checkpoint = args.checkpoint_dir
+    with np.load(checkpoint / "weights_latest.npz") as saved:
+        assert json.loads(str(saved["weights_solved_by"])) == _STARTED_CODE
+    path = checkpoint / "calibration_summary.json"
+    summary = json.loads(path.read_text())
+    assert summary["weights_solved_by"] == _STARTED_CODE
+    args.resume = True
+    module.do_calibrate(args)
+    export = json.loads((checkpoint / "consumer_export.json").read_text())
+    assert export["weights_solved_by"] == _STARTED_CODE
+    assert export["code"] == writer
+    assert events.count("solve") == 1
+
+    summary["weights_solved_by"] = writer
+    path.write_text(json.dumps(summary))
+    with pytest.raises(SystemExit, match="solver identity"):
+        module.do_calibrate(args)
+    assert events.count("write") == 2
+
+
+def test_calibrate_explains_missing_git(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [FileNotFoundError("git")]
+    )
+    with pytest.raises(SystemExit, match="Calibrate records .*git checkout"):
+        module.do_calibrate(args)
+    assert events == ["git"]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_resume_requires_a_known_solver_and_same_code_to_continue(
+    tmp_path, monkeypatch, legacy
+):
+    module = _load_tool_module()
+    moved = {**_STARTED_CODE, "commit": "b" * 40, "sha": "b" * 9}
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE] * 2 + [moved]
+    )
+    module.do_calibrate(args)
+    args.resume = True
+    if legacy:
+        path = args.checkpoint_dir / "weights_latest.npz"
+        with np.load(path) as saved:
+            old = {k: saved[k] for k in saved if k != "weights_solved_by"}
+        np.savez(path, **old)
+    else:
+        args.epochs += 2
+    with pytest.raises(SystemExit, match="solver identity"):
+        module.do_calibrate(args)
+    assert events.count("solve") == 1
