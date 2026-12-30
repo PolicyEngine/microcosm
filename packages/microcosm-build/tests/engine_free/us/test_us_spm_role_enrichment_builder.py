@@ -492,3 +492,312 @@ def test_real_builder_manifest_certifies_and_prepares_its_build_folder(
     for entry in certified_manifest["artifacts"].values():
         assert files[entry["path"]].sha256 == entry["sha256"]
         assert files[entry["path"]].role == entry["role"]
+
+
+# ---------------------------------------------------------------------------
+# The tool's end: certification, verification, staging and upload (3.1 · 10)
+# ---------------------------------------------------------------------------
+
+#: Where both enrichment kinds upload: the US national release's repository.
+US_RELEASE_REPOSITORY = "policyengine/populace-us"
+#: Every entry of part source_enrichment, and its status on a role-lane
+#: candidate that passes.
+ROLE_LANE_STATUSES = {
+    "us_source_enrichment_release_layout": "passed",
+    "us_source_enrichment_parent_pins": "passed",
+    "us_source_enrichment_added_columns": "passed",
+    "us_source_enrichment_preservation": "passed",
+    "us_source_enrichment_receipt_qualification": "not_applicable",
+    "us_source_enrichment_spm_role_evidence": "passed",
+    "us_source_enrichment_compatibility": "passed",
+    "us_source_enrichment_producer_identity": "passed",
+}
+
+
+def _wheels(tmp_path):
+    return tuple(tmp_path / f"{name}.whl" for name in contract.COMPATIBILITY_PACKAGES)
+
+
+def _wheel_arguments(wheels):
+    return [
+        argument
+        for wheel in wheels
+        for argument in ("--compatibility-wheel", str(wheel))
+    ]
+
+
+def _tool_arguments(inputs, *extra):
+    return [
+        "--parent-h5",
+        str(inputs.parent),
+        "--parent-release-dir",
+        str(inputs.parent_release),
+        "--output-dir",
+        str(inputs.output),
+        "--release-id",
+        inputs.release_id,
+        "--reference-evidence-csv",
+        str(inputs.reference),
+        *extra,
+    ]
+
+
+@pytest.fixture
+def tool(inputs, monkeypatch):
+    """The tool's ``main`` with its source derivation, the loader probe and
+    the producer check replaced: the probe passes, and the derivation takes
+    the source paths ``main`` makes from ``--source-cache``."""
+
+    derived = []
+
+    def derive(actual_parent, actual_sources, *, expected_parent_sha256):
+        derived.append(actual_parent)
+        return inputs.reconstructed
+
+    def probe(path, *, require_wheels, compatibility_wheels):
+        return {
+            "status": "passed",
+            "dataset_sha256": file_sha256(path),
+            "packages": {
+                "policyengine-us": {"version": "1.999.0"},
+                "policyengine-core": {"version": "3.99.0"},
+                "policyengine": {"version": "5.99.0"},
+                "spm-calculator": {"version": "1.0.0"},
+            },
+        }
+
+    monkeypatch.setattr(builder, "derive_spm_role_source", derive)
+    monkeypatch.setattr(contract, "run_native_loader_compatibility", probe)
+    monkeypatch.setattr(
+        contract, "_check_producer_source_identity", lambda code, **_: None
+    )
+    return SimpleNamespace(derived=derived)
+
+
+def _finished(capsys):
+    return json.loads(capsys.readouterr().out)["finished"]
+
+
+def test_the_tool_ends_in_certify_verify_stage_and_upload(
+    inputs, tool, tmp_path, monkeypatch, capsys
+):
+    from test_support.microcosm_build.finish_commands import (
+        STAGE,
+        UPLOAD,
+        VERIFY,
+        install_fake_commands,
+    )
+
+    fakes = install_fake_commands(monkeypatch)
+    wheels = _wheels(tmp_path)
+
+    assert builder.main(_tool_arguments(inputs, *_wheel_arguments(wheels))) == 0
+
+    certified = inputs.output / "certified" / "releases" / US_NATIONAL_RELEASE_ID
+    artifacts = inputs.output / "artifacts"
+    part_file = inputs.output / "check_results.json"
+    assert fakes.write_access_calls == [((US_NATIONAL_RELEASE_ID,), True, True)]
+    assert fakes.names() == [VERIFY, STAGE, UPLOAD]
+    verify = fakes.argv(VERIFY)
+    assert verify == [
+        str(certified),
+        "--artifact-root",
+        str(artifacts),
+        "--part-results",
+        str(part_file),
+        "--checks",
+        "build=enforce",
+        "promotion=skip",
+    ]
+    assert fakes.argv(STAGE) == [str(certified), "--artifact-root", str(artifacts)]
+    upload = fakes.argv(UPLOAD)
+    assert upload == [
+        str(certified),
+        "--repo-id",
+        US_RELEASE_REPOSITORY,
+        "--artifact-root",
+        str(artifacts),
+        "--parent-h5",
+        str(inputs.parent),
+        *_wheel_arguments(wheels),
+    ]
+    assert "--make-current" not in upload
+    (part,) = json.loads(part_file.read_text())["parts"]
+    assert part["part"] == "source_enrichment"
+    assert part["finished"] is True
+    assert part["run"]["mode"] == "enforce"
+    assert part["run"]["release_candidate"] is True
+    assert [stage["stage"] for stage in part["stages"]] == [
+        "source_enrichment.candidate",
+        "source_enrichment.certified",
+    ]
+    statuses = {
+        outcome["entry"]: outcome["status"]
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
+    assert statuses == ROLE_LANE_STATUSES
+    build_manifest = json.loads((certified / "build_manifest.json").read_text())
+    assert build_manifest["code"]["check_parts"] == {
+        "source_enrichment": part["run"]["policy_sha256"]
+    }
+    report = json.loads((certified / contract.SOURCE_ENRICHMENT_FILE).read_text())
+    assert report["compatibility"]["status"] == "passed"
+    # The candidate is unchanged: certification wrote a new folder.
+    candidate = json.loads(
+        (_release(inputs) / contract.SOURCE_ENRICHMENT_FILE).read_text()
+    )
+    assert candidate["compatibility"] == {"status": "pending"}
+    assert _finished(capsys) == {
+        "verdict": "failed",
+        "staged_run_id": "a-build-vfake",
+        "uploaded": True,
+        "made_current": False,
+        "failure": None,
+        "not_done": [],
+    }
+
+
+def test_the_checks_option_sets_the_build_mode_and_never_the_promotion(
+    inputs, tool, tmp_path, monkeypatch, capsys
+):
+    from test_support.microcosm_build.finish_commands import (
+        VERIFY,
+        install_fake_commands,
+    )
+
+    fakes = install_fake_commands(monkeypatch)
+    wheels = _wheels(tmp_path)
+
+    assert (
+        builder.main(
+            _tool_arguments(
+                inputs, *_wheel_arguments(wheels), "--checks", "build=report"
+            )
+        )
+        == 0
+    )
+
+    verify = fakes.argv(VERIFY)
+    assert verify[verify.index("--checks") + 1 :] == ["build=report", "promotion=skip"]
+    (part,) = json.loads((inputs.output / "check_results.json").read_text())["parts"]
+    assert part["run"]["mode"] == "report"
+
+
+@pytest.mark.parametrize(
+    "checks", [["promotion=enforce"], ["build=report", "promotion=report"]]
+)
+def test_a_promotion_mode_other_than_skip_is_refused_before_the_candidate(
+    inputs, tool, tmp_path, monkeypatch, capsys, checks
+):
+    from test_support.microcosm_build.finish_commands import install_fake_commands
+
+    fakes = install_fake_commands(monkeypatch)
+
+    with pytest.raises(SystemExit) as stopped:
+        builder.main(
+            _tool_arguments(
+                inputs, *_wheel_arguments(_wheels(tmp_path)), "--checks", *checks
+            )
+        )
+
+    assert stopped.value.code == 2
+    assert "promotion=skip" in capsys.readouterr().err
+    assert fakes.calls == []
+    assert tool.derived == []
+    assert not inputs.output.exists()
+
+
+def test_no_staging_checks_and_skips_only_the_staging_repository(
+    inputs, tool, tmp_path, monkeypatch, capsys
+):
+    from test_support.microcosm_build.finish_commands import (
+        UPLOAD,
+        VERIFY,
+        install_fake_commands,
+    )
+
+    fakes = install_fake_commands(monkeypatch)
+
+    assert (
+        builder.main(
+            _tool_arguments(
+                inputs, *_wheel_arguments(_wheels(tmp_path)), "--no-staging"
+            )
+        )
+        == 0
+    )
+
+    assert fakes.write_access_calls == [((US_NATIONAL_RELEASE_ID,), False, True)]
+    assert fakes.names() == [VERIFY, UPLOAD]
+    assert _finished(capsys)["staged_run_id"] is None
+
+
+def test_without_wheels_it_stops_at_the_candidate(inputs, tool, monkeypatch, capsys):
+    from test_support.microcosm_build.finish_commands import install_fake_commands
+
+    fakes = install_fake_commands(monkeypatch)
+
+    assert builder.main(_tool_arguments(inputs)) == 0
+
+    assert fakes.calls == []
+    assert fakes.write_access_calls == []
+    assert (_release(inputs) / "release_manifest.json").is_file()
+    assert not (inputs.output / "certified").exists()
+    assert not (inputs.output / "check_results.json").exists()
+    captured = capsys.readouterr()
+    printed = json.loads(captured.out)
+    assert printed["compatibility"] == {"status": "pending"}
+    assert "finished" not in printed
+    assert "--compatibility-wheel" in captured.err
+
+
+def test_a_failed_report_is_staged_and_not_uploaded(
+    inputs, tool, tmp_path, monkeypatch, capsys
+):
+    from test_support.microcosm_build.finish_commands import (
+        STAGE,
+        VERIFY,
+        install_fake_commands,
+    )
+
+    # The fake verification exits 1 with a failed build group.
+    fakes = install_fake_commands(monkeypatch, build_verdict="failed")
+
+    code = builder.main(_tool_arguments(inputs, *_wheel_arguments(_wheels(tmp_path))))
+
+    assert code == 1
+    assert fakes.names() == [VERIFY, STAGE]
+    finished = _finished(capsys)
+    assert finished["staged_run_id"] == "a-build-vfake"
+    assert finished["uploaded"] is False
+
+
+def test_a_token_that_cannot_write_stops_before_the_candidate(
+    inputs, tool, tmp_path, monkeypatch, capsys
+):
+    from microcosm.build.release_publication import WriteAccessCheck
+    from test_support.microcosm_build.finish_commands import install_fake_commands
+
+    fakes = install_fake_commands(
+        monkeypatch,
+        write_access=[
+            WriteAccessCheck(
+                f"write {US_RELEASE_REPOSITORY}", False, "the token is read-only"
+            ),
+            WriteAccessCheck(
+                "write policyengine/populace-us-staging", True, "the check passed"
+            ),
+        ],
+    )
+
+    with pytest.raises(SystemExit) as stopped:
+        builder.main(_tool_arguments(inputs, *_wheel_arguments(_wheels(tmp_path))))
+
+    assert stopped.value.code == 2
+    error = capsys.readouterr().err
+    assert f"write {US_RELEASE_REPOSITORY}" in error
+    assert "the token is read-only" in error
+    assert tool.derived == []
+    assert not inputs.output.exists()
+    assert fakes.calls == []

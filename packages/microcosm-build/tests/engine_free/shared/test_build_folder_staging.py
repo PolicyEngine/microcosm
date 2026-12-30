@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1350,3 +1351,77 @@ def test_the_command_is_installed():
         if entry.name == "microcosm-stage-release-build"
     ]
     assert entry.value == "microcosm.build.build_folder_staging:main"
+
+
+# ---------------------------------------------------------------------------
+# Each release's staging repository (tracker task 3.1 · 10)
+# ---------------------------------------------------------------------------
+
+
+def _as_the_receipt_donor(folder: Path) -> Path:
+    """The verified build folder, copied as a build of the receipt-qualified
+    donor release, which has no registry entry."""
+    from microcosm.data.build_folder_manifests import refresh_checksum_ledger
+    from microcosm.data.contract import US_RECEIPT_DONOR_RELEASE_ID
+
+    donor = folder.parent / US_RECEIPT_DONOR_RELEASE_ID
+    shutil.copytree(folder, donor)
+    manifest_path = donor / "release_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["release"] = US_RECEIPT_DONOR_RELEASE_ID
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    refresh_checksum_ledger(donor, {manifest_path.name})
+    return donor
+
+
+def test_the_receipt_donor_goes_to_the_us_staging_repository(us_national, tmp_path):
+    """The receipt donor has no registry entry; its bundles go to the US
+    staging repository, as the national release's do."""
+    from microcosm.data.contract import US_RECEIPT_DONOR_RELEASE_ID
+    from microcosm.data.registry import spec_for_release as registry_entry
+
+    with pytest.raises(ValueError, match="no entry"):
+        registry_entry(US_RECEIPT_DONOR_RELEASE_ID)
+    assert (
+        build_folder_staging.staging_repository(US_RECEIPT_DONOR_RELEASE_ID)
+        == US_STAGING_REPOSITORY
+    )
+    folder, root = us_national
+    donor = _as_the_receipt_donor(folder)
+    emitter, hub = _emitter(tmp_path)
+
+    delivery = build_folder_staging.stage_build_folder(
+        donor, emitter=emitter, artifact_root=root
+    )
+
+    assert delivery["repository"] == US_STAGING_REPOSITORY
+    assert [commit["repo_id"] for commit in hub.commits] == [US_STAGING_REPOSITORY]
+    assert (
+        build_folder_staging.staged_report_state(donor, run_id=RUN_ID) == "same_report"
+    )
+
+
+def test_be_bundles_go_to_the_be_staging_repository():
+    """A BE release has no registry entry either: its staging repository is
+    the one BE's release contract names."""
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.data.contract import BE_RELEASES
+
+    contract = load_country_spec("be").release_contract
+    assert contract is not None
+    for release in sorted(BE_RELEASES):
+        assert build_folder_staging.staging_repository(release) == (
+            contract.staging_repo
+        )
+
+
+def test_a_registered_release_goes_to_its_registry_entrys_staging_repository():
+    for release in sorted(RELEASES.values()):
+        assert build_folder_staging.staging_repository(release) == (
+            spec_for_release(release).staged_bundle_repo
+        )
+
+
+def test_any_other_release_names_the_repository_option():
+    with pytest.raises(ValueError, match="--repo-id"):
+        build_folder_staging.staging_repository("microcosm-us-2024-evidence-nowhere")
