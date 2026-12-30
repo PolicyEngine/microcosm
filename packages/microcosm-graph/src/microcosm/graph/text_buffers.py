@@ -56,7 +56,9 @@ _STRING_ENCODE_BATCH = 8_192
 _TAG_BYTE_STEP_BYTES = 1 << 20
 
 
-def string_buffers(series: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def string_buffers(
+    series: pd.Series, *, as_written: bool = True
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The offsets, UTF-8 bytes and null mask of a ``StringDtype`` column.
 
     They are the arrays of the store's ``utf8-offsets-v1`` files, for either
@@ -64,9 +66,13 @@ def string_buffers(series: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarra
     from its Arrow buffers after its missing values are filled with ``""``,
     so a missing value never carries bytes, whatever its slot held; its
     bytes come back as a read-only view of that memory. Python strings are
-    encoded ``_STRING_ENCODE_BATCH`` at a time, each with its own ``encode``
-    as the per-value writer did, and raise ``UnicodeEncodeError`` for a lone
-    surrogate, as encoding each value does.
+    encoded ``_STRING_ENCODE_BATCH`` at a time, and raise
+    ``UnicodeEncodeError`` for a lone surrogate, as encoding each value does.
+    With ``as_written``, as the store needs, a ``str`` subclass's own
+    ``encode`` gives its bytes, as it did for the per-value writer. Without
+    it, as comparing and hashing need, every value is encoded with
+    ``str.encode``, which gives the bytes of its text whatever its type, and
+    the types are not looked at.
     """
 
     dtype = series.dtype
@@ -77,7 +83,7 @@ def string_buffers(series: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarra
         offsets, payload = _arrow_string_buffers(series)
     else:
         offsets, payload = _python_string_buffers(
-            series.to_numpy(dtype=object, na_value="")
+            series.to_numpy(dtype=object, na_value=""), as_written=as_written
         )
     return offsets, payload, nulls
 
@@ -118,17 +124,20 @@ def _arrow_string_buffers(series: pd.Series) -> tuple[np.ndarray, np.ndarray]:
     return offsets, payload
 
 
-def _python_string_buffers(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def _python_string_buffers(
+    values: np.ndarray, *, as_written: bool
+) -> tuple[np.ndarray, np.ndarray]:
     """Offsets from 0 and the UTF-8 bytes of an object array of strings.
 
     Each batch's values are encoded through ``map`` and joined with
     ``bytes.join``, and the batches are joined once at the end, which bounds
     the temporary ``bytes`` objects and ``bytes.join``'s buffer table, as in
-    ``_encode_python_strings``. A batch of plain ``str`` and ``numpy.str_``
-    values, whose ``encode`` is ``str.encode``, is encoded with ``str.encode``
-    itself; a batch holding any other type, such as a ``str`` subclass, goes
-    through ``_encode_as_written``, so a subclass that overrides ``encode``
-    gets the bytes the per-value writer stored.
+    ``_encode_python_strings``. Without ``as_written`` every value is
+    encoded with ``str.encode``. With it, a batch of plain ``str`` and
+    ``numpy.str_`` values, whose ``encode`` is ``str.encode``, is encoded with
+    ``str.encode`` itself; a batch holding any other type, such as a ``str``
+    subclass, goes through ``_encode_as_written``, so a subclass that
+    overrides ``encode`` gets the bytes the per-value writer stored.
     """
 
     value_count = len(values)
@@ -138,7 +147,8 @@ def _python_string_buffers(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     batches: list[bytes] = []
     for start in range(0, value_count, _STRING_ENCODE_BATCH):
         batch = values[start : start + _STRING_ENCODE_BATCH]
-        encoded = list(map(_batch_encoder(batch), batch))
+        encoder = _batch_encoder(batch) if as_written else str.encode
+        encoded = list(map(encoder, batch))
         offsets[start + 1 : start + 1 + len(encoded)] = np.fromiter(
             map(len, encoded), dtype=np.int64, count=len(encoded)
         )
@@ -459,17 +469,17 @@ def strings_from_tagged_buffers(
 def column_text_buffers(series: pd.Series) -> tuple[np.ndarray, ...] | None:
     """The buffers in which a column of text is compared and hashed.
 
-    A ``StringDtype`` column's ``string_buffers``; an object column's
-    ``tagged_string_buffers``, when it holds only ``str`` or ``numpy.str_``
-    values; ``None`` for every other column, which the caller then converts
-    one value at a time. Two columns of one dtype that both get buffers get
-    equal ones exactly when they have the same nulls and their values give
-    the same bytes, each as the store writes it.
+    A ``StringDtype`` column's ``string_buffers``, with each value encoded
+    by ``str.encode``; an object column's ``tagged_string_buffers``, when it
+    holds only ``str`` or ``numpy.str_`` values; ``None`` for every other
+    column, which the caller then converts one value at a time. Two columns
+    of one dtype that both get buffers get equal ones exactly when they have
+    the same nulls and their values have the same text.
     """
 
     dtype = series.dtype
     if isinstance(dtype, pd.StringDtype):
-        return string_buffers(series)
+        return string_buffers(series, as_written=False)
     if isinstance(dtype, np.dtype) and dtype == np.dtype(object):
         return tagged_string_buffers(series)
     return None
