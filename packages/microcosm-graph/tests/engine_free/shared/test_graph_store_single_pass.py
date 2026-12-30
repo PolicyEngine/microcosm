@@ -1196,6 +1196,9 @@ _VALID_DATA = struct.pack("<2d", 1.5, -2.0)
         _npy({**_VALID_HEADER, "shape": (-2,)}, _VALID_DATA),
         _npy({"descr": "<f8", "shape": (2,)}, _VALID_DATA),
         b"not an npy file",
+        _npy({**_VALID_HEADER, "descr": ()}, _VALID_DATA),
+        _npy({**_VALID_HEADER, "shape": (0, 2**70)}, b""),
+        _npy({**_VALID_HEADER, "shape": (0,) * 65}, b""),
     ],
     ids=[
         "object-dtype",
@@ -1206,6 +1209,9 @@ _VALID_DATA = struct.pack("<2d", 1.5, -2.0)
         "negative-shape",
         "missing-field",
         "no-magic",
+        "empty-descr",
+        "dimension-over-numpy-limit",
+        "more-dimensions-than-numpy-allows",
     ],
 )
 def test_the_reader_refuses_a_payload_that_is_not_a_plain_npy_array(
