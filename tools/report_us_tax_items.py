@@ -104,6 +104,10 @@ def _national_rows(facts):
             continue
         tables[key].append((int(year), fact))
 
+    return latest_rows(tables)
+
+
+def latest_rows(tables):
     rows = defaultdict(list)
     for key, entries in tables.items():
         latest = max(year for year, _ in entries)
@@ -229,9 +233,9 @@ def _batch(frame, simulation):
     return result
 
 
-def _simulate(frame, year):
+def simulation_for_year(frame, year):
     if year == release.PERIOD:
-        return _batch(frame, release._input_batch_engine(frame))
+        return release._input_batch_engine(frame)
     from policyengine_us import Microsimulation
 
     # The release helpers default both dataset and calculate calls to 2024.
@@ -245,7 +249,7 @@ def _simulate(frame, year):
         def calculate(self, variable, *, period):
             return engine.calculate(variable, period=year)
 
-    return _batch(frame, FileYear())
+    return FileYear()
 
 
 def _largest(weights, values):
@@ -366,7 +370,7 @@ def _table(rows):
             print(f"{component} top ten share {sum(r['share'] for r in records):.2%}")
 
 
-def _report(args):
+def report_inputs(args, select, work):
     inputs = [args.h5, args.ledger_facts]
     if args.ledger_facts.is_dir():
         inputs.extend(
@@ -378,20 +382,17 @@ def _report(args):
     h5_sha = release._sha256(args.h5)
     year = int(pd.read_hdf(args.h5, "_time_period").item())
     artifact = release.load_ledger_consumer_artifact(args.ledger_facts)
-    refs = list(references(artifact.facts, year))
+    refs = select(artifact.facts, year)
     facts_sha = artifact.facts_sha256
     del artifact
     frame = release._load_frame(args.h5, expected_sha256=h5_sha)
     plan = release.household_batch_plan(
-        frame, args.maximum_microsim_batch_size or None, work="tax items"
+        frame, args.maximum_microsim_batch_size or None, work=work
     )
-    units = pd.concat(
-        [
-            _simulate(batch, year)
-            for batch in release._input_run_batch_frames(frame, plan)
-        ],
-        ignore_index=True,
-    )
+    return year, refs, release._input_run_batch_frames(frame, plan), facts_sha, h5_sha
+
+
+def stamp(year, facts_sha, h5_sha):
     return {
         "population": POPULATION,
         "year": year,
@@ -402,12 +403,25 @@ def _report(args):
         ),
         "commit": release._git_output("rev-parse", "HEAD"),
         "time": datetime.now(UTC).isoformat(),
+    }
+
+
+def _report(args):
+    year, refs, batches, facts_sha, h5_sha = report_inputs(
+        args, lambda facts, year: list(references(facts, year)), "tax items"
+    )
+    units = pd.concat(
+        [_batch(batch, simulation_for_year(batch, year)) for batch in batches],
+        ignore_index=True,
+    )
+    return {
+        **stamp(year, facts_sha, h5_sha),
         "items": [compare(units, *ref) for ref in refs],
     }
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def report_args(argv, description):
+    parser = argparse.ArgumentParser(description=description)
     for flag in ("--h5", "--ledger-facts", "--out"):
         parser.add_argument(flag, required=True, type=Path)
     parser.add_argument(
@@ -416,7 +430,11 @@ def main(argv=None):
         type=int,
         default=release.DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     )
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = report_args(argv, __doc__)
     try:
         with redirect_stdout(sys.stderr):
             report = _report(args)
