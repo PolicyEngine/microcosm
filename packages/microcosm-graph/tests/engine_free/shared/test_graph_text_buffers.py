@@ -326,10 +326,12 @@ def test_a_str_subclass_s_own_encode_gives_its_stored_bytes(
 ) -> None:
     """The per-value writer called each value's own ``encode``; so does the store.
 
-    ``storage_equal`` and the input check read each value's text, as
-    ``storage_equal`` did through ``str(value)``, so the column compares and
-    hashes like the same text in plain ``str`` values, not like the text the
-    store wrote. Nothing calls the value's ``__str__``.
+    ``storage_equal`` reads each value's text, as it did through
+    ``str(value)``, so the column compares like the same text in plain
+    ``str`` values, not like the text the store wrote. The input check hashes
+    the bytes the store writes, so swapping a value for a subclass that
+    writes other bytes changes the digest. Nothing calls the value's
+    ``__str__``.
     """
 
     dtype = STRING_DTYPES[dtype_name]
@@ -344,7 +346,8 @@ def test_a_str_subclass_s_own_encode_gives_its_stored_bytes(
     _assert_same_column(_read(tmp_path / "column", spec), stored_text)
     assert storage_equal(series, plain_text)
     assert not storage_equal(series, stored_text)
-    assert _series_digest(series) == _series_digest(plain_text)
+    assert _series_digest(series) == _series_digest(stored_text)
+    assert _series_digest(series) != _series_digest(plain_text)
 
 
 @pytest.mark.parametrize("label", [_BufferLabel, _ListLabel])
