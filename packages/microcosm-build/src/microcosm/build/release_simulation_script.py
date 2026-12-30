@@ -153,7 +153,11 @@ def ensure_us_recursion_limit() -> dict[str, int]:
     return {"after_import": after_import, "used": used}
 
 
-def _simulate(arguments: argparse.Namespace) -> dict[str, Any]:
+def _simulate(
+    arguments: argparse.Namespace, on_failure: dict[str, Any]
+) -> dict[str, Any]:
+    """The simulation's result. What it puts in ``on_failure`` is reported
+    even if a later step raises."""
     import numpy as np
 
     country = arguments.country
@@ -175,6 +179,7 @@ def _simulate(arguments: argparse.Namespace) -> dict[str, Any]:
     }
     if country == "us":
         result["recursion_limit"] = ensure_us_recursion_limit()
+        on_failure["recursion_limit"] = result["recursion_limit"]
     with tempfile.TemporaryDirectory(prefix="microcosm-sample-") as scratch:
         sample = Path(scratch) / "sample.h5"
         result |= write_sample(
@@ -266,11 +271,16 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
+    on_failure: dict[str, Any] = {}
     try:
-        result = (_simulate if arguments.command == "simulate" else _load)(arguments)
+        if arguments.command == "simulate":
+            result = _simulate(arguments, on_failure)
+        else:
+            result = _load(arguments)
         result["error"] = None
     except Exception as error:  # noqa: BLE001 - reported to the command
         result = {
+            **on_failure,
             "error": f"{type(error).__name__}: {error}",
             "error_kind": error_kind(error),
         }
