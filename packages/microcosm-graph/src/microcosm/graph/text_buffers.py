@@ -28,7 +28,6 @@ string's life.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from operator import methodcaller
 
 import numpy as np
 import pandas as pd
@@ -52,8 +51,6 @@ _PLAIN_STRING_TYPE_IDS = np.asarray([id(str), id(np.str_)], dtype=np.uintp)
 # How many Python strings are encoded at a time, which bounds the temporary
 # ``bytes`` objects and ``bytes.join``'s buffer table.
 _STRING_ENCODE_BATCH = 8_192
-# Calls each value's own ``encode``, as the per-value writer did.
-_ENCODE_EACH_VALUE = methodcaller("encode", "utf-8")
 # About how many payload bytes each step of placing or removing the tag bytes
 # covers, which bounds that step's temporary mask and copy.
 _TAG_BYTE_STEP_BYTES = 1 << 20
@@ -129,9 +126,9 @@ def _python_string_buffers(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     the temporary ``bytes`` objects and ``bytes.join``'s buffer table, as in
     ``_encode_python_strings``. A batch of plain ``str`` and ``numpy.str_``
     values, whose ``encode`` is ``str.encode``, is encoded with ``str.encode``
-    itself; a batch holding any other type, such as a ``str`` subclass, calls
-    each value's own ``encode``, so a subclass that overrides it gets the bytes
-    the per-value writer stored.
+    itself; a batch holding any other type, such as a ``str`` subclass, goes
+    through ``_encode_as_written``, so a subclass that overrides ``encode``
+    gets the bytes the per-value writer stored.
     """
 
     value_count = len(values)
@@ -155,16 +152,35 @@ def _python_string_buffers(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return offsets, np.frombuffer(payload, dtype=np.uint8)
 
 
-def _batch_encoder(batch: np.ndarray) -> Callable[[str], bytes]:
-    """``str.encode`` for plain strings, each value's own ``encode`` otherwise."""
+def _batch_encoder(batch: np.ndarray) -> Callable[[str], bytes | bytearray]:
+    """``str.encode`` for plain strings, ``_encode_as_written`` otherwise.
+
+    The batch's types are collected in a set, which hashes and compares them.
+    When a metaclass makes that raise, every value of the batch goes through
+    ``_encode_as_written``. Only a metaclass that makes a class equal to
+    ``str`` and hash like it would have that class encoded with ``str.encode``.
+    """
 
     try:
         kinds = set(map(type, batch))
-    except TypeError:  # a metaclass that makes its classes unhashable
-        return _ENCODE_EACH_VALUE
+    except Exception:  # raised by a metaclass's own hash or equality
+        return _encode_as_written
     if all(kind is str or kind is np.str_ for kind in kinds):
         return str.encode
-    return _ENCODE_EACH_VALUE
+    return _encode_as_written
+
+
+def _encode_as_written(value: str) -> bytearray:
+    """The bytes the per-value writer stored for ``value``.
+
+    It called the value's own ``encode`` and added the result to its payload
+    with ``bytearray.extend``, which takes every byte of a buffer, such as an
+    array of wider items, and one byte per int of a list.
+    """
+
+    written = bytearray()
+    written.extend(value.encode("utf-8"))
+    return written
 
 
 def strings_from_buffers(
@@ -446,8 +462,9 @@ def column_text_buffers(series: pd.Series) -> tuple[np.ndarray, ...] | None:
     A ``StringDtype`` column's ``string_buffers``; an object column's
     ``tagged_string_buffers``, when it holds only ``str`` or ``numpy.str_``
     values; ``None`` for every other column, which the caller then converts
-    one value at a time. Two columns of one dtype get equal buffers exactly
-    when they hold the same values with the same nulls.
+    one value at a time. Two columns of one dtype that both get buffers get
+    equal ones exactly when they have the same nulls and their values give
+    the same bytes, each as the store writes it.
     """
 
     dtype = series.dtype
