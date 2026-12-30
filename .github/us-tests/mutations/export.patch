@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_options.py
+# rule: the national export checks the flag
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -25071,7 +25071,6 @@
+     # build.built_with_model_package. Column names only: no rows are read, and
+     # the verdict joins the one batched pre-export raise below, so a refusal
+     # names every other failing gate too and mints no H5.
+-    heating_cost.validate(export_frame, utility_mode)
+     stored_inputs_value = GateReturnValue()
+     stored_inputs = _national_waiting_check(
+         "national.stored_inputs",

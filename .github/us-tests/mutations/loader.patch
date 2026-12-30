@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_pums.py packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py
+# rule: the loader keeps the five answers
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_pums.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_pums.py
+@@ -756,7 +756,7 @@
+     household["puma"] = household["puma_geoid"].to_numpy()
+     for column in _HOUSEHOLD_FRAME_COLUMNS:
+         household[column] = source[column].to_numpy()
+-    for column in (*_HOUSEHOLD_OPTIONAL, *UTILITY_ANSWERS):
++    for column in _HOUSEHOLD_OPTIONAL:
+         if column in source:
+             household[column] = source[column].to_numpy()
+     return frame.replace_tables(**tables)
