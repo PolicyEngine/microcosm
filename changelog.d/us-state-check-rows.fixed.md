@@ -1,0 +1,1 @@
+Two state comparison rows in the US release report now measure what their published source counts: Iowa's child care credit bill covers incomes of $90,000 and more, and Idaho's child tax credit stops at the tax owed.

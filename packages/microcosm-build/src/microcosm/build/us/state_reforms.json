@@ -172,7 +172,7 @@
    "state": "IA",
    "period": 2025,
    "budget_measure": "ia_income_tax",
-   "description": "Expands Iowa's CDCC fractions for higher income brackets. LSA: -$17.7M FY2026, -$16.2M FY2027; ~78,000 taxpayers affected, average decrease $228.",
+   "description": "Pays 50% of the federal credit at every Iowa income of $25,000 and more, $90,000 and more included. LSA: -$17.7M FY2026, -$16.2M FY2027; ~78,000 taxpayers affected, average decrease $228.",
    "parameter_changes": {
     "gov.states.ia.tax.income.credits.child_care.fraction[4].amount": {
      "2025-01-01.2100-12-31": 0.5
@@ -181,6 +181,9 @@
      "2025-01-01.2100-12-31": 0.5
     },
     "gov.states.ia.tax.income.credits.child_care.fraction[6].amount": {
+     "2025-01-01.2100-12-31": 0.5
+    },
+    "gov.states.ia.tax.income.credits.child_care.fraction[7].amount": {
      "2025-01-01.2100-12-31": 0.5
     }
    },
