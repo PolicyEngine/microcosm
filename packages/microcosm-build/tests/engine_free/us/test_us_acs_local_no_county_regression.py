@@ -452,8 +452,12 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "write_lean_checkpoint", checkpoint)
     for filename in ("staging.h5", "feed.json", "ladder.npz"):
         (tmp_path / filename).write_bytes(b"fixture")
+    digest = hashlib.sha256(b"fixture").hexdigest()
+    monkeypatch.setattr(module, "_main_feed_pin", lambda: digest)
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps({"output": {"sha256": hashlib.sha256(b"fixture").hexdigest()}})
+        json.dumps(
+            {"output": {"sha256": digest}, "geography_ladder": {"sha256": digest}}
+        )
     )
     args = module._parse_args(
         [
@@ -463,6 +467,8 @@ def test_no_county_materialization_matches_pre_county_surface(
             str(tmp_path / "staging.h5"),
             "--feed",
             str(tmp_path / "feed.json"),
+            "--feed-sha256",
+            digest,
             "--ladder",
             str(tmp_path / "ladder.npz"),
             "--checkpoint-dir",

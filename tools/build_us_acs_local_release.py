@@ -7211,6 +7211,62 @@ def _local_materialize_workers(args) -> _LocalPoolPlanning:
     return _LocalPoolPlanning(sample_fraction=_local_planning_sample_fraction(args))
 
 
+def _main_feed_pin() -> str:
+    from microcosm.build.us_runtime.chronicle_feed import load_us_chronicle_feed
+
+    return load_us_chronicle_feed().facts_sha256
+
+
+def _require_input_sha256(path: Path, expected: str, source: str) -> str:
+    try:
+        with path.open("rb") as stream:
+            found = hashlib.file_digest(stream, "sha256").hexdigest()
+        if found == expected:
+            return found
+    except OSError as error:
+        found = str(error)
+    raise SystemExit(
+        f"{path}: expected sha256 {expected} from {source}, found {found}. "
+        "Restore the matching file and re-run --stage materialize."
+    )
+
+
+def _require_main_feed(args) -> str:
+    path = county_surface.feed_path(args.feed)
+    source = "us/chronicle_feed.json facts_sha256"
+    try:
+        pinned = _main_feed_pin()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        raise SystemExit(
+            f"{path}: expected a readable {source}, found {error}. "
+            "Restore the pin and re-run --stage materialize."
+        ) from error
+    if not pinned:
+        raise SystemExit(
+            f"{path}: expected a sha256 in {source}, found {pinned!r}. "
+            "Restore the pin and re-run --stage materialize."
+        )
+    if args.feed_sha256 != pinned:
+        raise SystemExit(
+            f"{path}: expected --feed-sha256 {pinned} from {source}, "
+            f"found {args.feed_sha256!r}. Re-run --stage materialize."
+        )
+    return _require_input_sha256(path, pinned, source)
+
+
+def _require_staged_ladder(args, staging_summary: dict) -> str:
+    """Check the targets ladder for every location rule, including legacy."""
+    path = _staging_summary_path(args)
+    ladder = staging_summary.get("geography_ladder")
+    staged = ladder.get("sha256") if isinstance(ladder, dict) else None
+    if not isinstance(staged, str) or not staged:
+        raise SystemExit(
+            f"{path}: expected geography_ladder.sha256 for {args.ladder}, "
+            f"found {ladder!r}. Re-run staging, then --stage materialize."
+        )
+    return _require_input_sha256(Path(args.ladder), staged, str(path))
+
+
 @_local_gate_stage("materialize")
 def do_materialize(
     args,
@@ -7247,13 +7303,20 @@ def do_materialize(
             "SOI targets."
         )
     started = time.time()
-    if args.feed_sha256:
-        actual = _sha256(county_surface.feed_path(args.feed))
-        if actual != args.feed_sha256:
-            raise SystemExit(
-                f"Ledger feed sha256 mismatch: {args.feed} is {actual}, "
-                f"expected {args.feed_sha256}."
-            )
+    materialize_workers = _local_materialize_workers(args)
+    _require_main_feed(args)
+    summary_path = _staging_summary_path(args)
+    try:
+        staging_summary = json.loads(summary_path.read_text())
+        if not isinstance(staging_summary, dict):
+            raise ValueError(type(staging_summary).__name__)
+    except (OSError, ValueError) as error:
+        raise SystemExit(
+            f"{summary_path}: expected a staging summary object with "
+            f"geography_ladder.sha256, found {error}. Re-run staging, "
+            "then --stage materialize."
+        ) from error
+    _require_staged_ladder(args, staging_summary)
     # microcosm#922, #1760: a county run reads the pinned county facts once,
     # before the compile, which makes the county rows from them.
     county_facts = (
@@ -7292,14 +7355,6 @@ def do_materialize(
     log(f"state populations: {state_population.get('source')}")
     county_surface.prepare_run(args, geographies, populations, surface=surface)
     require_one_label_per_geography(registry, surface.population_specs)
-    summary_path = _staging_summary_path(args)
-    if not summary_path.exists():
-        raise SystemExit(
-            f"Staging summary not found at {summary_path}; the "
-            "nullable-artifact engine-pass contract requires its "
-            "reviewed_engine_input_nulls register."
-        )
-    staging_summary = _load_json(summary_path)
     # microcosm#1020/#1021/#1022/#1023: refuse a pre-change staging run
     # (including one without the native SNAP receipt anchor or the ACS
     # SPM-unit split) before hashing or loading.
@@ -7335,14 +7390,10 @@ def do_materialize(
         donor_snap_take_up=getattr(args, "donor_snap_take_up", None),
     )
     del compiled
-    # Tracker tasks 2.5 · 1 and 3.1 · 2: the request to plan the stage's
-    # pools when each starts, whose setting and stage cost model are read
-    # before anything is hashed or loaded.
-    materialize_workers = _local_materialize_workers(args)
     log("hashing staging inputs for the run identity …")
     staging_sha = _sha256(args.staging_h5)
     _require_summary_of_staging(staging_summary, staging_sha)
-    ladder_sha = _sha256(args.ladder)
+    ladder_sha = _require_staged_ladder(args, staging_summary)
     frame, take_up, sampling = _staging_rung(
         args, staging_summary, staging_sha256=staging_sha
     )
@@ -7608,7 +7659,7 @@ def do_materialize(
             {
                 "staging_h5": str(Path(args.staging_h5).resolve()),
                 "feed": str(Path(args.feed).resolve()),
-                "feed_sha256": _sha256(county_surface.feed_path(args.feed)),
+                "feed_sha256": _require_main_feed(args),
                 "staging_sha256": staging_sha,
                 "engine_versions": {"policyengine_us": engine_version},
                 "ladder_sha256": ladder_sha,
@@ -15112,7 +15163,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--feed", type=Path)
     parser.add_argument(
         "--feed-sha256",
-        help="Expected ledger-feed sha256; materialize refuses a mismatch.",
+        help="Required for materialize: facts_sha256 from us/chronicle_feed.json.",
     )
     parser.add_argument(
         "--donor-snap-take-up",

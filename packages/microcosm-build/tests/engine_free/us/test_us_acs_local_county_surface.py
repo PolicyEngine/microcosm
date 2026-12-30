@@ -938,8 +938,12 @@ def _materialize_county_fixture(
     )
     for path in (staging, feed, ladder, county_facts_file):
         path.write_bytes(b"fixture")
+    digest = hashlib.sha256(b"fixture").hexdigest()
+    monkeypatch.setattr(module, "_main_feed_pin", lambda: digest)
     staging.with_suffix(".summary.json").write_text(
-        json.dumps({"output": {"sha256": hashlib.sha256(b"fixture").hexdigest()}})
+        json.dumps(
+            {"output": {"sha256": digest}, "geography_ladder": {"sha256": digest}}
+        )
     )
     county_pin = load_us_chronicle_county_facts_pin()
     args = module._parse_args(
@@ -2122,3 +2126,99 @@ def test_the_frame_with_a_replaced_household_table_is_unchanged() -> None:
     replaced = _county().with_household_table(frame, moved)
 
     assert frame_contents_sha256(replaced) == _HOUSEHOLD_REPLACED_SHA256
+
+
+def _district_inputs(monkeypatch, tmp_path, rule="legacy"):
+    module = _release()
+    feed = tmp_path / "consumer_facts.jsonl"
+    feed.write_bytes(b"facts")
+    digest = hashlib.sha256(b"facts").hexdigest()
+    monkeypatch.setattr(module, "_main_feed_pin", lambda: digest)
+    ladder = tmp_path / "ladder.npz"
+    ladder.write_bytes(b"ladder")
+    summary = tmp_path / "staging.summary.json"
+    summary.write_text(
+        json.dumps(
+            {
+                "orchestration": {"location_rule": rule},
+                "geography_ladder": {"sha256": module._sha256(ladder)},
+            }
+        )
+    )
+    args = module._parse_args(
+        [
+            "--stage",
+            "materialize",
+            "--staging-h5",
+            str(tmp_path / "staging.h5"),
+            "--checkpoint-dir",
+            str(tmp_path / "checkpoint"),
+            "--geographies",
+            "state,cd",
+            "--soi-mode",
+            "state_cd",
+            "--feed",
+            str(tmp_path),
+            "--feed-sha256",
+            digest,
+            "--ladder",
+            str(ladder),
+        ]
+    )
+
+    def reached_compile(*_args, **_kwargs):
+        raise RuntimeError("ready to compile")
+
+    monkeypatch.setattr(module, "population_ladder_input", reached_compile)
+    return args, feed, summary
+
+
+@pytest.mark.parametrize("rule", ["legacy", "block_v1"])
+def test_materialize_accepts_pinned_feed_and_staged_ladder(monkeypatch, tmp_path, rule):
+    args, _, _ = _district_inputs(monkeypatch, tmp_path, rule)
+    with pytest.raises(RuntimeError, match="ready to compile"):
+        _release().do_materialize(args)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["wrong_pin", "missing_pin", "missing_flag", "changed_file", "missing_file"],
+)
+def test_materialize_refuses_unpinned_feed(monkeypatch, tmp_path, fault):
+    args, feed, _ = _district_inputs(monkeypatch, tmp_path)
+    if fault == "wrong_pin":
+        # File and command line agree with each other, but not with the pin.
+        monkeypatch.setattr(_release(), "_main_feed_pin", lambda: "a" * 64)
+    elif fault == "missing_pin":
+        monkeypatch.setattr(_release(), "_main_feed_pin", lambda: None)
+    elif fault == "missing_flag":
+        args.feed_sha256 = None
+    elif fault == "changed_file":
+        feed.write_bytes(b"other build")
+    else:
+        feed.unlink()
+    with pytest.raises(SystemExit, match=r"expected .*found .*materialize") as refusal:
+        _release().do_materialize(args)
+    assert str(feed) in str(refusal.value)
+    assert "chronicle_feed.json" in str(refusal.value)
+
+
+@pytest.mark.parametrize("rule", ["legacy", "block_v1"])
+@pytest.mark.parametrize("fault", ["changed", "missing", "no_hash", "no_record"])
+def test_materialize_refuses_unstaged_ladder(monkeypatch, tmp_path, rule, fault):
+    args, _, summary = _district_inputs(monkeypatch, tmp_path, rule)
+    if fault == "changed":
+        args.ladder.write_bytes(b"another ladder")
+    elif fault == "missing":
+        args.ladder.unlink()
+    else:
+        record = json.loads(summary.read_text())
+        if fault == "no_hash":
+            del record["geography_ladder"]["sha256"]
+        else:
+            del record["geography_ladder"]
+        summary.write_text(json.dumps(record))
+    with pytest.raises(SystemExit, match=r"expected .*found .*materialize") as refusal:
+        _release().do_materialize(args)
+    assert str(args.ladder) in str(refusal.value)
+    assert str(summary) in str(refusal.value)

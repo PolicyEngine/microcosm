@@ -640,8 +640,11 @@ def test_the_level_and_family_rule_keeps_the_cell_budget_with_the_age_groups() -
 def _materialize_parse_args(module, tmp_path, *extra):
     for filename in ("staging.h5", "feed.json", "ladder.npz"):
         (tmp_path / filename).write_bytes(b"fixture")
+    digest = hashlib.sha256(b"fixture").hexdigest()
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps({"output": {"sha256": hashlib.sha256(b"fixture").hexdigest()}})
+        json.dumps(
+            {"output": {"sha256": digest}, "geography_ladder": {"sha256": digest}}
+        )
     )
     return module._parse_args(
         [
@@ -651,6 +654,8 @@ def _materialize_parse_args(module, tmp_path, *extra):
             str(tmp_path / "staging.h5"),
             "--feed",
             str(tmp_path / "feed.json"),
+            "--feed-sha256",
+            digest,
             "--ladder",
             str(tmp_path / "ladder.npz"),
             "--checkpoint-dir",
@@ -920,6 +925,7 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
 
     monkeypatch.setattr(module, "write_lean_checkpoint", checkpoint)
     args = _materialize_parse_args(module, tmp_path, "--geographies", geographies)
+    monkeypatch.setattr(module, "_main_feed_pin", lambda: args.feed_sha256)
 
     module.do_materialize(args)
 

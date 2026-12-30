@@ -133,6 +133,7 @@ def _the_release_runs_the_reviewed_engine(monkeypatch):
 
     def load_with_the_reviewed_engine():
         module = load()
+        module._main_feed_pin = lambda: hashlib.sha256(b"facts").hexdigest()
         module._installed_engine_version = lambda: _REVIEWED_ENGINE
         return module
 
@@ -3196,7 +3197,12 @@ def test_materialize_refuses_a_pre_1020_staging_before_hashing_it(
     args = module._parse_args(_materialize_argv(tmp_path))
     (tmp_path / "staging.h5").write_bytes(b"staging")
     (tmp_path / "staging.summary.json").write_text(
-        json.dumps({"reviewed_engine_input_nulls": [{"entity": "person"}]})
+        json.dumps(
+            {
+                "reviewed_engine_input_nulls": [{"entity": "person"}],
+                "geography_ladder": _fixture_ladder(),
+            }
+        )
     )
     monkeypatch.setattr(
         module,
@@ -3824,6 +3830,7 @@ def test_materialize_refuses_a_pre_ssi_disability_staging_before_hashing_it(
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
+                "geography_ladder": _fixture_ladder(),
                 **_staging_dependent_income_summary(),
             }
         )
@@ -4085,6 +4092,7 @@ def test_materialize_refuses_a_pre_anchor_staging_before_hashing_it(
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
+                "geography_ladder": _fixture_ladder(),
                 **_staging_ssi_disability_summary(),
             }
         )
@@ -4174,11 +4182,16 @@ def _spm_unit_receipt(**overrides) -> dict:
     return receipt
 
 
+def _fixture_ladder() -> dict[str, str]:
+    return {"sha256": hashlib.sha256(b"ladder").hexdigest()}
+
+
 def _staging_spm_unit_summary(**overrides) -> dict:
     """A current staging run with the SPM-unit split and shared pension transfer."""
 
     pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     summary = _staging_receipt_anchor_summary(
+        geography_ladder=_fixture_ladder(),
         acs_local_spm_units=_spm_unit_receipt(),
         acs_local_spm_units_gate={
             "name": "acs_local_spm_unit_signal",
@@ -4281,6 +4294,7 @@ def test_materialize_refuses_a_pre_spm_unit_staging_before_hashing_it(
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
+                "geography_ladder": _fixture_ladder(),
                 **_staging_receipt_anchor_summary(),
             }
         )
@@ -6630,6 +6644,7 @@ def test_materialize_refuses_a_pre_1021_staging_before_hashing_it(
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
+                "geography_ladder": _fixture_ladder(),
                 **_staging_immigration_summary(),
             }
         )
@@ -7607,6 +7622,8 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
 
 
 def _materialize_argv(tmp_path: Path, *extra: str) -> list[str]:
+    (tmp_path / "facts.jsonl").write_bytes(b"facts")
+    (tmp_path / "ladder.npz").write_bytes(b"ladder")
     return [
         "--stage",
         "materialize",
@@ -7616,6 +7633,10 @@ def _materialize_argv(tmp_path: Path, *extra: str) -> list[str]:
         str(tmp_path / "ckpt"),
         "--feed",
         str(tmp_path / "facts.jsonl"),
+        "--feed-sha256",
+        hashlib.sha256(b"facts").hexdigest(),
+        "--ladder",
+        str(tmp_path / "ladder.npz"),
         *extra,
     ]
 
@@ -14217,6 +14238,14 @@ def _run_materialize_for_outputs(
     import build_us_fiscal_refresh_release as fiscal
 
     directory = staging.parent
+    digest = hashlib.sha256((directory / "facts.jsonl").read_bytes()).hexdigest()
+    monkeypatch.setattr(module, "_main_feed_pin", lambda: digest)
+    summary_path = staging.with_suffix(".summary.json")
+    summary = json.loads(summary_path.read_text())
+    summary["geography_ladder"] = {
+        "sha256": hashlib.sha256((directory / "ladder.npz").read_bytes()).hexdigest()
+    }
+    summary_path.write_text(json.dumps(summary))
     argv = [
         "--stage",
         "materialize",
@@ -14255,6 +14284,7 @@ def _run_materialize_for_outputs(
         ]
     else:
         admin_surface = _state_admin_surface(module)
+        argv += ["--feed-sha256", digest]
         argv += ["--geographies", "state,cd"]
     args = module._parse_args(argv)
     monkeypatch.setattr(module, "state_admin_surface", admin_surface)

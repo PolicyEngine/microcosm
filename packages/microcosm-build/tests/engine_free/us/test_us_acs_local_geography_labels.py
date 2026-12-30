@@ -14,7 +14,9 @@ population target (microcosm#1335).
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -235,7 +237,14 @@ def test_materialize_refuses_a_geography_label_conflict_before_the_engine_pass(
     monkeypatch.setattr(module, "prepare_materialize_chunks", engine_pass_started)
     staging_h5 = tmp_path / "staging.h5"
     staging_h5.write_bytes(b"staging")
-    (tmp_path / "staging.summary.json").write_text("{}")
+    (tmp_path / "staging.summary.json").write_text(
+        json.dumps(
+            {"geography_ladder": {"sha256": hashlib.sha256(b"ladder").hexdigest()}}
+        )
+    )
+    (tmp_path / "feed.jsonl").write_bytes(b"feed")
+    digest = hashlib.sha256(b"feed").hexdigest()
+    monkeypatch.setattr(module, "_main_feed_pin", lambda: digest)
     ladder_path = tmp_path / "ladder.npz"
     ladder_path.write_bytes(b"ladder")
     args = SimpleNamespace(
@@ -244,7 +253,7 @@ def test_materialize_refuses_a_geography_label_conflict_before_the_engine_pass(
         soi_mode="state",
         cd_holdout_fraction=None,
         feed=tmp_path / "feed.jsonl",
-        feed_sha256=None,
+        feed_sha256=digest,
         staging_h5=staging_h5,
         staging_summary=None,
         ladder=ladder_path,

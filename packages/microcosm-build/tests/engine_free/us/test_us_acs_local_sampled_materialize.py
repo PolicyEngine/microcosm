@@ -298,6 +298,9 @@ def _write_staging(directory: Path, frame: Frame) -> Path:
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [],
+                "geography_ladder": {
+                    "sha256": hashlib.sha256(b"invented ladder.npz").hexdigest()
+                },
                 "output": {"sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
                 "transfer_coverage": {"registered_inputs": pensions},
                 "orchestration": {
@@ -423,6 +426,8 @@ def _run_materialize(
     """
 
     directory = staging.parent
+    digest = hashlib.sha256(b"invented facts.jsonl").hexdigest()
+    monkeypatch.setattr(module, "_main_feed_pin", lambda: digest)
     args = module._parse_args(
         [
             "--stage",
@@ -431,6 +436,8 @@ def _run_materialize(
             str(staging),
             "--feed",
             str(directory / "facts.jsonl"),
+            "--feed-sha256",
+            digest,
             "--ladder",
             str(directory / "ladder.npz"),
             "--checkpoint-dir",
