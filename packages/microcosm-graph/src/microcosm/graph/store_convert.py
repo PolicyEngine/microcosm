@@ -16,13 +16,15 @@ the size and SHA-256 of all of an object's payload files before any of them
 moves into ``payloads/`` or, converting back, before any copy reaches the
 object's folder (each copy is hashed as it is made under ``tmp/``). So a
 damaged file stops the command at that object with the file's path, leaves
-that object as it was, and the objects before it stay converted. Each move, copy and ``meta.json``
-replacement is one ``os.replace``, and a ``meta.json`` is replaced only after
-the payload files it names are in place. A command stopped after any of them
-finishes when it is run again; ``--to-v1`` also undoes a conversion that
-stopped part-way. The new ``meta.json`` is the old one with only its
-``format`` changed, written canonically, so a conversion back gives the
-earlier store byte for byte.
+that object as it was, and the objects before it stay converted.
+
+Each move, copy and ``meta.json`` replacement is one ``os.replace``, and a
+``meta.json`` is replaced only after the payload files it names are in
+place. A command stopped after any of them finishes when it is run again,
+and removes the files a stopped run left under ``tmp/``; ``--to-v1`` also
+undoes a conversion that stopped part-way. The new ``meta.json`` is the old
+one with only its ``format`` changed, written canonically, so a conversion
+back gives the earlier store byte for byte.
 """
 
 from __future__ import annotations
@@ -132,7 +134,7 @@ def _check_file(
         )
     except OSError as error:
         raise StoreCorrupt(
-            f"Stored payload {name!r} cannot be read ({relative})."
+            f"Stored object {key}: payload {name!r} cannot be read ({relative})."
         ) from error
     if not matches:
         raise StoreCorrupt(
@@ -185,11 +187,31 @@ def _check_folder_payloads(
     return {name: name in in_folder for name in payloads}
 
 
+_STAGED_PREFIX = "store-convert-"
+
+
+def _staged_path(root: Path, suffix: str) -> Path:
+    """A new file name under ``tmp/`` that marks the file as this command's."""
+    return root / "tmp" / f"{_STAGED_PREFIX}{uuid.uuid4().hex}-{suffix}"
+
+
+def _remove_staged_leftovers(root: Path) -> None:
+    """Remove the files a run of this command left under ``tmp/`` when it ended.
+
+    A run removes its staged files when it raises, but not when its process
+    is killed or the machine stops; the next run removes them here. Nothing
+    else in the store writes files with this prefix.
+    """
+    for leftover in (root / "tmp").glob(f"{_STAGED_PREFIX}*"):
+        if _is_regular_file(leftover):
+            leftover.unlink()
+
+
 def _replace_metadata(
     root: Path, folder: Path, metadata: Mapping[str, Any], store_format: str
 ) -> None:
     """Write ``meta.json`` again with only its ``format`` changed."""
-    staged = root / "tmp" / f"{uuid.uuid4().hex}-meta.json"
+    staged = _staged_path(root, "meta.json")
     try:
         with staged.open("wb") as stream:
             stream.write(_canonical_json({**metadata, "format": store_format}))
@@ -303,7 +325,7 @@ def _convert_object_back(
     }
     # Every copy is made and checked under tmp/ before any reaches the
     # folder, so a damaged payload leaves the object as it was.
-    staged = {name: root / "tmp" / f"{uuid.uuid4().hex}-payload" for name in missing}
+    staged = {name: _staged_path(root, "payload") for name in missing}
     try:
         for name, record in missing.items():
             _stage_copy(root, folder, name, record, staged[name])
@@ -324,34 +346,15 @@ def _convert_object_back(
     return changed, files, copied_bytes
 
 
-def _refuse_copies_left_by_a_conversion_back(root: Path, folder: Path) -> None:
-    """Refuse an object that holds files beside a ``meta.json`` of the new format.
-
-    Only a conversion back that stopped part-way leaves such an object, and
-    running it again finishes it.
-    """
-    beside = sorted(
-        child.name for child in folder.iterdir() if child.name != "meta.json"
-    )
-    if beside:
-        raise StoreCorrupt(
-            f"Stored object {folder.name} holds {beside[0]!r} beside a meta.json "
-            f"of {_STORE_FORMAT}. A conversion back that stopped part-way leaves "
-            "this; finish it with "
-            f"python -m microcosm.graph.store_convert --to-v1 {root}, then "
-            "convert the store again."
-        )
-
-
 def convert_store(root: Path | str) -> ConversionSummary:
     """Convert the store at ``root`` to ``microcosm-graph-content-store-v2``."""
     root = Path(root)
     formats = _read_formats(_object_folders(root))
     _make_folders(root, ("payloads", "tmp"))
+    _remove_staged_leftovers(root)
     objects = files = moved_bytes = unchanged = 0
     for folder, store_format in formats.items():
         if store_format == _STORE_FORMAT:
-            _refuse_copies_left_by_a_conversion_back(root, folder)
             _verified_meta(folder)
             unchanged += 1
             continue
@@ -370,6 +373,7 @@ def convert_store_back(root: Path | str) -> ConversionSummary:
     root = Path(root)
     formats = _read_formats(_object_folders(root))
     _make_folders(root, ("tmp",))
+    _remove_staged_leftovers(root)
     objects = files = copied_bytes = unchanged = 0
     for folder, store_format in formats.items():
         changed, object_files, object_bytes = _convert_object_back(

@@ -35,6 +35,7 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import struct
 import uuid
@@ -294,7 +295,8 @@ def _object_metadata(
         raise StoreUnavailable(
             f"Stored object {path.name} is in the earlier store format "
             f"'{_EARLIER_STORE_FORMAT}'. Convert its store once, while no run "
-            f"uses it: python -m microcosm.graph.store_convert {path.parents[2]}"
+            "uses it: python -m microcosm.graph.store_convert "
+            f"{shlex.quote(str(path.parents[2]))}"
         )
     if metadata.get("format") != store_format:
         raise StoreUnavailable(
@@ -338,13 +340,16 @@ def _verified_meta(
     """
     metadata = _object_metadata(path, expected_kind=expected_kind)
     metadata_path = path / "meta.json"
-    for candidate in path.iterdir():
+    root = path.parents[2]
+    for candidate in sorted(path.iterdir()):
         if candidate != metadata_path:
             raise StoreCorrupt(
                 f"Stored object {path.name} holds {candidate.name!r} beside "
-                "meta.json; its payloads belong under payloads/."
+                "meta.json; its payloads belong under payloads/. A conversion "
+                "back that stopped part-way leaves copies here: finish it with "
+                "python -m microcosm.graph.store_convert --to-v1 "
+                f"{shlex.quote(str(root))}"
             )
-    root = path.parents[2]
     for name, record in metadata["payloads"].items():
         digest = record["sha256"]
         relative = _payload_relative(digest)
