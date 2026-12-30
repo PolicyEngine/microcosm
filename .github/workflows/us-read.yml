@@ -1,0 +1,48 @@
+name: Hidden homes
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+
+jobs:
+  hidden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pandas==2.3.3 numpy==2.3.4
+      - name: Fetch the four public archives in sequence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir acs cps
+          root=https://www2.census.gov/programs-surveys
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" "$root/acs/data/pums/2024/1-Year/csv_hus.zip" -o acs.zip
+          unzip -qjoC acs.zip '*psam_hus*.csv' -d acs
+          for yy in 24 25 26; do
+            curl -sSfL --retry 3 -A "microcosm-research/1.0" "$root/cps/datasets/20$yy/march/asecpub${yy}csv.zip" -o cps.zip
+            unzip -qjoC cps.zip "*hhpub$yy.csv" "*pppub$yy.csv" -d cps
+          done
+      - name: Run five splits on up to four cores
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B .github/us-read/hidden3.py acs cps hidden3.json | tee hidden3.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hidden-homes
+          path: |
+            hidden3.json
+            hidden3.txt
+          if-no-files-found: error
