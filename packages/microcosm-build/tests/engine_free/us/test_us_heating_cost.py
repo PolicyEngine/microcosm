@@ -177,6 +177,21 @@ def test_the_national_export_checks_the_calibrated_frame():
     assert max(lines["weights"]) < lines["check"][0] < lines["write"][0]
 
 
+def test_the_staging_parser_offers_the_module_s_settings():
+    root = Path(__file__).resolve().parents[5]
+    source = (root / "tools/_legacy/build_us_acs_multispine_base.py").read_text()
+    choices = [
+        ast.literal_eval(keyword.value)
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and node.args
+        and ast.unparse(node.args[0]) == "'--heating-cost'"
+        for keyword in node.keywords
+        if keyword.arg == "choices"
+    ]
+    assert choices == [tuple(cost.MODES)]
+
+
 def test_setting_is_bound_to_staging_and_export():
     from tools import build_us_acs_local_release as local
 

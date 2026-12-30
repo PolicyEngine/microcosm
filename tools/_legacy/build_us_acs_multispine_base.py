@@ -525,7 +525,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     host_resources.add_resource_arguments(parser)
-    heating_cost.add_option(parser)
+    # Written out, because the Modal plan reads each flag from this parser.
+    parser.add_argument(
+        "--heating-cost",
+        choices=("off", "heating", "heating_or_electricity"),
+        default="off",
+    )
     return parser.parse_args(argv)
 
 
