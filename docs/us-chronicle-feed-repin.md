@@ -114,10 +114,9 @@ machine on 2026-11-13; the run notes are not in this repository.
   each kept row to the fields the rung reads. The file on disk keeps
   Chronicle's bytes.
 - **Tool flags.** County runs pass `--county-facts <file>
-  --county-facts-sha256 <pin digest>`, and `--feed-sha256`. The county digest
-  must be the pin's. `--feed-sha256` is only the operator's digest of the
-  `--feed` file; the tool checks the file against it, not against the main
-  pin.
+  --county-facts-sha256 <pin digest>`, and `--feed-sha256`. Both files and
+  their supplied digests must match their respective pins. The main pin
+  applies to state and district builds too.
   The run identity records the main feed's digest (`feed_sha256`) and the
   county facts receipt, which carries the county pin.
 - **Where the file lives.** Not in git. The repository holds only the pin:

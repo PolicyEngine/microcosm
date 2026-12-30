@@ -3,14 +3,14 @@
 This runbook is for the operator who runs the final County Files build: the
 ACS staging (R1), the 2024 county release (R2), then the projection to 2026
 and 2027. It runs on the next US national build as its donor, on
-policyengine-us 2.180.7 (microcosm#1985). The proof of concept (#1660,
+policyengine-us 2.247.2 and policyengine-core 3.49.44 ([US lock](../uv.lock)).
+The proof of concept (#1660,
 #1647) ran with a temporary setup. None of it is used here: no patched donor,
 no `--allow-default-donor-column`, and a published donor manifest.
 
-The engine named here is the one this build was planned on. A commit after the
-move to policyengine-us 2.247.2 installs 2.247.2 from `uv.lock`, and its
-reviewed-fill register is reviewed against 2.247.2. To run the build as
-written, use a commit that locks 2.180.7.
+For states and congressional districts use the
+[state and district runbook](us-state-district-files-build.md). Changing
+only the ACS share here would still fit county tax targets with a county cap.
 
 The final run starts once the national build is certified and published.
 Before that, the same commands run files-only as a rehearsal (section 5).
@@ -40,7 +40,7 @@ Before that, the same commands run files-only as a rehearsal (section 5).
 - Checkout: a clean worktree at the commit María names, outside which `$RUN`
   and every log live. R2 records the commit, and package refuses a dirty tree
   (an untracked file counts). Run `uv sync --python 3.14 --all-packages
-  --locked --extra us` there (policyengine-us 2.180.7), then
+  --locked --extra us` there, then
   `uv run --no-sync` for every command.
 
 ## 2. Inputs
@@ -52,9 +52,9 @@ export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
 export DONOR_SNAP_TAKE_UP=/abs/path/us_snap_state_take_up.json  # beside that manifest
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
-export FEED=/abs/path/us-chronicle-feed-00151520/consumer_facts.jsonl
-export FEED_SHA256=6742db9372cbe67247a87ef45403380d062f6fee9c6b0206cd635f0eeb67e5b5
-export COUNTY_FACTS=/abs/path/us-chronicle-county-facts-00151520/consumer_facts.jsonl
+export FEED=/abs/path/us-chronicle-feed-54378082/consumer_facts.jsonl
+export FEED_SHA256=3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e
+export COUNTY_FACTS=/abs/path/us-chronicle-county-facts-54378082/consumer_facts.jsonl
 export COUNTY_FACTS_SHA256=d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa
 export PYTHONUNBUFFERED=1
 ```
@@ -64,7 +64,10 @@ export PYTHONUNBUFFERED=1
   the Hub once published or from the certified build's folder. R1 checks the
   H5's SHA-256 against the manifest's one microdata artifact.
 - `us_snap_state_take_up.json` is the donor's SNAP take-up report, which
-  certification writes in the same release folder. R2's materialize reads
+  certification writes in the same release folder. Keep the national
+  `build_record.json` at the root above `releases/` or beside a copied report.
+  Materialize checks the dataset digest, the full SNAP record and the
+  manifest build ID against that record. It reads
   its `fill_propensity` record, the fill factors the donor's SNAP stage
   measured, and records the file's SHA-256 (microcosm#1712). A donor built
   before microcosm#2125 stores factors by liquid assets alone; one built
@@ -75,18 +78,19 @@ export PYTHONUNBUFFERED=1
 - The ladder is the one the proof of concept used. A copy is in the private
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
-- The feed is the pin in `us/chronicle_feed.json`: Chronicle
-  `00151520f356529d93725ccda1167d9fa2cb6454` (microcosm#1760), 64,347 rows,
+- The [main pin](../packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json)
+  names Chronicle `54378082153bd53c80a3edb230e3bab53cd5372d`, 85,124 rows,
   the Census Vintage 2025 state age groups included (microcosm#1528). Build it
   with `uv run --no-sync python tools/build_us_chronicle_feed.py
-  --chronicle-root <a clean Chronicle checkout at 00151520> --out <dir>
+  --chronicle-root <a clean Chronicle checkout at 54378082> --out <dir>
   --skip-artifact` ([the re-pin guide](us-chronicle-feed-repin.md)). `$FEED`
   is the `consumer_facts.jsonl` it writes. Materialize checks its bytes
-  against `$FEED_SHA256`, the pin's `facts_sha256`, so it refuses a feed
-  built at another commit or scope. It is not the national build's feed: the
+  against `$FEED_SHA256` and requires that argument to match the pin's
+  `facts_sha256`. Identical bytes can come from different commits or scopes.
+  For example, the
   national built at `12693b9db` was calibrated on the feed at Chronicle
   `41b2fb2`, which this commit's compile refuses (`UnreviewedRestampError`).
-- The county facts are the pin in `us/chronicle_county_facts.json`, at the
+- The [county pin](../packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts.json) is at the
   same Chronicle commit: 180,326 rows. Build them with the same tool and
   `--scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json`
   (about 8 minutes; [the re-pin guide](us-chronicle-feed-repin.md) gives the
@@ -107,10 +111,10 @@ calibrate starts. Calibrate fixes the commit that package accepts, so commit
 them before calibrate, never while it runs. Both are in for the published
 national `populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`:
 
-- the reviewed-fill register re-reviewed on 2.180.7 (microcosm#1985),
+- the reviewed-fill register reviewed on 2.247.2,
   with `reviewed_against` at the installed engine. Finalize refuses without
   it.
-- the national donor's entry in `REVIEWED_DONOR_LINEAGES`
+- the national donor's entry keyed by **build ID** in `REVIEWED_DONOR_LINEAGES`
   (`tools/build_us_acs_local_release.py`), from the review below. Calibrate
   refuses the staging without it, and finalize does again. R1 and
   materialize do not need it, so for another national donor they can run
@@ -160,9 +164,11 @@ is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
   match the CPS split.
 
   If the check passes (exit 0), add the donor's build ID to
-  `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` in the release tool. The limitation
-  drops only then, because the release reads that register and never runs the
-  check. Any definite fault in any role gives `fail` (exit 1). An erased
+  `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` in the release tool. That suppresses
+  the limitation. Finalize also drops it when the donor has a reviewed entry
+  in `REVIEWED_DONOR_LINEAGES` that omits the limitation. Keep both registers
+  consistent with the evidence. The release never runs the check.
+  Any definite fault in any role gives `fail` (exit 1). An erased
   ASEC-only reporter is enough, and a short primary PUF copy fails even
   alongside an undetermined one. Only when there are no definite faults can
   the result be `inconclusive` (exit 1). This happens when no primary PUF copy
@@ -189,17 +195,14 @@ uv run --no-sync python tools/build_us_acs_multispine_base.py \
   --hours-under15-policy us_hours_under15_zero_completion_v1
 ```
 
-The district build (microcosm#1730) runs this command with `--acs-share 0.8`
-(microcosm#1727). The County Files use 0.5, as written. R2 records the share
-without checking it, so for the district build, check it when R1 ends, before
-step 2. The check exits 1 unless the summary records 0.8:
+Check the county share before step 2. R2 records it without checking it.
 
 ```bash
 uv run --no-sync python -c '
 import json, sys
 share = json.load(open(sys.argv[1]))["orchestration"]["acs_share"]
 sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sys.argv[2]}")
-' "$RUN/acs_multispine_staging.summary.json" 0.8
+' "$RUN/acs_multispine_staging.summary.json" 0.5
 ```
 
 - `--location-rule legacy` keeps each donor's own `block_v1` tract, district,
@@ -267,12 +270,20 @@ uv run --no-sync python tools/check_us_acs_county_agi_support.py \
 
 - Both must exit 0. A fill without a register entry (exit 2) needs a ruling
   and a commit before step 3. The AGI check applies R2's minimum-support
-  moves, its SOI support included. Exit 2 or 3 names the counties R2 would
-  refuse. Stop and send both reports.
+  moves, its SOI support included. In its report, exit 2 flags risk and
+  exit 3 means R2 would refuse unsupported counties or counties outside the
+  ladder. A command-line usage error can also exit 2 without a report.
+  Stop on either and send the available evidence.
 
 ### Step 3: R2, the 2024 county release (11 h 28 min on 5 December)
 
+The last county build used 1,500 solver steps, a run-wide loss cap of 10
+and three workers for the take-up engine runs. The worker request below
+also applies to household chunks. Check the actual pool plans in
+`materialize_rss.json`. Run one stage at a time and stop on any failure.
+
 ```bash
+export MICROCOSM_LOCAL_MATERIALIZE_WORKERS=3
 r2() {
   uv run --no-sync python tools/build_us_acs_local_release.py "$@" \
     --staging-h5 "$RUN/acs_multispine_staging.h5" \
@@ -282,7 +293,7 @@ r2() {
     --families snap,medicaid,soi,age,aca,ssa --geographies state,cd,county --soi-mode state_county \
     --county-column county_fips_2023 --county-holdout-fraction 0.1 \
     --county-holdout-salt acs-local-county-v1 --county-min-support 3 \
-    --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0
+    --county-target-loss-cap 10 --county-max-weight-ratio 5 --hh-chunk 20000 --seed 0 --epochs 1500
 }
 clean() { test -z "$(git status --porcelain)" || { git status --porcelain; echo "dirty tree"; return 1; }; }
 clean && r2 --stage materialize --feed "$FEED" --feed-sha256 "$FEED_SHA256" \
@@ -372,7 +383,11 @@ clean && r2 --stage package --out "$RUN/release"
   benefits, target against fitted, beside the composition's figures for each
   state. Both are informational and never graded; `spine_qa.json` records the
   sha256 of each.
-- One stage per process, so a stop resumes at its stage.
+- After fixing the cause, rerun the failed stage and its successors.
+  Only calibrate reads `--resume`. It warm-starts from matching
+  `weights_latest.npz` toward the requested total steps. Without the flag
+  it solves from scratch. After a settings change omit the flag. Use a new
+  checkpoint for changed inputs and a fresh `--out` after a partial package.
 - `r2` and `clean` are shell functions, so the block runs the same in bash
   and zsh, the macOS default shell.
 
@@ -383,14 +398,14 @@ uv run --no-sync microcosm-publish-release-build "$RUN/release/releases/microcos
   --repo-id policyengine/populace-us --artifact-root "$RUN/release" --preflight-only
 ```
 
-- It must print a valid result. This runs the local-area release contract,
-  which R2 does not run itself. Do not publish: publication is María's call
-  with Max.
+- It must print a valid result. Package already runs the release contract,
+  including its data checks. This separate preflight checks upload readiness.
+  Do not publish.
 
 ### Step 5: the projection to 2026 and 2027
 
 Follow [the projection guide](us-local-annual-projection.md#running-it-on-the-2024-county-build)
-with `$PKG=$RUN/release`, on policyengine-us 2.180.7 (the build's
+with `$PKG=$RUN/release`, on policyengine-us 2.247.2 (the build's
 `built_with_model_package`). Two of its steps are not automated (#1627):
 step 3, each projected year's household measures, and step 4, the acceptance
 report. The report needs six passing checks per year (schema, source
@@ -421,21 +436,21 @@ an earlier staging, such as the 19 December one.
 
 The 5 December staging also predates microcosm#1720 and this engine: 25 columns
 those stages fill are null on its ACS rows (`NEVER_DEFAULT_FILLED`), and it
-ran policyengine-us 2.145.3, where this build was planned on 2.180.7
-(microcosm#1985). So the reviewed-fill check of step 2 refuses it on both
+ran policyengine-us 2.145.3. So the reviewed-fill check of step 2 refuses it on both
 counts, as materialize would.
 
 ## 5. The rehearsal, before certification ends (files only)
 
-Run steps 1 to 4 on the built but not yet certified national H5, without
-`--donor-release-manifest`. Use production settings: R1 is deterministic,
-so its staging and both checks' results are the final run's. Expected
-differences from the final run:
+Run steps 1 and 2 on the built national H5 without
+`--donor-release-manifest`. Proceed to step 3 only with the matching SNAP
+report and build record. Materialize refuses without them.
 
 - The staging records `donor_release: null`. So neither calibrate nor
   finalize asks for the donor's `REVIEWED_DONOR_LINEAGES` entry, and
   finalize writes the Build O limitations.
-- The preflight refuses `donor_release` null. Any other refusal is a finding.
+- Package stops at its own release contract because `donor_release` is null.
+  Skip publisher preflight. For the final run repeat staging with the
+  manifest and every downstream step in a fresh directory.
 - Until the re-reviewed register is in the checkout, finalize refuses the
   engine mismatch. It writes `gate_summary.json` first, so read the other
   gates there. Package and the preflight then need a run whose calibrate ran
@@ -460,5 +475,4 @@ Stop, keep every file, and send it when:
 - R1 refuses the donor;
 - a check exits other than 0;
 - a stage refuses;
-- the preflight is invalid (other than the rehearsal's `donor_release`
-  refusal).
+- the preflight is invalid.

@@ -1080,10 +1080,10 @@ supported: each would remove the other's).
 `--stage package` refuses a checkpoint whose `materialize_rss.json` does not
 record one of the four modes, before any release directory exists.
 
-`run_identity.json` names the policyengine-us version materialize ran on
-(`engine_versions`). Calibrate, qa, finalize and package refuse a checkpoint of
-another version, or one that names none, because its target matrix and take-up
-are that engine's answers. Materialize reads the version it records when it
+`run_identity.json` names the policyengine-us and policyengine-core versions
+materialize ran on (`engine_versions`). Calibrate, qa, finalize and package
+refuse a checkpoint with a missing or different version because its target
+matrix and take-up are that engine's answers. Materialize reads each version when it
 starts. Each worker that computes take-up batches or household chunks, in a pool
 or in materialize's own process, compares that version with the one installed
 when the worker is made and again after each batch or chunk, and stops the run

@@ -366,9 +366,8 @@ say why the county facts are a separate file.
 
 A `--soi-mode state_county` materialize must pass
 `--county-facts <file> --county-facts-sha256 <the county pin's facts_sha256>`
-and `--feed-sha256`. `--feed-sha256` is the operator's digest of the `--feed`
-file: materialize refuses a `--feed` file that does not match it, but nothing
-binds it to the main pin, because local runs also use other feeds. The parser refuses a county facts digest
+and `--feed-sha256`. Materialize requires the digest of the `--feed` file
+and the supplied digest to match the main pin. The parser refuses a county facts digest
 other than the pin's, county facts without county geography or
 `--soi-mode state_county`, and a county facts path that is the `--feed` file.
 The tool loads the file before the target compile (`load_run_county_facts`),
@@ -393,9 +392,8 @@ stops, even when derived parts are cached. The
 run identity and `materialize_rss.json` record the county facts receipt under
 `county_facts`. The refresh recipe carries both flags. It names placeholder files
 (`<county-facts.jsonl>`, like `--feed`'s) and never the build machine's path;
-the county digest it carries is the pinned one, while `--feed-sha256` stays a
-`<sha>` placeholder. A run without county
-facts records nothing new, so its run identity keeps its pre-county bytes.
+both digests come from the repository pins. A run without county facts
+omits the county receipt.
 
 The inspected Chronicle publisher inputs have two concrete issues:
 
@@ -542,7 +540,8 @@ starting settings, not evidence that the production tradeoff is acceptable.
 
 ```bash
 export COUNTY_FEED=/path/to/pinned/consumer_facts_us.jsonl
-export COUNTY_FEED_SHA256='<the main pin facts_sha256>'
+export COUNTY_FEED_SHA256=3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e
+export DONOR_SNAP_TAKE_UP=/path/to/us_snap_state_take_up.json
 export COUNTY_FACTS=/path/to/consumer_facts_us_county_e24e290.jsonl
 export COUNTY_FACTS_SHA256='d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa'
 export COUNTY_STAGING_H5=/path/to/acs_multispine_staging.h5
@@ -551,14 +550,15 @@ export COUNTY_LADDER=/path/to/matching_us_puma_ladder.npz
 export COUNTY_RUN=/path/to/new/county-run
 export COUNTY_COLUMN=county_fips_2023
 
-uv run python tools/build_us_acs_local_release.py \
+uv run --no-sync python tools/build_us_acs_local_release.py \
   --stage all \
   --staging-h5 "$COUNTY_STAGING_H5" \
   --staging-summary "$COUNTY_STAGING_SUMMARY" \
   --feed "$COUNTY_FEED" --feed-sha256 "$COUNTY_FEED_SHA256" \
+  --donor-snap-take-up "$DONOR_SNAP_TAKE_UP" \
   --county-facts "$COUNTY_FACTS" --county-facts-sha256 "$COUNTY_FACTS_SHA256" \
   --ladder "$COUNTY_LADDER" \
-  --families snap,medicaid,soi --geographies state,cd,county \
+  --families snap,medicaid,soi,age,aca,ssa --geographies state,cd,county \
   --soi-mode state_county --county-column "$COUNTY_COLUMN" \
   --county-holdout-fraction 0.1 --county-holdout-salt acs-local-county-v1 \
   --county-min-support 3 \
@@ -569,9 +569,12 @@ uv run python tools/build_us_acs_local_release.py \
   --out "$COUNTY_RUN/release"
 ```
 
+Use the [county staging command](us-county-files-final-build.md#4-steps)
+with `--acs-share 0.5 --hours-under15-policy us_hours_under15_zero_completion_v1`.
+Keep the matching national `build_record.json` beside the SNAP report.
 `--stage all` runs materialize, calibrate, QA, finalize, and local packaging.
 It does not publish. The command deliberately omits the partial-geography
-escape hatch. Run setup first with `uv sync --all-packages --extra us` in the
+escape hatch. Run setup first with `uv sync --all-packages --locked --extra us` in the
 intended numerical environment. The recorded refresh recipe preserves the
 geographies, county column, holdout fraction and salt, and the minimum
 support count (0 for a run that recorded no support receipt). The holdout cap

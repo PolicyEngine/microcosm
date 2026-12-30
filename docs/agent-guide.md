@@ -804,7 +804,11 @@ can replay it. See
 The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
-Its materialize also reads the donor's `us_snap_state_take_up.json`
+For local runs follow the [state and district](us-state-district-files-build.md)
+or [county](us-county-files-final-build.md) runbook. Keep the donor's
+`build_record.json` beside its SNAP report or above its `releases/` folder.
+Materialize checks the main feed against the packaged pin, the ladder against
+staging and both engine versions against the staging record. It also reads the donor's `us_snap_state_take_up.json`
 (`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
 stage, so materialize runs locally.
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses

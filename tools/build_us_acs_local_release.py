@@ -700,7 +700,8 @@ def release_refresh_recipe(
     return (
         "uv run tools/build_us_acs_local_release.py --stage all "
         "--staging-h5 <run>/acs_multispine_staging.h5 "
-        "--feed <ledger-facts.jsonl> --feed-sha256 <sha> "
+        f"--feed <ledger-facts.jsonl> --feed-sha256 {_main_feed_pin()} "
+        "--donor-snap-take-up <us_snap_state_take_up.json> "
         f"--families {shlex.quote(families)} "
         f"--soi-mode {soi_mode} "
         f"{holdout}"
@@ -758,17 +759,31 @@ def staging_household_location(staging_summary: dict) -> dict | None:
 
 
 def staging_refresh_recipe(staging_summary: dict) -> str:
-    """The staging command that reproduces the recorded location rule.
+    """Replay the recorded staging mix, hours completion and location rule."""
 
-    A legacy staging run's recipe is :data:`LEGACY_STAGING_REFRESH_RECIPE`,
-    unchanged; a ``block_v1`` run's names its rule, seed and block ladder.
-    """
-
+    orchestration = staging_summary.get("orchestration") or {}
+    recipe = LEGACY_STAGING_REFRESH_RECIPE
+    for key in (
+        "acs_share",
+        "seed",
+        "geography_seed",
+        "chunksize",
+        "n_estimators",
+        "max_targets_per_fit",
+        "donor_channel",
+    ):
+        if orchestration.get(key) is not None:
+            recipe += (
+                f" --{key.replace('_', '-')} {shlex.quote(str(orchestration[key]))}"
+            )
+    provenance = orchestration.get("provenance") or {}
+    hours = provenance.get("hours_modeled_completion")
+    if hours is not None:
+        recipe += f" --hours-under15-policy {shlex.quote(hours['policy'])}"
     if staging_household_location(staging_summary) is None:
-        return LEGACY_STAGING_REFRESH_RECIPE
-    orchestration = staging_summary["orchestration"]
+        return recipe
     return (
-        f"{LEGACY_STAGING_REFRESH_RECIPE} "
+        f"{recipe} "
         f"--location-rule {BLOCK_V1_LOCATION_RULE} "
         f"--location-seed {int(orchestration.get('location_seed', 0))} "
         "--block-ladder <us_block_ladder_2020_puma.npz>"
@@ -14847,8 +14862,9 @@ def do_package(
     refresh_recipe = {
         "note": (
             "When the next certified national release publishes, refresh this "
-            "artifact by re-running the chain against its H5; everything else "
-            "is unchanged."
+            "artifact with its H5, manifest and SNAP report (keep the matching "
+            "build_record.json beside the report). Replace the placeholders "
+            "and review the new donor build ID before calibrate."
         ),
         "staging": staging_refresh_recipe(staging_summary),
         "release": release_refresh_recipe(
@@ -14870,6 +14886,17 @@ def do_package(
     refresh_recipe["release"] = county_surface.refresh_recipe(
         refresh_recipe["release"], materialize_rss
     )
+    levels = materialize_rss.get("geographies")
+    if levels and "--geographies" not in refresh_recipe["release"]:
+        refresh_recipe["release"] += f" --geographies {shlex.quote(levels)}"
+    recorded_settings = diagnostics.get("solver_settings") or {}
+    for key in ("epochs", "epoch_batch", "max_weight_ratio", "target_loss_cap", "seed"):
+        value = recorded_settings.get(key, diagnostics.get(key))
+        if value is not None:
+            flag = key.replace("_", "-")
+            refresh_recipe["release"] += f" --{flag} {shlex.quote(str(value))}"
+    if materialize_rss.get("hh_chunk") is not None:
+        refresh_recipe["release"] += f" --hh-chunk {int(materialize_rss['hh_chunk'])}"
     county_profile = (diagnostics.get("solver_settings") or {}).get(
         "county_solver_profile"
     )
@@ -14884,7 +14911,6 @@ def do_package(
             )
     # Options a build asked for by name are named in the recipe; a default
     # build records none of them and its recipe is unchanged.
-    recorded_settings = diagnostics.get("solver_settings") or {}
     if (recorded_settings.get("target_loss") or {}).get("rule") is not None:
         refresh_recipe["release"] += (
             f" --target-weight-rule {recorded_settings['target_loss']['weighting']}"
