@@ -1553,7 +1553,7 @@ def test_a_changed_rate_weight_is_caught(name, weight):
 
 
 @functools.cache
-def _self_employment_parked():
+def _self_employment_parked(split):
     documents = add_rows(unemployment_on_documents(), generated_rows())
     return json.dumps(documents)
 
@@ -1564,7 +1564,7 @@ def _with_self_employment():
     The rows are parked, as the package will hold them once the facts are pinned.
     """
 
-    changed = json.loads(_self_employment_parked())
+    changed = json.loads(_self_employment_parked(generator.SPLIT_MOTHERS))
     documents = {
         reference_set: changed.get(name.removesuffix(".json")) or _document(name)
         for reference_set, name in SETS.items()
@@ -1572,12 +1572,16 @@ def _with_self_employment():
     return documents, changed["reference_inventory"]["resolved_reads"]
 
 
-def test_the_self_employment_rows_pass_every_check():
+@pytest.mark.parametrize(
+    ("split", "count", "weighted"), [(False, 320, 204), (True, 545, 384)]
+)
+def test_the_self_employment_rows_pass_every_check(monkeypatch, split, count, weighted):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", split)
     documents, reads = _with_self_employment()
-    rows = documents["precal"]["target_references"][-320:]
+    rows = documents["precal"]["target_references"][-count:]
     contracts = {row["metadata"]["contract_target_id"] for row in rows}
     assert contracts == set(generator.SELF_LABELS)
-    assert sum(reviewed_weight(row["name"]) is not None for row in rows) == 204
+    assert sum(reviewed_weight(row["name"]) is not None for row in rows) == weighted
     factors = _document("reference_aging.json")
     assert _separation_violations(documents) == []
     assert _weight_violations(documents) == []

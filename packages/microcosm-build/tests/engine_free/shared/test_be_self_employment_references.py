@@ -29,6 +29,7 @@ from test_support.microcosm_build.be_self_employment_facts import (
     JOB_FACTORS,
     MAIN_WORK_FACTORS,
     REGION_FACTORS,
+    SPLIT_JOB_FACTORS,
     by_age,
     household_facts,
     self_facts,
@@ -57,7 +58,7 @@ def _generate(facts):
 
 
 def _feed():
-    return [*job_facts(), *self_facts()]
+    return [*job_facts(), *self_facts(split=generator.SPLIT_MOTHERS)]
 
 
 def _record_set(fact):
@@ -722,13 +723,18 @@ def test_the_shared_compiler_gives_each_cell_its_count():
             assert specs[name].value == pytest.approx(count, rel=3e-6), name
 
 
-def test_a_groups_job_rate_is_the_regions_times_its_factor():
+@pytest.mark.parametrize("split", [False, True])
+def test_a_groups_job_rate_is_the_regions_times_its_factor(monkeypatch, split):
     """The kernel divides the mean above the line by the mean below it."""
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", split)
+    factors = SPLIT_JOB_FACTORS if split else JOB_FACTORS
     specs = _compiled(work_rows())
+    assert len(specs) == (531 if split else 306)
     facts = job_facts()
     for cell in builder.women_job_cells():
         region, group, ages = cell["name"].split("__")
-        ages = WOMEN_AGES if ages == "25_49" else (ages,)
+        first, last = map(int, ages.split("_"))
+        ages = tuple(f"{age}_{age + 4}" for age in range(first, last, 5))
         classes = {age.replace("_", "-") for age in ages}
         women = [
             fact
@@ -750,7 +756,7 @@ def test_a_groups_job_rate_is_the_regions_times_its_factor():
             sum(specs[name].value for name in cell[side]) / len(cell[side])
             for side in ("numerator", "denominator")
         )
-        assert above / below == pytest.approx(rate * JOB_FACTORS[group], rel=2e-6)
+        assert above / below == pytest.approx(rate * factors[group], rel=2e-6)
 
 
 def test_the_income_rows_keep_every_known_person():

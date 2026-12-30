@@ -413,10 +413,43 @@ def income_facts():
     return facts
 
 
-def self_facts():
-    """Every fact of the eleven packages: 157."""
+def child_facts():
+    """The nine additional observations in the split rule, in people."""
+    shared = {"age": "Y25-49", "sex": "F", "agechild": "Y_LT6"}
+    facts = _survey(
+        "lfst_hhaceday",
+        "female.residents.by_number_of_children",
+        "people",
+        "THS_PER",
+        {**shared, "phhcomp": "A1_CH"},
+        ("n_child", {1: 20_300, 2: 19_500, "GE3": 13_500}),
+    )
+    for name, measure, code, counts in (
+        ("residents", "people", "POP", {1: 203_400, 2: 203_900, "GE3": 112_800}),
+        (
+            "employed",
+            "people_in_work",
+            "EMP",
+            {1: 155_200, 2: 161_300, "GE3": 62_000},
+        ),
+    ):
+        facts += _survey(
+            "lfst_hhacwnc",
+            f"female.{name}.by_number_of_children",
+            measure,
+            code,
+            {**shared, "wstatus": code},
+            ("n_child", counts),
+        )
+    return facts
 
-    return [*eurostat_facts(), *household_facts(), *income_facts()]
+
+def self_facts(*, split=False):
+    """The 157 figures of the pooled rule, plus nine for the split."""
+    facts = [*eurostat_facts(), *household_facts(), *income_facts()]
+    if split:
+        facts += child_facts()
+    return facts
 
 
 #: The weights worked out by hand from the published figures, to six places. By region:
@@ -426,6 +459,14 @@ REGION_FACTORS = {
     "women": {"be1": 0.723782, "be2": 1.154012, "be3": 0.822429},
 }
 JOB_FACTORS = {"lone_mothers": 0.874071, "women_without_children": 1.046203}
+SPLIT_JOB_FACTORS = {
+    "lone_under_6": 0.792276,
+    "lone_6_plus": 0.917887,
+    "other_under_6_one_two": 0.992657,
+    "other_under_6_three_plus": 0.672967,
+    "other_6_plus": 1.037296,
+    "women_without_children": 1.046203,
+}
 MAIN_WORK_FACTORS = {
     "lone_mothers": 0.702685,
     "women_without_children": 0.841065,
@@ -446,7 +487,9 @@ def reviewed_weight(name):
 
     contract, _, ending = name.partition("__")
     if contract == "rsz_employees_by_residence_region_women_group_age":
-        return "employed_workers", JOB_FACTORS[ending.split("__")[1]]
+        return "employed_workers", (JOB_FACTORS | SPLIT_JOB_FACTORS)[
+            ending.split("__")[1]
+        ]
     if contract == "eurostat_self_employed_main_work_by_region_group_age":
         region, group, _ = ending.split("__")
         if group in REGION_FACTORS:

@@ -70,7 +70,7 @@ def packaged_without_steps():
     }
     references |= {
         "description": references["description"]
-        .replace(generator.SELF_SENTENCE, "")
+        .replace(generator.work_sentence(), "")
         .replace(generator.JOB_SENTENCE, "")
         .replace(generator.UNEMPLOYMENT_SENTENCE, generator.IDENTITY_SENTENCE),
         "allowed_value_operations": ["identity", "sum"],

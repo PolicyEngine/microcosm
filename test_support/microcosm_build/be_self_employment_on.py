@@ -2,7 +2,7 @@
 
 The step is off in the package. ``turn_self_employment_on`` starts from the unemployment
 step switched on (``be_unemployment_on``), or from the pension step too
-(``be_pensions_on``). It lets the generator write the 306 rows from the made-up feed of
+(``be_pensions_on``). It lets the generator write the work rows from the made-up feed of
 ``be_self_employment_facts``, marks them active and serves the documents to the builder.
 
 ``country`` makes up households, and ``who_works`` runs the step's nodes on them with
@@ -35,19 +35,19 @@ SELF_NODES = ["be.self.pool", "be.self.choose"]
 JOB_NODES = ["be.jobs.flags", "be.jobs.pool", *FIRST_DRAW, "be.jobs.choose"]
 
 
-def _inventory():
-    return generator.Inventory([*job_facts(), *self_facts()])
+def _inventory(split):
+    return generator.Inventory([*job_facts(), *self_facts(split=split)])
 
 
 @functools.cache
-def _made():
-    rows, _ = generator.self_employment_references(_inventory())
+def _made(split):
+    rows, _ = generator.self_employment_references(_inventory(split))
     return json.dumps(rows)
 
 
 def generated_rows():
-    """The 320 rows as the generator writes them: parked, from the made-up feed."""
-    return json.loads(_made())
+    """The rows as the generator writes them: parked, from the made-up feed."""
+    return json.loads(_made(generator.SPLIT_MOTHERS))
 
 
 def _activated(rows, note):
@@ -67,7 +67,7 @@ def is_work_row(row):
 
 
 def work_rows():
-    """The 306 rows that say who works, active."""
+    """The rows that say who works, active."""
     rows = [row for row in generated_rows() if is_work_row(row)]
     return _activated(rows, generator.SELF_NOTE)
 
@@ -88,12 +88,12 @@ def add_rows(documents, rows):
         references["target_references"], labels, text, operations, rows
     )
     references |= {
-        "description": text if generator.SELF_SENTENCE in text else longer,
+        "description": text if generator.work_sentence() in text else longer,
         "allowed_value_operations": operations,
         "hierarchy": generator._hierarchy(added, labels),
         "target_references": added,
     }
-    inventory = _inventory()
+    inventory = _inventory(generator.SPLIT_MOTHERS)
     documents["reference_inventory"]["resolved_reads"] += [
         generator._resolved_row(inventory, row, "precal") for row in rows
     ]
@@ -240,6 +240,36 @@ def country(count=20, *, child_ages=(8,), men_alone=()):
     return tables(homes)
 
 
+def family_country():
+    """Ten women per group, age band and region, with every US answer."""
+    homes = []
+    for region in builder.REGIONS:
+        for _, age, _ in builder.WOMEN_AGES:
+            for index, answer in enumerate(ANSWERS):
+                woman = {**answer, "age": age, "region": region}
+                man = {**woman, "sex": "male"}
+                young = {"region": region, "age": (0, 2, 5)[index % 3]}
+                older = {"region": region, "age": 12}
+                school = {"region": region, "age": (6, 11)[index % 2]}
+                # Vary family size while keeping the same number of people per answer.
+                extra = {0: 1, 8: 2}.get(index, 0)
+                homes += [
+                    [woman, young, *([] if extra else [older])],
+                    [woman, older, older, older],
+                    [woman, man, young, *([] if extra == 2 else [older])],
+                    [woman, man, older, young, older, *([school] * extra)],
+                    [woman, man, school if index in (2, 9) else older, older],
+                    [woman],
+                ]
+        homes += [
+            [{**answer, "region": region, "age": age, "sex": sex}]
+            for age in (18, 22, 50, 55, 60, 65)
+            for sex in ("male", "female")
+            for answer in ANSWERS
+        ]
+    return tables(homes)
+
+
 #: Made-up rates. A cell that isn't named takes its node's general one. From 65 only
 #: people with US pay may get a job. Those cells want fewer, so some are left over.
 RATES = {
@@ -258,26 +288,27 @@ def run_draw(row, made, rates, weights=None):
     """Run one declared draw through the kernel's own function. Returns its receipt."""
     assignment = json.loads(row["params"]["assignment"])
     general = rates[row["id"]]
-    rows = []
+    rows = {}
     for cell in assignment["cells"]:
         rate = rates.get(cell["name"], general)
         for side, value in (("numerator", 1_000 * rate), ("denominator", 1_000)):
-            rows += [
-                SimpleNamespace(
+            for name in cell[side]:
+                # Two main-work cells can read the same row.
+                if name in rows:
+                    assert rows[name].value == value
+                rows[name] = SimpleNamespace(
                     name=name,
                     value=value,
                     entity="person",
                     metadata={"ledger_measure_unit": "count"},
                 )
-                for name in cell[side]
-            ]
     person = made["person"]
     (reads,) = (item["columns"] for item in row["inputs"])
     found, receipt = assign_ordered(
         person[["person_id", *reads]],
         assignment,
         weights=np.ones(len(person)) if weights is None else weights,
-        rows=rows,
+        rows=list(rows.values()),
     )
     written = [item["column"] for item in row["outputs"]]
     assert set(found.columns) == {"person_id", *written}

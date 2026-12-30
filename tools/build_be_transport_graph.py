@@ -13,7 +13,7 @@ import re
 from calendar import month_name, monthrange
 from copy import deepcopy
 from datetime import date
-from itertools import product
+from itertools import pairwise, product
 from math import prod
 from pathlib import Path
 
@@ -34,6 +34,7 @@ from microcosm.build.transport.codecs import (
     RULESPEC_SOURCE_CODEC,
 )
 from microcosm.build.transport.compose import support_roster_slices
+from microcosm.build.transport.ordered_take_up import _cell_masks
 from microcosm.build.transport.reference_selection import selection_resources
 from microcosm.build.transport.terminal_kernels import EXPORT_SOURCE_CODEC
 from microcosm.frame.concepts import (
@@ -46,9 +47,11 @@ from microcosm.frame.concepts import (
 )
 from microcosm.frame.transport import _ASEC_PROFILE_NAME
 from microcosm.graph.canonical import canonical_json
+from tools import generate_be_target_references as generator
 from tools.build_be_additional_tax_rates import communal_rates, regional_rate
 from tools.generate_be_target_references import (
     ALL_WOMEN_AGES,
+    CHILDLESS_HOME,
     JOB_AGES,
     JOB_CONTRACT,
     JOB_EMPLOYEES_USE,
@@ -56,12 +59,16 @@ from tools.generate_be_target_references import (
     JOB_RESIDENTS_CONTRACT,
     JOB_RESIDENTS_USE,
     JOB_SEXES,
+    LARGE,
+    LONE_HOME,
     MAIN_WORK_AGES,
     MAIN_WORK_CONTRACT,
     MAIN_WORK_RESIDENTS_CONTRACT,
     MAIN_WORK_RESIDENTS_USE,
     MAIN_WORK_USE,
+    OLDER,
     ONEM_AREAS,
+    OTHER_MOTHERS,
     PENSION_AIMS,
     PENSION_BAND_CONTRACT,
     PENSION_BAND_SEXES,
@@ -102,6 +109,7 @@ from tools.generate_be_target_references import (
     WOMEN_LAST_AGE,
     WOMEN_RESIDENTS_CONTRACT,
     WOMEN_RESIDENTS_USE,
+    YOUNG,
     check_self_rows,
     job_employees_name,
     job_residents_name,
@@ -119,6 +127,7 @@ from tools.generate_be_target_references import (
     selector_digest,
     self_income_name,
     women_employees_name,
+    women_groups,
     women_residents_name,
 )
 
@@ -1069,10 +1078,10 @@ JOBS_PENDING = (
 )
 
 # Who is self-employed as main work. The step draws them before calibration, after a
-# first job draw that gives lone mothers and childless women their own job rates.
+# first job draw by household group for women of 25 to 49.
 # "who" is the only built state. "income" would map what they earn, and is refused.
 SELF_OFF, SELF_WHO, SELF_INCOME = "off", "who", "income"
-# Reference rows switch the step on: 150 for the first job draw and 156 for main work.
+# Reference rows switch the two draws on together.
 # The generator names them, and its check_self_rows holds each to its own cell. The
 # package holds none of them until Chronicle's facts are pinned.
 
@@ -1080,8 +1089,9 @@ SELF_OFF, SELF_WHO, SELF_INCOME = "off", "who", "income"
 COUNTS_AS_ADULT, COUNTS_AS_CHILD = "counts_as_adult", "counts_as_child"
 HOME_ADULTS, HOME_CHILDREN = "household_adults", "household_children"
 WOMEN_GROUP = "women_household_group"
-NO_GROUP, LONE_MOTHER, CHILDLESS, OTHER_MOTHER = 0, 1, 2, 3
-WOMEN_GROUPS = [NO_GROUP, LONE_MOTHER, CHILDLESS, OTHER_MOTHER]
+NO_GROUP = 0
+COUNTS_UNDER_SIX, HOME_UNDER_SIX = "counts_under_six", "household_under_six"
+FIRST_GROUP = "first_job_group"
 FIRST_ADULT_AGE = 18
 # The first job draw. Its winners are class 1 of the second draw, and class 10 is barred.
 FIRST_JOB_FLAG, FIRST_JOB_CLASS = "wins_first_job_draw", "first_job_draw_class"
@@ -1100,6 +1110,9 @@ SELF_READERS = {
     HOME_ADULTS: set(),
     HOME_CHILDREN: set(),
     WOMEN_GROUP: {"be.jobs.choose_women", "be.jobs.order", "be.self.choose"},
+    COUNTS_UNDER_SIX: set(),
+    HOME_UNDER_SIX: set(),
+    FIRST_GROUP: {"be.jobs.choose_women", "be.jobs.order"},
     FIRST_JOB_FLAG: {"be.jobs.order", "be.self.pool"},
     FIRST_JOB_CLASS: set(),
     JOB_ORDER: {"be.jobs.choose"},
@@ -1979,6 +1992,52 @@ def jobs_nodes(jobs, state=SELF_OFF, run="main"):
     return [job_flags_node(), job_pool_node(run), *first, job_choice_node(state)]
 
 
+def first_group_column():
+    """Only the split rule needs an age cut inside a group."""
+    return FIRST_GROUP if generator.SPLIT_MOTHERS else WOMEN_GROUP
+
+
+def women_group_code(childless, alone, young, large, choose):
+    """Use the same group codes in the graph's expressions and on a finished table."""
+    codes = {
+        (group.home, child): group.code
+        for group in women_groups()
+        for child in group.children or (None,)
+    }
+
+    def mother(home):
+        small = codes[home, YOUNG]
+        if not generator.SPLIT_MOTHERS:
+            return small
+        if small != codes[home, LARGE]:
+            small = choose(large, codes[home, LARGE], small)
+        return choose(young, small, codes[home, OLDER])
+
+    return choose(
+        childless,
+        codes[CHILDLESS_HOME, None],
+        choose(alone, mother(LONE_HOME), mother(OTHER_MOTHERS)),
+    )
+
+
+def first_draw_groups():
+    return [group for group in women_groups() if group.first]
+
+
+def _first_group_expression(age):
+    """Zero bars a woman from the first draw and leaves her in the second."""
+    result = NO_GROUP
+    for group in reversed(first_draw_groups()):
+        inside = [
+            "and",
+            ["eq", ["column", WOMEN_GROUP], group.code],
+            ["ge", age, group.first[0]],
+            ["le", age, group.first[-1] - 1],
+        ]
+        result = ["where", inside, group.code, result]
+    return result
+
+
 def household_groups_node():
     """Each household's adults and children, and each woman's group.
 
@@ -1996,14 +2055,27 @@ def household_groups_node():
     ]
     childless = ["eq", ["broadcast", HOME_CHILDREN], 0]
     alone = ["eq", ["broadcast", HOME_ADULTS], 1]
-    group = ["where", childless, CHILDLESS, ["where", alone, LONE_MOTHER, OTHER_MOTHER]]
+    group = women_group_code(
+        childless,
+        alone,
+        ["gt", ["broadcast", HOME_UNDER_SIX], 0],
+        ["ge", ["broadcast", HOME_CHILDREN], 3],
+        lambda *args: ["where", *args],
+    )
     columns = [
         ("person", COUNTS_AS_ADULT, ["where", adult, 1, 0]),
         ("person", COUNTS_AS_CHILD, ["where", adult, 0, 1]),
         ("household", HOME_ADULTS, ["sum", COUNTS_AS_ADULT]),
         ("household", HOME_CHILDREN, ["sum", COUNTS_AS_CHILD]),
-        ("person", WOMEN_GROUP, ["where", woman, group, NO_GROUP]),
     ]
+    if generator.SPLIT_MOTHERS:
+        columns += [
+            ("person", COUNTS_UNDER_SIX, ["where", ["le", age, 5], 1, 0]),
+            ("household", HOME_UNDER_SIX, ["sum", COUNTS_UNDER_SIX]),
+        ]
+    columns.append(("person", WOMEN_GROUP, ["where", woman, group, NO_GROUP]))
+    if generator.SPLIT_MOTHERS:
+        columns.append(("person", FIRST_GROUP, _first_group_expression(age)))
     declaration = {
         "columns": [
             {"entity": entity, "column": name, "expression": expression}
@@ -2026,54 +2098,50 @@ def household_groups_node():
     )
 
 
+def _women_bands(edges):
+    """Each cell's name, age predicates and the rows it pools."""
+    for lower, upper in pairwise(edges):
+        name = f"{lower}_{upper - 1}"
+        bounds = (
+            []
+            if name == ALL_WOMEN_AGES
+            else [predicate("age", "ge", lower), predicate("age", "lt", upper)]
+        )
+        ages = [
+            age for age, start, end in WOMEN_AGES if lower <= start and end <= upper
+        ]
+        yield name, bounds, ages
+
+
 def women_job_cells():
-    """The first draw's 18 cells: lone mothers pooled by region, the others by age.
-
-    The kernel divides the mean of the rows above the line by the mean of those below.
-    With four quarters for each age, that is the sum of the yearly counts over the sum
-    of the residents.
-    """
-
-    def cell(region, group, code, ages, *more):
-        name = ages[0] if len(ages) == 1 else ALL_WOMEN_AGES
-        return {
-            "name": f"{region.lower()}__{group}__{name}",
+    """Four quarters per age give the sum of annual counts over all residents."""
+    return [
+        {
+            "name": f"{region.lower()}__{group.name}__{band}",
             "predicates": [
                 predicate("region_nuts1", "eq", region),
-                predicate(WOMEN_GROUP, "eq", code),
-                *more,
+                predicate(first_group_column(), "eq", group.code),
+                *bounds,
             ],
             "numerator": [
-                women_employees_name(region, group, age, quarter)
+                women_employees_name(region, group.name, age, quarter)
                 for age in ages
                 for quarter in JOB_QUARTERS
             ],
-            "denominator": [women_residents_name(region, group, age) for age in ages],
+            "denominator": [
+                women_residents_name(region, group.name, age) for age in ages
+            ],
         }
-
-    every_age = [age for age, _, _ in WOMEN_AGES]
-    return [
-        made
         for region in REGIONS
-        for made in (
-            cell(region, "lone_mothers", LONE_MOTHER, every_age),
-            *(
-                cell(
-                    region,
-                    "women_without_children",
-                    CHILDLESS,
-                    [age],
-                    predicate("age", "ge", lower),
-                    predicate("age", "lt", upper),
-                )
-                for age, lower, upper in WOMEN_AGES
-            ),
-        )
+        for group in first_draw_groups()
+        for band, bounds, ages in _women_bands(group.first)
     ]
 
 
 def first_job_assignment():
-    """The first job draw: lone mothers and childless women of 25 to 49."""
+    """All and only the women with a first-draw rate."""
+    column = first_group_column()
+    groups = [group.code for group in first_draw_groups()]
     return {
         "seed_column": "take_up_seed",
         "seed": 0,
@@ -2084,9 +2152,9 @@ def first_job_assignment():
         "input_domains": {
             "age": {"kind": "nonnegative_integer"},
             "region_nuts1": {"values": list(REGIONS)},
-            WOMEN_GROUP: {"values": WOMEN_GROUPS},
+            column: {"values": [NO_GROUP, *(group.code for group in women_groups())]},
         },
-        "eligible": [predicate(WOMEN_GROUP, "in", [LONE_MOTHER, CHILDLESS])],
+        "eligible": [predicate(column, "in", groups)],
         "cells": women_job_cells(),
         "mode": "ordered",
         "outputs": {"flag": FIRST_JOB_FLAG, "class": FIRST_JOB_CLASS},
@@ -2121,11 +2189,10 @@ def ordered_draw_node(id_, declared):
 def job_order_expression():
     """The second draw's classes: first the winners, then everybody in the old order.
 
-    The other women of the first draw's groups are barred, so the jobs left in a cell
-    of women of 25 to 49 go to the other mothers. The old barred class 9 becomes 10.
+    A loser of the first draw is barred. The old barred class 9 becomes 10.
     """
-    group = ["column", WOMEN_GROUP]
-    drawn_before = ["or", ["eq", group, LONE_MOTHER], ["eq", group, CHILDLESS]]
+    group = ["column", first_group_column()]
+    drawn_before = ["or", *(["eq", group, g.code] for g in first_draw_groups())]
     # The kernel subtracts but doesn't add.
     later = ["subtract", ["column", JOB_POOL], -1]
     return [
@@ -2137,13 +2204,17 @@ def job_order_expression():
 
 
 def first_job_nodes():
-    """The first job draw: the household groups, the draw and the second draw's order."""
+    """The household groups, the first draw and the second draw's order.
+
+    Before any build with the split on, run report_be_jobs.mothers_aims on
+    starting weights. A non-finite main_work_class means a winner lost her job.
+    """
     return [
         household_groups_node(),
         ordered_draw_node("jobs.choose_women", first_job_assignment()),
         person_columns_node(
             "jobs.order",
-            (FIRST_JOB_FLAG, WOMEN_GROUP, JOB_POOL),
+            (FIRST_JOB_FLAG, first_group_column(), JOB_POOL),
             [(JOB_ORDER, "int64", job_order_expression())],
             population="be.central",
         ),
@@ -2166,8 +2237,9 @@ def main_work_pool_expression():
     pay. 4 has no US pay but one of the original work classes 5 to 8. A Belgian job or
     an age under 18 bars someone first. A loss alone doesn't put anybody in class 1.
 
-    Every winner of the first job draw must keep that job: one without it stops the
-    build.
+    A non-finite main_work_class stops the build when a first-draw winner loses
+    her job. Run report_be_jobs.mothers_aims on starting weights before any build
+    with the split on, to identify a shortage before the second draw.
     """
     pay, nonfarm, farm = (["column", flag] for flag in JOB_FLAGS)
     job, us_class = ["column", JOB_FLAG], ["column", JOB_POOL]
@@ -2187,14 +2259,17 @@ def main_work_pool_expression():
 
 
 def main_work_cells():
-    """The 78 cells: men by age, women by age, and by group from 25 to 49."""
+    """Split the draws, sharing the same rows within each kind of home."""
 
-    def cell(region, group, age, *predicates):
+    def cell(region, group, age, *predicates, home=None, bands=None):
+        home, bands = home or group, bands or [age]
         return {
             "name": f"{region.lower()}__{group}__{age}",
             "predicates": [predicate("region_nuts1", "eq", region), *predicates],
-            "numerator": [main_work_name(region, group, age)],
-            "denominator": [main_work_residents_name(region, group, age)],
+            "numerator": [main_work_name(region, home, band) for band in bands],
+            "denominator": [
+                main_work_residents_name(region, home, band) for band in bands
+            ],
         }
 
     def between(lower, upper):
@@ -2202,6 +2277,9 @@ def main_work_cells():
         return [first] if upper is None else [first, predicate("age", "lt", upper)]
 
     grouped = {age for age, _, _ in WOMEN_AGES}
+    # Keep the original order of the pooled rows.
+    order = (CHILDLESS_HOME, OTHER_MOTHERS, LONE_HOME)
+    groups = sorted(women_groups(), key=lambda item: order.index(item.home))
     cells = []
     for region in REGIONS:
         for group, sex in (("men", "male"), ("women", "female")):
@@ -2210,28 +2288,19 @@ def main_work_cells():
                 for age, *ages in MAIN_WORK_AGES
                 if sex == "male" or age not in grouped
             ]
-        for group, code in (
-            ("women_without_children", CHILDLESS),
-            ("other_mothers", OTHER_MOTHER),
-        ):
-            cells += [
-                cell(
-                    region,
-                    group,
-                    age,
-                    predicate(WOMEN_GROUP, "eq", code),
-                    *between(*ages),
+        for group in groups:
+            for band, bounds, ages in _women_bands(group.main):
+                cells.append(
+                    cell(
+                        region,
+                        group.name,
+                        band,
+                        predicate(WOMEN_GROUP, "eq", group.code),
+                        *bounds,
+                        home=group.home,
+                        bands=[ALL_WOMEN_AGES] if group.home == LONE_HOME else ages,
+                    )
                 )
-                for age, *ages in WOMEN_AGES
-            ]
-        cells.append(
-            cell(
-                region,
-                "lone_mothers",
-                ALL_WOMEN_AGES,
-                predicate(WOMEN_GROUP, "eq", LONE_MOTHER),
-            )
-        )
     return cells
 
 
@@ -2252,7 +2321,9 @@ def main_work_assignment():
             "age": {"kind": "nonnegative_integer"},
             "region_nuts1": {"values": list(REGIONS)},
             "sex": {"values": ["female", "male"]},
-            WOMEN_GROUP: {"values": WOMEN_GROUPS},
+            WOMEN_GROUP: {
+                "values": [NO_GROUP, *(group.code for group in women_groups())]
+            },
         },
         "eligible": [predicate("age", "ge", MAIN_WORK_FIRST_AGE)],
         "cells": main_work_cells(),
@@ -2284,22 +2355,43 @@ def self_nodes(state):
     ]
 
 
-def check_first_draw_jobs(person):
+def check_first_draw_jobs(person, receipt=None):
     """Refuse a person table where a winner of the first job draw has no job.
 
-    be.self.pool stops a build for the same reason. This is for a table made without
-    that node, such as a trial on the starting weights before a build.
+    On a table stopped before be.self.pool, pass be.jobs.choose's receipt to
+    distinguish a shortage in class 1 from a fault in the table.
     """
     missing = [name for name in (FIRST_JOB_FLAG, JOB_FLAG) if name not in person]
     if missing:
         raise ValueError(f"The table doesn't hold {missing}.")
     if any(person[name].dtype.kind != "b" for name in (FIRST_JOB_FLAG, JOB_FLAG)):
         raise ValueError(f"{FIRST_JOB_FLAG} and {JOB_FLAG} must be true or false.")
-    if (person[FIRST_JOB_FLAG] & ~person[JOB_FLAG]).any():
+    lost = person[FIRST_JOB_FLAG] & ~person[JOB_FLAG]
+    if not lost.any():
+        return
+    if not generator.SPLIT_MOTHERS:
         raise ValueError(
             "Someone won the first job draw and has no Belgian job. The second draw "
             "must give every winner a job, so this is a fault: stop."
         )
+    assignment = job_assignment(SELF_WHO)
+    eligible, masks = _cell_masks(person.loc[lost], assignment)
+    short = {
+        row["cell"]
+        for row in (receipt or {}).get("cells", [])
+        for item in row["classes"]
+        if item["class"] == 1 and item["available"] > item["taken"]
+    }
+    problems = []
+    for cell, mask in zip(assignment["cells"], masks, strict=True):
+        if mask.any():
+            name = cell["name"]
+            problems.append(f"{name}: {'shortage' if name in short else 'fault'}")
+    if not eligible.all():
+        problems.append("outside the job cells: fault")
+    raise ValueError(
+        "Someone won the first job draw and has no Belgian job. " + ", ".join(problems)
+    )
 
 
 def _step_rows(references, selection, uses, contracts, expected, what):
@@ -2343,7 +2435,7 @@ def _step_rows(references, selection, uses, contracts, expected, what):
 
 
 def main_work_rows(references, selection):
-    """None while the package holds no work row, else whether all 306 are on."""
+    """None while the package holds no work row, else whether all are on."""
     return _step_rows(
         references,
         selection,
@@ -2359,11 +2451,11 @@ def main_work_rows(references, selection):
             MAIN_WORK_CONTRACT,
             MAIN_WORK_RESIDENTS_CONTRACT,
         ),
-        [
+        {
             name
             for cell in (*women_job_cells(), *main_work_cells())
             for name in (*cell["numerator"], *cell["denominator"])
-        ],
+        },
         "main-work",
     )
 

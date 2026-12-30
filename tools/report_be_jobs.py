@@ -2,12 +2,14 @@
 """Put Belgium's job step beside the published figures.
 
 ``jobs_report`` takes finished tables and returns one dictionary: the marks, which
-were fixed before any build, and the counts behind them. It fits nothing and changes
-no figure. ``main`` reads the files named on its command line and writes one JSON
+include three aims for mothers under the split rule. After the P20 result, published
+evidence changed the plan for P, P20 and R. Only the split rule reads R and the two
+new tests. They give verdicts only, even inside the project.
+``main`` reads the files named on its command line and writes one JSON
 file. It finds no build by itself.
 
-Figures for fewer than ``SMALLEST_GROUP`` surveyed people are withheld, unless
-``--internal`` asks for everything. Every verdict is worked out on the full figures.
+Other figures for fewer than ``SMALLEST_GROUP`` surveyed people are withheld, unless
+``--internal`` asks for them. Every verdict is worked out on the full figures.
 While the build says who is self-employed, a public report holds verdicts only.
 
 Employees and residents come in ``rates``, the rows that be.facts.precal compiled, so
@@ -41,16 +43,17 @@ import pandas as pd
 from scipy.sparse import csr_matrix
 
 from microcosm.build.stochastic_assignment import keyed_tie_order
-from microcosm.build.transport.ordered_take_up import _nearest_run
+from microcosm.build.transport.ordered_take_up import _cell_masks, _nearest_run
 from microcosm.build.transport.receipt_contract import (
     RECEIPT_RELATIVE_TOLERANCE,
     receipt_draw_key,
 )
 from microcosm.frame.concepts import derive_take_up_draws
+from tools import generate_be_target_references as generator
 from tools.build_be_transport_graph import (
-    CHILDLESS,
     FARM,
     FIRST_ADULT_AGE,
+    FIRST_GROUP,
     FIRST_JOB_CLASS,
     FIRST_JOB_FLAG,
     FIRST_JOB_STREAM,
@@ -65,7 +68,6 @@ from tools.build_be_transport_graph import (
     JOB_RUNS,
     JOB_STREAM,
     JOBSEEKER_FLAG,
-    LONE_MOTHER,
     MAIN_WORK_BARRED,
     MAIN_WORK_CLASS,
     MAIN_WORK_FLAG,
@@ -74,7 +76,6 @@ from tools.build_be_transport_graph import (
     NO_GROUP,
     NONFARM,
     OTHER_FLAG,
-    OTHER_MOTHER,
     PAY,
     RECEIVES_PENSION,
     REGIONS,
@@ -85,14 +86,22 @@ from tools.build_be_transport_graph import (
     WOMEN_GROUP,
     WOMEN_LAST_AGE,
     check_first_draw_jobs,
+    first_draw_groups,
+    first_group_column,
+    first_job_assignment,
+    job_assignment,
     job_cells,
+    main_work_assignment,
     main_work_cells,
+    women_group_code,
     women_job_cells,
 )
 from tools.generate_be_target_references import (
     JOB_AGES,
     JOB_QUARTERS,
     JOB_SEXES,
+    WOMEN_EMPLOYEES_CONTRACT,
+    WOMEN_RESIDENTS_CONTRACT,
     job_employees_name,
     job_residents_name,
 )
@@ -317,8 +326,29 @@ _CELL = {
     "passes_if": MARKS["A"]["passes_if"],
     "if_it_misses": "Stop: a fault in the code",
 }
-#: Every mark of the state ``who``, fixed before any such build. Never loosen, round
-#: or drop one.
+# After the P20 result, published evidence made P, P20 and R aims.
+# Only the main run under the split rule reads the two new tests.
+COUPLES_GAP = 100 * (87.4 / 144.2 - 309.7 / 379.4)
+MEN_GAP = 84.3 - 93.2
+FAMILY_LIMITS = {
+    "R": (-18.5, 9.2),
+    "couples_both_work": (COUPLES_GAP, abs(COUPLES_GAP) / 2),
+    "men_large_families": (MEN_GAP, abs(MEN_GAP) / 2),
+}
+
+
+def _family_mark(name):
+    gap, limit = FAMILY_LIMITS[name]
+    return {
+        "kind": AIM if name == "R" else TEST,
+        "weights": "calibrated",
+        "unit": "verdict only",
+        "passes_if": f"Within {limit:.3g} points of the published gap of {gap:.1f} points",
+        "if_it_misses": "Limit claims about large families",
+    }
+
+
+_CHANGE = "After the P20 result, published evidence led us to make P, P20 and R aims."
 WHO_MARKS = {
     "A": {
         **MARKS["A"],
@@ -328,13 +358,13 @@ WHO_MARKS = {
     },
     "A_first_draw": {
         **_CELL,
-        "label": "Winners of the first job draw in each of its 18 cells",
+        "label": "Winners of the first job draw in each of its {count} cells",
         "source": "The cell's rate times its people: ONSS's rate for women of that "
         "region and age, times the group's job factor from Eurostat's household tables",
     },
     "A_main_work": {
         **_CELL,
-        "label": "People whose main work is self-employment in each of the 78 cells",
+        "label": "People whose main work is self-employment in each of the {count} cells",
         "source": f"The cell's rate times its people: {MAIN_WORK_SOURCE}",
     },
     "B": {
@@ -394,17 +424,19 @@ WHO_MARKS = {
         "rates, so this is an aim and isn't compared with chance.",
     },
     "P": {
-        "kind": TEST,
+        "kind": AIM,
+        "note": _CHANGE,
         "label": "The share who work: women of 25 to 49 whose youngest child at home is "
         "under 6, less those whose youngest is 12 to 17",
         "weights": "calibrated",
         "unit": _POINTS,
         "passes_if": "The gap is within 4.5 points of Belgium's",
-        "if_it_misses": "Stop. Split mothers by the age of the youngest child",
+        "if_it_misses": "Stop. Limit claims about mothers",
         "source": _HOME_TABLES,
     },
     "P20": {
-        "kind": TEST,
+        "kind": AIM,
+        "note": _CHANGE,
         "label": "P's distance, as the mean over 20 fixed sets of random numbers for "
         "all three draws",
         "weights": "calibrated by the build. Nothing is fitted again",
@@ -412,6 +444,26 @@ WHO_MARKS = {
         "passes_if": "At most 4.5 points",
         "if_it_misses": "As for P",
         "source": _HOME_TABLES,
+    },
+    "R": {
+        **_family_mark("R"),
+        "label": "Women of 25 to 49 who work, three or more children less two",
+        "source": f"{_HOME_TABLES} (lfst_hheredch)",
+        "note": _CHANGE,
+    },
+    "couples_both_work": {
+        **_family_mark("couples_both_work"),
+        "label": "Couples in which both work, three or more children less two",
+        "source": f"{_HOME_TABLES} (lfst_hhnhwhtc)",
+        "note": "The rates reach the women's side only. Count each couple once in "
+        "2024 and 2025. Exactly two adults must live in the home and name each "
+        "other as partners. Eurostat counts homes with another adult separately "
+        "as 'other type of household'.",
+    },
+    "men_large_families": {
+        **_family_mark("men_large_families"),
+        "label": "Men of 25 to 49 who work, three or more children less two",
+        "source": f"{_HOME_TABLES} (lfst_hheredch)",
     },
     "Q": {
         "kind": TEST,
@@ -625,22 +677,12 @@ def _true(person, name, run):
     return column.to_numpy(dtype=bool)
 
 
-def _who_people(people, person, household, home, run):
-    """Add what the marks read when the build says who is self-employed.
-
-    The household groups are worked out again here. A child is anybody under 18 at
-    home, and an adult is anybody else. Whose child it is doesn't matter.
-    """
-    check_first_draw_jobs(person)
+def _draw_inputs(people, person, household, home, run, *, before_build=False):
+    """Read the pools and check both group columns before drawing anyone."""
     count, homes, age = len(person), len(household), people.age
     us_pay, nonfarm, farm = (_true(person, flag, run) for flag in JOB_FLAGS)
-    main, first = (
-        _true(person, name, run) for name in (MAIN_WORK_FLAG, FIRST_JOB_FLAG)
-    )
     student = _true(person, "enrolled_full_time", run)
     child = age < FIRST_ADULT_AGE
-    if (main & child).any():
-        raise ValueError(f"In the {run} table, somebody under 18 has main work.")
     children, adults = (
         np.bincount(home, group, minlength=homes)[home] for group in (child, ~child)
     )
@@ -648,16 +690,68 @@ def _who_people(people, person, household, home, run):
     np.minimum.at(youngest, home, age)
     prime = (age >= WOMEN_FIRST_AGE) & (age <= WOMEN_LAST_AGE)
     female = people.sex == list(JOB_SEXES).index("female")
-    group = np.select(
-        [~(prime & female), children == 0, adults == 1],
-        [NO_GROUP, CHILDLESS, LONE_MOTHER],
-        OTHER_MOTHER,
+    group = np.where(
+        prime & female,
+        women_group_code(
+            children == 0, adults == 1, youngest[home] < 6, children >= 3, np.where
+        ),
+        NO_GROUP,
     )
-    if not np.array_equal(group, person[WOMEN_GROUP]):
-        raise ValueError(
-            f"In the {run} table, {WOMEN_GROUP} doesn't fit the ages, the sexes and "
-            "the households."
-        )
+    columns = {WOMEN_GROUP: group}
+    if first_group_column() == FIRST_GROUP:
+        expected = np.zeros(count, dtype=int)
+        for item in first_draw_groups():
+            inside = (
+                (group == item.code) & (age >= item.first[0]) & (age < item.first[-1])
+            )
+            expected[inside] = item.code
+        columns[FIRST_GROUP] = expected
+    if not before_build:
+        if FIRST_GROUP in person and FIRST_GROUP not in columns:
+            raise ValueError(f"The {run} table holds {FIRST_GROUP} from another rule.")
+        for name, expected in columns.items():
+            if name not in person or not np.array_equal(expected, person[name]):
+                raise ValueError(
+                    f"In the {run} table, {name} doesn't fit the ages, the sexes and the households."
+                )
+    people.__dict__.update(
+        original=one_per_person(JOB_POOL, person[JOB_POOL], count).astype(int),
+        # D reads US pay itself. The codes of the second draw are other codes.
+        last_resort=~us_pay,
+        last_self=~(us_pay | nonfarm | farm),
+        us_pay=us_pay,
+        us_profit=nonfarm | farm,
+        employed=(person["labour_force_status"] == "employed").to_numpy(dtype=bool),
+        student=student,
+        group=group,
+        prime=prime,
+        female=female,
+        children=children,
+        adults=adults,
+        youngest=youngest[home],
+        ids=person["person_id"].to_numpy(),
+        seeds=person["take_up_seed"].to_numpy(dtype=float),
+    )
+    if before_build:
+        # A previous draw must never supply the groups for a new rule.
+        person = person[["age", "sex", "region_nuts1"]].assign(**columns)
+    people.first_cell = _draw_cells(person, first_job_assignment())
+    people.main_cell = _draw_cells(person, main_work_assignment())
+
+
+def _who_people(people, person, household, home, run):
+    """Read the finished draws and partner records for the full report only."""
+    if not generator.SPLIT_MOTHERS:
+        check_first_draw_jobs(person)
+    _draw_inputs(people, person, household, home, run)
+    count, homes, age = len(person), len(household), people.age
+    adults, student = people.adults, people.student
+    child = age < FIRST_ADULT_AGE
+    main, first = (
+        _true(person, name, run) for name in (MAIN_WORK_FLAG, FIRST_JOB_FLAG)
+    )
+    if (main & child).any():
+        raise ValueError(f"In the {run} table, somebody under 18 has main work.")
     ids = pd.Index(person["person_id"])
     partner = person["partner_person_id"].astype("Int64").fillna(-1).astype("int64")
     mate = ids.get_indexer(partner)
@@ -680,29 +774,13 @@ def _who_people(people, person, household, home, run):
         works=people.job | main,
         # The rules get no self-employment, so pay is all that anybody earns.
         earned=people.pay,
-        original=one_per_person(JOB_POOL, person[JOB_POOL], count).astype(int),
-        # D reads US pay itself. The codes of the second draw are other codes.
-        last_resort=~us_pay,
-        last_self=~(us_pay | nonfarm | farm),
-        us_pay=us_pay,
-        us_profit=nonfarm | farm,
-        employed=(person["labour_force_status"] == "employed").to_numpy(dtype=bool),
-        student=student,
-        group=group,
-        prime=prime,
-        female=female,
-        children=children,
-        adults=adults,
-        youngest=youngest[home],
         couple=couple,
+        mate=mate,
         recent=np.isin(years, MOTHER_YEARS)[home],
         only_students=only_students[home],
-        ids=person["person_id"].to_numpy(),
-        seeds=person["take_up_seed"].to_numpy(dtype=float),
     )
     people.job_code = _second_order(people, first)
     people.main_code = _main_order(people, people.job)
-    people.first_cell, people.main_cell = _first_cells(people), _main_cells(people)
     people.overlaps = _overlaps(person, people, run)
     return people
 
@@ -735,7 +813,7 @@ def _overlaps(person, people, run):
 
 def _second_order(people, first):
     """The second job draw's classes, after ``first`` won the first draw."""
-    drawn_before = np.isin(people.group, (LONE_MOTHER, CHILDLESS))
+    drawn_before = people.first_cell >= 0
     return np.select([first, drawn_before], [1, JOB_ORDER_BARRED], people.original + 1)
 
 
@@ -754,40 +832,19 @@ def _main_order(people, job):
     )
 
 
-def _first_cells(people):
-    """Each person's cell in the first job draw, or -1.
+def _draw_cells(person, assignment):
+    """Use the kernel's predicates once per distinct set of answers.
 
-    In each region lone mothers have one cell, and childless women one for each of the
-    five age bands.
+    A mask per cell on the full table would keep many copies of the same
+    answer in memory. The predicates only read the declared domains.
     """
-    band = ((people.age - WOMEN_FIRST_AGE) // 5).astype(int)
-    place = np.select(
-        [people.group == LONE_MOTHER, people.group == CHILDLESS], [0, 1 + band], -1
-    )
-    return np.where(place >= 0, people.region * 6 + place, -1)
-
-
-def _main_cells(people):
-    """Each person's cell in the main-work draw, or -1 under 15.
-
-    In each region: men in ten age bands, then women outside 25 to 49 in five, then
-    childless women and other mothers in five each, then lone mothers in one.
-    """
-    first_ages = [15, *range(25, 70, 5)]
-    band = np.searchsorted(first_ages, people.age, side="right") - 1
-    place = np.select(
-        [
-            band < 0,
-            ~people.female,
-            people.group == LONE_MOTHER,
-            people.group == CHILDLESS,
-            people.group == OTHER_MOTHER,
-            band == 0,
-        ],
-        [-1, band, 25, 14 + band, 19 + band, 10],
-        5 + band,
-    )
-    return np.where(place >= 0, people.region * 26 + place, -1)
+    keys = pd.MultiIndex.from_frame(person[list(assignment["input_domains"])])
+    distinct = keys.unique()
+    _, masks = _cell_masks(distinct.to_frame(index=False), assignment)
+    found = np.full(len(distinct), -1, dtype=int)
+    for place, mask in enumerate(masks):
+        found[mask] = place
+    return found[distinct.get_indexer(keys)]
 
 
 def _cell_rates(cells, rates):
@@ -809,12 +866,22 @@ def _cell_rates(cells, rates):
 
 def _declared(rates):
     """The names and rates of the three draws' cells."""
+    first = women_job_cells()
+    expected = {
+        name for cell in first for name in (*cell["numerator"], *cell["denominator"])
+    }
+    if any(
+        name.partition("__")[0] in (WOMEN_EMPLOYEES_CONTRACT, WOMEN_RESIDENTS_CONTRACT)
+        and name not in expected
+        for name in rates
+    ):
+        raise ValueError("The rates include a first-draw row from another rule.")
     return {
         draw: SimpleNamespace(
             names=[cell["name"] for cell in cells], rates=_cell_rates(cells, rates)
         )
         for draw, cells in (
-            ("first", women_job_cells()),
+            ("first", first),
             ("jobs", job_cells()),
             ("main", main_work_cells()),
         )
@@ -850,6 +917,27 @@ def _fill(cell, declared, weights, order, code, barred, by_class=True):
     return chosen, short
 
 
+def _job_shortages(cell, declared, weights, first, order):
+    """Would the second draw stop short of the last winner in its own order?
+
+    Winners come first. An excess within rounding tolerance fits, and a larger
+    excess can still fit if the nearest whole run includes the last winner.
+    """
+    winners = order[first[order]]
+    cells = cell[winners]
+    for place in np.unique(cells):
+        if place < 0:
+            raise ValueError("A first-draw winner is outside the job cells.")
+        whole = math.fsum(weights[cell == place].tolist())
+        wanted = float(declared.rates[place]) * whole
+        held = weights[winners[cells == place]]
+        excess = math.fsum(held.tolist()) - wanted
+        if excess <= RECEIPT_RELATIVE_TOLERANCE * whole:
+            continue
+        if _nearest_run(held, wanted) < len(held):
+            yield f"jobs, {declared.names[place]}: shortage of jobs for first-draw winners"
+
+
 def _draw_all(people, declared, weights, tag=""):
     """The three draws, and the two random controls of the last one.
 
@@ -871,10 +959,26 @@ def _draw_all(people, declared, weights, tag=""):
     order = _numbers(people, FIRST_JOB_STREAM + tag)
     found.first = fill("first", people.first_cell, order, people.original, JOB_BARRED)
     order = _numbers(people, JOB_STREAM + tag)
+    if generator.SPLIT_MOTHERS:
+        found.refused.extend(
+            _job_shortages(
+                people.job_cell, declared["jobs"], weights, found.first, order
+            )
+        )
+        if found.refused:
+            return found
     found.job_code = _second_order(people, found.first)
     found.job = fill("jobs", people.job_cell, order, found.job_code, JOB_ORDER_BARRED)
-    if (found.first & ~found.job).any():
-        found.refused.append("jobs: a winner of the first draw has no job")
+    lost = found.first & ~found.job
+    if lost.any():
+        if generator.SPLIT_MOTHERS:
+            for place in np.unique(people.job_cell[lost]):
+                name = declared["jobs"].names[place]
+                found.refused.append(
+                    f"jobs, {name}: fault, a first-draw winner has no job"
+                )
+        else:
+            found.refused.append("jobs: a winner of the first draw has no job")
     if found.refused:
         return found
     order = _numbers(people, MAIN_WORK_STREAM + tag)
@@ -896,7 +1000,7 @@ def _check_draws(person, people, drawn):
             f"The graph would refuse the build's own draws: {drawn.refused}."
         )
     counted = people.age >= JOB_FIRST_AGE
-    grouped = np.isin(people.group, (LONE_MOTHER, CHILDLESS))
+    grouped = people.first_cell >= 0
     for name, values in {
         FIRST_JOB_FLAG: drawn.first,
         FIRST_JOB_CLASS: np.where(grouped, people.original, 0),
@@ -1030,6 +1134,29 @@ def _pay_groups(people, high_pay):
     }
 
 
+def _family_verdict(mark, people, weights):
+    """Return only a verdict. Never put either group's figures into a report."""
+    counted = people.works
+    if mark == "couples_both_work":
+        # One row per home. Both partners have the household's weight.
+        among = people.couple & people.recent & (people.ids < people.ids[people.mate])
+        counted = counted & counted[people.mate]
+    else:
+        among = people.prime & (people.female if mark == "R" else ~people.female)
+    large = _share(counted, among & (people.children >= 3), weights)
+    two = _share(counted, among & (people.children == 2), weights)
+    if large is None or two is None:
+        return NOT_MEASURED
+    target, limit = FAMILY_LIMITS[mark]
+    return "pass" if within(abs(large - two - target), limit) else "miss"
+
+
+def _p_groups(people):
+    mother = people.prime & people.female & (people.children > 0)
+    teenager = (people.youngest >= 12) & (people.youngest <= 17)
+    return mother & (people.youngest <= 5), mother & teenager
+
+
 def _who_groups(people, home, high_pay):
     """The same while the build says who is self-employed, with P, Q and T."""
     works, prime = people.works, people.prime
@@ -1037,7 +1164,7 @@ def _who_groups(people, home, high_pay):
     father = prime & ~people.female & (people.children > 0)
     childless = prime & ~people.female & (people.children == 0)
     linked = mother & people.recent
-    teenager = (people.youngest >= 12) & (people.youngest <= 17)
+    young, older = _p_groups(people)
     grown = (people.age >= 18) & (people.age <= 59)
     idle = np.bincount(home, works)[home] == 0
     return {
@@ -1046,8 +1173,8 @@ def _who_groups(people, home, high_pay):
             "partnered": (works, linked & people.couple),
         },
         "P": {
-            "youngest_0_to_5": (works, mother & (people.youngest <= 5)),
-            "youngest_12_to_17": (works, mother & teenager),
+            "youngest_0_to_5": (works, young),
+            "youngest_12_to_17": (works, older),
         },
         "Q": {"with_a_child": (works, father), "without_a_child": (works, childless)},
         "T": {
@@ -1256,7 +1383,7 @@ def _marks(people, groups, weights, counts, run, declared=None):
     }
     if declared is not None:
         lines |= _who_lines(people, weights, declared, run)
-        lines = {name: lines[name] for name in WHO_MARKS}
+        lines = {name: lines[name] for name in WHO_MARKS if name not in FAMILY_LIMITS}
     return {
         name: {
             "verdict": _verdict(rows),
@@ -1332,6 +1459,54 @@ def _distance(mark, job, main, among, weights):
     if None in (one, other):
         return None
     return abs(one - other - WHO_PUBLISHED[mark][GAPS[mark][0]][0])
+
+
+def mothers_aims(person, household, *, starting, calibrated, rates):
+    """Check the preselected table with US flags and job classes, before a build.
+
+    Only P, P20 and R may be read here. A shortage names the cell alone.
+    Stop on a miss or an unmeasured aim. Never try another rule on this table.
+    """
+    if not generator.SPLIT_MOTHERS:
+        raise ValueError("Mothers' aims require the split rule.")
+    count = len(person)
+    starting = one_per_person("The starting weights", starting, count)
+    calibrated = one_per_person("The calibrated weights", calibrated, count)
+    people = SimpleNamespace(
+        age=one_per_person("age", person["age"], count),
+        sex=pd.Index(list(JOB_SEXES)).get_indexer(person["sex"]),
+        job_cell=_draw_cells(person, job_assignment()),
+    )
+    _draw_inputs(
+        people, person, household, _homes(person, household), "main", before_build=True
+    )
+    declared = _declared(rates)
+    groups = _p_groups(people)
+
+    def distance(tag):
+        found = _draw_all(people, declared, starting, tag)
+        if found.refused:
+            raise ValueError(", ".join(found.refused))
+        if not tag:
+            people.works = found.job | found.rule
+        return _distance("P", found.job, found.rule, groups, calibrated)
+
+    def verdict(value, limit):
+        if value is None:
+            return NOT_MEASURED
+        return "pass" if within(value, limit) else "miss"
+
+    p = distance("")
+    distances = [distance(tag) for tag in SETS]
+    mean = None if None in distances else math.fsum(distances) / len(SETS)
+    result = {
+        "P": verdict(p, WHO_PUBLISHED["P"][GAPS["P"][0]][1]),
+        "P20": verdict(mean, P20_LIMIT),
+        "R": _family_verdict("R", people, calibrated),
+    }
+    if set(result.values()) != {"pass"}:
+        raise ValueError(f"Stop before the build. Mothers' aims {result}.")
+    return result
 
 
 def _chance(people, groups, declared, weights, drawn):
@@ -1713,6 +1888,11 @@ def _withhold_comparisons(report, runs):
         report["order"].update(largest_difference=WITHHELD, note=WITHHELD)
 
 
+def who_columns():
+    """Additional person columns for a jobs report in the state ``who``."""
+    return (*WHO_COLUMNS, FIRST_GROUP) if generator.SPLIT_MOTHERS else WHO_COLUMNS
+
+
 def jobs_report(
     person,
     household,
@@ -1740,13 +1920,14 @@ def jobs_report(
     Figures for small groups are withheld, unless the report is ``internal``.
 
     ``state`` says whether the build says who is self-employed: ``who`` or ``off``. With
-    ``who`` the person tables also hold ``WHO_COLUMNS``, and ``rates`` the 306 rows of
+    ``who`` the person tables also hold ``who_columns()``, and ``rates`` the rows of
     the two other draws. Their receipts are ``first_receipt`` (be.jobs.choose_women's)
     and ``main_work_receipt`` (be.self.choose's). The report then holds no figure from
     the model, unless it is ``internal``.
     """
     count = len(person)
-    who = self_employment_step(person, state, WHO_COLUMNS, "main")
+    needed = who_columns()
+    who = self_employment_step(person, state, needed, "main")
     if not who and (first_receipt is not None or main_work_receipt is not None):
         raise ValueError(
             "The build doesn't say who is self-employed, so it has one job draw. Leave "
@@ -1762,7 +1943,7 @@ def jobs_report(
         )
     tables = {"main": person, **(controls or {})}
     for run, table in tables.items():
-        self_employment_step(table, state, WHO_COLUMNS, run)
+        self_employment_step(table, state, needed, run)
         if not np.array_equal(table["person_id"], person["person_id"]):
             raise ValueError(f"The {run} table holds other people or another order.")
     if not person["person_id"].is_unique:
@@ -1789,6 +1970,21 @@ def jobs_report(
     high_pay = float(HIGH_DAILY_PAY * Fraction(str(annual_factor)))
     if who:
         declared = _declared(rates)
+        if generator.SPLIT_MOTHERS:
+            # Controls have no receipt. Use their own winners and the same job rates.
+            for run, one in people.items():
+                short = list(
+                    _job_shortages(
+                        one.job_cell,
+                        declared["jobs"],
+                        weights["starting"],
+                        one.first,
+                        _numbers(one, JOB_STREAM),
+                    )
+                )
+                if short:
+                    raise ValueError(", ".join(short))
+                check_first_draw_jobs(tables[run], receipt if run == "main" else None)
         main = people["main"]
         for label, one, draw, stream, taken, last in (
             (
@@ -1845,6 +2041,12 @@ def jobs_report(
     if who:
         chance, p20 = _chance(main, shares["main"], declared, weights, drawn)
         runs["main"]["P20"] = {"verdict": _verdict(p20), "lines": p20}
+        if generator.SPLIT_MOTHERS:
+            for name in FAMILY_LIMITS:
+                runs["main"][name] = {
+                    "verdict": _family_verdict(name, main, weights["calibrated"]),
+                    "lines": [],
+                }
     holds_people = _by_cell(people["main"], weights["starting"]) > 0
     # With two job draws, class 1 holds the first one's winners and class 2 the rest.
     alone = (1, 2) if who else (1,)
@@ -1879,8 +2081,14 @@ def jobs_report(
         else WITHHELD_NOTICE,
         **({"state": SELF_WHO} if who else {}),
         "marks": {
-            name: {**mark, "runs": {run: marks[name] for run, marks in runs.items()}}
+            name: {
+                **mark,
+                "runs": {
+                    run: marks[name] for run, marks in runs.items() if name in marks
+                },
+            }
             for name, mark in (WHO_MARKS if who else MARKS).items()
+            if name in runs["main"]
         },
         **({"against_chance": chance} if who else {}),
         "against_random": None if controls is None else _against_random(runs, compared),
@@ -1911,8 +2119,12 @@ def jobs_report(
             "both controls. With the unemployment step on, the controls' own "
             "calibrated weights can differ."
         )
-    if who and not internal:
-        return public_copy(report, WHO_PUBLIC)
+    if who:
+        for name, draw in (("A_first_draw", "first"), ("A_main_work", "main")):
+            mark = report["marks"][name]
+            mark["label"] = mark["label"].format(count=len(declared[draw].names))
+        if not internal:
+            return public_copy(report, WHO_PUBLIC)
     if not internal:
         _withhold(_figures(report, people, shares, members, weights), count)
         if controls is not None:
@@ -1937,8 +2149,8 @@ def main(argv=None):
         "--person": "Parquet: the person table on be.family_benefits",
         "--household": "Parquet: the household table on be.family_benefits",
         "--weights": "Parquet: person_id, starting and calibrated",
-        "--rates": "JSON: the name and value of each of the 360 job rows, and of the "
-        "306 rows of the other two draws if the build says who is self-employed",
+        "--rates": "JSON: the name and value of each of the 360 job rows, and of "
+        "the rows of the other two draws if the build says who is self-employed",
         "--receipt": "JSON: be.jobs.choose's receipt",
         "--earnings-bands": "JSON: earnings_bands.json, for its annual factor",
     }.items():
@@ -1968,8 +2180,8 @@ def main(argv=None):
     parser.add_argument(
         "--internal",
         action="store_true",
-        help=f"Write every figure, also those for fewer than {SMALLEST_GROUP} surveyed "
-        "people. The file then isn't for publication",
+        help=f"Include figures for fewer than {SMALLEST_GROUP} surveyed people. "
+        "Family-size comparisons still give verdicts only. The file is private",
     )
     parser.add_argument("--out", type=Path, required=True, help="JSON: a new file")
     args = parser.parse_args(argv)

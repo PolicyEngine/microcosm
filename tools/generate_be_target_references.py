@@ -944,14 +944,8 @@ UNEMPLOYMENT_LABELS = {
         f"{POLICY_YEAR} (below the line of the national rate of the other payments)"
     ),
 }
-# The self-employment step's rows. 306 say who works: 150 for a first job draw, which
-# gives lone mothers and childless women their own job rates, and 156 for the draw of
-# main self-employment. 14 more hold what self-employed people earn, by class. All come
-# from ten Chronicle packages that reach the feed together, from lfst_hhindws and from
-# the job step's own facts. Without the ten there are no rows. The builder reads the
-# same names, weights and cells.
+# The two work draws switch together. The 14 income rows have their own switch.
 SELF_PARKED = "requires_self_employment_step"
-# Each switch on its own: "active" turns on the 306 rows, or the 14.
 SELF_STATUS = SELF_PARKED
 SELF_INCOME_STATUS = SELF_PARKED
 SELF_DECISION, SELF_INCOME_DECISION = SESSION_DECISION, "pending_d4718"
@@ -991,7 +985,7 @@ SELF_LABELS = {
 }
 SELF_REASON = (
     "The self-employment step is off. be.jobs.choose_women and be.self.choose read "
-    "this row only when all 306 rows of the step are active and none is exempt. "
+    "this row only when all {rows} rows of the step are active and none is exempt. "
     "Turning them on needs an independent review of the rows."
 )
 SELF_NOTE = (
@@ -1007,12 +1001,13 @@ SELF_INCOME_NOTE = (
     "The map of self-employment income reads this class after calibration."
 )
 # What the rows add to the description of precal_references.json.
-SELF_SENTENCE = (
-    " The self-employment step's 306 rows say who works: RSZ/ONSS women employees over "
+_WORK_SENTENCE = (
+    " The self-employment step's {rows} rows say who works: RSZ/ONSS women employees over "
     "Statbel's residents, and Eurostat's self-employed people over its population. 14 "
     "rows hold INASTI's classes of self-employment income. The weights come from other "
     "pinned facts, and reference_inventory.json shows how."
 )
+SELF_SENTENCE = _WORK_SENTENCE.format(rows=306)
 # The women who get rates of their own, and Eurostat's code for their households.
 WOMEN_FIRST_AGE, WOMEN_LAST_AGE = 25, 49
 WOMEN_AGES = tuple(
@@ -1021,8 +1016,84 @@ WOMEN_AGES = tuple(
     if WOMEN_FIRST_AGE <= lower <= WOMEN_LAST_AGE
 )
 ALL_WOMEN_AGES = f"{WOMEN_FIRST_AGE}_{WOMEN_LAST_AGE}"
-WOMEN_HOMES = {"lone_mothers": "A1_CH", "women_without_children": "A_NCH"}
+LONE_HOME, CHILDLESS_HOME = "lone_mothers", "women_without_children"
+WOMEN_HOMES = {LONE_HOME: "A1_CH", CHILDLESS_HOME: "A_NCH"}
 OTHER_MOTHERS = "other_mothers"
+
+# Keep the old rule until the feed has both household tables by number of children.
+# The builder and the report read the same choice. No draw chooses from its people.
+SPLIT_MOTHERS = False
+YOUNG, LARGE, OLDER = "young", "young_large", "older"
+CHILD_GROUPS = (YOUNG, LARGE, OLDER)
+FIVE_YEARS = (25, 30, 35, 40, 45, 50)
+POOLED = (25, 50)
+
+
+class WomenGroup(NamedTuple):
+    """A factor uses the women in this home and these child groups.
+
+    Consecutive ages bound a cell, up to but excluding the second age. Ages
+    outside the first draw take the jobs left in the ordinary draw. Main work
+    always uses the rows and factor of the whole home group.
+    """
+
+    code: int
+    name: str
+    home: str
+    children: tuple[str, ...]
+    first: tuple[int, ...]
+    main: tuple[int, ...]
+
+
+def women_groups():
+    """The groups in the order of the first draw."""
+    lone, none = LONE_HOME, CHILDLESS_HOME
+    other = OTHER_MOTHERS
+    if not SPLIT_MOTHERS:
+        return (
+            WomenGroup(1, lone, lone, CHILD_GROUPS, POOLED, POOLED),
+            WomenGroup(2, none, none, (), FIVE_YEARS, FIVE_YEARS),
+            WomenGroup(3, other, other, CHILD_GROUPS, (), FIVE_YEARS),
+        )
+    return (
+        WomenGroup(1, "lone_under_6", lone, (YOUNG, LARGE), POOLED, POOLED),
+        WomenGroup(2, "lone_6_plus", lone, (OLDER,), POOLED, POOLED),
+        WomenGroup(
+            3,
+            "other_under_6_one_two",
+            other,
+            (YOUNG,),
+            (25, 30, 35, 40, 50),
+            (25, 35, 50),
+        ),
+        WomenGroup(
+            4, "other_under_6_three_plus", other, (LARGE,), (25, 35, 50), (25, 35, 50)
+        ),
+        WomenGroup(5, "other_6_plus", other, (OLDER,), (25, 35), FIVE_YEARS),
+        WomenGroup(6, none, none, (), (35, 40, 45, 50), FIVE_YEARS),
+    )
+
+
+def women_job_rows():
+    """Every underlying five-year band, even when the draw pools several."""
+    return [
+        (region, group.name, age)
+        for region in REGIONS
+        for group in women_groups()
+        for age, lower, upper in WOMEN_AGES
+        if group.first and group.first[0] <= lower and upper <= group.first[-1]
+    ]
+
+
+def work_row_count():
+    first = len(women_job_rows()) * (len(JOB_QUARTERS) + 1)
+    return first + 2 * len(REGIONS) * len(main_work_groups())
+
+
+def work_sentence():
+    return _WORK_SENTENCE.format(rows=work_row_count())
+
+
 MAIN_WORK_AGES = (
     ("15_24", 15, 25),
     *((f"{age}_{age + 4}", age, age + 5) for age in range(25, 65, 5)),
@@ -1036,8 +1107,7 @@ SURVEY_AGES = {
 }
 SURVEY_ALL_AGES = "Y_GE15"
 # The published figures of the step's packages, every one of them. Generation refuses a
-# feed with another figure in any cell. The weights and the class edges come from the
-# first six tables, and the builder works them out again. No weight reads the others.
+# feed with another figure in any cell. The builder works out the weights again.
 # By sex and area: self-employed people and everybody, of 15 to 64.
 SELF_REGIONS = {
     ("male", "BE"): ("452800", "3750300"),
@@ -1115,6 +1185,13 @@ SELF_YOUNGEST = {
     "Y6-11": ("367900", "290400"),
     "Y_GE12": ("272000", "222400"),
     "NAP": ("741500", "594200"),
+}
+# With a youngest child under six, by number of children. The first two counts
+# are people and workers in lfst_hhacwnc, the last lone mothers in lfst_hhaceday.
+YOUNG_MOTHERS = {
+    1: ("203400", "155200", "20300"),
+    2: ("203900", "161300", "19500"),
+    "GE3": ("112800", "62000", "13500"),
 }
 # INASTI's people by class of income, and those whose income it doesn't know.
 SELF_PEOPLE = {
@@ -4157,10 +4234,10 @@ def main_work_groups():
         *(("women", age, "female", (age,)) for age in alone),
         *(
             (group, age, "female", (age,))
-            for group in ("women_without_children", OTHER_MOTHERS)
+            for group in (CHILDLESS_HOME, OTHER_MOTHERS)
             for age in grouped
         ),
-        ("lone_mothers", ALL_WOMEN_AGES, "female", tuple(grouped)),
+        (LONE_HOME, ALL_WOMEN_AGES, "female", tuple(grouped)),
     ]
 
 
@@ -4186,7 +4263,7 @@ def _survey_set(table, who, what, by, measure, code, name, values, **shared):
 
 
 def _survey_packages():
-    """Eurostat's packages: seven tables, each record set with every one of its cells."""
+    """Eurostat's tables, each record set with every one of its cells."""
 
     ages = (*SURVEY_AGES.values(), SURVEY_ALL_AGES)
     homes = {
@@ -4200,7 +4277,7 @@ def _survey_packages():
     residents = "residents", "people", "POP"
     of_15_to_64 = {"age": "Y15-64"}
     of_25_to_49 = {"age": "Y25-49"}
-    return {
+    packages = {
         f"eurostat-{table.replace('_', '-')}-{POLICY_YEAR}": dict(sets)
         for table, sets in {
             "lfsa_egaps": [
@@ -4308,6 +4385,29 @@ def _survey_packages():
             ],
         }.items()
     }
+    if SPLIT_MOTHERS:
+        # The age tables fix n_child at TOTAL. Only these sets vary it.
+        for table, what, measure, code, filters in (
+            ("lfst_hhacwnc", *residents, {"wstatus": "POP"}),
+            ("lfst_hhacwnc", *in_work, {"wstatus": "EMP"}),
+            ("lfst_hhaceday", "residents", "people", "THS_PER", {"phhcomp": "A1_CH"}),
+        ):
+            name, declared = _survey_set(
+                table,
+                "female",
+                what,
+                "by_number_of_children",
+                measure,
+                code,
+                "n_child",
+                YOUNG_MOTHERS,
+                agechild="Y_LT6",
+                **filters,
+                **of_25_to_49,
+            )
+            package = f"eurostat-{table.replace('_', '-')}-{POLICY_YEAR}"
+            packages.setdefault(package, {})[name] = declared
+    return packages
 
 
 def _income_set(record_set, source, unit, period, cells):
@@ -4482,7 +4582,7 @@ def _income_packages():
 
 
 def self_employment_packages():
-    """The ten packages that reach the feed together, and lfst_hhindws apart."""
+    """The packages that reach the feed together, and lfst_hhindws apart."""
 
     packages = {**_survey_packages(), **_income_packages()}
     homes = f"eurostat-lfst-hhindws-{POLICY_YEAR}"
@@ -4518,17 +4618,28 @@ def _set_selector(record_set, declared, pins):
 def self_employment_facts(inventory):
     """The facts of the step's packages, by record set and cell, or None without any.
 
-    The ten packages come in one Chronicle change, so a feed that holds some of them is
-    refused, and so is one without lfst_hhindws. Each record set must hold exactly its
+    A partial set of packages is refused, as is a feed with those packages but
+    without lfst_hhindws. Each record set must hold exactly its
     published cells, each an observation from the named source in the named unit.
     """
 
-    ten, homes = self_employment_packages()
-    if not any(inventory.cells(name) for sets in ten.values() for name in sets):
+    required, homes = self_employment_packages()
+    if not SPLIT_MOTHERS and (
+        any(
+            inventory.cells(_women_by_number(what))
+            for what in ("residents", "employed")
+        )
+        or any(
+            isinstance(name, str) and name.startswith("eurostat.lfst_hhaceday.")
+            for name in inventory.by_record_set
+        )
+    ):
+        raise ValueError("The feed has figures by family size but the rule does not.")
+    if not any(inventory.cells(name) for sets in required.values() for name in sets):
         return None
     short = sorted(
         package
-        for package, sets in {**ten, **homes}.items()
+        for package, sets in {**required, **homes}.items()
         if not all(inventory.cells(name) for name in sets)
     )
     if short:
@@ -4537,7 +4648,7 @@ def self_employment_facts(inventory):
             f"whole: {short}."
         )
     facts = {}
-    for sets in ({**ten, **homes}).values():
+    for sets in ({**required, **homes}).values():
         for record_set, declared in sets.items():
             cells = facts[record_set] = {
                 cell: inventory.one(record_set, dimensions=pins)
@@ -4563,6 +4674,18 @@ def self_employment_facts(inventory):
 
 def _survey_id(table, who, what, by):
     return f"eurostat.{table}.cy{POLICY_YEAR}.{who}.{what}.{by}"
+
+
+def _lone_children():
+    return _survey_id("lfst_hhaceday", "female", "residents", "by_number_of_children")
+
+
+def _women_by_number(what):
+    return _survey_id("lfst_hhacwnc", "female", what, "by_number_of_children")
+
+
+def _women_by_child_age(what):
+    return _survey_id("lfst_hhacwnc", "female", what, "by_age_of_youngest_child")
 
 
 def _survey_ages(who, what):
@@ -4605,10 +4728,12 @@ def reviewed_self_figures():
                 figures[place, home] = figure
     for age, counts in SELF_YOUNGEST.items():
         for what, count in zip(("residents", "employed"), counts, strict=True):
-            place = _survey_id(
-                "lfst_hhacwnc", "female", what, "by_age_of_youngest_child"
-            )
-            figures[place, age] = count
+            figures[_women_by_child_age(what), age] = count
+    if SPLIT_MOTHERS:
+        for number, (people, workers, lone) in YOUNG_MOTHERS.items():
+            figures[_women_by_number("residents"), number] = people
+            figures[_women_by_number("employed"), number] = workers
+            figures[_lone_children(), number] = lone
     for activity, people in SELF_PEOPLE.items():
         for income, count in people.items():
             status = "unknown" if income == "unknown" else "known"
@@ -4641,6 +4766,9 @@ def check_self_figures(facts):
     """
 
     figures = reviewed_self_figures()
+    found_cells = {(name, cell) for name, cells in facts.items() for cell in cells}
+    if found_cells != figures.keys():
+        raise ValueError("The facts must cover exactly the cells of the selected rule.")
     for record_set, cells in facts.items():
         for cell, fact in cells.items():
             found, figure = _value(fact), figures.get((record_set, cell))
@@ -4661,44 +4789,108 @@ def region_factor(region, sex):
     return rate(region) / rate("BE")
 
 
-def women_group_factors():
-    """Each group's job factor and main-work factor, among women of 25 to 49.
-
-    Eurostat prints people in work and the percentage of them who are self-employed.
-    The rest are counted as employees. Other mothers are all women less the two groups
-    that Eurostat prints, count by count. A factor is the group's rate over the rate of
-    all women.
-    """
+def _home_counts():
+    """People, workers and self-employed workers. The other homes are the remainder."""
 
     def counts(home):
-        everybody, in_work, share = map(Fraction, SELF_HOMES[home])
-        working = in_work * share / 100
-        return everybody, in_work - working, working
+        people, work, share = map(Fraction, SELF_HOMES[home])
+        return people, work, work * share / 100
 
     total = counts("TOTAL")
-    groups = {group: counts(home) for group, home in WOMEN_HOMES.items()}
-    groups[OTHER_MOTHERS] = tuple(
-        whole - sum(parts)
-        for whole, *parts in zip(total, *groups.values(), strict=True)
+    homes = {group: counts(home) for group, home in WOMEN_HOMES.items()}
+    homes[OTHER_MOTHERS] = tuple(
+        whole - sum(parts) for whole, *parts in zip(total, *homes.values(), strict=True)
     )
-    return {
-        group: tuple(
-            (count / everybody) / (whole / total[0])
-            for count, whole in zip(others, total[1:], strict=True)
+    return total, homes
+
+
+def _totals(rows):
+    return tuple(map(sum, zip(*rows, strict=True)))
+
+
+def _mother_counts(total, homes):
+    """Divide each kind of home by the youngest child's age and family size.
+
+    Eurostat gives work by child group and work by home, but not both together.
+    Assume the same gap in points in each child group. If k is the lone share
+    and d the gap, other mothers work at the group's rate plus k*d. Lone
+    mothers work at that rate less (1-k)*d. Their published work fixes d.
+    """
+    people, work, _ = total
+    none, none_work, _ = homes[CHILDLESS_HOME]
+    lone, lone_work, _ = homes[LONE_HOME]
+    small = _totals([map(Fraction, YOUNG_MOTHERS[n]) for n in (1, 2)])
+    large = tuple(map(Fraction, YOUNG_MOTHERS["GE3"]))
+    # Subtract to keep the rounding difference in the older group.
+    older = tuple(
+        whole - one - two
+        for whole, one, two in zip(
+            (people - none, work - none_work, lone), small, large, strict=True
         )
-        for group, (everybody, *others) in groups.items()
+    )
+    counts = {YOUNG: small, LARGE: large, OLDER: older}
+    expected = sum(single * workers / size for size, workers, single in counts.values())
+    scale = sum(single * (1 - single / size) for size, _, single in counts.values())
+    gap = (expected - lone_work) / scale
+    parts = {}
+    for child, (size, workers, single) in counts.items():
+        other_rate = workers / size + single / size * gap
+        for home, number, rate in (
+            (LONE_HOME, single, other_rate - gap),
+            (OTHER_MOTHERS, size - single, other_rate),
+        ):
+            population, _, self_employed = homes[home]
+            parts[home, child] = (
+                number,
+                number * rate,
+                number * self_employed / population,
+            )
+    return parts
+
+
+def women_group_counts():
+    """Refuse any loss of people, work or self-employment, even within a home group."""
+    total, homes = _home_counts()
+    parts = _mother_counts(total, homes) if SPLIT_MOTHERS else {}
+    groups = women_groups()
+    counts = {
+        group.name: _totals([parts[group.home, child] for child in group.children])
+        if SPLIT_MOTHERS and group.children
+        else homes[group.home]
+        for group in groups
+    }
+    if _totals(counts.values()) != total or any(
+        _totals([counts[g.name] for g in groups if g.home == home]) != whole
+        for home, whole in homes.items()
+    ):
+        raise ValueError(
+            "The groups must add up exactly in people, work and self-employment."
+        )
+    return counts
+
+
+def women_group_factors():
+    """Job and main-work rates relative to all women of 25 to 49."""
+    (people, work, self_employed), _ = _home_counts()
+    return {
+        group: (
+            ((workers - main) / size) / ((work - self_employed) / people),
+            (main / size) / (self_employed / people),
+        )
+        for group, (size, workers, main) in women_group_counts().items()
     }
 
 
 def main_work_weight(region, group):
-    """What a national count of self-employed people is multiplied by in one cell."""
-
+    """A group's main-work rate stays pooled over children of all ages."""
     if group == "men":
         return region_factor(region, "male")
     factor = region_factor(region, "female")
     if group == "women":
         return factor
-    return factor * women_group_factors()[group][1]
+    (people, _, main), homes = _home_counts()
+    size, _, workers = homes[group]
+    return factor * (workers / size) / (main / people)
 
 
 def class_split(activity, income):
@@ -4806,7 +4998,7 @@ def job_row_selectors():
 
 
 def self_row_cells():
-    """What each of the 320 rows must read, by name: a selector, its facts and a weight.
+    """What each row must read, by name: a selector, its facts and a weight.
 
     ``members`` counts the facts. ``weight`` is exact, or None for a plain count. The
     record sets of RSZ and Statbel are left out, as in job_row_selectors.
@@ -4823,7 +5015,7 @@ def self_row_cells():
 
     jobs, cells = job_row_selectors(), {}
     factors = women_group_factors()
-    for region, group, (age, *_) in itertools.product(REGIONS, WOMEN_HOMES, WOMEN_AGES):
+    for region, group, age in women_job_rows():
         for quarter in JOB_QUARTERS:
             cells[women_employees_name(region, group, age, quarter)] = cell(
                 jobs[job_employees_name(region, "female", age, quarter)],
@@ -4900,7 +5092,7 @@ def check_self_rows(references):
 
     The kernels compare only units. A row could read another sex or age, a quarter
     twice, residents for self-employed people, or carry another region's or group's
-    weight, and nothing else would stop it. The 306 rows come together, and so do the
+    weight, and nothing else would stop it. The work rows come together, and so do the
     14: a part of them is refused.
     """
 
@@ -4993,7 +5185,7 @@ def _self_row(inventory, facts, weight=None, **fields):
 
 
 def self_work_references(inventory, facts):
-    """The 306 rows that say who works: 150 for the first job draw, 156 for main work.
+    """The first job draw's rows and the 156 rows of main work.
 
     An employees row is RSZ's count of one region, age and quarter times the group's job
     factor. A self-employed row is Eurostat's national count of one sex and age times
@@ -5011,13 +5203,17 @@ def self_work_references(inventory, facts):
         "method_card": "BE-MC3",
         "method_card_status": SELF_DECISION,
         "measure_kind": "prepared_column",
-        **({"note": SELF_NOTE} if active else {"reason": SELF_REASON}),
+        **(
+            {"note": SELF_NOTE}
+            if active
+            else {"reason": SELF_REASON.format(rows=work_row_count())}
+        ),
     }
     jobs = {**shared, "family": "women_employee_rates"}
     main = {**shared, "family": "main_work_rates", "category": "eurostat.labour_force"}
     ages = {age: (age_class, bands) for age, age_class, _, _, bands in JOB_AGES}
     factors = women_group_factors()
-    groups = list(itertools.product(REGIONS, WOMEN_HOMES, WOMEN_AGES))
+    groups = women_job_rows()
     rows = []
 
     def add(members, weight=None, *, use, ageing, snapshot, **fields):
@@ -5027,7 +5223,7 @@ def self_work_references(inventory, facts):
         )
         rows.append(row)
 
-    for (region, group, (age, *_)), quarter in itertools.product(groups, JOB_QUARTERS):
+    for (region, group, age), quarter in itertools.product(groups, JOB_QUARTERS):
         add(
             [
                 employees[quarter, JOB_SEXES["female"], ages[age][0], district]
@@ -5042,7 +5238,7 @@ def self_work_references(inventory, facts):
             snapshot=f"RSZ/ONSS women employees living in the region at the end of {quarter}",
             **jobs,
         )
-    for region, group, (age, *_) in groups:
+    for region, group, age in groups:
         add(
             [residents[region, "female", band] for band in ages[age][1]],
             name=women_residents_name(region, group, age),
@@ -5136,7 +5332,7 @@ def self_income_references(inventory, facts):
 
 
 def self_employment_references(inventory):
-    """The step's 320 rows and the facts behind them, or none and None without them."""
+    """The step's rows and the facts behind them, or none and None without them."""
 
     facts = self_employment_facts(inventory)
     if facts is None:
@@ -5163,7 +5359,7 @@ def add_self_references(precal, labels, description, operations, rows):
         {**labels, **SELF_LABELS},
         # Without the unemployment step the text still says "identity and sums only".
         description.replace(IDENTITY_SENTENCE, "No observation is carried.")
-        + SELF_SENTENCE,
+        + work_sentence(),
         list(dict.fromkeys([*operations, "linear_combination"])),
     )
 
@@ -5290,7 +5486,7 @@ def _self_evidence(facts):
     def keyed(*groups):
         return _keyed(list(itertools.chain(*groups)), "aggregate_fact_key")
 
-    ten, homes = self_employment_packages()
+    required, homes = self_employment_packages()
     regions = []
     for sex, region in itertools.product(SEXES, REGIONS):
         above = _survey_id("lfst_r_lfe2estat", sex, "self_employed", "by_region")
@@ -5313,6 +5509,10 @@ def _self_evidence(facts):
         )
         for fact in read(_survey_id(table, "female", what, by_home), *SELF_HOMES)
     ]
+    if SPLIT_MOTHERS:
+        for what in ("residents", "employed"):
+            of_women += read(_women_by_number(what), *YOUNG_MOTHERS)
+        of_women += read(_lone_children(), *YOUNG_MOTHERS)
     study = f"fps_social_security.actuarial_study_2022.cy{SELF_STUDY_YEAR}."
     splits = []
     for (activity, income), (cut, *edges) in SELF_CUTS.items():
@@ -5352,7 +5552,7 @@ def _self_evidence(facts):
     return {
         "packages": {
             package: sum(len(declared["cells"]) for declared in sets.values())
-            for package, sets in {**ten, **homes}.items()
+            for package, sets in {**required, **homes}.items()
         },
         "rounding": (
             "Every factor and share is worked out as an exact fraction. A row's weight "
@@ -5370,6 +5570,17 @@ def _self_evidence(facts):
                 "Other mothers are all women less the two printed groups, count by "
                 "count. A factor is the group's rate over that of all women"
             ),
+            **(
+                {
+                    "child_groups": (
+                        "The gap in work rates between lone and other mothers is the same "
+                        "in each child group. It gives the published number of lone mothers "
+                        "in work. Self-employment per person stays constant by kind of home."
+                    )
+                }
+                if SPLIT_MOTHERS
+                else {}
+            ),
             "class_split": (
                 "1 + cut - 2 x (mean - lower edge) / (upper edge - lower edge), with "
                 "the study's mean and edges"
@@ -5386,8 +5597,13 @@ def _self_evidence(facts):
         "class_splits": splits,
         "income_classes": classes,
         "read_by_no_row": (
-            "The packages also hold men's percentages by household, women by the age of "
-            "their youngest child, the study's figures by sex, and people whose income "
+            "The packages also hold men's percentages by household, "
+            + (
+                "totals by youngest child, "
+                if SPLIT_MOTHERS
+                else "women by the age of their youngest child, "
+            )
+            + "the study's figures by sex, and people whose income "
             "INASTI doesn't know. No row and no weight reads them."
         ),
     }

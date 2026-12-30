@@ -422,6 +422,21 @@ def test_the_whole_graph_compiles_with_every_step(with_self):
     state, changed, made = with_self
     if state == "off":
         pytest.skip("test_be_unemployment compiles this one.")
+    _check_whole_graph(changed, made)
+
+
+def test_the_whole_graph_compiles_with_the_mothers_split(monkeypatch, tmp_path):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", True)
+    changed = self_on.turn_self_employment_on(
+        monkeypatch, tmp_path, pensions=True, amounts=True, unemployment=True
+    )
+    made = builder.documents()
+    draw = _node(made["transport_graph.json"], "be.jobs.choose_women")
+    assert len(json.loads(draw["params"]["assignment"])["cells"]) == 36
+    _check_whole_graph(changed, made)
+
+
+def _check_whole_graph(changed, made):
     compiled = compile_graph(on.compose(changed, made))
     order = list(compiled.order)
     places = [
