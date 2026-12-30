@@ -506,12 +506,14 @@ def _update_dtype(digest: hashlib._Hash, dtype: object) -> None:
 def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
     """Add one column's dtype, its length and its values, but not its index.
 
-    ``_update_dtype`` adds the dtype, which with the length fixes how many
-    bytes follow. A column of a NumPy dtype other than object adds the memory
-    it stores, and a masked column (``Int64``, ``boolean``, ``Float64``) the
-    memories of its values and its mask, so a NaN's payload, the sign of a
-    zero, a value under a null and a bool byte other than 0 or 1 all enter. Every other column (object, string, categorical, a datetime with
-    a time zone) adds its values one at a time through ``_update_scalar``.
+    ``_update_dtype`` adds the dtype. A column of a NumPy dtype other than
+    object adds the memory it stores, and a masked column (``Int64``,
+    ``boolean``, ``Float64``) the memories of its values and its mask, so a
+    NaN's payload, the sign of a zero, a value under a null and a bool byte
+    other than 0 or 1 all enter; for these the dtype and the length fix how
+    many bytes follow. Every other column (object, string, categorical, a
+    datetime with a time zone) adds its values one at a time through
+    ``_update_scalar``, which writes each value after its own length.
     ``_context_digest`` adds each table's index once, before its columns.
     """
 

@@ -815,12 +815,12 @@ lock unchanged:
     node before its result is applied or stored and the run stops: the
     store is unchanged, the failed run's in-memory population is not. The
     comparison hashes the memory each NumPy or masked column stores, so a
-    bool byte that such a write sets to 2 counts as a change. Writes through private
-    attributes (`_data`, `_ndarray`, `_mgr`, the view object's `_owner`),
-    raw pointers and pyarrow `Buffer` memoryviews are not guarded and can
-    reach undeclared columns; the pyarrow case predates this change. A
-    kernel that keeps an array and writes into it with one of these while a
-    later node runs is caught only if that later node reads the column. A
+    bool byte that such a write sets to 2 counts as a change. Writes through
+    private attributes (`_data`, `_ndarray`, `_mgr`, the view object's
+    `_owner`), raw pointers and pyarrow `Buffer` memoryviews are not guarded
+    and can reach undeclared columns; the pyarrow case predates this change.
+    A kernel that keeps an array and writes into it with one of these while
+    a later node runs is caught only if that later node reads the column. A
     table a kernel derives from its context without copying and keeps after
     the context is freed holds read-only memory nothing else refers to, so
     pandas writes into it raise; copy it first. No workspace code writes

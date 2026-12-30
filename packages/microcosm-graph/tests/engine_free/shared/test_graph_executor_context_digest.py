@@ -4,10 +4,12 @@ The executor hashes each step's input with ``_context_digest`` before and after
 the step's ``run``, and refuses the step when the two digests differ. Two
 inputs digest alike only when every value, dtype, null, column name and column
 position agrees: a column's dtype enters through its ``repr``, which names a
-string column's storage and missing-value marker, and a NumPy or masked
-column's values enter as the bytes it stores, so NaN payloads, the sign of
-zero, values under a null and bool bytes other than 0 and 1 all count. Memory
-layout does not count: a strided column digests as its contiguous copy does.
+string column's storage and missing-value marker (a categorical dtype through
+its ordered flag, its categories' dtype and every category), and a NumPy or
+masked column's values enter as the bytes it stores, so NaN payloads, the sign
+of zero, values under a null and bool bytes other than 0 and 1 all count.
+Memory layout does not count: a strided column digests as its contiguous copy
+does.
 Invented columns only: no data file, no store and no engine.
 """
 
@@ -293,6 +295,28 @@ def test_categoricals_that_differ_in_an_unused_category_digest_differently() -> 
     second = pd.Series(pd.Categorical(["c0", "c1"], categories=renamed))
     assert repr(first.dtype) == repr(second.dtype), "the repr leaves c120 out"
     assert _column_digest(first) != _column_digest(second)
+
+
+def test_a_categorical_dtype_enters_with_its_ordered_flag_and_categories_dtype() -> (
+    None
+):
+    """Equal codes and category values, told apart by the dtype's other parts."""
+
+    values = ["x", "y", "x"]
+    unordered = pd.Series(pd.Categorical(values, categories=["x", "y"]))
+    ordered = pd.Series(pd.Categorical(values, categories=["x", "y"], ordered=True))
+    assert _column_digest(unordered) != _column_digest(ordered)
+    nullable_categories = pd.Series(
+        pd.Categorical([1, 2, 1], categories=pd.Index([1, 2], dtype="Int64"))
+    )
+    numpy_categories = pd.Series(
+        pd.Categorical([1, 2, 1], categories=pd.Index([1, 2], dtype="int64"))
+    )
+    assert (
+        nullable_categories.cat.categories.to_numpy().tolist()
+        == numpy_categories.cat.categories.to_numpy().tolist()
+    )
+    assert _column_digest(nullable_categories) != _column_digest(numpy_categories)
 
 
 # ----------------------------------------------------------------------
