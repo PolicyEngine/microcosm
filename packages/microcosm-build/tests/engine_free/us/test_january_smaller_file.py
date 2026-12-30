@@ -376,6 +376,7 @@ def fail_after_scoring(m):
         m.folder / "certification_failures.json",
         dict(attempts=[dict(step="build_checks")]),
     )
+    dump(m.run / "certify-sup/RESULT.json", dict(refusal=None, returncode=1))
 
 
 @pytest.mark.parametrize(
@@ -636,7 +637,7 @@ def test_states(app, ca, other, status, note):
     state = app.read(app.MEMORY)
     assert state["history"][-1]["exits"][-1] == ["Home count", status]
     assert state["go"] == (status == 0)
-    assert ("NOTE" in app.REPORT.read_text()) == note
+    assert ("NOTE over" in app.REPORT.read_text()) == note
     if len(other) > 1:
         assert state["largest"] == 1
 
@@ -661,6 +662,87 @@ def test_retry(app):
     assert app.main(["certify", "--again-after-we-wrote"]) == 1
     assert "extra attempt was used" in app.REPORT.read_text()
     assert (app.HERE / "starts").read_text().splitlines() == ["1 1", "1 1"]
+
+
+def fail_stage(m, stage):
+    """Let one stage of the stand-in supervisor end with exit code 1."""
+    path = m.HERE / "stages.py"
+    whole = path.read_text()
+    path.write_text(
+        whole.replace("returncode=0)", f"returncode=int(stage == {stage!r}))")
+    )
+    assert path.read_text() != whole
+    return lambda: path.write_text(whole)
+
+
+@pytest.mark.parametrize("stage", ["preflight-release", "publisher-preflight"])
+def test_later_step(app, stage):
+    """A step after certification fails twice; the driver then goes on there."""
+    m = app
+    sample(m.HERE, [6, 1])
+    mend = fail_stage(m, stage)
+    assert m.main(["check"]) == m.main(["build"]) == 0
+    assert m.main(["certify"]) == 1
+    assert not m.built.exists()
+    assert m.main(["certify"]) == 1
+    assert "wait for our reply" in m.REPORT.read_text()
+    for _ in range(2):
+        assert m.main(["certify", "--again-after-we-wrote"]) == 1
+        assert "Certification exited 1" in m.REPORT.read_text().splitlines()[-1]
+    mend()
+    assert m.main(["certify", "--again-after-we-wrote"]) == 0
+    assert m.read(m.MEMORY)["certified"]
+    stages = (m.HERE / "stages").read_text().splitlines()
+    assert stages.count("certify") == stages.count("release") == 1
+    assert stages.count(stage) == 4
+
+
+def test_certification_ends_without_its_window(app):
+    """The supervisor finished alone: no acceptance file, and the hand-over stays."""
+    m = app
+    sample(m.HERE, [6, 1])
+    mend = fail_stage(m, "publisher-preflight")
+    assert m.main(["check"]) == m.main(["build"]) == 0
+    handover = m.built.read_bytes()
+    assert m.main(["certify"]) == 1
+    mend()
+    (m.run / "certify-sup/ACCEPTED").unlink()
+    m.built.write_bytes(handover)
+    assert m.main(["certify"]) == 1
+    assert "wait for our reply" in m.REPORT.read_text()
+    assert m.main(["certify", "--again-after-we-wrote"]) == 0
+    assert (m.HERE / "stages").read_text().splitlines().count("certify") == 1
+
+
+@pytest.mark.parametrize("fault", ["data", "record"])
+def test_later_step_keeps_the_counted_file(app, fault):
+    m = app
+    sample(m.HERE, [6, 1])
+    fail_stage(m, "publisher-preflight")
+    assert m.main(["check"]) == m.main(["build"]) == 0
+    assert m.main(["certify"]) == 1
+    data = next(m.run.glob("release-out/*/artifacts/data.h5"))
+    if fault == "data":
+        data.write_bytes(data.read_bytes() + b"x")
+    else:
+        path = data.parents[1] / "build_record.json"
+        dump(path, seal(m.read(path) | {"built_at": "later"}))
+    starts = (m.HERE / "starts").read_text()
+    assert m.main(["certify", "--again-after-we-wrote"]) == 1
+    words = {"data": "The data changed", "record": "The counted files changed"}
+    assert words[fault] in m.REPORT.read_text()
+    assert (m.HERE / "starts").read_text() == starts
+
+
+def test_restart_before_the_first_log_line(app):
+    assert app.main(["check"]) == 0
+    (app.HERE / app.STOP).write_text("exit(2)")
+    (app.HERE / "exit").write_text("64")
+    for _ in range(2):
+        assert app.main(["build"]) == 1
+        assert "Build exited 64" in app.REPORT.read_text().splitlines()[-1]
+    assert app.main(["stop"]) == 1
+    assert "no run folder" in app.REPORT.read_text()
 
 
 def test_interrupt_and_restart(app, monkeypatch):

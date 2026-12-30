@@ -91,8 +91,12 @@ def cut_args(argv):
         require(flag not in flags, f"Remove {flag}")
 
 
-def dataset(root, state):
-    """Use the same release path and ID that the driver will use."""
+def dataset(root, state, late=False):
+    """Use the same release path and ID that the driver will use.
+
+    The driver removes ROUTE_A_BUILT.json once the build is certified. ``late``
+    allows that; the saved hashes still have to match.
+    """
     run = inside(root, RUN)
     supervisor = inside(root, run / "release-sup")
     accepted = inside(root, supervisor / "ACCEPTED")
@@ -105,25 +109,29 @@ def dataset(root, state):
     cut_args(argv)
     folder = inside(root, run / "release-out" / rid)
     require(folder == root / RUN / "release-out" / rid, "Wrong release folder")
-    built = read(inside(root, "ROUTE_A_BUILT.json"))
-    require(built["release_id"] == rid, "The build and driver IDs differ")
+    path = folder / "build_record.json"
     require(
-        built["state"] == "built"
-        and built["certified"] is False
-        and built["release_gates_failed"] is False
-        and built["build_commit"] == COMMIT,
-        "The build did not pass",
-    )
-    require(
-        built["base_sha256"] == state["base"]
-        and inside(root, run / "base.sha256").read_text()[:64] == state["base"],
+        inside(root, run / "base.sha256").read_text()[:64] == state["base"],
         "The base changed",
     )
-    for key in ("preflight_base", "release_dry_run"):
-        require(re.match(r"returncode=[02](?: |$)", built[key]), f"Check {key}")
-    path = inside(root, built["build_record"])
-    require(path == folder / "build_record.json", "Wrong build record folder")
-    raw = path.read_bytes()
+    handover = inside(root, "ROUTE_A_BUILT.json")
+    if handover.exists() or not late:
+        built = read(handover)
+        require(built["release_id"] == rid, "The build and driver IDs differ")
+        require(
+            built["state"] == "built"
+            and built["certified"] is False
+            and built["release_gates_failed"] is False
+            and built["build_commit"] == COMMIT,
+            "The build did not pass",
+        )
+        require(built["base_sha256"] == state["base"], "The base changed")
+        for key in ("preflight_base", "release_dry_run"):
+            require(re.match(r"returncode=[02](?: |$)", built[key]), f"Check {key}")
+        require(
+            inside(root, built["build_record"]) == path, "Wrong build record folder"
+        )
+    raw = inside(root, path).read_bytes()
     record = json.loads(raw)
     expected = record.pop("record_sha256")
     body = json.dumps(record, sort_keys=True, allow_nan=False).encode()
@@ -247,6 +255,18 @@ def manifests(folder, record_sha):
                 failed = True
             require(not failed, "The final checks failed or stopped after scoring")
         raise StopError("This build is already certified")
+
+
+def scored(run):
+    """The certification ended well, also when no driver was left to accept it."""
+    folder = run / "certify-sup"
+    if (folder / "ACCEPTED").is_file():
+        return True
+    try:
+        result = read(folder / "RESULT.json")
+        return result["returncode"] == 0 and result["refusal"] is None
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def evidence(root):
@@ -503,7 +523,7 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
             expected = sha
         return expected
 
-    def stop(self):
+    def stop(self, asked=False):
         self.step = "Stop helper"
         rc = subprocess.run(
             ["python3", "-I", HERE / STOP, self.root],
@@ -513,8 +533,9 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         ).returncode
         self.event["exits"].append([self.step, rc])
         require(rc != 1, "A step is still running")
-        require(rc != 2, "There is no run folder")
-        require(rc == 0, f"Stop helper exited {rc}")
+        require(rc != 2 or not asked, "There is no run folder")
+        # A start that ended before its first log line left nothing to stop.
+        require(rc in (0, 2), f"Stop helper exited {rc}")
         return f"No step is running, please send us {REPORT}"
 
     def driver(self, certify):
@@ -612,17 +633,21 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         self.step = "Accepted release"
         run = inside(self.root, RUN)
         folder = inside(self.root, run / "release-out" / state["release_id"])
-        if not (self.root / "ROUTE_A_BUILT.json").exists():
+        # Scoring is over and only a later step failed or was cut off. The
+        # driver keeps that certification and goes on after it.
+        late = scored(run) and not state.get("certified")
+        if not late and not (self.root / "ROUTE_A_BUILT.json").exists():
             manifests(folder, state["digest"])
         self.step = "Counted files"
-        dataset(self.root, state)
+        dataset(self.root, state, late)
         require(
             inside(self.root, run / "release-inputs.key").is_file(),
             "Missing release input key",
         )
         self.references()
         self.step = "Earlier certification"
-        manifests(folder, state["digest"])
+        if not late:
+            manifests(folder, state["digest"])
         started = state.get("attempts", 0)
         if any(
             path.exists()
@@ -634,7 +659,7 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
             )
         ):
             started = max(started, 1)
-        require(started < 2, "The extra attempt was used")
+        require(started < 2 or late, "The extra attempt was used")
         require(
             not started or again, "Certification already started, wait for our reply"
         )
@@ -682,7 +707,7 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
                     # A failed settings check can leave only our own evidence.
                     self.root = None
             if command == "stop":
-                return self.stop()
+                return self.stop(asked=True)
             self.step = "Archive"
             if not MEMORY.exists() or not REPORT.exists():
                 self.save()
