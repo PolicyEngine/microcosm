@@ -114,7 +114,8 @@ MEDICARE_IRMAA_HOLDOUT_VARIABLES: tuple[str, ...] = (
 _MODEL_MEASURES = MappingProxyType(
     {
         "part_b": (
-            f"{_PART_B_GROSS} minus {_PART_B_BASE}, for persons with {_ENROLLED}"
+            f"{_PART_B_GROSS} minus {_PART_B_BASE}, for positive gross payers "
+            f"with {_ENROLLED}"
         ),
         "part_d": f"{_PART_D_SURCHARGE}, for persons with {_ENROLLED}",
     }
@@ -223,6 +224,50 @@ def _part_row(
     return row
 
 
+def _part_b_gross_summary(
+    payers: np.ndarray,
+    gross: np.ndarray,
+    base: np.ndarray,
+    weights: np.ndarray,
+    target: float | None,
+) -> dict[str, Any]:
+    """Compare annual premiums on the same population of positive payers."""
+    payer_weights = weights[payers]
+    count = float(payer_weights.sum())
+    total = float((payer_weights * gross[payers]).sum())
+    standard = float((payer_weights * base[payers]).sum())
+    surcharge = float((payer_weights * (gross[payers] - base[payers])).sum())
+    mean_base = standard / count if count else None
+    if target is not None and (not np.isfinite(target) or target < 0):
+        raise ValueError("Part B gross target must be finite and nonnegative.")
+    return {
+        "model_measure": _PART_B_GROSS,
+        "weighted_payers": count,
+        "weighted_aggregate_premiums": total,
+        "average_annual_premium_per_payer": total / count if count else None,
+        "average_monthly_premium_per_payer": total / count / 12 if count else None,
+        "weighted_standard_premiums": standard,
+        "average_annual_standard_premium_per_payer": mean_base,
+        "weighted_surcharge": surcharge,
+        "surcharge_share_of_gross": surcharge / total if total else None,
+        "target_implied_payers_at_standard_premium": (
+            float(target) / mean_base
+            if target is not None and mean_base and mean_base > 0
+            else None
+        ),
+        "diagnosis": (
+            "Microcosm supplies eligibility inputs and take-up. Check their "
+            "weighted coverage for missing payers. PolicyEngine-US defaults "
+            "medicare_part_b_enrolled to medicare_enrolled and computes the "
+            "standard premium and income-related surcharge. Check those formulas "
+            "and prior-income inputs for a per-payer gap. A gross target includes "
+            "surcharges, so dividing by the standard premium alone gives a "
+            "scenario, not an observed payer count. Gross income alone cannot "
+            "identify which component explains a gap."
+        ),
+    }
+
+
 def medicare_irmaa_holdout_payload(
     enrolled: np.ndarray,
     part_b_gross_if_enrolled: np.ndarray,
@@ -232,6 +277,7 @@ def medicare_irmaa_holdout_payload(
     *,
     period: int,
     release_id: str | None = None,
+    part_b_gross_target: float | None = None,
 ) -> dict[str, Any]:
     """Weighted IRMAA payers and annual income-related premiums by Part.
 
@@ -277,7 +323,12 @@ def medicare_irmaa_holdout_payload(
         )
     if np.any(part_d_surcharge < 0):
         raise ValueError(f"{_PART_D_SURCHARGE} must be nonnegative.")
-    part_b_amount = np.where(enrolled_values, part_b_gross - part_b_base, 0.0)
+    # Part A-only enrollees may have an eligibility-based standard premium
+    # but owe no Part B premium.
+    gross_payers = enrolled_values & (part_b_gross > 0)
+    part_b_amount = np.where(gross_payers, part_b_gross - part_b_base, 0.0)
+    if np.any(part_b_gross[enrolled_values] < 0):
+        raise ValueError(f"{_PART_B_GROSS} must be nonnegative for enrollees.")
     if np.any(part_b_amount < 0):
         raise ValueError(
             f"{_PART_B_GROSS} is below {_PART_B_BASE} for an enrolled person."
@@ -326,6 +377,12 @@ def medicare_irmaa_holdout_payload(
         "weight_basis": "person's calibrated household_weight",
         "payer": "a Medicare enrollee with a positive annual income-related premium",
         "weighted_medicare_enrollees": weighted_enrollees,
+        "weighted_enrollees_without_part_b_premium": float(
+            weights[enrolled_values & ~gross_payers].sum()
+        ),
+        "part_b_gross": _part_b_gross_summary(
+            gross_payers, part_b_gross, part_b_base, weights, part_b_gross_target
+        ),
         "benchmark": {
             "source": TRUSTEES_REPORT_2026_TITLE,
             "source_url": TRUSTEES_REPORT_2026_URL,
@@ -363,7 +420,11 @@ def medicare_irmaa_holdout_payload(
 
 
 def medicare_irmaa_holdout_from_sim(
-    simulation: Any, *, period: int, release_id: str | None = None
+    simulation: Any,
+    *,
+    period: int,
+    release_id: str | None = None,
+    part_b_gross_target: float | None = None,
 ) -> dict[str, Any]:
     """Measure aligned person results from the household-batched H5 scorer."""
     results = {
@@ -378,6 +439,7 @@ def medicare_irmaa_holdout_from_sim(
         np.asarray(results[_ENROLLED].weights),
         period=period,
         release_id=release_id,
+        part_b_gross_target=part_b_gross_target,
     )
 
 

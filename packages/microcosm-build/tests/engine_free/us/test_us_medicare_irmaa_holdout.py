@@ -490,3 +490,40 @@ def test_only_the_release_tool_imports_the_holdout():
         '    "us_medicare_irmaa_holdout": "us_medicare_irmaa_holdout.json",\n'
         in certification_record_text
     )
+
+
+def test_part_b_gross_separates_standard_payers_and_surcharges():
+    payload = _payload(
+        [True, True, True, False, True],
+        [1200, 1500, 0, 900, 1800],
+        [1200] * 5,
+        [0] * 5,
+        [3, 2, 4, 7, 0],
+        part_b_gross_target=7200,
+    )
+    gross = payload["part_b_gross"]
+    assert gross["weighted_payers"] == 5
+    assert payload["weighted_enrollees_without_part_b_premium"] == 4
+    assert gross["weighted_aggregate_premiums"] == 6600
+    assert gross["average_annual_premium_per_payer"] == 1320
+    assert gross["average_monthly_premium_per_payer"] == 110
+    assert gross["weighted_standard_premiums"] == 6000
+    assert gross["average_annual_standard_premium_per_payer"] == 1200
+    assert gross["weighted_surcharge"] == 600
+    assert gross["surcharge_share_of_gross"] == pytest.approx(600 / 6600)
+    assert gross["target_implied_payers_at_standard_premium"] == 6
+    assert "Microcosm" in gross["diagnosis"]
+    assert "PolicyEngine-US" in gross["diagnosis"]
+    assert payload["parts"][0]["weighted_payers"] == 2
+    assert payload["parts"][0]["weighted_aggregate_premiums"] == 600
+
+
+def test_part_b_gross_still_reports_without_surcharges():
+    for weight in (0, 2):
+        payload = _payload([True], [1200], [1200], [0], [weight])
+        gross = payload["part_b_gross"]
+        assert gross["weighted_payers"] == weight
+        assert gross["weighted_aggregate_premiums"] == 1200 * weight
+        assert gross["average_annual_premium_per_payer"] == (1200 if weight else None)
+        assert gross["surcharge_share_of_gross"] == (0 if weight else None)
+        assert gross["target_implied_payers_at_standard_premium"] is None
