@@ -223,6 +223,38 @@ def test_sorted_queries_keep_every_draw_and_position(
     assert located.tobytes() == expected_located.tobytes()
 
 
+@pytest.mark.parametrize(
+    "fault", ["columns", "no_columns", "one_dimensional", "infinite", "too_large"]
+)
+def test_the_sorted_query_refuses_rows_as_the_library_refuses_them(
+    fault: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows the library refuses are refused with its own message, after sorting."""
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    forest = _fitted_forest()
+    features = _recipients().to_numpy(copy=True)
+    if fault == "columns":
+        features = features[:, :-1]
+    elif fault == "no_columns":
+        features = features[:, :0]
+    elif fault == "one_dimensional":
+        features = features[:, 0]
+    else:
+        features[-1, 0] = np.inf if fault == "infinite" else 1e300
+
+    def ignore(positions: np.ndarray, predictions: np.ndarray) -> None:
+        del positions, predictions
+
+    with pytest.raises(ValueError) as library:
+        forest.model.predict(
+            features, quantiles=list(qrf._QUANTILE_GRID), interpolation="linear"
+        )
+    with pytest.raises(ValueError) as sorted_query:
+        forest._grid_predictions(features, ignore)
+
+    assert str(sorted_query.value) == str(library.value)
+
+
 def test_a_missing_predictor_value_is_refused_before_the_forest_grows() -> None:
     """quantile-forest 1.4.2 refused a NaN predictor; 1.5 fits with it.
 
