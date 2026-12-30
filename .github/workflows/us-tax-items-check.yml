@@ -1,0 +1,52 @@
+name: US tax items (test copy)
+
+# Test-only branches named us-tax-items-check-*. Prints no amount: the report is
+# encrypted before it leaves the machine. Never merged.
+on:
+  push:
+    branches: ["us-tax-items-check-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked --extra us
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-chronicle_feed
+          path: ${{ runner.temp }}/feed
+          run-id: "51790894915"
+          github-token: ${{ github.token }}
+      - run: |
+          set +e -uo pipefail
+          sudo fallocate -l 16G /swap16 && sudo chmod 600 /swap16 && sudo mkswap -q /swap16 && sudo swapon /swap16; free -g; df -h / | tail -1
+          t=$RUNNER_TEMP; f=$t/feed/consumer_facts.jsonl; mkdir -p "$t/seal" "$t/up"
+          echo "3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e  $f" | sha256sum -c - || exit 1
+          curl -sSfL -o "$t/file.h5" "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z/microcosm_us_2024.h5" || exit 1
+          sha256sum "$t/file.h5" | cut -c1-16
+          run() { /usr/bin/time -f "$1: %M kB at most, %e seconds" -o "$t/time.txt" uv run --no-sync python "tools/$1.py" --h5 "$t/file.h5" --ledger-facts "$f" --out "$t/seal/$1.json" --maximum-microsim-batch-size 5000 > "$t/seal/$1.txt" 2> "$t/seal/$1-errors.txt"; echo "$1: exit code $?"; cat "$t/time.txt"; }
+          run report_us_dependent_returns
+          bash .github/us-read/seal.sh "$t/seal" "$t/up/part.bin"; ls -la "$t/up"
+          [ -s "$t/seal/report_us_dependent_returns.json" ]
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-tax-reports
+          path: ${{ runner.temp }}/up/part.bin
+          retention-days: 14
+      - run: |
+          set +e -uo pipefail; t=$RUNNER_TEMP; R=0
+          for n in own2:report_us_dependent_returns own3:report_us_dependent_returns; do
+            /usr/bin/time -f "%M kB at most, %e seconds" -o "$t/time.txt" uv run --no-sync python ".github/us-read/${n%%:*}.py" "$t/seal/${n#*:}.json" "$t/file.h5" 15000 2> "$t/own-errors.txt" || { R=1; grep -E "^[A-Za-z]*(Error|Exception)" "$t/own-errors.txt" | cut -c1-60; }; cat "$t/time.txt"
+          done; exit $R
