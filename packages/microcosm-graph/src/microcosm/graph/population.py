@@ -1058,7 +1058,10 @@ def storage_equal(
     """Compare physical values and nullable masks exactly, including float bits.
 
     Dense, string and object leaves are compared by content, so a column stays
-    equal to its own persisted-and-reloaded self.  Object leaves are compared
+    equal to its own persisted-and-reloaded self.  The one exception is a
+    ``str`` subclass with its own ``encode`` in a ``StringDtype`` column: its
+    text is compared, as ``str.encode`` gives it, while the store writes what
+    its ``encode`` gives.  Object leaves are compared
     at the ContentStore's own leaf resolution, which is what makes that round
     trip a fixed point: a NumPy floating leaf compares at ``float64`` width and
     a NumPy integer leaf by value, because that is what the store decodes back.
@@ -2819,7 +2822,7 @@ def _storage_parts(series: pd.Series, selected: np.ndarray) -> tuple[bytes, ...]
 
     A masked column gives its values and its mask as they lie in memory.  A
     text column gives the offsets, bytes and null mask of
-    ``text_buffers.column_text_buffers``.  Any other object column gives the
+    ``text_buffers.column_text_buffers``, which encodes each value's text.  Any other object column gives the
     same three: the store's ``object-scalars-v1`` offsets and bytes, built one
     value at a time, and its null mask.  Any other column gives its values and
     its null mask.
@@ -2833,7 +2836,7 @@ def _storage_parts(series: pd.Series, selected: np.ndarray) -> tuple[bytes, ...]
         bitmap = np.ascontiguousarray(mask[selected]).tobytes()
         return values, bitmap
     chosen = series if selected.all() else series[selected]
-    buffers = column_text_buffers(chosen)
+    buffers = column_text_buffers(chosen, as_written=False)
     if isinstance(chosen.dtype, pd.StringDtype):
         offsets, payload, nulls = buffers
         return offsets.tobytes(), payload.tobytes(), nulls.tobytes()

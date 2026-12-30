@@ -1,8 +1,8 @@
 """Text columns as offsets and UTF-8 bytes, without a loop over each value.
 
 The content store, ``storage_equal``, the executor's input check and frame
-checkpoints all turn a column of text into the same two or three arrays. This
-module holds that conversion once, in two layouts:
+checkpoints all turn a column of text into two or three arrays. This module
+holds that conversion once, in two layouts:
 
 - **Untagged** (the store's ``utf8-offsets-v1`` encoding of a ``StringDtype``
   column): int64 offsets, one more than the values and starting at 0, where
@@ -17,6 +17,10 @@ module holds that conversion once, in two layouts:
   then converts one value at a time. ``strings_from_tagged_buffers`` reads it.
 
 ``column_text_buffers`` picks the layout a column is compared and hashed in.
+The arrays are the same everywhere except for a ``str`` subclass with its
+own ``encode`` in a python-storage column: the store and the input check
+take the bytes that ``encode`` gives, and ``storage_equal`` the bytes of
+the value's text.
 
 Python strings are encoded a batch at a time and joined with
 ``bytes.join``. Arrow is used only for columns that pyarrow already stores:
@@ -466,20 +470,24 @@ def strings_from_tagged_buffers(
     )
 
 
-def column_text_buffers(series: pd.Series) -> tuple[np.ndarray, ...] | None:
+def column_text_buffers(
+    series: pd.Series, *, as_written: bool
+) -> tuple[np.ndarray, ...] | None:
     """The buffers in which a column of text is compared and hashed.
 
-    A ``StringDtype`` column's ``string_buffers``, with each value encoded
-    by ``str.encode``; an object column's ``tagged_string_buffers``, when it
-    holds only ``str`` or ``numpy.str_`` values; ``None`` for every other
-    column, which the caller then converts one value at a time. Two columns
-    of one dtype that both get buffers get equal ones exactly when they have
-    the same nulls and their values have the same text.
+    A ``StringDtype`` column's ``string_buffers`` with ``as_written``; an
+    object column's ``tagged_string_buffers``, when it holds only ``str`` or
+    ``numpy.str_`` values; ``None`` for every other column, which the caller
+    then converts one value at a time. With ``as_written``, as the input
+    check needs, two columns of one dtype that both get buffers get equal
+    ones exactly when they have the same nulls and the store writes the same
+    bytes for their values. Without it, as ``storage_equal`` needs, exactly
+    when they have the same nulls and their values have the same text.
     """
 
     dtype = series.dtype
     if isinstance(dtype, pd.StringDtype):
-        return string_buffers(series, as_written=False)
+        return string_buffers(series, as_written=as_written)
     if isinstance(dtype, np.dtype) and dtype == np.dtype(object):
         return tagged_string_buffers(series)
     return None

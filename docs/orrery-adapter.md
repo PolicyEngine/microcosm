@@ -43,8 +43,9 @@ kernels, codecs and evidence capture, which need numpy, pandas, pyarrow
 and microcosm-frame) on first access. A test
 (`packages/microcosm-graph/tests/engine_free/shared/test_graph_execution_overlay_file.py`)
 runs those three calls in an interpreter that refuses to import numpy,
-pandas, microcosm-frame or the store. The package's declared dependencies are
-unchanged.
+pandas, pyarrow, microcosm-frame, the store or the text column module
+(`microcosm.graph.text_buffers`). `microcosm-graph` declares pyarrow as a
+dependency, for the content store's text columns.
 
 A kernel is the implementation of one graph operation, with a declared input,
 output, numerical and execution contract.

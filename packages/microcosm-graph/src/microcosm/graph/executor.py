@@ -526,11 +526,13 @@ def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
     if isinstance(data, np.ndarray) and isinstance(mask, np.ndarray):
         _update_array(digest, data)
         _update_array(digest, mask)
-    elif (buffers := text_buffers.column_text_buffers(series)) is not None:
+    elif (
+        buffers := text_buffers.column_text_buffers(series, as_written=True)
+    ) is not None:
         # A text column adds its length, then its offsets, bytes and (for a
-        # StringDtype) null mask. Each array's size follows from the length
-        # and the last offset, so the column can be read back from what is
-        # hashed.
+        # StringDtype) null mask, each value's bytes as the store writes
+        # them. Each array's size follows from the length and the last
+        # offset, so the stored column can be read back from what is hashed.
         digest.update(_TEXT_BUFFERS_MARKER)
         digest.update(len(series).to_bytes(8, "little"))
         for buffer in buffers:
