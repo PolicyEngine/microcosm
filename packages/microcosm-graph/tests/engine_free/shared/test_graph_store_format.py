@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
+import os
 import re
 import sys
 from collections.abc import Mapping
@@ -215,6 +216,39 @@ def test_a_damaged_payload_is_corrupt_and_names_its_file(tmp_path: Path) -> None
     with pytest.raises(StoreCorrupt) as caught:
         ContentStore(tmp_path / "store").load_bytes(_key("f"))
     assert str(caught.value) == expected
+
+
+def test_an_unreadable_payload_is_written_again_by_the_same_instance(
+    tmp_path: Path,
+) -> None:
+    """A check that cannot read a file stops trusting it, as a failed hash does."""
+    store = ContentStore(tmp_path / "store")
+    values = pd.Series([1.0, 2.0], dtype="float64")
+    store.put_column(_key("a"), values, declared_dtype="float64")
+    path = store.payload_path(_key("a"), "values.npy")
+    path.chmod(0)
+    try:
+        if os.access(path, os.R_OK):
+            pytest.skip("this user reads a file whatever its permissions")
+        relative = path.relative_to(store.root).as_posix()
+        with pytest.raises(StoreCorrupt) as caught:
+            store.metadata(_key("a"))
+        assert str(caught.value) == (
+            f"Stored object {_key('a')}: payload 'values.npy' cannot be read "
+            f"({relative})."
+        )
+
+        store.put_column(_key("b"), values, declared_dtype="float64")
+
+        assert os.access(path, os.R_OK)
+    finally:
+        if path.exists():
+            path.chmod(0o644)
+    pd.testing.assert_series_equal(
+        ContentStore(tmp_path / "store").load_column(_key("b")),
+        values,
+        check_exact=True,
+    )
 
 
 def test_an_object_of_the_earlier_format_names_the_converter(tmp_path: Path) -> None:

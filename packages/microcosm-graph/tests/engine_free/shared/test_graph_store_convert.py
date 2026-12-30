@@ -433,3 +433,54 @@ def test_converting_back_refuses_a_damaged_shared_file(
     assert [path.name for path in folder.iterdir()] == ["meta.json"]
     assert _meta(root, damaged_key)["format"] == _STORE_FORMAT
     assert list((root / "tmp").iterdir()) == []
+
+
+def test_converting_back_copies_nothing_of_an_object_with_a_damaged_payload(
+    earlier: tuple[Path, dict[str, object]],
+) -> None:
+    """Every copy of one object is checked before any reaches its folder."""
+    root, _contents = earlier
+    store_convert.convert_store(root)
+    damaged_key = _key("8")
+    names = list(_meta(root, damaged_key)["payloads"])
+    assert len(names) > 1 and names[-1] == "values.npy"
+    damaged = ContentStore(root).payload_path(damaged_key, "values.npy")
+    data = bytearray(damaged.read_bytes())
+    data[-1] ^= 0x01
+    damaged.write_bytes(bytes(data))
+    folder = root / "objects" / damaged_key[:2] / damaged_key
+
+    relative = damaged.relative_to(root).as_posix()
+    with pytest.raises(StoreCorrupt) as caught:
+        store_convert.convert_store_back(root)
+
+    assert str(caught.value) == (
+        f"Stored object {damaged_key}: payload 'values.npy' failed its "
+        f"size/SHA-256 check ({relative})."
+    )
+    assert [path.name for path in folder.iterdir()] == ["meta.json"]
+    assert _meta(root, damaged_key)["format"] == _STORE_FORMAT
+    assert list((root / "tmp").iterdir()) == []
+
+
+def test_a_conversion_after_a_stopped_conversion_back_names_the_command(
+    earlier: tuple[Path, dict[str, object]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An object holding copies beside a new meta.json points to ``--to-v1``."""
+    root, _contents = earlier
+    store_convert.convert_store(root)
+    with monkeypatch.context() as stopped:
+        _counting_replace(stopped, stop_at=2)
+        with pytest.raises(OSError, match="stopped at replacement 2"):
+            store_convert.convert_store_back(root)
+
+    with pytest.raises(StoreCorrupt) as caught:
+        store_convert.convert_store(root)
+
+    message = str(caught.value)
+    assert f"Stored object {_key('1')} holds " in message
+    assert f"python -m microcosm.graph.store_convert --to-v1 {root}" in message
+    store_convert.convert_store_back(root)
+    store_convert.convert_store(root)

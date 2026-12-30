@@ -147,7 +147,8 @@ def test_replay_engine_less_environment_stops_before_any_kernel(
             store=ContentStore(tmp_path / "run" / "store", codecs={}),
         )
     assert toy.total_calls(registry) == 0
-    assert not any((tmp_path / "run" / "store").rglob("*.*"))
+    # Payload files are named by their SHA-256 alone, so look for any file.
+    assert not any(path.is_file() for path in (tmp_path / "run" / "store").rglob("*"))
 
 
 def test_replay_evidence_flip_is_refused_by_the_loader(tmp_path: Path) -> None:
