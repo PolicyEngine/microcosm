@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import zipfile
 from datetime import datetime
 from importlib import metadata
 from pathlib import Path
@@ -801,3 +802,53 @@ def test_a_token_that_cannot_write_stops_before_the_candidate(
     assert tool.derived == []
     assert not inputs.output.exists()
     assert fakes.calls == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ValueError("the loader refused the candidate"),
+        metadata.PackageNotFoundError("policyengine-us"),
+        ImportError("no module named policyengine_us"),
+        KeyError("person"),
+        TypeError("bad argument"),
+        zipfile.BadZipFile("File is not a zip file"),
+    ],
+    ids=lambda error: type(error).__name__,
+)
+def test_a_certification_error_stops_the_tool_with_its_results_written(
+    inputs, tool, tmp_path, monkeypatch, capsys, error
+):
+    """Certification runs the loader qualification in the tool's process, so
+    a missing package or a damaged wheel fails there; the tool names the
+    failure, exits 2 and has written the part's results."""
+
+    from test_support.microcosm_build.finish_commands import install_fake_commands
+
+    fakes = install_fake_commands(monkeypatch)
+
+    def failing_probe(path, *, require_wheels, compatibility_wheels):
+        raise error
+
+    monkeypatch.setattr(contract, "run_native_loader_compatibility", failing_probe)
+
+    code = builder.main(_tool_arguments(inputs, *_wheel_arguments(_wheels(tmp_path))))
+
+    assert code == 2
+    output = capsys.readouterr()
+    finished = json.loads(output.out)["finished"]
+    assert finished["failure"].startswith("certification refused the candidate")
+    assert finished["uploaded"] is False
+    assert "certification refused the candidate" in output.err
+    assert fakes.calls == []
+    (part,) = json.loads((inputs.output / "check_results.json").read_text())["parts"]
+    assert part["finished"] is True
+    stages = {stage["stage"]: stage["outcomes"] for stage in part["stages"]}
+    assert {outcome["status"] for outcome in stages["source_enrichment.candidate"]} <= {
+        "passed",
+        "not_applicable",
+    }
+    # The certified folder's entries never ran.
+    assert "passed" not in {
+        outcome["status"] for outcome in stages.get("source_enrichment.certified", [])
+    }
