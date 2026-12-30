@@ -537,6 +537,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # construction (us/local_target_construction.json, microcosm#1728);
         # reads no frame and treats no population.
         "local_target_construction.py",
+        # Marks the homes of the taxing cities for a report; it changes no file
+        # and treats no population.
+        "us_city_taxes.py",
         # Names the reviewed registers of the fiscal target compile
         # (us/fiscal_target_registers.json, microcosm#1728); reads no frame.
         "fiscal_target_registers.py",
