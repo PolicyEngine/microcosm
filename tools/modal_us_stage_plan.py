@@ -1356,6 +1356,17 @@ PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
     | PUF_SUPPORT_BASE_LOCATION_FLAGS
 )
 
+
+def _puf_support_base_problems(plan: Plan) -> list[str]:
+    level = plan.options.get("puf_gains_level")
+    if level is not None and level not in ("rest_of_tax_file", "whole_tax_file"):
+        return [
+            "option 'puf_gains_level' must be 'rest_of_tax_file' or "
+            f"'whole_tax_file', got {level!r}"
+        ]
+    return []
+
+
 US_PUF_SUPPORT_BASE = ToolSpec(
     name="us-puf-support-base",
     script="tools/build_us_puf_support_base.py",
@@ -1376,7 +1387,8 @@ US_PUF_SUPPORT_BASE = ToolSpec(
             rest_is_resume_state=True,
         )
     },
-    options={},
+    options={"puf_gains_level": OptionFlag("--puf-gains-level", str)},
+    plan_problems=_puf_support_base_problems,
     owned_flags=PUF_SUPPORT_BASE_BUILDER_FLAGS | PUF_SUPPORT_BASE_WITHHELD_FLAGS,
     argv_builder=_puf_support_base_argv,
     parse_function="_parse_args",
@@ -2050,6 +2062,9 @@ US_NATIONAL_RELEASE = ToolSpec(
         # Needs Max's ruling d122, as in Route A (DENSE_RELEASE_D122).
         "dense_default_dataset": OptionFlag("--dense-default-dataset", bool),
         "scf_education_debt": OptionFlag("--scf-education-debt", bool),
+        "target_family_loss_multiplier": OptionFlag(
+            "--target-family-loss-multiplier", str, repeats=True
+        ),
         # A sparse build's settings (Route A's SPARSE_* settings).
         "l0_target_records": OptionFlag("--l0-target-records", int),
         "max_weight_ratio": OptionFlag("--max-weight-ratio", float),
