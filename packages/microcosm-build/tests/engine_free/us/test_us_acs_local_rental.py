@@ -7,6 +7,7 @@ import pytest
 from microcosm.build.us_runtime.acs_local_rental import (
     OFFSETS,
     PARTS,
+    RENT,
     adjust_rent,
     check_rent,
 )
@@ -37,6 +38,10 @@ def _surface():
         },
         np.array([True] * 6 + [False]),
     )
+
+
+def test_the_written_names_are_the_first_parts_of_the_answer():
+    assert (*OFFSETS, RENT) == PARTS[:5]
 
 
 def test_gain_loss_reach_boundary_and_gross_budget():

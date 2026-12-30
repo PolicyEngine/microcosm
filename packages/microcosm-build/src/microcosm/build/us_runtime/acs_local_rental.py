@@ -7,12 +7,19 @@ import pandas as pd
 
 from microcosm.build.us_runtime.acs_local_dependent_income import (
     _ANSWER_GROUPS,
-    _RENT,
     _write,
 )
+from microcosm.frame import copy_for_pandas_writes
 
 PARTS = _ANSWER_GROUPS["investment"]
-OFFSETS = PARTS[:4]
+# Written out, so that the check of what a step reads can see the names.
+RENT = "rental_income"
+OFFSETS = (
+    "taxable_interest_income",
+    "tax_exempt_interest_income",
+    "qualified_dividend_income",
+    "non_qualified_dividend_income",
+)
 # State FIPS -> compiled rent target, pooled estimate, reach, AGI target.
 RentalTargets = dict[int, tuple[float, float, float, float]]
 
@@ -54,7 +61,7 @@ def _step(rent, limits, m):
 
 
 def _values(person, rows):
-    rent = person[_RENT].iloc[rows].to_numpy(dtype=float, na_value=np.nan)
+    rent = person[RENT].iloc[rows].to_numpy(dtype=float, na_value=np.nan)
     offsets = np.column_stack(
         [person[c].iloc[rows].to_numpy(dtype=float, na_value=np.nan) for c in OFFSETS]
     )
@@ -91,7 +98,7 @@ def adjust_rent(
             "agi_limit": float(0.005 * agi),
         }
 
-    result = person.copy()
+    result = copy_for_pandas_writes(person)
     for state in targets:
         record = receipt[str(state)]
         rows = np.flatnonzero(states == state)
@@ -122,7 +129,7 @@ def adjust_rent(
         delta = _step(rent[candidates], limits, m)
         changed = delta != 0
         unchanged["no_step"] = int((~changed).sum())
-        _write(result, _RENT, selected[changed], (rent[candidates] + delta)[changed])
+        _write(result, RENT, selected[changed], (rent[candidates] + delta)[changed])
         offsets[candidates] *= (1 - delta / total[candidates])[:, None]
         for i, column in enumerate(OFFSETS):
             _write(result, column, selected[changed], offsets[candidates, i][changed])
@@ -152,7 +159,7 @@ def check_rent(
     """Verify the finished split and infer the common factor without the receipt."""
     if not before.index.equals(after.index) or not before.columns.equals(after.columns):
         raise ValueError("Rental step changed the person layout.")
-    mutable = (*OFFSETS, _RENT)
+    mutable = (*OFFSETS, RENT)
     for column in before:
         if column not in mutable and not before[column].equals(after[column]):
             raise ValueError(f"Rental step changed {column}.")
