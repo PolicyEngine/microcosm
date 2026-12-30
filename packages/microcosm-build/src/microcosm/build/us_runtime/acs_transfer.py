@@ -378,6 +378,14 @@ ACS_PRODUCTION_COMBINED_PREDICTORS = (
     _RETIREMENT_FEATURE,
     _INVESTMENT_FEATURE,
 )
+#: What the stacked pool's early gap fill can ask of its donor. The survey half
+#: is the donor before the tax-file step, which makes two parts of the
+#: investment sum (tax-exempt interest and estate income). So this fill matches
+#: without investment income (microcosm#2299).
+ACS_EARLY_GAP_FILL_COMBINED_PREDICTORS = (
+    _SOCIAL_SECURITY_FEATURE,
+    _RETIREMENT_FEATURE,
+)
 
 
 def _require_combined_predictors(donor: Frame, expected: Iterable[str]) -> None:

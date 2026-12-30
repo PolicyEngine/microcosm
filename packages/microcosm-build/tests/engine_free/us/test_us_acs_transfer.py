@@ -4870,7 +4870,15 @@ def test_pool_production_calls_require_combined_predictors():
     }
     root = Path(__file__).resolve().parents[5]
     stacked = Path(acs_transfer_module.__file__).with_name("stacked_spine.py")
-    for path, count in ((stacked, 2), (root / "tools/build_us_multispine_pool.py", 1)):
+    early = "ACS_EARLY_GAP_FILL_COMBINED_PREDICTORS if production else ()"
+    late = "ACS_PRODUCTION_COMBINED_PREDICTORS if production else ()"
+    for path, expected in (
+        (stacked, [early, late]),
+        (
+            root / "tools/build_us_multispine_pool.py",
+            ["ACS_PRODUCTION_COMBINED_PREDICTORS"],
+        ),
+    ):
         calls = [
             node
             for node in ast.walk(ast.parse(path.read_text()))
@@ -4878,11 +4886,38 @@ def test_pool_production_calls_require_combined_predictors():
             and isinstance(node.func, ast.Name)
             and node.func.id == "transfer_acs_inputs"
         ]
-        assert len(calls) == count
-        for call in calls:
-            keywords = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
-            assert keywords.get("expected_combined_predictors") == (
-                "ACS_PRODUCTION_COMBINED_PREDICTORS if production else ()"
-                if path == stacked
-                else "ACS_PRODUCTION_COMBINED_PREDICTORS"
+        found = [
+            {kw.arg: ast.unparse(kw.value) for kw in call.keywords}.get(
+                "expected_combined_predictors"
             )
+            for call in sorted(calls, key=lambda call: call.lineno)
+        ]
+        assert found == expected
+
+
+def test_the_early_gap_fill_asks_for_nothing_the_tax_file_step_makes():
+    """Its donor is the survey half before that step, so a predictor with a
+    part from the step would stop every stacked pool build."""
+    from microcosm.build.us_runtime.stacked_spine import (
+        CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE,
+    )
+
+    made_later = {
+        target
+        for families in CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE.values()
+        for targets in families.values()
+        for target in targets
+    }
+    parts = acs_transfer_module._DONOR_COMBINED_COMPONENTS
+    later = {feature: made_later.intersection(parts[feature]) for feature in parts}
+    assert later == {
+        "__acs_transfer_social_security_income": set(),
+        "__acs_transfer_retirement_income": set(),
+        "__acs_transfer_interest_dividend_rental_income": {
+            "tax_exempt_interest_income",
+            "estate_income",
+        },
+    }
+    assert set(acs_transfer_module.ACS_EARLY_GAP_FILL_COMBINED_PREDICTORS) == {
+        feature for feature, targets in later.items() if not targets
+    }

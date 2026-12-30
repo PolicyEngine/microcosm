@@ -1,1 +1,1 @@
-US multispine pool builds now stop and name the missing donor columns when ACS matching cannot use Social Security, retirement income or investment income (microcosm#2299).
+US multispine pool builds now stop and name the missing donor columns when ACS matching cannot use Social Security, retirement income or investment income. The early gap fill asks for the first two only, because the tax-file step makes part of the investment sum later (microcosm#2299).

@@ -92,6 +92,7 @@ from microcosm.build.us_runtime.acs_income_universe import (
     resolve_acs_pums_earnings_universe,
 )
 from microcosm.build.us_runtime.acs_transfer import (
+    ACS_EARLY_GAP_FILL_COMBINED_PREDICTORS,
     ACS_PRODUCTION_COMBINED_PREDICTORS,
     ASEC_PUF_DONOR_SPINE,
     DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
@@ -10470,7 +10471,7 @@ def _gap_fill_stacked_spine_evaluate(
             current,
             donor,
             expected_combined_predictors=(
-                ACS_PRODUCTION_COMBINED_PREDICTORS if production else ()
+                ACS_EARLY_GAP_FILL_COMBINED_PREDICTORS if production else ()
             ),
             target_families=direction.target_families,
             donor_channel=None,
