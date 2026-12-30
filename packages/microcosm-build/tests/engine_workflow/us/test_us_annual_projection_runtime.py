@@ -157,7 +157,7 @@ def test_runner_scores_base_and_projections_on_installed_engine(tmp_path, monkey
         }
         for record in comparison["measures"].values():
             for field in ("max_absolute_difference", "max_relative_difference"):
-                assert record[field]["household_id"] in range(1, 6)
+                assert set(record[field]) == {"value"}
                 # Only the base has the same input history in both runs.
                 if year == 2024:
                     assert record[field]["value"] == 0

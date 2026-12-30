@@ -23,6 +23,7 @@ def acceptance_inputs(
     *,
     full_support=False,
     older_growth=1.1,
+    id_offset=0,
     raking: str | None = None,
     person_dtypes: dict[str, str] | None = None,
 ) -> dict:
@@ -41,7 +42,7 @@ def acceptance_inputs(
             for age in sorted(set(ages))
             for female in (False, True)
         )
-    frame = aging.local_frame(households)
+    frame = aging.local_frame(households, id_offset=id_offset)
     if person_dtypes:
         # A column the builder only carries, such as a survey vintage.
         if "source_year" in person_dtypes:

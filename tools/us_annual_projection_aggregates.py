@@ -30,11 +30,15 @@ def _links(tables: dict[str, pd.DataFrame]) -> Frame:
     weights = tables["household"]["household_weight"].to_numpy()
     if weights.dtype.kind != "f" or not (weights > 0).all():
         raise ValueError("Local household weights must be strictly positive floats")
-    return Frame(
-        {entity: tables[entity][names] for entity, names in ids.items()},
-        US_SCHEMA,
-        {"household": Weights(weights, WeightKind.CALIBRATED)},
-    )
+    # Frame diagnostics can list duplicate, orphaned and dangling IDs.
+    try:
+        return Frame(
+            {entity: tables[entity][names] for entity, names in ids.items()},
+            US_SCHEMA,
+            {"household": Weights(weights, WeightKind.CALIBRATED)},
+        )
+    except (ValueError, TypeError) as error:
+        raise ValueError("Invalid entity IDs, memberships or weights") from error
 
 
 def _total(values: np.ndarray, weights: np.ndarray) -> float:
@@ -196,10 +200,13 @@ def check_aggregates(
                     failures.append(f"carried {entity}.{name} differs from base")
                 continue
             if weighted is None:
-                weighted = (
-                    original.resolve_weights(entity).values,
-                    current.resolve_weights(entity).values,
-                )
+                try:
+                    weighted = (
+                        original.resolve_weights(entity).values,
+                        current.resolve_weights(entity).values,
+                    )
+                except ValueError as error:
+                    raise ValueError(f"Cannot resolve {entity} weights") from error
             series = _series(receipt, name) if receipt is not None else None
             parts, max_row_error, signs_preserved = _totals(
                 source, actual, *weighted, factors[name], series

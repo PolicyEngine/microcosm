@@ -332,7 +332,7 @@ step.
    can give different results.
 
    Each year's `runtime.household_measures` evidence records the largest
-   absolute and relative differences and the household ID for each maximum.
+   absolute and relative differences without identifying individual households.
    Relative differences divide by the absolute multi-year value. Matching
    zeros give zero. A nonzero difference against zero gives an unbounded
    relative difference, written as `null`. **Differences have no pass/fail

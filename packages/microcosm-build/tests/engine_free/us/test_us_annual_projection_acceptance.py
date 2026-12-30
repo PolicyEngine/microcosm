@@ -230,19 +230,13 @@ def test_report_passes_the_assembler_and_annual_validator(
         assert comparison["differences_gated"] is False
         maxima = comparison["measures"]
         assert set(maxima) == {*measures.MEASURES, *measures.COMPONENT_VARIABLES}
-        assert maxima["earnings"] == {
-            "max_absolute_difference": {"value": 400, "household_id": 5},
-            "max_relative_difference": {"value": 2, "household_id": 1},
-        }
+        assert maxima["earnings"]["max_absolute_difference"] == {"value": 400}
+        assert maxima["earnings"]["max_relative_difference"] == {"value": 2}
         for name in ("gross_income", "net_income", "household_benefits"):
-            assert maxima[name]["max_absolute_difference"] == {
-                "value": 10,
-                "household_id": 3,
-            }
+            assert maxima[name]["max_absolute_difference"] == {"value": 10}
         assert maxima["gross_income"]["max_relative_difference"]["value"] == 1 / 3
         assert maxima["household_benefits"]["max_relative_difference"] == {
-            "value": None,
-            "household_id": 3,
+            "value": None
         }
         assert maxima["household_health_costs"]["max_relative_difference"]["value"] == 0
 
@@ -1244,3 +1238,38 @@ def test_county_overrides(inputs, name, bound, capsys):
         f"{option} {loose} is looser than the county-files limit {bound}."
         in capsys.readouterr().err
     )
+
+
+@pytest.mark.parametrize("sample", [{"id_offset": 900_000_000}], indirect=True)
+@pytest.mark.parametrize("damage", [None, "coverage", "person"])
+def test_no_record_ids(inputs, sidecars, capsys, damage):
+    if damage == "coverage":
+        path, receipt_path = sidecars[2026]
+        table = measures.read_sidecar(path)
+        table.loc[0, "household_id"] = table.loc[1, "household_id"]
+        path.unlink()
+        measures.write_sidecar(table, path)
+        receipt = read_json(receipt_path)
+        receipt["sidecar"]["sha256"] = sha256(path)
+        write_json(receipt_path, receipt)
+    elif damage == "person":
+        path = inputs["candidate"] / f"{projected_key(2026)}.h5"
+        with pd.HDFStore(path, "a") as store:
+            people = store["person"]
+            people.loc[0, "person_id"] = people.loc[1, "person_id"]
+            store.put("person", people, format="fixed")
+        _repin(inputs)
+        receipt_path = sidecars[2026][1]
+        receipt = read_json(receipt_path)
+        receipt["source_h5"]["sha256"] = sha256(path)
+        write_json(receipt_path, receipt)
+    assert runner.main(inputs["argv"]) == int(damage is not None)
+    evidence = inputs["evidence"].read_text()
+    if damage == "coverage":
+        assert "appear more than once" in evidence
+    elif damage == "person":
+        assert "Invalid entity IDs" in evidence
+    else:
+        evidence += inputs["report"].read_text()
+    output = capsys.readouterr()
+    assert "90000000" not in evidence + output.err + output.out

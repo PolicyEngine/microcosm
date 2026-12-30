@@ -102,7 +102,7 @@ def default_households() -> list[Household]:
     ]
 
 
-def local_frame(households: Sequence[Household]) -> Frame:
+def local_frame(households: Sequence[Household], *, id_offset: int = 0) -> Frame:
     """A six-entity US frame: one tax, SPM, family and marital unit per household."""
     person_rows = []
     for index, household in enumerate(households):
@@ -110,8 +110,8 @@ def local_frame(households: Sequence[Household]) -> Frame:
             age, female, worked, industry, occupation, wages, self_employment = member
             person_rows.append(
                 {
-                    "person_id": len(person_rows) + 1,
-                    "person_household_id": index + 1,
+                    "person_id": id_offset + len(person_rows) + 1,
+                    "person_household_id": id_offset + index + 1,
                     "person_tax_unit_id": index + 1,
                     "person_spm_unit_id": index + 1,
                     "person_family_id": index + 1,
@@ -130,7 +130,7 @@ def local_frame(households: Sequence[Household]) -> Frame:
     ids = np.arange(1, len(households) + 1, dtype=np.int64)
     household = pd.DataFrame(
         {
-            "household_id": ids,
+            "household_id": ids + id_offset,
             "state_fips": [h.state for h in households],
             "county_fips": [f"{h.state:02d}{h.county:03d}" for h in households],
             "county_fips_2023": [

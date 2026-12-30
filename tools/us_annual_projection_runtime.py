@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import time
 from importlib import metadata
@@ -82,7 +83,9 @@ def _compare_measures(
 ) -> None:
     """Update the two independent maxima per measure, retaining the first tie."""
     ids = calculated[measures.HOUSEHOLD_ID]
-    shipped = sidecar.loc[ids]
+    shipped = sidecar.reindex(ids)
+    if shipped.isna().any().any():
+        raise ValueError("Missing household measures in batch")
     for name in (*measures.MEASURES, *measures.COMPONENT_VARIABLES):
         reference = calculated[name].to_numpy()
         with np.errstate(divide="ignore", over="ignore"):
@@ -106,10 +109,7 @@ def _compare_measures(
                 previous["value"] is None or value <= previous["value"]
             ):
                 continue
-            record[field] = {
-                "value": value if np.isfinite(value) else None,
-                "household_id": int(ids.iloc[pos]),
-            }
+            record[field] = {"value": value if np.isfinite(value) else None}
 
 
 def check_runtime(
@@ -169,6 +169,14 @@ def check_runtime(
     _score_batches(tables, year, calculate, batch_households, sidecar_path, evidence)
 
 
+def _checked_batches(tables, batch_households):
+    # The shared batcher names individual units on linkage errors.
+    try:
+        yield from measures.household_batches(tables, batch_households)
+    except Exception as error:
+        raise ValueError("Cannot form whole-household batches") from error
+
+
 def _score_batches(tables, year, calculate, batch_households, sidecar_path, evidence):
     """Validate coverage once, then compare each batch without retaining scores."""
     comparison = evidence["household_measures"] = {
@@ -177,9 +185,17 @@ def _score_batches(tables, year, calculate, batch_households, sidecar_path, evid
     }
     sidecar = None
     if sidecar_path is not None:
-        sidecar = measures.read_sidecar(sidecar_path)
+        try:
+            sidecar = measures.read_sidecar(sidecar_path)
+        except (ValueError, TypeError) as error:
+            raise ValueError("Invalid household measures file") from error
         ids = tables["household"][measures.HOUSEHOLD_ID].to_numpy()
-        comparison["checks"] = measures.check_household_measures(sidecar, ids, year)
+        try:
+            comparison["checks"] = measures.check_household_measures(sidecar, ids, year)
+        except measures.HouseholdMeasuresError as error:
+            # Keep the coverage counts, omit the shared validator's examples.
+            message = re.sub(r" \(first: [^)]+\)", "", str(error))
+            raise ValueError(message) from error
         sidecar = sidecar.set_index(measures.HOUSEHOLD_ID)
         comparison.update(
             relative_to="absolute multi-year engine value",
@@ -199,9 +215,12 @@ def _score_batches(tables, year, calculate, batch_households, sidecar_path, evid
         finite_households={name: 0 for name in variables},
     )
     total = (n + batch_households - 1) // batch_households
-    for batch in measures.household_batches(tables, batch_households):
+    for batch in _checked_batches(tables, batch_households):
         start = time.perf_counter()
-        values = calculate(batch, year)
+        try:
+            values = calculate(batch, year)
+        except Exception as error:
+            raise ValueError("Household batch calculation failed") from error
         elapsed = time.perf_counter() - start
         evidence["batch_seconds"].append(elapsed)
         for name in variables:
