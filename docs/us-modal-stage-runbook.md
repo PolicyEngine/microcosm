@@ -837,7 +837,9 @@ and receipt code as a real stage.
 
 Next stage: copy the plan, change `stage` and keep the `run_id`. You may drop
 `feed`, which only materialize reads, unless the plan has `county_facts`: the
-release tool refuses the county facts without the feed's digest. Run steps 3 and 4 again. Run
+release tool refuses the county facts without the feed's digest. Drop the four
+`donor_*` file inputs of a `us-acs-local-release` plan too: only materialize
+reads them, and a later stage would download the donor's H5 again. Run steps 3 and 4 again. Run
 one stage of a run at a time, because two concurrent stages would race on the
 same state directory. The attempt ledger enforces this, best effort (see
 "Preemption and restarts").
@@ -2494,6 +2496,14 @@ and options. Its inputs:
 - `donor_snap_take_up`: `us_snap_state_take_up.json` from the release folder of
   the national build that staging took as its donor. Materialize and `all`
   require it (microcosm#1712).
+- `donor_h5`, `donor_release_manifest`, `donor_build_manifest` and
+  `donor_calibration_diagnostics`: that national build's H5 (the one staging
+  recorded), `release_manifest.json`, `build_manifest.json` and
+  `calibration_diagnostics.json`. Materialize measures the five limitations
+  the release inherits from its donor from them (tracker task 3.1 · 8) and
+  checks each against staging's record. Each is optional: a limitation whose
+  figures need a file the plan leaves out stays in the release's register as
+  not measured. The H5 adds its size to what the run downloads.
 
 The options cover the settings of a county build, and those of a district
 build: `soi_mode` `state_cd` with geographies `state,cd`, the loss and weight

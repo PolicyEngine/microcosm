@@ -84,6 +84,59 @@ def app(monkeypatch):
     return load_app(monkeypatch)
 
 
+def test_a_release_plan_passes_the_donor_files(app, monkeypatch) -> None:
+    """Materialize measures the donor's limitations from its files (tracker
+    task 3.1 · 8), which a Modal run has only as inputs: staging recorded its
+    own container's paths. Each of the four donor inputs reaches the program
+    as its flag, which the program's parser accepts (review round 3)."""
+
+    tool = plan_lib.US_ACS_LOCAL_RELEASE
+    flags = {
+        "donor_h5": "--donor-h5",
+        "donor_release_manifest": "--donor-release-manifest",
+        "donor_build_manifest": "--donor-build-manifest",
+        "donor_calibration_diagnostics": "--donor-calibration-diagnostics",
+    }
+    assert set(flags) <= set(tool.inputs)
+    # Only the inputs name the files: an option could name others.
+    assert set(flags.values()) <= tool.owned_flags
+
+    plan = plan_lib.parse_plan(
+        registered_plan_data(
+            tool.name,
+            "materialize",
+            optional_inputs=("county_facts", *flags),
+            digests=_facts_pins(),
+            options=_COUNTY_OPTIONS,
+        )
+    )
+    argv = plan_lib.planned_argv(plan)
+    for input_name, flag in flags.items():
+        given = argv.index(flag)
+        assert argv[given + 1] == f"/work/inputs/{input_name}/{input_name}"
+
+    monkeypatch.setattr(app.plan_lib, "IMAGE_REPO_ROOT", str(ROOT))
+    result = app._parse_check(
+        plan,
+        [sys.executable, *argv[1:]],
+        dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+    )
+    assert result["returncode"] == 0, result
+
+    without = plan_lib.planned_argv(
+        plan_lib.parse_plan(
+            registered_plan_data(
+                tool.name,
+                "materialize",
+                optional_inputs=("county_facts",),
+                digests=_facts_pins(),
+                options=_COUNTY_OPTIONS,
+            )
+        )
+    )
+    assert not set(flags.values()) & set(without)
+
+
 # --------------------------------------------------------------------------- #
 # Plan validation                                                              #
 # --------------------------------------------------------------------------- #

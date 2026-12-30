@@ -492,7 +492,6 @@
   "packages/microcosm-build/tests/engine_free/us/test_us_acs_local_group_quarters_housing.py": 0.1,
   "packages/microcosm-build/tests/engine_free/us/test_us_acs_local_immigration.py": 8.6,
   "packages/microcosm-build/tests/engine_free/us/test_us_acs_local_income.py": 5.7,
-  "packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_lineage_order.py": 0.0,
   "packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py": 135.0,
   "packages/microcosm-build/tests/engine_free/us/test_us_acs_local_reviewed_fill_consumers.py": 1.5,
   "packages/microcosm-build/tests/engine_free/us/test_us_acs_local_reviewed_nulls.py": 0.1,

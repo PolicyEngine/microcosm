@@ -463,6 +463,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reviewed held-out district income and poverty diagnostic over
         # household rows its caller built; no population treatment.
         "district_income_poverty_holdout.py",
+        # Read-only measures of a local-area build's national donor (tracker
+        # task 3.1 · 8): counts, weighted totals and shares over the donor
+        # H5, with support roles resolved through support_role_series and the
+        # per-record Social Security check; treats no one.
+        "donor_limitations.py",
         "education_assistance_source.py",
         # Auxiliary attainment class (microcosm#297): an exact (income year,
         # PERIDNUM) join to the pinned ASEC person member through

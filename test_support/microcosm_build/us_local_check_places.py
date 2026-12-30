@@ -27,6 +27,13 @@ US_LOCAL_FINALIZE_STAGE = "local.finalize"
 #: Per step, the entries whose stages it runs, in the order it runs them.
 US_LOCAL_STEP_ENTRIES: Mapping[str, tuple[str, ...]] = {
     "materialize": (
+        # The donor's five inherited limitations, measured before the staging
+        # frame is loaded (tracker task 3.1 · 8).
+        "us_local_donor_aged_ssi",
+        "us_local_donor_miscellaneous_loss",
+        "us_local_donor_tip_returns",
+        "us_local_donor_sparse_selection",
+        "us_local_donor_social_security",
         "us_local_hours_materialize",
         "us_local_self_employment_identity_materialize",
         "us_local_ssi_medicaid_take_up_materialize",
