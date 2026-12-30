@@ -1326,3 +1326,19 @@ def test_load_acs_pums_tables_requires_native_mapping_columns(
         load_acs_pums_tables(
             AcsPumsSource(household_zip=household_zip, person_zip=person_zip)
         )
+
+
+def test_pool_requires_usual_hours_in_each_person_member(tmp_path):
+    household = tmp_path / "housing.zip"
+    person = tmp_path / "persons.zip"
+    serial = "2024HU0000001"
+    _write_csv_zip(household, {"psam_husa.csv": [_household(serial, NP=2)]})
+    _write_csv_zip(
+        person,
+        {
+            "psam_pusa.csv": [_person(serial, 1, 20, WKHP=40)],
+            "psam_pusb.csv": [_person(serial, 2, 21)],
+        },
+    )
+    with pytest.raises(ValueError, match="psam_pusb.*WKHP"):
+        load_acs_pums_tables(AcsPumsSource(household, person, require_usual_hours=True))

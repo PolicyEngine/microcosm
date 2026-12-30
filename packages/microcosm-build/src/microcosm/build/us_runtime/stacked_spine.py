@@ -10435,6 +10435,13 @@ def _gap_fill_stacked_spine_evaluate(
             )
             for entity, targets in _direction_entity_targets(direction).items()
         }
+        observed_hours = None
+        if (
+            direction.recipient_channel == ACS_STACKED_SUPPORT_CHANNEL
+            and "weekly_hours_worked_before_lsr"
+            in _direction_entity_targets(direction).get("person", ())
+        ):
+            observed_hours = _acs_hours_by_person(current).dropna().copy()
         result = transfer_acs_inputs(
             current,
             donor,
@@ -10459,6 +10466,10 @@ def _gap_fill_stacked_spine_evaluate(
                 )
             )
             result = replace(result, frame=calibrated)
+        if observed_hours is not None:
+            after = _acs_hours_by_person(result.frame).reindex(observed_hours.index)
+            if not observed_hours.equals(after):
+                raise ValueError("Gap fill changed observed ACS hours by person ID.")
         transfer_results[direction.name] = result
         current = result.frame
         direction_receipt = _verify_gap_fill_outcome(
@@ -10491,6 +10502,17 @@ def _gap_fill_stacked_spine_evaluate(
         receipt=gap_fill_receipt,
         transfer_results=transfer_results,
     )
+
+
+def _acs_hours_by_person(frame: Frame) -> pd.Series:
+    person = frame.table("person")
+    acs = person[support_channel_column("person")].eq(ACS_STACKED_SUPPORT_CHANNEL)
+    key = frame.schema.entity_id_column("person")
+    hours = "weekly_hours_worked_before_lsr"
+    observed = person.loc[acs, [key, hours]].set_index(key)[hours]
+    if not observed.index.is_unique or observed.index.hasnans:
+        raise ValueError("ACS hours require complete, unique person IDs.")
+    return observed
 
 
 def _direction_entity_targets(

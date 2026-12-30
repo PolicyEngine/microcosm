@@ -249,6 +249,7 @@ class AcsPumsSource:
     person_zip: Path
     vintage: int = ACS_2024_1YR_VINTAGE
     max_households: int | None = None
+    require_usual_hours: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "household_zip", Path(self.household_zip))
@@ -308,8 +309,14 @@ def load_acs_pums_tables(
     person, person_members = _read_archive(
         source.person_zip,
         member_prefix="psam_pus",
-        required=_PERSON_REQUIRED,
-        optional=_PERSON_OPTIONAL,
+        required=(*_PERSON_REQUIRED, "WKHP")
+        if source.require_usual_hours
+        else _PERSON_REQUIRED,
+        optional=tuple(
+            name
+            for name in _PERSON_OPTIONAL
+            if name != "WKHP" or not source.require_usual_hours
+        ),
         chunksize=chunksize,
         valid_serials=all_household_serials,
         retained_serials=selected_serials,

@@ -4077,3 +4077,35 @@ def test_post_operator_checkpoint_without_parent_ids_is_stale(
         )
         == []
     )
+
+
+@pytest.mark.parametrize("stage", ["assembled", "transferred", "simulated"])
+def test_checkpoint_requires_native_hours_evidence(pool_tool, stage):
+    columns = [{"name": "WKWN"}, {"name": "is_household_head"}]
+    manifest = {"frame_schema": {"entities": {"person": columns}}}
+    missing = pool_tool._checkpoint_missing_person_outputs(manifest, stage=stage)
+    assert set(missing) == {"WKHP", "is_unmarried_partner_of_household_head"}
+    columns.extend({"name": name} for name in missing)
+    assert not pool_tool._checkpoint_missing_person_outputs(manifest, stage=stage)
+
+
+def test_legacy_pool_validates_then_leaves_hours_to_asec(
+    pool_tool, monkeypatch, tmp_path
+):
+    raw = _source_frame()
+    mapped = pool_tool.map_acs_native_inputs(
+        raw.replace_tables(person=raw.table("person").assign(WKHP=[47, 35]))
+    )
+    monkeypatch.setattr(
+        pool_tool, "run_multispine_pool_path", lambda asec, acs, **kw: acs
+    )
+    result = pool_tool.build_multispine_pool(
+        raw,
+        mapped.frame,
+        puf_donor=None,
+        primary_qrf_checkpoint_dir=tmp_path,
+        source_native_inputs={"acs": mapped.native_inputs},
+        impute=lambda frame: frame,
+    )
+    assert "weekly_hours_worked_before_lsr" not in result.table("person")
+    assert result.table("person")["WKHP"].tolist() == [47, 35]

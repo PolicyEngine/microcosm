@@ -18,6 +18,7 @@ from microcosm.build.us_runtime.acs_inputs import (
     _ACS_UNRESOLVED_PARENT_POINTER_TRANSFORMATION,
     ACS_UNRESOLVED_PARENT_ID_MAPPINGS,
     ACS_WORK_EXPERIENCE_NATIVE_MAPPINGS,
+    _map_usual_hours,
 )
 from microcosm.build.us_runtime.acs_transfer import ACS_DERIVED_TRANSFER_INPUTS
 from microcosm.build.us_runtime.adult_care import US_ADULT_CARE_OUTPUT_COLUMNS
@@ -478,6 +479,10 @@ def _validated_native_inputs(
     for output, raw_receipt in native_inputs.items():
         if not isinstance(output, str) or not output:
             raise ValueError(f"{label} native_inputs output names must be strings.")
+        if output == "weekly_hours_worked_before_lsr":
+            _validate_native_hours(frame.table("person"), raw_receipt, label=label)
+            allowed.add(("person", output))
+            continue
         contract = _ACS_NATIVE_INPUT_CONTRACTS.get(output)
         if contract is None:
             raise ValueError(
@@ -540,6 +545,31 @@ def _validated_native_inputs(
             )
         allowed.add((entity, output))
     return frozenset(allowed)
+
+
+def _validate_native_hours(
+    person: pd.DataFrame, receipt: object, *, label: str
+) -> None:
+    output = "weekly_hours_worked_before_lsr"
+    if "WKHP" not in person or output not in person:
+        raise ValueError(f"{label} requires WKHP and {output} on person.")
+    raw = person.loc[
+        :, person.columns.intersection(["WKHP", "WKL", "AGEP", "FWKHP"])
+    ].copy()
+    register: dict[str, Mapping[str, Any]] = {}
+    _map_usual_hours(raw, register=register)
+    expected = register[output]
+    if (
+        not isinstance(receipt, Mapping)
+        or receipt.keys() != expected.keys()
+        or any(
+            type(receipt[key]) is not type(value) or receipt[key] != value
+            for key, value in expected.items()
+        )
+    ):
+        raise ValueError(f"{label} {output} receipt differs from raw ACS evidence.")
+    if not person[output].equals(raw[output]):
+        raise ValueError(f"{label} {output} values differ from raw ACS evidence.")
 
 
 def _require_row_count(

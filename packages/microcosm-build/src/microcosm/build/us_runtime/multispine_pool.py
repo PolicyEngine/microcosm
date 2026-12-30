@@ -3082,7 +3082,7 @@ def _merge_source_operator_outputs(
                 target[column] = aligned.to_numpy()
             else:
                 positions = np.flatnonzero(eligible.to_numpy())
-                target.loc[target.index[positions], column] = aligned.iloc[
+                target.iloc[positions, target.columns.get_loc(column)] = aligned.iloc[
                     positions
                 ].to_numpy()
         merged_rows[entity] = int(eligible.sum())

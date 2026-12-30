@@ -1679,6 +1679,7 @@ def _load_mapped_acs(
         household_zip=args.acs_household_zip,
         person_zip=args.acs_person_zip,
         vintage=acs_source_manifest.vintage,
+        require_usual_hours=True,
     )
     acs_frame, acs_build = build_acs_pums_unit_frame(acs_source)
     mapped_acs = map_acs_native_inputs(acs_frame)
@@ -4293,6 +4294,8 @@ def _checkpoint_missing_person_outputs(
     missing: list[str] = []
     if "is_household_head" in present and US_UNMARRIED_PARTNER_FLAG not in present:
         missing.append(US_UNMARRIED_PARTNER_FLAG)
+    if "WKWN" in present and "WKHP" not in present:
+        missing.append("WKHP")
     if stage in _POST_SOURCE_OPERATOR_CHECKPOINT_STAGES:
         legacy = [
             column
@@ -4738,6 +4741,10 @@ def build_multispine_pool(
             label="ACS native-mapped pool input",
             native_inputs=native_inputs.get("acs"),
         )
+        # Legacy assembly takes usual hours from ASEC, after validating ACS.
+        hours = "weekly_hours_worked_before_lsr"
+        if hours in acs.table("person"):
+            acs = acs.replace_tables(person=acs.table("person").drop(columns=hours))
     if impute is None:
         impute_will_run = resume is None or resume.stage == "assembled"
         clone_preparation_will_run = impute_will_run
