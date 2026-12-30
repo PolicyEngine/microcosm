@@ -407,6 +407,7 @@ def translate_congressional_district_facts_to_current_vintage(
     }
     passthrough: list[dict[str, Any]] = []
     source_rows_read: list[_SourceDistrictRow] = []
+    period_types: dict[tuple[str, ...], str] = {}
     for fact in materialized_facts:
         geography = _mapping_at(fact, "geography")
         geography_id = str(geography.get("id") or "")
@@ -431,6 +432,16 @@ def translate_congressional_district_facts_to_current_vintage(
         if crosswalk_id not in rows_by_source:
             raise ValueError(
                 f"CD vintage crosswalk is missing source geography {geography_id!r}."
+            )
+        # Check before duplicate collapse or addition. The translation key
+        # also determines published ids, so leave its serialization intact.
+        quantity = _translated_quantity_key(fact, target_geography_id="")
+        period_type = _str_at(fact, "period", "type")
+        previous = period_types.setdefault(quantity, period_type)
+        if previous != period_type:
+            raise ValueError(
+                f"Mixed period types for {_source_record_id(fact)}: "
+                f"{previous!r} and {period_type!r}"
             )
         source_rows_read.append(
             _SourceDistrictRow(

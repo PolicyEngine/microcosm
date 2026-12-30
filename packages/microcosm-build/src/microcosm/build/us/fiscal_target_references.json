@@ -13,6 +13,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.salt_deduction.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.salt_deduction.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -30,6 +31,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.medical_expense_deduction.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.medical_expense_deduction.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -47,6 +49,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.charitable_deduction.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.charitable_deduction.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -64,6 +67,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.deductible_mortgage_interest.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -81,6 +85,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.qualified_business_income_deduction.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.qualified_business_income_deduction.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -98,6 +103,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.self_employed_health_insurance_deduction.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.self_employed_health_insurance_deduction.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -115,6 +121,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.health_savings_account_deduction.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -134,6 +141,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.student_loan_interest_deduction.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.student_loan_interest_deduction.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -151,6 +159,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.self_employed_pension_contribution_deduction.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -170,6 +179,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.traditional_ira_deduction.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",
@@ -189,6 +199,7 @@
       "entity": "household",
       "family": "jct",
       "ledger_source_record_id": "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss",
+      "ledger_selector": {"period_type": "fiscal_year"},
       "measure": "jct.tax_expenditures.fy2024.cdcc_and_employer_child_care_exclusion.revenue_loss",
       "metadata": {
         "kind": "neutralize_variable",

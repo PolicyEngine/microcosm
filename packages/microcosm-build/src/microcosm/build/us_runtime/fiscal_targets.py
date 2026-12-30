@@ -577,6 +577,15 @@ def _load_us_fiscal_target_references() -> tuple[LedgerTargetReference, ...]:
     references = []
     for raw in payload["target_references"]:
         normalized = dict(raw)
+        # A missing direct id falls back to selector lookup. Never let a
+        # period pin alone select an unrelated fiscal-year observation.
+        if normalized.get("ledger_selector") and normalized.get(
+            "ledger_source_record_id"
+        ):
+            normalized["ledger_selector"] = {
+                **normalized["ledger_selector"],
+                "source_record_id": normalized["ledger_source_record_id"],
+            }
         category_id = str(normalized.pop("category_id", ""))
         normalized["hierarchy"] = hierarchy_seed_from_catalog(
             hierarchy,
@@ -4879,6 +4888,11 @@ def _latest_dynamic_target_references(
     # Table 2 row is in the scope (microcosm#1760).
     stale_interest_totals = _soi_taxable_interest_stale_national_totals(facts)
     band_vintages: dict[str, tuple[str, str]] = {}
+    period_types: dict[tuple[str, ...], str] = {}
+    jct_periods = {
+        ref.ledger_source_record_id: ref.ledger_selector["period_type"]
+        for ref in US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES
+    }
     candidates: list[
         tuple[
             tuple[str, ...],
@@ -4889,6 +4903,10 @@ def _latest_dynamic_target_references(
         ]
     ] = []
     for fact in facts:
+        # Direct id resolution with latest_not_after bypasses selectors.
+        expected = jct_periods.get(_source_record_id(fact))
+        if expected and _str_at(fact, "period", "type") != expected:
+            raise ValueError(f"{_source_record_id(fact)} requires {expected}")
         reference = _reference_from_ledger_fact(
             fact,
             target_period=target_period,
@@ -4899,6 +4917,14 @@ def _latest_dynamic_target_references(
             reference = None
         if reference is not None:
             key = _dynamic_target_key(fact)
+            # Validate before splitting a target into vintage candidates.
+            period_type = _str_at(fact, "period", "type")
+            previous = period_types.setdefault(key, period_type)
+            if previous != period_type:
+                raise ValueError(
+                    f"Mixed period types for {_source_record_id(fact)}: "
+                    f"{previous!r} and {period_type!r}"
+                )
             if reference.metadata.get(_SOI_STATE_AGI_BAND_REBASE_FLAG) == "true":
                 # Every eligible vintage of a state AGI band stays a candidate: one
                 # vintage is chosen per state and measure by partition
@@ -5353,9 +5379,26 @@ def _without_source_column_concept_exclusions(
     Raises ``MissingSoiSourceColumnError`` for a listed district fact with no
     column.
     """
-    return tuple(
-        fact for fact in facts if not _is_source_column_concept_exclusion(fact)
-    )
+    kept = []
+    columns: dict[tuple[str, str], tuple[bool, str]] = {}
+    for fact in facts:
+        excluded = _is_source_column_concept_exclusion(fact)
+        is_soi = _source_name(fact) == "irs_soi"
+        if is_soi and _is_soi_congressional_district_record_set(fact):
+            record_set = _str_at(fact, "layout", "record_set_id")
+            measure = _measure_id(fact)
+            column = _str_at(fact, "layout", "source_column_id")
+            prior, prior_column = columns.setdefault(
+                (record_set, measure), (excluded, column)
+            )
+            if prior != excluded:
+                raise ValueError(
+                    f"{record_set} mixes accepted and excluded IRS columns "
+                    f"for {measure}: {prior_column} and {column}"
+                )
+        if not excluded:
+            kept.append(fact)
+    return tuple(kept)
 
 
 def _is_all_vintage_support_exclusion(source_record_id: str) -> bool:

@@ -915,7 +915,10 @@ def _ledger_fact_for_reference(reference, *, value: float) -> dict[str, object]:
         "label": f"Test label for {source_record_id}",
         "lineage": {"source_record_id": source_record_id},
         "value": value,
-        "period": {"type": "tax_year", "value": reference.period},
+        "period": {
+            "type": reference.ledger_selector["period_type"],
+            "value": reference.period,
+        },
         "entity": {"name": reference.entity},
         "aggregation": {"method": "sum"},
         "geography": {
@@ -1102,3 +1105,26 @@ def test__given_chronicle_era_state_rows__then_proxy_cd_keys_are_unchanged() -> 
         "congressional_district_state_total_proxy_source_record_id" in lineage
         for _, _, _, lineage in from_chronicle
     )
+
+
+def test_translation_refuses_mixed_period_types_before_summing():
+    facts = [
+        _soi_cd_fact(
+            "adjusted_gross_income",
+            100.0,
+            geography_id=f"5001700US060{i}",
+            source_row_id=f"ca_0{i}",
+        )
+        for i in (1, 2)
+    ]
+    facts[1]["period"]["type"] = "calendar_year"
+    crosswalk = [
+        {
+            "source_geography_id": fact["geography"]["id"],
+            "target_geography_id": "5001900US0601",
+            "weight": 1.0,
+        }
+        for fact in facts
+    ]
+    with pytest.raises(ValueError, match="Mixed period types.*tax_year.*calendar_year"):
+        translate_congressional_district_facts_to_current_vintage(facts, crosswalk)

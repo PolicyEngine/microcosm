@@ -796,6 +796,7 @@ def test_exclusion_receipt_lists_the_ids_each_rule_acts_on(monkeypatch) -> None:
     allowlisted bypass is the fact selection activates. The receipt is plain
     JSON."""
     synthetic, expected = _exclusion_rule_synthetic_feed(monkeypatch)
+    _separate_corrected_columns(synthetic)
     facts = [*packaged_reference_facts(), *synthetic]
 
     receipt = us_fiscal_target_exclusion_receipt(facts, target_period=2024)
@@ -874,6 +875,7 @@ def test_source_column_exclusion_drops_only_the_mislabeled_column(
         geography_id="0400000US15",
     )
     mislabeled = [*mislabeled, medicare]
+    _separate_corrected_columns([corrected, ptc, ptc_amount])
     facts = [*packaged_reference_facts(), *mislabeled, corrected, ptc, ptc_amount]
 
     registry = compile_us_fiscal_target_registry(
@@ -995,11 +997,7 @@ def test_source_column_exclusion_runs_before_the_crosswalk_merges(
 ) -> None:
     """The crosswalk sums source districts into one current district under one
     contributor's layout, so the column check runs on each source fact first.
-    In either order the A18425 contribution never reaches the merged target:
-    its own value, before it nests in its state row (microcosm#1760), is only
-    the A18460 district's value, and the receipt names the excluded source
-    fact (#1224 review). The merged district is the one district of Hawaii on
-    the current plan, so it takes the whole state row."""
+    A mixed record set cannot supply a complete sum in either order."""
     facts = [
         _hi_salt_district_fact(number, column, value)
         for number, column, value in zip((1, 2), columns, (100.0, 200.0), strict=True)
@@ -1014,29 +1012,20 @@ def test_source_column_exclusion_runs_before_the_crosswalk_merges(
     )
     feed = [*packaged_reference_facts(), *facts, state_row]
 
-    registry = compile_us_fiscal_target_registry(
-        feed,
-        congressional_district_vintage_crosswalk=_HI_MERGE_CROSSWALK,
-        allow_unaged_dollar_targets=True,
-    )
-    receipt = us_fiscal_target_exclusion_receipt(
-        feed, congressional_district_vintage_crosswalk=_HI_MERGE_CROSSWALK
-    )
-
-    merged = [
-        spec
-        for spec in registry.specs
-        if spec.metadata.get("source_measure_id") == "limited_state_local_taxes_amount"
-        and spec.metadata.get("ledger_geography_level") == "congressional_district"
-    ]
-    assert [float(spec.metadata["cross_grain_value_before"]) for spec in merged] == [
-        100.0 if columns[0] == "A18460" else 200.0
-    ]
-    assert [spec.value for spec in merged] == [pytest.approx(300.0)]
-    excluded = next(f for f in facts if f["layout"]["source_column_id"] == "A18425")
-    assert receipt["rules"]["source_column_concept_exclusion"]["source_record_ids"] == [
-        excluded["lineage"]["source_record_id"]
-    ]
+    for run in (compile_us_fiscal_target_registry, us_fiscal_target_exclusion_receipt):
+        options = (
+            {"allow_unaged_dollar_targets": True}
+            if run is compile_us_fiscal_target_registry
+            else {}
+        )
+        with pytest.raises(ValueError) as error:
+            run(
+                feed,
+                congressional_district_vintage_crosswalk=_HI_MERGE_CROSSWALK,
+                **options,
+            )
+        for token in (facts[0]["layout"]["record_set_id"], *columns):
+            assert token in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -1078,6 +1067,7 @@ def test_exclusion_receipt_is_complete_for_any_subfeed(monkeypatch) -> None:
     from hypothesis import strategies as st
 
     synthetic, expected = _exclusion_rule_synthetic_feed(monkeypatch)
+    _separate_corrected_columns(synthetic)
     ids = [fiscal_targets._source_record_id(fact) for fact in synthetic]
     reference = packaged_reference_facts()
 
@@ -10972,3 +10962,62 @@ def test_interest_districts_share_one_compiled_national_level(year, control_year
             assert child.metadata["uprating_index_source_record_id"] in {
                 s.metadata["ledger_source_record_id"] for s in rows
             }
+
+
+def _separate_corrected_columns(facts):
+    for fact in facts:
+        layout = fact["layout"]
+        if layout.get("source_column_id") in {"N18460", "A18460", "N85770", "A85770"}:
+            layout["record_set_id"] += ".corrected"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_separate_district_columns_keep_the_complete_accepted_sum(reverse):
+    measure = "limited_state_local_taxes_amount"
+    kept = _hawaii_district_file_rows(measure, 100, 200, source_column_id="A18460")
+    excluded = _hawaii_district_file_rows(measure, 20, 40, source_column_id="A18425")
+    for fact in excluded:
+        fact["layout"]["record_set_id"] += ".excluded"
+        fact["lineage"]["source_record_id"] += ".excluded"
+    rows = excluded + kept if reverse else kept + excluded
+    feed = [*packaged_reference_facts(), *rows]
+    registry = compile_us_fiscal_target_registry(
+        feed,
+        congressional_district_vintage_crosswalk=_HI_MERGE_CROSSWALK,
+        allow_unaged_dollar_targets=True,
+    )
+    (merged,) = [
+        s
+        for s in registry.specs
+        if s.metadata.get("source_measure_id") == measure
+        and s.metadata["ledger_geography_level"] == "congressional_district"
+    ]
+    assert float(merged.metadata["cross_grain_value_before"]) == 300
+    assert merged.value == 300
+    receipt = us_fiscal_target_exclusion_receipt(
+        feed, congressional_district_vintage_crosswalk=_HI_MERGE_CROSSWALK
+    )
+    rule = receipt["rules"]["source_column_concept_exclusion"]
+    assert rule["source_record_ids"] == sorted(
+        f["lineage"]["source_record_id"] for f in excluded
+    )
+
+
+def test_latest_selection_refuses_mixed_period_types():
+    older = _soi_income_tax_fact(2023, value=100)
+    newer = _soi_income_tax_fact(2024, value=120)
+    newer["period"]["type"] = "calendar_year"
+    for run in (compile_us_fiscal_target_registry, us_fiscal_target_exclusion_receipt):
+        with pytest.raises(
+            ValueError, match="Mixed period types.*tax_year.*calendar_year"
+        ):
+            run([*packaged_reference_facts(), older, newer])
+
+
+def test_jct_references_require_fiscal_year_even_by_direct_id():
+    facts = packaged_reference_facts()
+    assert len(facts) == 11
+    assert all(f["period"]["type"] == "fiscal_year" for f in facts)
+    facts[0]["period"]["type"] = "tax_year"
+    with pytest.raises(ValueError, match="requires fiscal_year"):
+        compile_us_fiscal_target_registry(facts, allow_unaged_dollar_targets=True)
