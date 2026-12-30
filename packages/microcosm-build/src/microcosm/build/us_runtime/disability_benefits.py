@@ -33,6 +33,7 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
+from microcosm.build.us_runtime.puf_person_draws import write_puf_person_draws
 from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
@@ -263,7 +264,7 @@ def impute_us_disability_benefits_to_puf_support_from_manifest(
     operation: SourceOperationSpec,
     context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """QRF-impute the CPS-only leaf onto PUF-clone people."""
+    """Apply disability draws only to copied heads and spouses."""
 
     if operation.kind != "impute_disability_benefits_to_puf_support":
         raise SourceRuntimeError(
@@ -395,9 +396,7 @@ def impute_us_disability_benefits_to_puf_support_from_manifest(
         raise SourceRuntimeError(
             f"US disability-benefits QRF produced negative {_OUTPUT} values."
         )
-    result = copy_for_pandas_writes(frame)
-    result.loc[puf_mask, _OUTPUT] = predicted
-    return result
+    return write_puf_person_draws(frame, puf_mask, {_OUTPUT: predicted})
 
 
 def _person_disability_benefits_predictors(frame: Frame) -> pd.DataFrame:

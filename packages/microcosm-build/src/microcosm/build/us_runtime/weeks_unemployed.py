@@ -41,6 +41,10 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
+from microcosm.build.us_runtime.puf_person_draws import (
+    person_filers,
+    write_puf_person_draws,
+)
 from microcosm.build.us_runtime.support_provenance import (
     has_assembled_support_metadata,
     has_support_role_metadata,
@@ -830,7 +834,7 @@ def impute_us_weeks_unemployed_to_puf_support_from_manifest(
     operation: SourceOperationSpec,
     context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """QRF-replace weeks on the PUF support half only."""
+    """Apply predicted weeks only to copied heads and spouses."""
 
     if operation.kind != "impute_weeks_unemployed_to_puf_support":
         raise SourceRuntimeError(
@@ -979,8 +983,7 @@ def impute_us_weeks_unemployed_to_puf_support_from_manifest(
         )
     result = copy_for_pandas_writes(frame)
     result[_OUTPUT] = pd.to_numeric(result[_OUTPUT], errors="coerce").astype("float64")
-    result.loc[puf_mask, _OUTPUT] = predicted
-    return result
+    return write_puf_person_draws(result, puf_mask, {_OUTPUT: predicted})
 
 
 def postprocess_us_weeks_unemployed_predictions(
@@ -1121,7 +1124,7 @@ def _person_weeks_unemployed_predictors(frame: Frame) -> pd.DataFrame:
         unexpected = sorted(set(role) - set(role_outputs.values()))
         if unexpected:
             raise SourceRuntimeError(
-                f"US weeks-unemployed found unsupported tax-unit role(s): {unexpected}."
+                f"US weeks-unemployed found unsupported tax_unit_role_input: {unexpected}."
             )
         for column, value in role_outputs.items():
             predictors[column] = role.eq(value).to_numpy(dtype=bool)
@@ -1156,7 +1159,7 @@ def with_us_weeks_unemployed(
     time_period: int,
     asec_2023_source: pd.DataFrame | None = None,
 ) -> Frame:
-    """Repair the 2022 source, carry ASEC weeks, and replace the PUF half."""
+    """Repair the 2022 source, carry ASEC weeks, and update copied filers."""
 
     if frame.schema != US_SCHEMA:
         raise ValueError("US weeks unemployed requires the US schema.")
@@ -1362,13 +1365,10 @@ def _weeks_unemployed_gate_scopes(
         source_rows = channel == _ASEC_CHANNEL
         if not np.any(source_rows):
             raise ValueError("US weeks-unemployed support has no ASEC source rows.")
-        return (
-            channel,
-            roster,
-            source_rows,
-            source_rows.copy(),
-            channel == _PUF_CHANNEL,
-        )
+        copies = channel == _PUF_CHANNEL
+        drawn = copies & person_filers(person) if copies.any() else copies
+        measured = source_rows | (copies & ~drawn)
+        return channel, roster, measured, measured.copy(), drawn
 
     clone_column = support_clone_index_column("person")
     source_channel = support_gate_source_channel_series(
@@ -1384,12 +1384,12 @@ def _weeks_unemployed_gate_scopes(
     )
     native = clone_index == 0
     source_rows = source_channel == _ASEC_CHANNEL
-    # Native ASEC rows are the direct LKWEEKS carry. Non-native ASEC rows are
-    # the reviewed PUF-detail imputation; native non-ASEC rows are the reviewed
-    # post-transfer calibration scope. Other non-native source rows have no UC
-    # zero rule in either producer contract.
-    source_reconciliation_rows = source_rows & native
-    uc_constraint_rows = (source_rows & ~native) | (~source_rows & native)
+    # Copied ASEC dependents still report LKWEEKS even without benefits.
+    # Native non-ASEC rows retain the post-transfer compensation rule.
+    copies = source_rows & ~native
+    drawn = copies & person_filers(person) if copies.any() else copies
+    source_reconciliation_rows = source_rows & ~drawn
+    uc_constraint_rows = drawn | (~source_rows & native)
     return (
         source_channel,
         roster,

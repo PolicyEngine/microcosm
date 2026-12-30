@@ -39,6 +39,7 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
+from microcosm.build.us_runtime.puf_person_draws import write_puf_person_draws
 from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_clone_index_column,
@@ -404,7 +405,7 @@ def impute_us_prior_year_income_to_puf_support_from_manifest(
     operation: SourceOperationSpec,
     context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """Jointly QRF-impute prior-year earnings on the PUF support half."""
+    """Apply joint earnings draws only to copied heads and spouses."""
 
     if operation.kind != "impute_prior_year_income_to_puf_support":
         raise SourceRuntimeError(
@@ -554,6 +555,7 @@ def impute_us_prior_year_income_to_puf_support_from_manifest(
             "US prior-year-income QRF returned "
             f"{len(predictions)} rows; expected {expected_predictions}."
         )
+    draws = {}
     for column in _PUF_QRF_OUTPUT_COLUMNS:
         values = pd.to_numeric(predictions[column], errors="coerce").to_numpy(
             dtype=np.float64
@@ -568,13 +570,8 @@ def impute_us_prior_year_income_to_puf_support_from_manifest(
                 "US prior-year-income QRF predicted negative wage income at "
                 f"PUF prediction row(s) {rows}."
             )
-
-    result = copy_for_pandas_writes(frame)
-    for column in _PUF_QRF_OUTPUT_COLUMNS:
-        result.loc[puf_mask, column] = pd.to_numeric(
-            predictions[column], errors="coerce"
-        ).to_numpy(dtype=np.float64)
-    return result
+        draws[column] = values
+    return write_puf_person_draws(frame, puf_mask, draws)
 
 
 def _person_prior_year_income_predictors(frame: Frame) -> pd.DataFrame:
@@ -998,8 +995,8 @@ def us_prior_year_income_source_reconciliation_gate(frame: Frame) -> GateResult:
     """Recompute the ASEC carry and require exact persisted-value agreement.
 
     This runs on the reusable base before sparse support selection, while all
-    adjacent-year source rows are still present.  Only the ASEC channel is
-    reconciled: PUF-support amounts are deliberately owned by the joint QRF.
+    adjacent-year source rows are still present. Reconcile the ASEC channel
+    here. The joint QRF write checks copied dependents separately.
     """
 
     person = frame.table("person")

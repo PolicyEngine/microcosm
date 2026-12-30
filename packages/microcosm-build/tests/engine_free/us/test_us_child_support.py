@@ -231,6 +231,7 @@ def test_puf_qrf_trains_on_every_asec_row_unless_capped_and_keeps_weights_aligne
     rows = asec_rows + puf_rows
     frame = pd.DataFrame(
         {
+            "tax_unit_role_input": ["HEAD"] * rows,
             "person_support_channel": ["asec"] * asec_rows
             + ["puf_tax_detail"] * puf_rows,
             "person_weight": np.arange(1.0, rows + 1.0),

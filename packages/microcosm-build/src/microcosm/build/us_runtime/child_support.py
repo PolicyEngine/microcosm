@@ -35,6 +35,7 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
+from microcosm.build.us_runtime.puf_person_draws import write_puf_person_draws
 from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
@@ -252,7 +253,7 @@ def impute_us_child_support_to_puf_support_from_manifest(
     operation: SourceOperationSpec,
     context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """Jointly QRF-impute the two leaves onto PUF-clone people."""
+    """Apply both draws only to copied heads and spouses."""
 
     if operation.kind != "impute_child_support_to_puf_support":
         raise SourceRuntimeError(
@@ -381,7 +382,7 @@ def impute_us_child_support_to_puf_support_from_manifest(
             f"US child-support QRF prediction is missing output(s): {missing_outputs}."
         )
 
-    result = copy_for_pandas_writes(frame)
+    draws = {}
     for output in US_CHILD_SUPPORT_OUTPUT_COLUMNS:
         predicted = pd.to_numeric(predictions[output], errors="coerce").to_numpy(
             dtype=np.float64
@@ -394,8 +395,8 @@ def impute_us_child_support_to_puf_support_from_manifest(
             raise SourceRuntimeError(
                 f"US child-support QRF produced negative {output} values."
             )
-        result.loc[puf_mask, output] = predicted
-    return result
+        draws[output] = predicted
+    return write_puf_person_draws(frame, puf_mask, draws)
 
 
 def _person_child_support_predictors(frame: Frame) -> pd.DataFrame:

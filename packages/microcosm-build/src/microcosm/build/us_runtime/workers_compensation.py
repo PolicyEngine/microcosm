@@ -29,6 +29,7 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
+from microcosm.build.us_runtime.puf_person_draws import write_puf_person_draws
 from microcosm.build.us_runtime.support_provenance import (
     has_assembled_support_metadata,
     has_support_role_metadata,
@@ -226,7 +227,7 @@ def impute_us_workers_compensation_to_puf_support_from_manifest(
     operation: SourceOperationSpec,
     context: SourceRuntimeContext | None,
 ) -> pd.DataFrame:
-    """QRF-impute the CPS-only leaf onto PUF-clone people."""
+    """Apply draws to copied heads and spouses. Dependents keep WC_VAL."""
 
     if operation.kind != "impute_workers_compensation_to_puf_support":
         raise SourceRuntimeError(
@@ -358,9 +359,7 @@ def impute_us_workers_compensation_to_puf_support_from_manifest(
         raise SourceRuntimeError(
             f"US workers-compensation QRF produced negative {_OUTPUT} values."
         )
-    result = copy_for_pandas_writes(frame)
-    result.loc[puf_mask, _OUTPUT] = predicted
-    return result
+    return write_puf_person_draws(frame, puf_mask, {_OUTPUT: predicted})
 
 
 def _person_workers_compensation_predictors(frame: Frame) -> pd.DataFrame:

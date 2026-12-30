@@ -310,6 +310,7 @@ def test_puf_qrf_caps_training_at_5000_with_build_seed(
     row_count = 5_003
     frame = pd.DataFrame(
         {
+            "tax_unit_role_input": ["HEAD"] * (row_count + 2),
             "person_support_channel": ["asec"] * row_count + ["puf_tax_detail"] * 2,
             "person_weight": np.arange(1, row_count + 3, dtype=np.float64),
             _OUTPUT: np.resize([0.0, 4.0], row_count + 2),

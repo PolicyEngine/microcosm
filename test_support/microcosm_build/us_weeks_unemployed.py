@@ -221,6 +221,7 @@ def _gate_frame() -> Frame:
             "person_marital_unit_id": np.arange(
                 50_001, 50_001 + person_count, dtype=np.int64
             ),
+            "tax_unit_role_input": ["HEAD"] * person_count,
             "person_support_channel": ["asec"] * asec_rows
             + ["puf_tax_detail"] * puf_rows,
             "LKWEEKS": np.concatenate(
@@ -351,6 +352,7 @@ class _CapturingQRF:
 def _imputation_table(*, include_uc: bool = True) -> pd.DataFrame:
     frame = pd.DataFrame(
         {
+            "tax_unit_role_input": ["HEAD", "SPOUSE"] * 2,
             "person_support_channel": [
                 "asec",
                 "asec",
