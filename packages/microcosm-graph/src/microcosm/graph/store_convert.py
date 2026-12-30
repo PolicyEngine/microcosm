@@ -11,10 +11,12 @@ Run it once, while no build or run uses the store. It reads and writes only
 ``objects/``, ``payloads/`` and ``tmp/`` under ``ROOT``.
 
 Before it changes anything, it reads every object's ``meta.json`` and refuses
-a format it does not know. Then it takes the objects in key order. It hashes
-each object's payload files before it moves or copies any of them, so a
-damaged file stops the command at that object with the file's path, and the
-objects before it stay converted. Each move, copy and ``meta.json``
+a format it does not know. Then it takes the objects in key order. It checks
+the size and SHA-256 of all of an object's payload files before any of them
+moves into ``payloads/`` or, converting back, before any copy reaches the
+object's folder (each copy is hashed as it is made under ``tmp/``). So a
+damaged file stops the command at that object with the file's path, leaves
+that object as it was, and the objects before it stay converted. Each move, copy and ``meta.json``
 replacement is one ``os.replace``, and a ``meta.json`` is replaced only after
 the payload files it names are in place. A command stopped after any of them
 finishes when it is run again; ``--to-v1`` also undoes a conversion that
@@ -252,13 +254,13 @@ def _convert_object(root: Path, folder: Path) -> tuple[int, int]:
     return files, moved_bytes
 
 
-def _copy_payload(
-    root: Path, folder: Path, name: str, record: Mapping[str, Any]
+def _stage_copy(
+    root: Path, folder: Path, name: str, record: Mapping[str, Any], staged: Path
 ) -> None:
-    """Copy one payload file into an object folder through ``tmp/``.
+    """Copy one payload file to ``staged`` under ``tmp/``, hashing as it reads.
 
-    Hashes the bytes as it copies them, and puts the copy in the folder only
-    when their size and SHA-256 equal the payload's record.
+    Raises :class:`StoreCorrupt` unless the copy's size and SHA-256 equal the
+    payload's record.
     """
     digest = record["sha256"]
     source = _payload_file(root, digest)
@@ -267,28 +269,20 @@ def _copy_payload(
         raise StoreCorrupt(
             f"Stored object {folder.name} is missing payload {name!r} ({relative})."
         )
-    staged = root / "tmp" / f"{uuid.uuid4().hex}-payload"
-    try:
-        copied = hashlib.sha256()
-        size = 0
-        with source.open("rb") as reader, staged.open("wb") as writer:
-            while chunk := reader.read(1024 * 1024):
-                copied.update(chunk)
-                size += len(chunk)
-                writer.write(chunk)
-            writer.flush()
-            os.fsync(writer.fileno())
-        if size != record["size"] or copied.hexdigest() != digest:
-            raise StoreCorrupt(
-                f"Stored object {folder.name}: payload {name!r} failed its "
-                f"size/SHA-256 check ({relative})."
-            )
-        destination = folder / name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(staged, destination)
-    finally:
-        if staged.exists():
-            staged.unlink()
+    copied = hashlib.sha256()
+    size = 0
+    with source.open("rb") as reader, staged.open("wb") as writer:
+        while chunk := reader.read(1024 * 1024):
+            copied.update(chunk)
+            size += len(chunk)
+            writer.write(chunk)
+        writer.flush()
+        os.fsync(writer.fileno())
+    if size != record["size"] or copied.hexdigest() != digest:
+        raise StoreCorrupt(
+            f"Stored object {folder.name}: payload {name!r} failed its "
+            f"size/SHA-256 check ({relative})."
+        )
 
 
 def _convert_object_back(
@@ -302,19 +296,51 @@ def _convert_object_back(
     """
     metadata = _object_metadata(folder, store_format=store_format)
     in_folder = _check_folder_payloads(root, folder, metadata, check_moved=False)
-    files = 0
-    copied_bytes = 0
-    for name, record in metadata["payloads"].items():
-        if in_folder[name]:
-            continue
-        _copy_payload(root, folder, name, record)
-        files += 1
-        copied_bytes += int(record["size"])
+    missing = {
+        name: record
+        for name, record in metadata["payloads"].items()
+        if not in_folder[name]
+    }
+    # Every copy is made and checked under tmp/ before any reaches the
+    # folder, so a damaged payload leaves the object as it was.
+    staged = {name: root / "tmp" / f"{uuid.uuid4().hex}-payload" for name in missing}
+    try:
+        for name, record in missing.items():
+            _stage_copy(root, folder, name, record, staged[name])
+        for name in missing:
+            destination = folder / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staged[name], destination)
+    finally:
+        for path in staged.values():
+            if path.exists():
+                path.unlink()
+    files = len(missing)
+    copied_bytes = sum(int(record["size"]) for record in missing.values())
     _fsync_folders(folder)
     if store_format != _EARLIER_STORE_FORMAT:
         _replace_metadata(root, folder, metadata, _EARLIER_STORE_FORMAT)
     changed = files > 0 or store_format != _EARLIER_STORE_FORMAT
     return changed, files, copied_bytes
+
+
+def _refuse_copies_left_by_a_conversion_back(root: Path, folder: Path) -> None:
+    """Refuse an object that holds files beside a ``meta.json`` of the new format.
+
+    Only a conversion back that stopped part-way leaves such an object, and
+    running it again finishes it.
+    """
+    beside = sorted(
+        child.name for child in folder.iterdir() if child.name != "meta.json"
+    )
+    if beside:
+        raise StoreCorrupt(
+            f"Stored object {folder.name} holds {beside[0]!r} beside a meta.json "
+            f"of {_STORE_FORMAT}. A conversion back that stopped part-way leaves "
+            "this; finish it with "
+            f"python -m microcosm.graph.store_convert --to-v1 {root}, then "
+            "convert the store again."
+        )
 
 
 def convert_store(root: Path | str) -> ConversionSummary:
@@ -325,6 +351,7 @@ def convert_store(root: Path | str) -> ConversionSummary:
     objects = files = moved_bytes = unchanged = 0
     for folder, store_format in formats.items():
         if store_format == _STORE_FORMAT:
+            _refuse_copies_left_by_a_conversion_back(root, folder)
             _verified_meta(folder)
             unchanged += 1
             continue

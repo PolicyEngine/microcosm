@@ -357,8 +357,11 @@ def _verified_meta(
             actual_size = payload_path.stat().st_size
             actual_hash = _sha256_file(payload_path)
         except OSError as error:
+            if checked_digests is not None:
+                checked_digests.discard(digest)
             raise StoreCorrupt(
-                f"Stored payload {name!r} cannot be read ({relative})."
+                f"Stored object {path.name}: payload {name!r} cannot be read "
+                f"({relative})."
             ) from error
         if actual_size != record["size"] or actual_hash != digest:
             if checked_digests is not None:
