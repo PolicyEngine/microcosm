@@ -213,7 +213,7 @@ step.
    | State household shares | `--max-state-share-change` is required even when the criteria set no absolute limit. Pass `1` to make it non-binding. Optional `--max-state-share-relative-change` divides absolute change by that state's 2024 share |
    | County household shares | Required `--max-county-share-change` bounds absolute change on `county_fips_2023` when present, otherwise `county_fips` |
    | National totals | Required `--max-total-relative-error` checks each sign against its 2024 weighted total times series growth |
-   | Rate or price indices | Use `--max-index-factor-relative-error 0` for María's “factor = index ratio” criterion. Zero requires each stored factor to equal the ratio of the receipt's index levels exactly as a float, which the builder meets because it divides the same stored levels. A positive value allows that relative error. Omit it to use `--max-total-relative-error` |
+   | Rate or price indices | Use `--max-index-factor-relative-error 0` for exact equality. Each stored factor must equal the ratio of the receipt's index levels exactly as a float, which the builder meets because it divides the same stored levels. Without the preset, a positive value allows that relative error. Omit it to use `--max-total-relative-error` |
    | Household weight bounds, including raking | The builder's bounds always apply. Optional `--max-weight-ratio-ceiling` also caps the recorded upper bound and actual ratios |
    | Tables, columns, row counts, carried values and stored year | `schema`, `input_aggregates` and `year` |
    | Published base and SSA/CBO files | `source_identity` checks the base build and H5 digest. `demographics` checks the candidate's input digests and applicable Chronicle and vintage pins |
