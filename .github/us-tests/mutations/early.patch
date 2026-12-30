@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: the code is read before materialize
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -16099,7 +16099,7 @@
+     plan = _local_resource_plan(args, host_resources.report_resource_budget(args))
+     # Read before any stage starts: a materialize step can take hours, and the
+     # checkout can move meanwhile.
+-    code = _calibration_code() if "calibrate" in args.stages else None
++    code = None
+     with program_telemetry(
+         pipeline=TELEMETRY_PIPELINE,
+         resource_plan=plan,
