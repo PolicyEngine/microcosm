@@ -1,0 +1,34 @@
+name: US column comparison (test copy)
+
+# Test-only branches named us-column-check-*: run the comparison on two public
+# national files and recount it. Prints no amounts. Never merged.
+on:
+  push:
+    branches: ["us-column-check-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked
+      - run: |
+          set -euo pipefail
+          df -h . | tail -1
+          u=https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national
+          t=$RUNNER_TEMP
+          curl -sSfL -o "$t/first.h5" "$u/populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z/microcosm_us_2024.h5"
+          curl -sSfL -o "$t/second.h5" "$u/populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z/microcosm_us_2024.h5"
+          sha256sum "$t/first.h5" "$t/second.h5" | cut -c1-16
+          /usr/bin/time -v uv run --no-sync python tools/compare_us_file_columns.py "$t/first.h5" "$t/second.h5" --json-out "$t/report.json" --markdown-out "$t/report.md" 2> "$t/time.txt" || { cat "$t/time.txt"; exit 1; }
+          grep -E "Maximum resident|Elapsed" "$t/time.txt"
+          uv run --no-sync python .github/us-column-check/recount.py "$t/report.json" "first=$t/first.h5" "second=$t/second.h5"
