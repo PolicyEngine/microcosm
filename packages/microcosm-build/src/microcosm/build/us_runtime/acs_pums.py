@@ -68,6 +68,9 @@ _HOUSEHOLD_REQUIRED = (
     "TAXAMT",
     "TYPEHUGQ",
 )
+#: Heating fuel, who pays for electricity, gas and other fuel, and the building.
+#: Read only when a staging run asks for the SNAP utility cost flag.
+UTILITY_ANSWERS = ("HFL", "ELEFP", "GASFP", "FULFP", "BLD")
 _HOUSEHOLD_STATE_COLUMNS = ("ST", "STATE")
 # SNAP recipiency in the past 12 months (1 yes, 2 no), a housing-unit item the
 # ACS local lane reads as its native reported-receipt anchor (microcosm#1022,
@@ -276,12 +279,11 @@ def load_acs_pums_tables(
 
     if chunksize <= 0:
         raise ValueError("chunksize must be positive.")
-    from microcosm.build.us_runtime.heating_cost import CODES
-
     household, household_members = _read_archive(
         source.household_zip,
         member_prefix="psam_hus",
-        required=_HOUSEHOLD_REQUIRED + (CODES if source.heating_cost != "off" else ()),
+        required=_HOUSEHOLD_REQUIRED
+        + (UTILITY_ANSWERS if source.heating_cost != "off" else ()),
         optional=(*_HOUSEHOLD_STATE_COLUMNS, *_HOUSEHOLD_OPTIONAL),
         chunksize=chunksize,
     )
@@ -754,9 +756,7 @@ def _attach_household_source_columns(
     household["puma"] = household["puma_geoid"].to_numpy()
     for column in _HOUSEHOLD_FRAME_COLUMNS:
         household[column] = source[column].to_numpy()
-    from microcosm.build.us_runtime.heating_cost import CODES
-
-    for column in (*_HOUSEHOLD_OPTIONAL, *CODES):
+    for column in (*_HOUSEHOLD_OPTIONAL, *UTILITY_ANSWERS):
         if column in source:
             household[column] = source[column].to_numpy()
     return frame.replace_tables(**tables)

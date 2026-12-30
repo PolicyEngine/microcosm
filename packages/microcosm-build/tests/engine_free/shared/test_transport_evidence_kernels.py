@@ -176,8 +176,6 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # ACS_2024_1YR_VINTAGE from that loader (microcosm#767).
         "microcosm.build.us_runtime.acs_bedrooms",
         "microcosm.build.us_runtime.acs_pums",
-        # The loader keeps the ACS utility codes that this module names.
-        "microcosm.build.us_runtime.heating_cost",
         # microcosm#880: us_runtime.asec_pool carries the Census household
         # type and reads its codes from this module.
         "microcosm.build.us_runtime.asec_household_type",
