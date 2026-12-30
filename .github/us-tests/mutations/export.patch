@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: the export names the solver, not the exporter
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -9942,7 +9942,7 @@
+                 # started. The build's ID names the packaging code, so
+                 # package refuses any other writer.
+                 "code": code,
+-                "weights_solved_by": weights_solved_by or code,
++                "weights_solved_by": code,
+                 "note": (
+                     "The engine-pass contract (input-schema projection + "
+                     "reviewed-null default fill) is applied to the published "

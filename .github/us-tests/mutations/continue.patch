@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: an unfinished solve goes on only at its own commit
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -8771,7 +8771,7 @@
+             or not solved_by.get("commit")
+             or not isinstance(solved_by.get("dirty"), bool)
+             or (
+-                done < args.epochs
++                False
+                 and (solved_by["commit"], solved_by["dirty"])
+                 != (code["commit"], code["dirty"])
+             )

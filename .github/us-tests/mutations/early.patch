@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: the code is read before materialize
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -16092,7 +16092,7 @@
+ 
+ def main(argv: list[str] | None = None) -> int:
+     args = _parse_args(argv)
+-    code = _calibration_code() if "calibrate" in args.stages else None
++    code = None
+     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
+     # run's first event carries it, and the checkpoint directory keeps it,
+     # with the stages this invocation finished, beside the other invocations'

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: summary and weights name the same solver
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -8794,7 +8794,7 @@
+             and _stamped_settings(previous.get("solver_settings")) == settings
+             and previous.get("weights_sha256") == _weights_digest(warm)
+         ):
+-            if previous.get("weights_solved_by") != solved_by:
++            if False:
+                 raise SystemExit(
+                     "The solver identity in calibration_summary.json does not "
+                     "match weights_latest.npz. Recalibrate without --resume."
