@@ -124,7 +124,7 @@ def draw(features, keys, table, mode):
 
 def validate(frame, mode, *, finished=True):
     identity(mode)
-    for entity in frame.entities:
+    for entity in frame.schema.entities:
         columns = frame.table(entity).columns
         if mode != "off" and set(OTHER).intersection(columns):
             raise ValueError(f"Conflicting utility inputs on {entity}")

@@ -22100,7 +22100,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     _ACTIVE_EMITTER = None
     _ACTIVE_PROGRESS = None
     args = _parse_args(argv)
-    if args.heating_cost != "off":
+    utility_mode = getattr(args, "heating_cost", "off")
+    if utility_mode != "off":
         heating_cost.reference()
     # The build run's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and its record hands it to certification.
@@ -22952,7 +22953,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "snap_take_up_inputs",
             message="Assigning SNAP take-up from reported receipt.",
         )
-    base_frame = heating_cost.with_heating_cost(base_frame, args.heating_cost)
+    base_frame = heating_cost.with_heating_cost(base_frame, utility_mode)
     base_frame = with_us_snap_take_up_inputs(
         base_frame,
         seed=args.seed,
@@ -24022,7 +24023,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             else ssi_take_up_prior_basis.source_sha256
         ),
     )
-    target_frame_checkpoint_identity.update(heating_cost.identity(args.heating_cost))
+    target_frame_checkpoint_identity.update(heating_cost.identity(utility_mode))
     target_frame_materializer_identity_sha256 = _target_frame_checkpoint_digest(
         target_frame_checkpoint_identity
     )
@@ -25070,7 +25071,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # build.built_with_model_package. Column names only: no rows are read, and
     # the verdict joins the one batched pre-export raise below, so a refusal
     # names every other failing gate too and mints no H5.
-    heating_cost.validate(export_frame, args.heating_cost)
+    heating_cost.validate(export_frame, utility_mode)
     stored_inputs_value = GateReturnValue()
     stored_inputs = _national_waiting_check(
         "national.stored_inputs",
@@ -25112,8 +25113,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "export_dataset",
         message="Writing PolicyEngine-US H5.",
     )
-    release_engine = PolicyEngineUSEngine(
-        contract=heating_cost.contract(args.heating_cost)
+    release_engine = (
+        PolicyEngineUSEngine()
+        if utility_mode == "off"
+        else PolicyEngineUSEngine(contract=heating_cost.contract(utility_mode))
     )
     # Route A PR-3: _build_manifests binds every gate-evidence file present in
     # the release directory as this run's verdict. With --out/--release-id
@@ -25178,7 +25181,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         "us_national_release_input_coverage"
                     ),
                     "input_coverage": {
-                        **heating_cost.input_list(args.heating_cost),
+                        **heating_cost.input_list(utility_mode),
                         "passed": input_coverage_gate.passed,
                         "failures": list(input_coverage_gate.failures),
                         "details": dict(input_coverage_gate.details),

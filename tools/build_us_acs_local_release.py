@@ -16068,7 +16068,7 @@ def _local_resource_plan(
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    if args.heating_cost != "off":
+    if getattr(args, "heating_cost", "off") != "off":
         heating_cost.reference()
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and the checkpoint directory keeps it,
