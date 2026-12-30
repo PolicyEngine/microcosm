@@ -1419,8 +1419,18 @@ def test__load_ledger_target_specs__hands_fact_rows_to_the_compiler(
     captured: dict[str, object] = {}
 
     def fake_compile(
-        facts, *, target_period, congressional_district_vintage_crosswalk, age_targets
+        facts,
+        *,
+        target_period,
+        congressional_district_vintage_crosswalk,
+        age_targets,
+        allow_unaged_dollar_targets,
+        student_loan_targets,
+        attainment_targets,
     ):
+        assert not allow_unaged_dollar_targets
+        assert not student_loan_targets
+        assert not attainment_targets
         captured["facts"] = facts
         captured["target_period"] = target_period
         captured["crosswalk"] = congressional_district_vintage_crosswalk
@@ -2765,3 +2775,112 @@ def test_preflight_counts_are_distinct_from_exit_codes() -> None:
     assert "Checks: PASS=3, FAIL=0, AT-RISK=1, SKIPPED=0" in table
     assert "Exit codes: FAIL=1, AT-RISK=2, clean=0" in table
     assert report.exit_code == 2
+
+
+@pytest.mark.parametrize(
+    "stage", ["--scf-education-debt", "--cps-educational-attainment"]
+)
+def test_release_target_options_reach_preflight(stage, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import microcosm.build.us_runtime.fiscal_targets as fiscal
+
+    tool = _load_preflight_cli()
+    feed = tmp_path / "facts.jsonl"
+    feed.write_text('{"aggregate_fact_key":"ledger.aggregate_fact.v2:abc"}\n')
+    crosswalk = tmp_path / "districts.csv"
+    default = default_congressional_district_vintage_crosswalk_path()
+    crosswalk.write_bytes(default.read_bytes())
+    captured = {}
+
+    def compile_targets(facts, **options):
+        captured.update(options)
+        return SimpleNamespace(specs=())
+
+    monkeypatch.setattr(fiscal, "compile_us_fiscal_target_registry", compile_targets)
+    monkeypatch.setattr(
+        preflight_module,
+        "_load_preflight_base",
+        lambda path, *, checks_mode: (_new_lineage_frame(), None, None),
+    )
+    output = tmp_path / "report.json"
+    tool.main(
+        [
+            "--base-h5",
+            str(tmp_path / "base.h5"),
+            "--new-lineage",
+            "--ledger-facts",
+            str(feed),
+            "--target-period",
+            "2025",
+            "--congressional-district-vintage-crosswalk",
+            str(crosswalk),
+            "--no-age-targets",
+            "--allow-unaged-dollar-targets",
+            stage,
+            "--json-out",
+            str(output),
+        ]
+    )
+    inputs = json.loads(output.read_text())["inputs"]
+    assert inputs["congressional_district_vintage_crosswalk"] == {
+        "path": str(crosswalk),
+        "sha256": hashlib.sha256(crosswalk.read_bytes()).hexdigest(),
+    }
+    pd.testing.assert_frame_equal(
+        captured.pop("congressional_district_vintage_crosswalk"),
+        load_congressional_district_vintage_crosswalk(crosswalk),
+    )
+    assert captured.pop("target_period") == 2025
+    assert captured == inputs["target_options"]
+    assert captured == {
+        "age_targets": False,
+        "allow_unaged_dollar_targets": True,
+        "student_loan_targets": stage == "--scf-education-debt",
+        "attainment_targets": stage == "--cps-educational-attainment",
+    }
+
+
+def test_preflight_keeps_release_support_exclusions(monkeypatch, tmp_path):
+    import microcosm.build.us_runtime.fiscal_targets as fiscal
+    from test_support.microcosm_build.us_fiscal_targets import (
+        _dynamic_ledger_fact,
+        packaged_reference_facts,
+    )
+
+    ids = [
+        f"hhs_acf_tanf.fy2024.cash_assistance.{state}."
+        "basic_assistance_excluding_relative_foster_care_and_adoption_guardianship.all_funds"
+        for state in ("ar", "ca")
+    ]
+    facts = packaged_reference_facts()
+    for record, state, fips in zip(ids, ("ar", "ca"), ("05", "06"), strict=True):
+        facts.append(
+            _dynamic_ledger_fact(
+                source_record_id=record,
+                source_name="hhs_acf_tanf",
+                measure_id="all_funds",
+                value=100,
+                geography_level="state",
+                geography_id=f"0400000US{fips}",
+                groupby_value_id=state,
+            )
+        )
+    feed = tmp_path / "facts.jsonl"
+    feed.write_text("".join(json.dumps(row) + "\n" for row in facts))
+    # This synthetic feed has no IRS pension table.
+    monkeypatch.setattr(
+        fiscal, "require_national_pension_deduction", lambda specs: None
+    )
+    specs = preflight_module._load_ledger_target_specs(
+        feed,
+        target_period=2024,
+        ledger_facts_sha256=None,
+        congressional_district_vintage_crosswalk=default_congressional_district_vintage_crosswalk_path(),
+        target_options=fiscal.USReleaseTargetOptions(
+            age_targets=False, allow_unaged_dollar_targets=True
+        ),
+    )
+    compiled = {spec.metadata["ledger_source_record_id"] for spec in specs}
+    assert ids[0] not in compiled
+    assert ids[1] in compiled

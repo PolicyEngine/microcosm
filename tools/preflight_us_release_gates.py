@@ -60,6 +60,9 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "packages" / "microcosm-build" / "src")
 )
 
+from microcosm.build.us_runtime.fiscal_targets import (  # noqa: E402
+    USReleaseTargetOptions,
+)
 from microcosm.build.us_runtime.h5_io import (  # noqa: E402
     US_MULTISPINE_POOL_H5_ARTIFACT_KIND,
 )
@@ -432,6 +435,12 @@ def _parser(*, selection_source_required: bool = True) -> argparse.ArgumentParse
         help="Build period the fiscal targets are compiled for (default 2024).",
     )
     parser.add_argument(
+        "--age-targets", action=argparse.BooleanOptionalAction, default=True
+    )
+    parser.add_argument("--allow-unaged-dollar-targets", action="store_true")
+    parser.add_argument("--scf-education-debt", action="store_true")
+    parser.add_argument("--cps-educational-attainment", action="store_true")
+    parser.add_argument(
         "--max-reported-spm-units",
         type=_non_negative_int,
         default=None,
@@ -510,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
             args.congressional_district_vintage_crosswalk
         ),
         target_period=target_period,
+        target_options=USReleaseTargetOptions.from_args(args),
         checks=args.checks,
         check_results_path=check_results_path,
         **(

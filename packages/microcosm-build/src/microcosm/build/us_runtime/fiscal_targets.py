@@ -697,6 +697,25 @@ def us_state_age_band_population_totals(
     return totals
 
 
+@dataclass(frozen=True)
+class USReleaseTargetOptions:
+    """National release settings. Both callers use the compiler's registers."""
+
+    age_targets: bool = True
+    allow_unaged_dollar_targets: bool = False
+    student_loan_targets: bool = False
+    attainment_targets: bool = False
+
+    @classmethod
+    def from_args(cls, args: Any) -> USReleaseTargetOptions:
+        return cls(
+            age_targets=args.age_targets,
+            allow_unaged_dollar_targets=args.allow_unaged_dollar_targets,
+            student_loan_targets=args.scf_education_debt,
+            attainment_targets=args.cps_educational_attainment,
+        )
+
+
 def compile_us_fiscal_target_registry(
     facts: object,
     *,

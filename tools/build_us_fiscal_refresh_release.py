@@ -421,6 +421,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     TOP_CHARITY_AMOUNT,
+    USReleaseTargetOptions,
     require_complete_us_s1501_attainment_cells,
     require_national_pension_deduction,
 )
@@ -22358,6 +22359,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     fsa_target_plan = _check_us_feed_carries_fsa_facts(
         ledger_artifact.facts, scf_education_debt=args.scf_education_debt
     )
+    target_options = USReleaseTargetOptions.from_args(args)
     with nesting_record() as receipts:
         target_registry = compile_us_fiscal_target_registry(
             ledger_artifact.facts,
@@ -22365,15 +22367,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             congressional_district_vintage_crosswalk=(
                 congressional_district_vintage_crosswalk
             ),
-            age_targets=args.age_targets,
-            allow_unaged_dollar_targets=args.allow_unaged_dollar_targets,
+            age_targets=target_options.age_targets,
+            allow_unaged_dollar_targets=target_options.allow_unaged_dollar_targets,
             # FSA's portfolio binds the stage's balances, so only a build that
             # imputes them compiles the targets (microcosm#1074).
-            student_loan_targets=args.scf_education_debt,
+            student_loan_targets=target_options.student_loan_targets,
             # Likewise the ACS S1501 cells bind the attainment stage's column, so
             # only a build that runs the stage compiles them, whatever its base
             # carries (microcosm#297).
-            attainment_targets=args.cps_educational_attainment,
+            attainment_targets=target_options.attainment_targets,
         )
     require_national_pension_deduction(target_registry.specs)
     # The targets --allow-unaged-dollar-targets let in: the entry fails on
@@ -22406,7 +22408,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         ),
         # The same opt-in as the compile, so a build without the stage never
         # reads an S1501 fact here either (microcosm#297).
-        attainment_targets=args.cps_educational_attainment,
+        attainment_targets=target_options.attainment_targets,
     )
     itemized_bands = last_pass_receipt(receipts, ITEMIZED_AGI_BANDS)
     if itemized_bands:

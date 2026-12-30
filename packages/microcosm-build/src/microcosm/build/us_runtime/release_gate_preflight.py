@@ -114,7 +114,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -132,6 +132,7 @@ from microcosm.build.gate_battery import GateStatus
 from microcosm.build.gates import GateResult
 from microcosm.build.input_mass_policy import INPUT_MASS_FAILING_CLASSES
 from microcosm.build.us_runtime.battery_bindings import us_part_manifest
+from microcosm.build.us_runtime.fiscal_targets import USReleaseTargetOptions
 from microcosm.build.us_runtime.h5_io import (
     identify_us_multispine_pool_manifest,
     load_authenticated_us_multispine_pool_for_release,
@@ -1226,12 +1227,16 @@ def _resolve_congressional_district_vintage_crosswalk(
     return Path(path)
 
 
+_DEFAULT_TARGET_OPTIONS = USReleaseTargetOptions()
+
+
 def _load_ledger_target_specs(
     ledger_facts: Path,
     *,
     target_period: int | str,
     ledger_facts_sha256: str | None,
     congressional_district_vintage_crosswalk: Path,
+    target_options: USReleaseTargetOptions = _DEFAULT_TARGET_OPTIONS,
 ) -> tuple[TargetSpec, ...]:
     from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
     from microcosm.build.us_runtime.congressional_district_vintage import (
@@ -1245,12 +1250,7 @@ def _load_ledger_target_specs(
     artifact = load_ledger_consumer_artifact(
         ledger_facts, expected_facts_sha256=ledger_facts_sha256
     )
-    # age_targets and the vintage crosswalk mirror the release tool's defaults
-    # (--age-targets on; the packaged crosswalk unless replaced): the feed's
-    # cross-period dollar facts fail the period contract un-aged, its
-    # congressional-district facts can arrive in an earlier district vintage
-    # (the SOI district file lists West Virginia's three pre-2022 districts), and
-    # the preview must compile the registry the release run will calibrate.
+    # The compiler applies the same vintage and support exclusions as the build.
     registry = compile_us_fiscal_target_registry(
         artifact.facts,
         target_period=target_period,
@@ -1259,7 +1259,7 @@ def _load_ledger_target_specs(
                 congressional_district_vintage_crosswalk
             )
         ),
-        age_targets=True,
+        **asdict(target_options),
     )
     # The release tool refuses a 2024 feed without this row.
     if str(target_period) == "2024":
@@ -1276,6 +1276,7 @@ def run_preflight(
     ledger_facts: str | Path | None = None,
     ledger_facts_sha256: str | None = None,
     congressional_district_vintage_crosswalk: str | Path | None = None,
+    target_options: USReleaseTargetOptions = _DEFAULT_TARGET_OPTIONS,
     target_period: int | str = 2024,
     probes: Iterable[ReformCoverageProbe] | None = None,
     engine_input_variables: Sequence[str] | None = None,
@@ -1406,6 +1407,7 @@ def run_preflight(
             target_period=target_period,
             ledger_facts_sha256=ledger_facts_sha256,
             congressional_district_vintage_crosswalk=crosswalk_path,
+            target_options=target_options,
         )
         evidence["selected_frame"] = selected_frame
         evidence["target_specs"] = target_specs
@@ -1550,10 +1552,11 @@ def run_preflight(
         # unchanged.
         **(
             {
+                "target_options": asdict(target_options),
                 "congressional_district_vintage_crosswalk": {
                     "path": str(crosswalk_path),
                     "sha256": hashlib.sha256(crosswalk_path.read_bytes()).hexdigest(),
-                }
+                },
             }
             if ledger_facts is not None and selected_frame is not None
             else {}
