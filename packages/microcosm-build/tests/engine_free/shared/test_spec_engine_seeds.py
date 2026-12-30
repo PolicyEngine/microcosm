@@ -107,6 +107,7 @@ EXPECTED_HUMANITARIAN_LABELS = (
 )
 EXPECTED_LEGACY_V1_1_ADDITIONS = {
     "immigration_arrival_year_draw",
+    "tribal_status_assignment",
     *(
         f"immigration_humanitarian_{label.replace(':', '_')}_{phase}"
         for label in EXPECTED_HUMANITARIAN_LABELS
@@ -167,11 +168,12 @@ AUDITED_SOURCE_BY_SITE = {
     "pregnancy_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/pregnancy.py",
     "wic_claim_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/wic_claim.py",
     "snap_discretionary_exemption_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/snap_discretionary_exemption.py",
+    "tribal_status_assignment": "packages/microcosm-build/src/microcosm/build/us_runtime/tribal_status.py",
     **dict.fromkeys(
         (
             "immigration_ead_workers_assignment",
             "immigration_ead_students_assignment",
-            *sorted(EXPECTED_LEGACY_V1_1_ADDITIONS),
+            *sorted(EXPECTED_LEGACY_V1_1_ADDITIONS - {"tribal_status_assignment"}),
         ),
         "packages/microcosm-build/src/microcosm/build/us_runtime/immigration.py",
     ),
@@ -596,7 +598,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
 
     assert set(F0_SEED_PROTOCOLS) == {"legacy-v1", "legacy-v1.1"}
     assert len(LEGACY_V1_PROTOCOL.sites) == 53
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 81
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 82
     child_draws = {"child_disability_donor_draw", "child_disability_tie_draw"}
     assert {site.id for site in LEGACY_V1_1_PROTOCOL.sites} - {
         site.id for site in LEGACY_V1_PROTOCOL.sites
@@ -642,9 +644,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Anthony accepted on 2026-12-22.
     # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
     # it again: its bytes change, and no draw does.
+    # microcosm#1657's tribal-status handler in source_runtime moves it again.
+    # The draw itself, and the module that makes it, join only legacy-v1.1.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "74d4c1726d91e005a8a9d7e88b18b62371462d79843d4ae14db3ade90bb44964"
+        == "b878bd87d60e13a56d9162f2b3185095dbbeb3ca76a96556dbd716fabc6a33f8"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

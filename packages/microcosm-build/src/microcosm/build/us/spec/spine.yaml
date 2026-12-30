@@ -403,6 +403,10 @@ seed_site_bindings:
   owners:
   - kind: source_stage
     id: snap_abawd_discretionary_exemption
+- site: tribal_status_assignment
+  owners:
+  - kind: source_stage
+    id: tribal_status
 - site: immigration_humanitarian_paroled_one_year_afghanistan_assignment
   owners:
   - kind: source_stage

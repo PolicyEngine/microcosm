@@ -320,6 +320,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#2158: us_runtime.worker_identity reads the QRF thread
         # counts from the shared module the resource plan reads them from.
         "microcosm.build.qrf_thread_controls",
+        # microcosm#1657: the us_runtime package imports the tribal-status
+        # stage.
+        "microcosm.build.us_runtime.tribal_status",
     ]
 )
 BATTERY = "toy.gates.terminal"

@@ -38,7 +38,7 @@ def test_us_package_has_thirteen_typed_domains_and_loads_through_one_seam(
         resolved_us_spec.spec_sha256
     )
     assert resolved_country_spec.sources is not None
-    assert len(resolved_country_spec.sources.stages) == 39
+    assert len(resolved_country_spec.sources.stages) == 40
     assert resolved_country_spec.support_spine is not None
     assert len(resolved_country_spec.support_spine.support_spine.sources) == 2
 
@@ -82,7 +82,7 @@ def test_constant_derived_domain_counts_are_complete(
     catalogs = _domain(resolved_us_spec, ResourceKind.CATALOGS)
 
     assert len(sources["sources"]) == 8
-    assert len(sources["stages"]) == 39
+    assert len(sources["stages"]) == 40
 
     families = imputation["families"]
     family_counts = Counter(family["stage"] for family in families)
@@ -283,7 +283,7 @@ def test_legacy_seed_vintage_and_publication_grammars_are_pinned(
         "identity_generation": 1,
         "seed_protocol": LEGACY_V1_1_PROTOCOL.id,
     }
-    assert len(LEGACY_V1_1_PROTOCOL.sites) == 81
+    assert len(LEGACY_V1_1_PROTOCOL.sites) == 82
     assert len(LEGACY_V1_1_PROTOCOL.streams) == 14
     assert LEGACY_V1_1_PROTOCOL.site("survey_sample_asec").default == 578
     assert LEGACY_V1_1_PROTOCOL.site("puf_live_aggregate_disaggregation").default == 0

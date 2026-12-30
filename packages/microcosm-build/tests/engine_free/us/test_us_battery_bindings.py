@@ -164,14 +164,17 @@ PART_PINS: dict[str, dict[str, str]] = {
         # national promotion part, the critical-target fit entry takes no
         # parameter, and the final Medicaid measurement's two guard lines and
         # the QRF tail register's match became entries.
+        # Moved by the tribal status's three entries and their stages
+        # (microcosm#1657): two after its stage, and the totals once more on the
+        # finished file, as a diagnostic.
         "gates_manifest_sha256": (
-            "182ab390eda04b0bf03dbef6939edcc91d91df66c288a16b422fd5d21060a46e"
+            "e3849e08df100173b0e578f99418d94c3987e6b9424e01c3093b1cba270e779f"
         ),
         "policy_sha256": (
-            "6448eecc48e7068be6ee01037b9380bc81ea1a0de1c11eb493057f618535070c"
+            "b35bf2109619134a3ab8e9bdaa8db321ab8b678011c76e4a9717ab30b2882a0b"
         ),
         "spec_fingerprint": (
-            "358783be3de12f8d1f96c761301d67196cdb63e4dd4c8f984d8cb0990e8ab4b6"
+            "039e4814bcfcd0d00beb67492720c8b358a019adceb33daae34633b2bbeca726"
         ),
     },
     "national_release": {
