@@ -263,6 +263,71 @@ def test_materialize_refuses_the_step_without_its_baseline():
         tool.do_materialize.__wrapped__(SimpleNamespace(bounded_rent=True))
 
 
+OWN = {"own_investment": {}, "own_investment_gate": True}
+RENT_DONE = {"rental_states": {}}
+
+
+@pytest.mark.parametrize(
+    ("staged", "asked", "refusal"),
+    [
+        ({}, {}, None),
+        (OWN, {"own_investment": True}, None),
+        (OWN, {}, "must match the gated staging file"),
+        ({}, {"own_investment": True}, "must match the gated staging file"),
+        (
+            {**OWN, "own_investment_gate": False},
+            {"own_investment": True},
+            "must match the gated staging file",
+        ),
+        (RENT_DONE, {"rental_targets": {}}, None),
+        (RENT_DONE, {}, "Use the original staging input"),
+        ({}, {"rental_targets": {}}, "Use the original staging input"),
+    ],
+)
+def test_materialize_takes_only_the_staging_file_of_its_options(
+    staged, asked, refusal, monkeypatch, tmp_path
+):
+    import json
+    from types import SimpleNamespace
+
+    from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
+        load_tool_module,
+    )
+
+    class Accepted(Exception):
+        pass
+
+    def accepted(_args):
+        raise Accepted
+
+    tool = load_tool_module()
+    for name in (
+        "_local_materialize_workers",
+        "_require_main_feed",
+        "_require_staged_ladder",
+    ):
+        monkeypatch.setattr(tool, name, lambda *_a: None)
+    # The first step after the two refusals, in a county run.
+    monkeypatch.setattr(tool.county_surface, "load_run_county_facts", accepted)
+    summary = tmp_path / "staging.summary.json"
+    summary.write_text(json.dumps(staged))
+    args = SimpleNamespace(
+        families="soi",
+        geographies="state,county",
+        soi_mode=tool.SOI_MODE_STATE_COUNTY,
+        cd_holdout_fraction=0.0,
+        staging_summary=summary,
+        **asked,
+    )
+    expected = (
+        pytest.raises(Accepted)
+        if refusal is None
+        else pytest.raises(SystemExit, match=refusal)
+    )
+    with expected:
+        tool.do_materialize.__wrapped__(args)
+
+
 @pytest.mark.parametrize("flag", ["own_investment", "bounded_rent"])
 def test_checkpoint_options_are_symmetric(flag):
     from types import SimpleNamespace

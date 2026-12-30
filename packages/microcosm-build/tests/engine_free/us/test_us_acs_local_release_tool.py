@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -14751,6 +14752,49 @@ def test_materialize_outputs_unchanged(
     )
     _assert_handed_today_s_batches(stand_ins.call_log(log_directory), configuration)
     assert digests == _MATERIALIZE_OUTPUT_DIGESTS[_serial_configuration(configuration)]
+
+
+@requires_pytables
+def test_the_checkpoint_names_the_own_investment_switch(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """A checkpoint made with ``--own-investment`` says so, and a run without
+    the switch refuses it."""
+
+    folder = tmp_path / "staging"
+    shutil.copytree(materialize_staging.parent, folder)
+    staging = folder / materialize_staging.name
+    path = staging.with_suffix(".summary.json")
+    path.write_text(
+        json.dumps(
+            {
+                **json.loads(path.read_text()),
+                "own_investment": {},
+                "own_investment_gate": True,
+            }
+        )
+    )
+    tools = []
+
+    def prepare(module) -> None:
+        tools.append(module)
+        materialize = module.do_materialize
+
+        def with_switch(args, **keywords):
+            args.own_investment = True
+            return materialize(args, **keywords)
+
+        monkeypatch.setattr(module, "do_materialize", with_switch)
+
+    checkpoint = tmp_path / "checkpoint"
+    _run_materialize_for_outputs(
+        monkeypatch, staging, checkpoint, "f001", prepare=prepare
+    )
+    identity = json.loads((checkpoint / "run_identity.json").read_text())
+    (tool,) = tools
+    tool._require_income_options(SimpleNamespace(own_investment=True), identity)
+    with pytest.raises(SystemExit, match="differ from the checkpoint"):
+        tool._require_income_options(SimpleNamespace(), identity)
 
 
 @requires_pytables
