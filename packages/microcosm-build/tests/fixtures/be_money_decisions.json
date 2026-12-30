@@ -270,7 +270,7 @@
         "card": "d4553",
         "who": "Max"
       },
-      "note": "Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet."
+      "note": "Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, its rates are parked, the package lacks its amount bands by sex, and holiday pay isn't in the taxed pension yet."
     }
   ]
 }

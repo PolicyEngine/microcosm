@@ -34,11 +34,20 @@ from test_support.microcosm_build.be_self_employment_on import (
     who_works,
 )
 from tools import build_be_transport_graph as builder
+from tools import generate_be_target_references as generator
 
 READ = builder.read
 GROUP, WINNER = "women_household_group", "wins_first_job_draw"
 JOB, MAIN = "has_belgian_job", "self_employed_main_work"
 POOL = "main_work_class"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def pooled_rule():
+    """The rule for all mothers together. ``test_be_mothers.py`` tests the split."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generator, "SPLIT_MOTHERS", False)
+        yield
 
 
 @pytest.fixture
@@ -114,12 +123,19 @@ def test_the_names_of_the_rows():
     assert women == [f"be2__women__{age}" for age in ages]
 
 
-def test_the_packaged_step_is_off():
+def test_the_packaged_step_is_off(monkeypatch):
+    # The package's rows follow the rule that splits mothers.
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", True)
     precal, selection = READ("precal_references"), READ("reference_selection")
-    assert builder.main_work_rows(precal, selection) is None
+    # The package holds every row of the step, parked. So the closure is returned too.
+    assert builder.main_work_rows(precal, selection) is False
     assert builder.self_employment_state(precal, selection) == "off"
     made = builder.documents()
-    assert set(made) == {"transport_graph.json", "concept_mapping.json"}
+    assert set(made) == {
+        "transport_graph.json",
+        "concept_mapping.json",
+        "axiom_input_closure.json",
+    }
     for name, document in made.items():
         packaged = (builder.BE / name).read_text()
         assert json.dumps(document, indent=2, ensure_ascii=False) + "\n" == packaged

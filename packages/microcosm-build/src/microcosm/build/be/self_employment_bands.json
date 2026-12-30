@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "generator": "tools/generate_be_target_references.py",
+  "status": "pending_d4718",
+  "description": "Yearly bands of self-employment income in euros of 2025, from INASTI's classes of 2022. No node reads them yet: the step that maps what self-employed people earn isn't built and waits for a decision (d4718). The income is after costs and social contributions and before income tax. Counts stay in Chronicle.",
+  "surface_resource": "quantile_surfaces.json",
+  "source_period": "2022",
+  "revaluation_coefficient": "1.09233053",
+  "revaluation_basis": "INASTI's own coefficient for incomes of 2022 in the provisional contributions of 2025. It follows prices, not the real growth of incomes. It multiplies the four legal edges before a class is cut.",
+  "zero_band": {
+    "upper_eur": "0.004",
+    "meaning": "INASTI counts a loss as zero. The map needs positive amounts, so the first band stands for a recorded zero: every mapped amount up to its top must be turned into zero."
+  },
+  "unknown_income": "People whose income INASTI doesn't know are in no class. The classes of the others stand for them.",
+  "activities": {
+    "main": {
+      "map_bands": {
+        "bands": [
+          {
+            "lower": 0.0,
+            "upper": 0.004,
+            "reference": "inasti_self_employed_by_income_class__main__band_1"
+          },
+          {
+            "lower": 0.004,
+            "upper": 16011.8615341732,
+            "reference": "inasti_self_employed_by_income_class__main__band_2"
+          },
+          {
+            "lower": 16011.8615341732,
+            "upper": 42577.0232479195,
+            "reference": "inasti_self_employed_by_income_class__main__band_3"
+          },
+          {
+            "lower": 42577.0232479195,
+            "upper": 69142.1849616658,
+            "reference": "inasti_self_employed_by_income_class__main__band_4"
+          },
+          {
+            "lower": 69142.1849616658,
+            "upper": 101893.7060155406,
+            "reference": "inasti_self_employed_by_income_class__main__band_5"
+          },
+          {
+            "lower": 101893.7060155406,
+            "upper": null,
+            "reference": "inasti_self_employed_by_income_class__main__band_6"
+          }
+        ]
+      },
+      "tail": {
+        "method": "pareto",
+        "estimator": {
+          "id": "grouped_pareto_mle@1",
+          "anchor_references": [
+            "inasti_self_employed_by_income_class__main__band_5",
+            "inasti_self_employed_by_income_class__main__band_6"
+          ],
+          "bracket": [
+            "1.00000095367431640625",
+            "64"
+          ],
+          "iterations": 64
+        }
+      }
+    },
+    "side": {
+      "map_bands": {
+        "bands": [
+          {
+            "lower": 0.0,
+            "upper": 0.004,
+            "reference": "inasti_self_employed_by_income_class__side__band_1"
+          },
+          {
+            "lower": 0.004,
+            "upper": 1771.4542671116,
+            "reference": "inasti_self_employed_by_income_class__side__band_2"
+          },
+          {
+            "lower": 1771.4542671116,
+            "upper": 8891.6579006424,
+            "reference": "inasti_self_employed_by_income_class__side__band_3"
+          },
+          {
+            "lower": 8891.6579006424,
+            "upper": 16011.8615341732,
+            "reference": "inasti_self_employed_by_income_class__side__band_4"
+          },
+          {
+            "lower": 16011.8615341732,
+            "upper": 33721.9693433374,
+            "reference": "inasti_self_employed_by_income_class__side__band_5"
+          },
+          {
+            "lower": 33721.9693433374,
+            "upper": 69142.1849616658,
+            "reference": "inasti_self_employed_by_income_class__side__band_6"
+          },
+          {
+            "lower": 69142.1849616658,
+            "upper": 101893.7060155406,
+            "reference": "inasti_self_employed_by_income_class__side__band_7"
+          },
+          {
+            "lower": 101893.7060155406,
+            "upper": null,
+            "reference": "inasti_self_employed_by_income_class__side__band_8"
+          }
+        ]
+      },
+      "tail": {
+        "method": "pareto",
+        "estimator": {
+          "id": "grouped_pareto_mle@1",
+          "anchor_references": [
+            "inasti_self_employed_by_income_class__side__band_7",
+            "inasti_self_employed_by_income_class__side__band_8"
+          ],
+          "bracket": [
+            "1.00000095367431640625",
+            "64"
+          ],
+          "iterations": 64
+        }
+      }
+    }
+  }
+}

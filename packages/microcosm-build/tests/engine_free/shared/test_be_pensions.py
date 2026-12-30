@@ -11,6 +11,7 @@ import ast
 import inspect
 import json
 import textwrap
+from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
@@ -32,7 +33,10 @@ from microcosm.graph import compile_graph
 from microcosm.graph.kernel import ArtifactValue, NumericScope
 from test_support.microcosm_build import be_pensions_on as on
 from test_support.microcosm_build.be_jobs_on import turn_jobs_on
-from test_support.microcosm_build.be_pay_off import pay_off_documents
+from test_support.microcosm_build.be_pay_off import (
+    packaged_without_steps,
+    pay_off_documents,
+)
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -341,7 +345,7 @@ def test_no_breakdown_changes_no_bytes_but_143_cells_refuse(facts):
     old = [fact for fact in facts if "statbel.marital_status" not in fact["dimensions"]]
     new = [fact for fact in facts if "statbel.marital_status" in fact["dimensions"]]
     assert len(new) == 144
-    document = READ("precal_references")
+    document = packaged_without_steps()["precal_references"]
     before = (
         document["target_references"],
         document["hierarchy"]["target_labels"],
@@ -665,12 +669,17 @@ def test_a_band_that_moved_is_refused(facts):
     )
 
 
-def test_the_generator_writes_no_pension_row_into_the_package():
-    """The pinned feed still lacks the marital breakdown."""
+def test_the_package_holds_the_rate_rows_parked_and_no_band_by_sex():
     rows = READ("precal_references")["target_references"]
-    contracts = [row["metadata"]["contract_target_id"] for row in rows]
-    assert not set(contracts) & set(generator.PENSION_STEP_LABELS)
-    assert contracts.count(generator.PENSION_CONTRACT) == 26
+    contracts = Counter(row["metadata"]["contract_target_id"] for row in rows)
+    assert contracts[PENSIONERS] == contracts[RESIDENTS] == 69
+    assert generator.PENSION_BAND_CONTRACT not in contracts
+    assert contracts[generator.PENSION_CONTRACT] == 26
+    assert {
+        row["metadata"]["activation_status"]
+        for row in rows
+        if row["metadata"]["contract_target_id"] in (PENSIONERS, RESIDENTS)
+    } == {generator.PENSION_STEP_STATUS}
 
 
 # ---------------------------------------------------------------------------
@@ -684,8 +693,13 @@ def test_the_packaged_step_is_off():
     assert builder.pension_receipt_released(references, selection) is False
     assert not builder.pension_amounts_released(references, selection, False, parked)
     assert builder.pension_nodes(False, False) == []
+    # The switched self-employment step adds the closure.
     documents = builder.documents()
-    assert set(documents) == {"transport_graph.json", "concept_mapping.json"}
+    assert set(documents) == {
+        "transport_graph.json",
+        "concept_mapping.json",
+        "axiom_input_closure.json",
+    }
     for name, value in documents.items():
         rendered = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
         assert rendered.encode() == (builder.BE / name).read_bytes()

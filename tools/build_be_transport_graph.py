@@ -1083,7 +1083,7 @@ JOBS_PENDING = (
 SELF_OFF, SELF_WHO, SELF_INCOME = "off", "who", "income"
 # Reference rows switch the two draws on together.
 # The generator names them, and its check_self_rows holds each to its own cell. The
-# package holds none of them until Chronicle's facts are pinned.
+# package holds them parked, so both draws stay off.
 
 # The household counts, and each woman's group. The parent pointers decide nothing here.
 COUNTS_AS_ADULT, COUNTS_AS_CHILD = "counts_as_adult", "counts_as_child"

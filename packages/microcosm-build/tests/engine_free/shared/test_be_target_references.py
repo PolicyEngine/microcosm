@@ -179,6 +179,7 @@ GENERATED = (
     "money_normalization.json",
     "money_normalization_hold_fixed.json",
     generator.EARNINGS_RESOURCE,
+    generator.SELF_BANDS_RESOURCE,
 )
 BELGIAN_LEVELS = {"country": {"BE"}, "nuts1": {"BE1", "BE2", "BE3"}}
 # ONEM prints Wallonia without the German-speaking Community, and that Community apart.
@@ -533,6 +534,13 @@ def _miscounted(row, entry):
     if not rosters:
         return False
     count = math.prod(len(roster) for roster in rosters)
+    if row["metadata"]["contract_target_id"] == generator.PENSIONERS_CONTRACT:
+        # PensionStat prints no cell without people, so a row may name more cells
+        # than there are. The generator checks each row's sum against its own list.
+        declared = _declared_members(row)
+        if not 0 < declared <= count:
+            return True
+        count = declared
     return _declared_members(row) != count or (
         entry is not None and len(set(_keys(entry["base_facts"]))) != count
     )
@@ -816,7 +824,16 @@ def _label(name):
         return "adopted_d4552"
     if name in set().union(*COMPARED.values()):
         return COMPARED_LABEL
-    if name.startswith(f"{generator.PENSION_CONTRACT}__"):
+    if name.startswith(
+        tuple(
+            f"{contract}__"
+            for contract in (
+                generator.PENSION_CONTRACT,
+                generator.PENSIONERS_CONTRACT,
+                generator.PENSION_RESIDENTS_CONTRACT,
+            )
+        )
+    ):
         return "pending_d4553"
     if name == "fpb_grapa_expenditure":
         return "pending_d4553"
@@ -1029,8 +1046,9 @@ def test_undecided_rows_say_who_decides_them():
         if row["metadata"]["activation_status"] != "active"
     )
     assert labels == {
-        "pending_d4553": 26 + 1,
-        "pending_session_decision": 45 + 360 + 21,
+        "pending_d4553": 26 + 1 + 138,
+        "pending_d4718": 14,
+        "pending_session_decision": 45 + 360 + 21 + 531,
     }
     assert generator.SESSION_REVIEWED == COMPARED_LABEL
     for name in (WAGE_DIAGNOSTIC, *COMBINATIONS):
@@ -1064,7 +1082,7 @@ def test_counts_by_family_and_reference_set():
     inventory = _document("reference_inventory.json")["reference_counts"]
     assert {name: counts["total"] for name, counts in inventory.items()} == {
         "target_references.json": 58,
-        "precal_references.json": 565 + 5 + 26 + 360 + 21,
+        "precal_references.json": 565 + 5 + 26 + 360 + 21 + 531 + 14 + 138,
         "holdout_references.json": 8,
         "diagnostic_references.json": 3,
     }
@@ -1074,6 +1092,10 @@ def test_counts_by_family_and_reference_set():
         "pension_distribution": 26,
         "employee_rates": 360,
         "unemployment_receipt": 21,
+        "women_employee_rates": 375,
+        "main_work_rates": 156,
+        "self_employment_distribution": 14,
+        "pension_receipt_rates": 138,
     }
     assert inventory["target_references.json"]["by_family"] == {
         "demography": 18,
@@ -1296,7 +1318,12 @@ def test_combined_diagnostics_read_their_reviewed_facts():
     # step's rows of residents, each with its reviewed weight.
     assert {name: rows.keys() for name, rows in combined.items()} == {
         "diagnostic": COMBINATIONS.keys(),
-        "precal": RATE_WEIGHTS.keys(),
+        "precal": RATE_WEIGHTS.keys()
+        | {
+            row["name"]
+            for row in generated_rows()
+            if reviewed_weight(row["name"]) is not None
+        },
     }
     assert sum(len(rows) for rows in combined.values()) == sum(
         _combined(row) for reference_set in SETS for row in _rows(reference_set)
@@ -2206,6 +2233,27 @@ def _named(documents, name):
 
 def _entry(reads, name):
     return next(entry for entry in reads if entry["name"] == name)
+
+
+def test_a_pension_row_counts_the_cells_that_are_printed():
+    """PensionStat prints no empty cell, so these rosters name more than there are."""
+
+    documents, reads = copy.deepcopy(_documents()), copy.deepcopy(_reads())
+    rows = [
+        row
+        for row in documents["precal"]["target_references"]
+        if row["metadata"]["contract_target_id"] == generator.PENSIONERS_CONTRACT
+    ]
+    assert len(rows) == 69
+    for row in rows:
+        entry = _entry(reads, row["name"])
+        keys = entry["base_facts"]
+        assert not _miscounted(row, entry)
+        assert _miscounted(row, {**entry, "base_facts": keys[1:]})
+        added = {"aggregate_fact_key": "ledger.aggregate_fact.v2:x"}
+        assert _miscounted(row, {**entry, "base_facts": [*keys, added]})
+        for wrong in (0, len(keys) - 1, 505):
+            assert _miscounted({**row, "expected_member_count": wrong}, entry)
 
 
 @pytest.mark.parametrize(
@@ -4070,7 +4118,7 @@ def test_reference_selection_exempts_all_parked_rows():
     selection = selection_resources(_document("reference_selection.json"))
     assert {name: len(resource["exempt"]) for name, resource in selection.items()} == {
         "target_references": 40,
-        "precal_references": 26 + 360 + 21,
+        "precal_references": 26 + 360 + 21 + 531 + 14 + 138,
         "holdout_references": 6,
         "diagnostic_references": 0,
     }
@@ -4146,6 +4194,7 @@ def test_quantile_surfaces_stay_outside_the_graph():
     assert readers == {
         "country_package.json",
         generator.EARNINGS_RESOURCE,
+        generator.SELF_BANDS_RESOURCE,
         "precal_references.json",
         "reference_inventory.json",
     }
@@ -4460,6 +4509,10 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
             pins = row["ledger_selector"].get("dimension_values", {})
             rosters = [value for value in pins.values() if isinstance(value, list)]
             expected = math.prod(len(roster) for roster in rosters)
+            if row["metadata"]["contract_target_id"] == generator.PENSIONERS_CONTRACT:
+                # PensionStat prints no empty cell.
+                assert 0 < len(base) <= expected, row["name"]
+                expected = row["expected_member_count"]
             assert len(base) == expected, row["name"]
             assert len({fact["aggregate_fact_key"] for fact in base}) == expected
             assert _declared_members(row) in {None, expected}, row["name"]

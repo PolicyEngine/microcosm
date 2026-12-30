@@ -10,7 +10,7 @@ earnings_bands.json holds the annual pay bands, which be.earnings.map reads. The
 pay runs go to tools/be_pay_scenarios.json, outside the package. The job step's rows
 come only with a feed that holds ONSS's table 6. The pinned one does. The
 self-employment step's rows, and self_employment_bands.json, come only with a feed that
-holds ten more packages. The pinned one doesn't yet.
+holds twelve more packages. The pinned one does.
 
 The policy year is 2025. The Belgium session decided it on Max's delegation
 (d4540, 2026-12-22), replacing the 2026 of BE-MC0. Max adopted BE-MC0's method
@@ -87,8 +87,8 @@ SESSION_DECISION = "pending_session_decision"
 SESSION_REVIEWED = "session_reviewed_pr2338"
 PENSION_WAIT = (
     "Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: "
-    "the donor profile lacks the US pension record and rank, the package lacks the "
-    "step's rates and its amount bands by sex, and holiday pay isn't in the taxed "
+    "the donor profile lacks the US pension record and rank, its rates are parked, "
+    "the package lacks its amount bands by sex, and holiday pay isn't in the taxed "
     "pension yet."
 )
 # One file per role, in the order the inventory lists their rows.
@@ -994,8 +994,8 @@ SELF_NOTE = (
 )
 SELF_INCOME_REASON = (
     "Nothing maps what self-employed people earn yet. The builder refuses these 14 "
-    "rows while they are active, because the state that reads them isn't built and "
-    "waits for a decision (d4718)."
+    "rows while they are active, because the state that reads them isn't in the "
+    "package. The Belgium session decided its method on December 30, 2026 (d4718)."
 )
 SELF_INCOME_NOTE = (
     "The map of self-employment income reads this class after calibration."
@@ -1022,7 +1022,7 @@ OTHER_MOTHERS = "other_mothers"
 
 # Keep the old rule until the feed has both household tables by number of children.
 # The builder and the report read the same choice. No draw chooses from its people.
-SPLIT_MOTHERS = False
+SPLIT_MOTHERS = True
 YOUNG, LARGE, OLDER = "young", "young_large", "older"
 CHILD_GROUPS = (YOUNG, LARGE, OLDER)
 FIVE_YEARS = (25, 30, 35, 40, 45, 50)
@@ -6980,7 +6980,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "eurostat_survey_and_social_protection",
-            "Eurostat ilc_* survey aggregates and spr_exp_func expenditure are excluded: surveys are validation-only and outside the card's holdouts, and ESSPROS overlaps FPB's T24 rows.",
+            "Eurostat ilc_* survey aggregates and spr_exp_func expenditure are excluded. The ilc_* aggregates come from a survey's incomes, which already contain taxes and benefits, and no target may come from those. They are outside the card's holdouts, and ESSPROS overlaps FPB's T24 rows.",
         ),
         (
             "fpb_projections_as_direct_targets",

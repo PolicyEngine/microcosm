@@ -232,7 +232,7 @@ def test_the_rows_go_at_the_end_and_nothing_else_changes(pooled):
 
 @pytest.mark.parametrize("found", ["nothing", "the job step's", "lfst_hhindws too"])
 def test_a_feed_without_the_ten_packages_makes_no_row(pooled, found):
-    """Today's pinned feed is one of these. lfst_hhindws may reach it first."""
+    """An earlier pin was one of these. lfst_hhindws may reach a feed first."""
     facts = {
         "nothing": [],
         "the job step's": job_facts(),
