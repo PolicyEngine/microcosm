@@ -15777,3 +15777,45 @@ def test_packaged_refresh_commands_parse_together(tmp_path, monkeypatch):
     assert staging.hours_under15_policy == ACS_UNDER15_ZERO_POLICY
     assert refresh.staging_h5 == staging.out_h5
     assert refresh.donor_snap_take_up == Path("<us_snap_state_take_up.json>")
+
+
+@pytest.mark.parametrize("setting", [None, ("rental", 10.0), ("net_income", None)])
+def test_package_names_the_net_income_scales_calibrate_recorded(
+    tmp_path: Path, monkeypatch, setting
+) -> None:
+    """The recipe takes the option from calibrate's records, not from the
+    command line of the package stage. A build without it keeps its recipe."""
+
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+    )
+    args.net_income_scale_rows = "none" if setting else "rental"
+    path = args.checkpoint_dir / "calibration_summary.json"
+    summary = {**json.loads(path.read_text()), "epochs": 17, "epoch_batch": 4}
+    if setting:
+        stamp = {"rows": setting[0], "cap": setting[1]}
+        summary["solver_settings"] = {
+            "target_loss": {"net_income_scale": stamp},
+            "target_loss_cap": 2.0,
+        }
+    path.write_text(json.dumps(summary))
+
+    release_dir = Path(module.do_package(args)["release_dir"])
+
+    manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    flags = shlex.split(manifest["refresh_recipe"]["release"])[3:]
+    if setting is None:
+        added = {"--net-income-scale-rows", "--net-income-scale-cap"}
+        # January already records the batch settings even for a default solve.
+        assert not (added | {"--target-loss-cap"}) & set(flags)
+        assert flags.count("--epochs") == flags.count("--epoch-batch") == 1
+        parsed = module._parse_args(flags)
+        assert (parsed.epochs, parsed.epoch_batch) == (17, 4)
+        return
+    for flag in ("--target-loss-cap", "--epochs", "--epoch-batch"):
+        assert flags.count(flag) == 1
+    parsed = module._parse_args(flags)
+    assert (parsed.net_income_scale_rows, parsed.net_income_scale_cap) == setting
+    assert (parsed.epochs, parsed.epoch_batch) == (17, 4)
+    assert parsed.target_loss_cap == 2.0

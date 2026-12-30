@@ -1,0 +1,1 @@
+The US ACS local release tool can measure the misses of selected state net income targets against estimated gains plus losses, and give those rows a loss cap of their own. The option is off by default.

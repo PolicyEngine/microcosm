@@ -233,8 +233,28 @@ class LoadedBuild:
         }
 
     @property
+    def net_income_scale(self) -> Mapping[str, Any]:
+        """What a build run with ``--net-income-scale-rows`` recorded, or nothing.
+
+        ``rows`` names the state totals it measured against estimated gains
+        plus losses, ``n_rows`` counts them and ``cap`` is their own loss cap
+        (``None`` when they kept the cap of their level).
+        """
+
+        return self.target_loss.get("net_income_scale") or {}
+
+    @property
+    def net_income_cap(self) -> float | None:
+        """The cap of the :attr:`net_income_scale` rows, where it isn't
+        :attr:`loss_cap`."""
+
+        cap = self.net_income_scale.get("cap")
+        return None if cap is None or float(cap) == self.loss_cap else float(cap)
+
+    @property
     def loss_cap(self) -> float | None:
-        """The cap of every row, but for the levels of :attr:`loss_caps_by_level`."""
+        """The cap of every row, but for the levels of :attr:`loss_caps_by_level`
+        and the rows of :attr:`net_income_cap`."""
 
         if self.declared_caps:
             return float(self.declared_caps["default"])
@@ -603,6 +623,23 @@ def own_weights_check(build: LoadedBuild, level_of: Any) -> dict[str, Any]:
             **rule_entries,
             "error": str(error),
         }
+    if build.net_income_scale:
+        # The release raised the weights of these rows by the square root of
+        # the rise in their scale before it took the digest.
+        rule_entries["net_income_scale_rows"] = build.net_income_scale.get("rows")
+        recorded = (build.diagnostics.get("build") or {}).get("net_income_scale") or {}
+        listed = [
+            (index, recorded["rows"][spec.name])
+            for index, spec in enumerate(build.specs)
+            if spec.name in recorded.get("rows", ())
+        ]
+        weights = np.array(weights, dtype=np.float64)
+        weights[[index for index, _row in listed]] *= np.sqrt(
+            np.asarray([row["scale"] for _index, row in listed], dtype=np.float64)
+            / np.asarray(
+                [row["default_scale"] for _index, row in listed], dtype=np.float64
+            )
+        )
     digest = weighting.target_loss_weights_sha256(names, weights)
     stored = np.asarray(
         [row.get("target_loss_weight", math.nan) for row in build.rows],
@@ -615,11 +652,14 @@ def own_weights_check(build: LoadedBuild, level_of: Any) -> dict[str, Any]:
         "recorded_weights_sha256": recorded_digest,
         "weights_sha256": digest,
         "reproduced": None if recorded_digest is None else digest == recorded_digest,
-        # With caps by level the rows store the weights of the solver's one-cap
-        # equivalent, which are not the release rule's.
+        # With caps by level, or a cap for the net income rows alone, the rows
+        # store the weights of the solver's one-cap equivalent, which are not
+        # the release rule's.
         "max_abs_difference_from_stored_row_weights": (
             float(np.max(np.abs(weights - stored)))
-            if np.isfinite(stored).all() and not build.loss_caps_by_level
+            if np.isfinite(stored).all()
+            and not build.loss_caps_by_level
+            and build.net_income_cap is None
             else None
         ),
     }
@@ -1009,11 +1049,56 @@ def _cap_text(build: LoadedBuild) -> str:
     """A build's own loss caps for a sentence; a build may record none."""
 
     cap = "not recorded" if build.loss_cap is None else f"{build.loss_cap:g}"
-    by_level = ", ".join(
+    others = [
         f"{level_cap:g} for {level} rows"
         for level, level_cap in build.loss_caps_by_level.items()
+    ]
+    if build.net_income_cap is not None:
+        others.append(f"{build.net_income_cap:g} for {_net_income_text(build)}")
+    return f"{cap} ({', '.join(others)})" if others else cap
+
+
+def _declared_caps(build: LoadedBuild) -> tuple[Any, ...]:
+    """A build's own loss caps and the rows each one holds for."""
+
+    cap = build.net_income_cap
+    rows = None if cap is None else _net_income_text(build)
+    return (build.loss_cap, build.loss_caps_by_level, cap, rows)
+
+
+def _net_income_names(build: LoadedBuild) -> frozenset[str] | None:
+    """The names of a build's listed net income rows, where it recorded them."""
+
+    recorded = (build.diagnostics.get("build") or {}).get("net_income_scale") or {}
+    return frozenset(recorded.get("rows") or ()) or None
+
+
+def _other_net_income_rows(candidate: LoadedBuild, reference: LoadedBuild) -> bool:
+    """Whether two builds list as many rows of one kind, but not the same ones.
+
+    Only builds whose manifests both declare the option can: without it, a
+    build lists no rows, whatever its diagnostics name.
+    """
+
+    if not (candidate.net_income_scale and reference.net_income_scale):
+        return False
+    names = _net_income_names(candidate), _net_income_names(reference)
+    return (
+        None not in names
+        and names[0] != names[1]
+        and _net_income_text(candidate) == _net_income_text(reference)
     )
-    return f"{cap} ({by_level})" if by_level else cap
+
+
+def _net_income_text(build: LoadedBuild) -> str:
+    """The state totals measured against gains plus losses, for a sentence."""
+
+    scale = build.net_income_scale
+    if not scale:
+        return "no rows"
+    kinds = {"rental": "state rental", "net_income": "state net income"}
+    kind = kinds.get(str(scale.get("rows")), str(scale.get("rows")))
+    return f"{scale.get('n_rows')} {kind} rows"
 
 
 def adapter_limits(
@@ -1061,13 +1146,22 @@ def adapter_limits(
             "the district comparison is of population totals only."
         )
     differences = []
-    if (candidate.loss_cap, candidate.loss_caps_by_level) != (
-        reference.loss_cap,
-        reference.loss_caps_by_level,
-    ):
+    other_rows = _other_net_income_rows(candidate, reference)
+    if _declared_caps(candidate) != _declared_caps(reference):
         differences.append(
             f"loss caps (reference {_cap_text(reference)}, candidate "
             f"{_cap_text(candidate)})"
+        )
+    measured = [_net_income_text(build) for build in (reference, candidate)]
+    if other_rows:
+        capped = "" if candidate.net_income_cap is None else " and caps"
+        differences.append(
+            f"loss scales{capped} (both list {measured[0]}, but not the same ones)"
+        )
+    elif measured[0] != measured[1]:
+        differences.append(
+            f"loss scales (gains plus losses instead of the target for {measured[0]} "
+            f"in the reference, for {measured[1]} in the candidate)"
         )
     mappings = [
         build.target_loss.get("row_mapping") or "not recorded"
@@ -1182,6 +1276,11 @@ def _run_lines(metadata: Mapping[str, Any], weighting: Mapping[str, Any]) -> lis
             else f"under the release's default weight rule `{check['rule']}` (it "
             "records no other)"
         )
+        if check.get("net_income_scale_rows"):
+            rule += (
+                ", with the higher weights of its `--net-income-scale-rows "
+                f"{check['net_income_scale_rows']}`"
+            )
         lines.append(
             f"- {side.capitalize()}'s own weights recomputed over its own surface "
             f"{rule}: "
@@ -1307,7 +1406,11 @@ def compare_builds(
             {
                 cap
                 for build in (reference, candidate)
-                for cap in (build.loss_cap, *build.loss_caps_by_level.values())
+                for cap in (
+                    build.loss_cap,
+                    *build.loss_caps_by_level.values(),
+                    build.net_income_cap,
+                )
                 if cap is not None and cap != loss_cap
             }
         )
