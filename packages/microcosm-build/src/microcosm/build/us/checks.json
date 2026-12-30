@@ -376,6 +376,21 @@
       "name": "national_release.final"
     },
     {
+      "name": "local.donor_aged_ssi"
+    },
+    {
+      "name": "local.donor_miscellaneous_loss"
+    },
+    {
+      "name": "local.donor_tip_returns"
+    },
+    {
+      "name": "local.donor_sparse_selection"
+    },
+    {
+      "name": "local.donor_social_security"
+    },
+    {
       "name": "local.hours_materialize"
     },
     {
@@ -3001,6 +3016,54 @@
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): no count-calibrated take-up column ships at the engine default on the export frame. The certified tier refuses a failure; the evidence tier records it among the build's failures, each with an owner."
+    },
+    {
+      "id": "us_local_donor_aged_ssi",
+      "check": "us_donor_aged_ssi_band",
+      "stage": "local.donor_aged_ssi",
+      "criticality": "diagnostic",
+      "parameters": {
+        "us_ssi_take_up_band_delivery_relative_tolerance": 0.05
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the donor's weighted SSI recipients aged 65 and over, from its manifests' ssi_take_up_delivery gate, against SSA's count, at materialize. Measures ssi_aged_band_collapse_inherited (microcosm#507): the register keeps it unless the check passes. The SSI take-up delivery tolerance reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both dropped it. Report-only: materialize never stops on it."
+    },
+    {
+      "id": "us_local_donor_miscellaneous_loss",
+      "check": "us_donor_miscellaneous_loss_returns",
+      "stage": "local.donor_miscellaneous_loss",
+      "criticality": "diagnostic",
+      "parameters": {
+        "loss_return_ratio_ceiling": 1.25
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the donor's weighted tax units whose miscellaneous_income nets a loss against SOI's Table 1.4 loss returns in the feed, at materialize. Measures miscellaneous_income_loss_side_donor_defect (microcosm#393): the register keeps it unless the check passes. The ceiling reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both kept it (5.0 and 4.5 times). Report-only: materialize never stops on it."
+    },
+    {
+      "id": "us_local_donor_tip_returns",
+      "check": "us_donor_tip_return_count",
+      "stage": "local.donor_tip_returns",
+      "criticality": "diagnostic",
+      "parameters": {
+        "relative_shortfall_tolerance": 0.25
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the donor's weighted tax units with tip_income against SOI's Form W-2 Box 7 returns in the feed, at materialize. Measures tips_return_count_carrier_deficit_inherited: the register keeps it unless the check passes. The tolerance reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both kept it (-77.2% and -72.1%). Report-only: materialize never stops on it."
+    },
+    {
+      "id": "us_local_donor_sparse_selection",
+      "check": "us_donor_dense_selection",
+      "stage": "local.donor_sparse_selection",
+      "criticality": "diagnostic",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): whether the donor's manifests record a sparse default dataset, at materialize. Measures donor_sparse_selection_training_set: the register keeps it unless the donor is dense. Reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both dropped it for a dense donor. Report-only: materialize never stops on it."
+    },
+    {
+      "id": "us_local_donor_social_security",
+      "check": "us_donor_social_security_erasure",
+      "stage": "local.donor_social_security",
+      "criticality": "diagnostic",
+      "parameters": {
+        "aged_receipt_share_floor": 0.779
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): whether the donor keeps its CPS reporters' Social Security, at materialize: the per-record check of tools/check_us_donor_social_security.py (microcosm#2111) where the H5 marks its PUF-support rows; otherwise the weighted share of people aged 65 and over receiving it must reach the floor, the CPS-reported share on the erasing default's PUF-support records, and no CPS reporter may have lost every component (microcosm#2420's review). Measures social_security_cps_reporters_erased_inherited (microcosm#1178): the register keeps it unless the check passes. Reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both dropped it: both H5s mark their PUF-support rows and pass the per-record check (12693b9db's published files, read on 29 Dec 2026: none of 148,109 CPS reporters erased). Report-only: materialize never stops on it."
     },
     {
       "id": "us_local_hours_materialize",

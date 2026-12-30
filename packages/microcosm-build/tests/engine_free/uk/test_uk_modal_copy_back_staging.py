@@ -2,7 +2,8 @@
 
 No UK program is registered with the Modal runner yet. The runner runs every
 tool with ``HF_HUB_OFFLINE=1``, so a UK build run there would upload nothing:
-it would verify its bundle, write the sidecars and record the bundle as
+an attempt its checks blocked, the one kind that stages its own bundle, would
+verify its bundle, write the sidecars and record the bundle as
 ``local_only``. These tests run such a build locally with that variable set
 and lay it out as ``modal volume get`` copies a run back. Then
 ``tools/stage_uk_rowwise_candidate.py --modal-receipt`` checks every output
@@ -30,6 +31,7 @@ from test_support.microcosm_build.modal_copy_back import (
     write_receipt,
 )
 from test_support.microcosm_build.uk_full_build_cli import (
+    BLOCKED_AT_AREA_SUPPORT,
     STEM,
     UK_STAGING_REPOSITORY,
     _edit_an_output,
@@ -47,17 +49,20 @@ EDITED_OUTPUT_REFUSAL = r"out/[^/\s]+\.csv is not the file the Modal stage wrote
 
 
 def _modal_build(tmp_path, monkeypatch, *, staging=None):
-    """A dense build run as the Modal runner runs it, then copied back.
+    """A blocked dense build run as the Modal runner runs it, then copied back.
 
-    ``staging`` is the build's staging switch (none: the remote mode, which
-    ``HF_HUB_OFFLINE`` makes ``local_only``). Returns the Hub, the copied-back
-    run directory and the stage's receipt.
+    A finished build stages no bundle of its own, so the build's checks block
+    it. ``staging`` is the build's staging switch (none: the remote mode,
+    which ``HF_HUB_OFFLINE`` makes ``local_only``). Returns the Hub, the
+    copied-back run directory and the stage's receipt.
     """
     pytest.importorskip("tables")
     hub = _remote_hub(monkeypatch)
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-    status, out = run_dense_main(tmp_path, monkeypatch, staging=staging)
-    assert status == 0
+    status, out = run_dense_main(
+        tmp_path, monkeypatch, staging=staging, failed=BLOCKED_AT_AREA_SUPPORT
+    )
+    assert status == 1
     monkeypatch.delenv("HF_HUB_OFFLINE")
     assert uk_staging_paths(hub, "staged") == []
     copied, receipt = copy_back(out, tmp_path / "modal-runs")

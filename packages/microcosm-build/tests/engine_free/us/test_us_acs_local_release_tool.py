@@ -54,6 +54,14 @@ from test_support.microcosm_build.us_acs_local_release_tool import (
     take_up_engine_runs,
     unused_take_up_engine_runs,
 )
+from test_support.microcosm_build.us_donor_build import (
+    DECEMBER_16_BUILD,
+    DONOR_REVIEWS,
+    NOVEMBER_27_BUILD,
+    donor_outcomes,
+    write_donor_build,
+    write_soi_feed,
+)
 from test_support.microcosm_build.us_local_gate_thresholds import (
     with_declared_thresholds,
 )
@@ -1338,8 +1346,9 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         }
     }
 
+    # No donor-limitation outcome: materialize's check run recorded none.
     limitations = module.finalize_reviewed_limitations(
-        staging_summary, diagnostics, spine_qa
+        staging_summary, diagnostics, spine_qa, donor_outcomes={}
     )
 
     by_id = {item["id"]: item for item in limitations}
@@ -1719,7 +1728,7 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "asec_puf": 0.0185,
     }
     donor = by_id["donor_sparse_selection_training_set"]
-    assert "populace-us-2024-buildo-sparse-rmloss100-x" in donor["reason"]
+    assert "not measured" in donor["reason"]
     # microcosm#1022: the reviewed default fills that remain carry their
     # means-tested consumer notes.
     register = by_id["acs_reviewed_default_fill_consumers"]
@@ -1756,8 +1765,8 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         in by_id["acs_household_vehicle_value_default"]["treatment"]
     )
     assert "acs_reviewed_default_fill_consumers" in defaults
-    # Every published donor predates microcosm#1186, so the inherited
-    # Social Security erasure is disclosed by default.
+    # A donor whose checks recorded no outcome keeps the inherited Social
+    # Security erasure, as every other inherited limitation.
     social_security = by_id["social_security_cps_reporters_erased_inherited"]
     assert social_security["status"] == "reviewed_inherited_defect"
     assert social_security["calibration_blocker"] is False
@@ -1784,7 +1793,9 @@ def test_finalize_reviewed_limitations_discloses_withheld_partner_flag() -> None
         },
         "reviewed_limitations": [],
     }
-    limitations = module.finalize_reviewed_limitations(summary, {}, {})
+    limitations = module.finalize_reviewed_limitations(
+        summary, {}, {}, donor_outcomes={}
+    )
     by_id = {entry["id"]: entry for entry in limitations}
     entry = by_id["acs_unmarried_partner_flag_withheld"]
     assert entry["column"] == "is_unmarried_partner_of_household_head"
@@ -1796,189 +1807,328 @@ def test_finalize_reviewed_limitations_discloses_withheld_partner_flag() -> None
     assert "engine default False" in entry["reason"]
 
 
-def test_a_donor_verified_free_of_the_social_security_erasure_drops_the_disclosure(
-    monkeypatch,
+@requires_pytables
+def test_a_donor_whose_manifest_records_neither_its_ssi_band_nor_its_dataset(
+    tmp_path,
 ) -> None:
-    """The disclosure is fail-safe: it leaves the register only for a donor
-    added to DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE after checking, so far
-    only the national built at 12693b9db."""
+    """A donor build whose manifest records neither the SSI take-up delivery
+    gate nor its default dataset leaves those two checks without evidence, so
+    the register keeps the aged SSI band and the sparse selection as not
+    measured; the checks with evidence decide the other three (tracker task
+    3.1 · 8)."""
+
+    from microcosm.build.us_runtime.donor_limitations import (
+        donor_limitation_figures,
+        read_donor_build,
+        soi_reference_counts,
+    )
 
     module = _load_tool_module()
-    assert module.DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE == frozenset(
-        {_PUBLISHED_NATIONAL_12693B9DB}
+    base = write_donor_build(
+        tmp_path / "build", delivery_gate=False, default_dataset=False
     )
-    staging_summary = {
-        "base": {"donor_release": {"release_id": "populace-us-2024-after-1186"}},
-        "reviewed_limitations": [],
-    }
-    diagnostics = {"effective_sample_size": 1.0, "ess_fraction": 0.5}
-
-    def ids():
-        return {
-            item["id"]
-            for item in module.finalize_reviewed_limitations(
-                staging_summary, diagnostics, {}
-            )
-        }
-
-    assert "social_security_cps_reporters_erased_inherited" in ids()
-    monkeypatch.setattr(
-        module,
-        "DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE",
-        frozenset({"populace-us-2024-after-1186"}),
-    )
-    assert "social_security_cps_reporters_erased_inherited" not in ids()
-
-
-def test_a_build_folder_donor_is_named_by_its_build_in_the_limitations(
-    monkeypatch,
-) -> None:
-    """microcosm#1570: staging records a donor in a build folder by release
-    and build, with no release_id. The limitations name it by its build ID,
-    the ID the Social Security register is keyed by, as they name a tag
-    donor by its release_id."""
-
-    module = _load_tool_module()
-    build = "populace-us-2024-spm-receipts-20261201"
-    staging_summary = {
-        "base": {
-            "donor_release": {
-                "repo_id": "policyengine/populace-us",
-                "release": "microcosm-us-2024-receipt-donor",
-                "build": build,
-            }
-        },
-        "reviewed_limitations": [],
-    }
-    diagnostics = {"effective_sample_size": 1.0, "ess_fraction": 0.5}
-
-    def by_id():
-        return {
-            item["id"]: item
-            for item in module.finalize_reviewed_limitations(
-                staging_summary, diagnostics, {}
-            )
-        }
-
-    limitations = by_id()
-    social_security = limitations["social_security_cps_reporters_erased_inherited"]
-    assert social_security["donor_release"] == build
-    assert f"({build})" in limitations["donor_sparse_selection_training_set"]["reason"]
-    monkeypatch.setattr(
-        module, "DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE", frozenset({build})
-    )
-    assert "social_security_cps_reporters_erased_inherited" not in by_id()
-
-
-def test_a_national_donor_outside_the_build_o_lineage_needs_its_review(
-    monkeypatch,
-) -> None:
-    """A US national build in a build folder is not of the Build O lineage
-    the inherited limitations describe: staging from one is refused until a
-    review lists the limitations that hold for it, and only those stay
-    (microcosm#1661)."""
-
-    module = _load_tool_module()
-    build = "populace-us-2024-20261121T010000Z-d596fcb60"
-    staging_summary = {
-        "base": {
-            "donor_release": {
-                "repo_id": "policyengine/populace-us",
-                "release": "microcosm-us-2024-national",
-                "build": build,
-            }
-        },
-        "reviewed_limitations": [],
-    }
-    diagnostics = {"effective_sample_size": 1.0, "ess_fraction": 0.5}
-    with pytest.raises(SystemExit, match="REVIEWED_DONOR_LINEAGES"):
-        module._require_reviewed_donor_lineage(staging_summary)
-
-    monkeypatch.setattr(
-        module,
-        "REVIEWED_DONOR_LINEAGES",
-        {build: {"miscellaneous_income_loss_side_donor_defect": "Its own reason."}},
-    )
-    module._require_reviewed_donor_lineage(staging_summary)
+    soi = soi_reference_counts(write_soi_feed(tmp_path / "consumer_facts.jsonl"))
+    measured = donor_limitation_figures(read_donor_build(base, consumer="test"), soi)
     by_id = {
         item["id"]: item
         for item in module.finalize_reviewed_limitations(
-            staging_summary, diagnostics, {}
+            {"base": base, "reviewed_limitations": []},
+            {"effective_sample_size": 1.0, "ess_fraction": 0.5},
+            {},
+            donor_outcomes=donor_outcomes(measured.artifacts()),
         )
     }
-    assert set(by_id) & set(module.BUILD_O_LINEAGE_LIMITATIONS) == {
-        "miscellaneous_income_loss_side_donor_defect"
-    }
-    misc = by_id["miscellaneous_income_loss_side_donor_defect"]
-    assert misc["reason"] == "Its own reason."
-    assert misc["column"] == "miscellaneous_income"
 
-
-def test_a_build_o_lineage_donor_keeps_every_inherited_limitation() -> None:
-    module = _load_tool_module()
-    assert "populace-us-2024-spm-receipts-20261201" not in (
-        module.REVIEWED_DONOR_LINEAGES
+    for limitation, why in (
+        (
+            "ssi_aged_band_collapse_inherited",
+            "No donor manifest records a 65_plus band under ssi_take_up_delivery.",
+        ),
+        (
+            "donor_sparse_selection_training_set",
+            "No donor manifest records whether its default dataset is sparse.",
+        ),
+    ):
+        reason = by_id[limitation]["reason"]
+        assert "kept as not measured" in reason, limitation
+        assert f"(not measured: {why.rstrip('.')})." in reason, limitation
+    # The synthetic donor's 40 weighted loss tax units are 5 times SOI's 8,
+    # and its 100 weighted tip tax units fall 75% short of SOI's 400.
+    assert (
+        "5.0 times SOI's 8 TY2023"
+        in (by_id["miscellaneous_income_loss_side_donor_defect"]["reason"])
     )
-    staging_summary = {
-        "base": {
-            "donor_release": {
-                "repo_id": "policyengine/populace-us",
-                "release": "microcosm-us-2024-receipt-donor",
-                "build": "populace-us-2024-spm-receipts-20261201",
-            }
-        },
-        "reviewed_limitations": [],
+    assert "(-75.0%)" in by_id["tips_return_count_carrier_deficit_inherited"]["reason"]
+    assert "social_security_cps_reporters_erased_inherited" not in by_id
+
+
+def _national_donor(build: str) -> dict:
+    """A staging summary's ``base`` block naming a national build published in
+    the national release's build folder, as staging records it."""
+
+    return {
+        "donor_release": {
+            "repo_id": "policyengine/populace-us",
+            "release": "microcosm-us-2024-national",
+            "build": build,
+        }
     }
-    module._require_reviewed_donor_lineage(staging_summary)
-    ids = {
-        item["id"]
-        for item in module.finalize_reviewed_limitations(
-            staging_summary, {"effective_sample_size": 1.0, "ess_fraction": 0.5}, {}
-        )
-    }
-    assert set(module.BUILD_O_LINEAGE_LIMITATIONS) <= ids
 
 
-#: The national built at 12693b9db, published in the national release's build
-#: folder: the County Files donor (microcosm#1661).
-_PUBLISHED_NATIONAL_12693B9DB = "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"
-
-
-def test_the_published_national_keeps_only_what_its_review_found_to_hold() -> None:
-    """Its review kept the miscellaneous-income loss side and the tip-return
-    count, each with this donor's own figures, and dropped the aged SSI band,
-    the sparse selection and the Social Security erasure (microcosm#1661)."""
+def test_a_new_national_donor_runs_without_a_review(tmp_path, monkeypatch) -> None:
+    """A staging whose donor is a national build that no person reviewed goes
+    through calibrate's and finalize's donor handling: neither step reads a
+    list of reviewed donors (tracker task 3.1 · 8). Calibrate goes on to the
+    checkpoint's own refusal, and finalize to its checks."""
 
     module = _load_tool_module()
-    reviewed = module.REVIEWED_DONOR_LINEAGES[_PUBLISHED_NATIONAL_12693B9DB]
-    assert set(reviewed) == {
-        "miscellaneous_income_loss_side_donor_defect",
-        "tips_return_count_carrier_deficit_inherited",
-    }
-    for entry in module.REVIEWED_DONOR_LINEAGES.values():
-        assert set(entry) <= set(module.BUILD_O_LINEAGE_LIMITATIONS)
-        assert all(isinstance(reason, str) and reason for reason in entry.values())
-    staging_summary = {
-        "base": {
-            "donor_release": {
-                "repo_id": "policyengine/populace-us",
-                "release": "microcosm-us-2024-national",
-                "build": _PUBLISHED_NATIONAL_12693B9DB,
+    donor = _national_donor("populace-us-2024-0000000-000000000000-20261228T000000Z")
+    calibrate = tmp_path / "calibrate"
+    calibrate.mkdir()
+    args = module._parse_args(_calibrate_argv(calibrate))
+    (calibrate / "staging.summary.json").write_text(
+        json.dumps({**_staging_spm_unit_summary(), "base": donor})
+    )
+    monkeypatch.setattr(
+        module,
+        "_verify_run_identity",
+        lambda a: {"acs_local_take_up": _TAKE_UP_RECEIPT},
+    )
+    monkeypatch.setattr(
+        module,
+        "load_lean_frame",
+        lambda *a, **k: pytest.fail("calibrate loaded the checkpoint"),
+    )
+    with pytest.raises(SystemExit, match=r"SSI/Medicaid take-up assignment"):
+        module.do_calibrate(args)
+
+    finalize = tmp_path / "finalize"
+    finalize.mkdir()
+    args = _finalize_args(module, finalize)
+    summary_path = finalize / "staging.summary.json"
+    summary_path.write_text(
+        json.dumps({**json.loads(summary_path.read_text()), "base": donor})
+    )
+    _patch_finalize_collaborators(module, monkeypatch, _plausible_hours_frame())
+    _stub_local_take_up_gate(module, monkeypatch, passed=False)
+    with pytest.raises(SystemExit):
+        module.do_finalize(args)
+    # Finalize stopped at the failing take-up check, once it had written its
+    # gate report.
+    gates = json.loads(args.gate_report.read_text())["gates"]
+    assert gates[module.ACS_LOCAL_TAKE_UP_GATE_NAME]["passed"] is False
+
+
+def _donor_figures(case: str) -> dict:
+    """The five figures mappings, by evidence name: each check passes on
+    ``passed``'s and fails on ``failed``'s. Both start from the 16 December
+    review, which failed the loss side and the tip-return count."""
+
+    figures = copy.deepcopy(DONOR_REVIEWS["16_december"])
+    if case == "passed":
+        figures["donor_miscellaneous_loss"].update(
+            weighted_tax_units_with_a_net_loss=300_000.0,
+            times_soi_loss_returns=300_000.0 / 318_839.0,
+        )
+        figures["donor_tip_returns"].update(
+            weighted_tax_units_with_tips=6_000_000.0,
+            relative_difference=6_000_000.0 / 6_038_613.0 - 1.0,
+        )
+        return figures
+    figures["donor_aged_ssi_band"].update(
+        recipients_aged_65_and_over=1_000_000.0,
+        relative_difference=1_000_000.0 / 2_382_142.0 - 1.0,
+    )
+    figures["donor_dataset_selection"].update(
+        sparse=True, method="l0_refit", exported_households=57_240
+    )
+    security = figures["donor_social_security"]
+    security["erasure_check"] = {"status": "fail"}
+    security["by_support_role"]["puf_tax_detail"].update(
+        erased_reporters={"records": 4_495},
+        share_aged_65_and_over_with_modelled_receipt=0.559,
+        share_aged_65_and_over_with_cps_reported_receipt=0.779,
+    )
+    return figures
+
+
+#: Per limitation, the fields each register entry keeps from today's, beside
+#: its ID and computed reason.
+_DONOR_LIMITATION_FIELDS = {
+    "ssi_aged_band_collapse_inherited": {
+        "status": "reviewed_inherited_defect",
+        "calibration_blocker": False,
+    },
+    "miscellaneous_income_loss_side_donor_defect": {
+        "status": "reviewed_inherited_distortion",
+        "column": "miscellaneous_income",
+        "affected_spines": ["asec_puf", "acs_2024_1yr"],
+        "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
+        "calibration_blocker": False,
+    },
+    "tips_return_count_carrier_deficit_inherited": {
+        "status": "reviewed_inherited_defect",
+        "calibration_blocker": False,
+    },
+    "donor_sparse_selection_training_set": {
+        "status": "reviewed_construction",
+        "calibration_blocker": False,
+    },
+    "social_security_cps_reporters_erased_inherited": {
+        "status": "reviewed_inherited_defect",
+        "issue": "microcosm#1178",
+        "donor_release": DECEMBER_16_BUILD,
+        "affected_spines": ["asec_puf", "acs_2024_1yr"],
+        "calibration_blocker": False,
+    },
+}
+
+#: Per limitation, what its reason names when its check failed on
+#: ``_donor_figures("failed")``.
+_FAILED_REASON_FIGURES = {
+    "ssi_aged_band_collapse_inherited": ("1,000,000", "2,382,142", "-58.0%"),
+    "miscellaneous_income_loss_side_donor_defect": (
+        "1.43M",
+        "4.5 times",
+        "318,839 TY2023",
+        "$8.00B",
+    ),
+    "tips_return_count_carrier_deficit_inherited": ("1.69M", "6.04M", "-72.1%"),
+    "donor_sparse_selection_training_set": ("57,240", "345,942"),
+    "social_security_cps_reporters_erased_inherited": (
+        "4,495 of its 74,883 PUF-support CPS reporters",
+        "55.9%",
+        "77.9%",
+    ),
+}
+
+
+@pytest.mark.parametrize("outcome", ["passed", "failed", "evidence_absent", "not_run"])
+def test_the_register_keeps_each_limitation_whose_check_did_not_pass(outcome) -> None:
+    """Each of the five donor limitations leaves the register exactly when
+    its check passed. A failed check keeps it with the figures it measured;
+    a check without evidence, or one materialize recorded no outcome for,
+    keeps it with a reason naming what was not measured. No reason is
+    written by hand (tracker task 3.1 · 8)."""
+
+    from microcosm.build.us_runtime.donor_limitations import (
+        DONOR_LIMITATION_ENTRIES,
+        DONOR_LIMITATION_EVIDENCE,
+    )
+
+    module = _load_tool_module()
+    if outcome in ("passed", "failed"):
+        outcomes = donor_outcomes(_donor_figures(outcome))
+    elif outcome == "evidence_absent":
+        # What materialize hands a stage whose figures it could not measure.
+        outcomes = donor_outcomes(
+            {
+                evidence: {"not_measured": f"{evidence} was not read."}
+                for evidence in DONOR_LIMITATION_EVIDENCE.values()
             }
-        },
+        )
+    else:
+        outcomes = {}
+    staging_summary = {
+        "base": _national_donor(DECEMBER_16_BUILD),
         "reviewed_limitations": [],
     }
-    module._require_reviewed_donor_lineage(staging_summary)
     by_id = {
         item["id"]: item
         for item in module.finalize_reviewed_limitations(
-            staging_summary, {"effective_sample_size": 1.0, "ess_fraction": 0.5}, {}
+            staging_summary,
+            {"effective_sample_size": 1.0, "ess_fraction": 0.5},
+            {"per_spine": {"acs_2024_1yr": {"ssi_incidence": 0.0259}}},
+            donor_outcomes=outcomes,
         )
     }
-    assert set(by_id) & set(module.BUILD_O_LINEAGE_LIMITATIONS) == set(reviewed)
-    for limitation_id, reason in reviewed.items():
-        assert by_id[limitation_id]["reason"] == reason
-        assert "Build O" not in by_id[limitation_id]["reason"]
+
+    if outcome == "passed":
+        assert not set(by_id) & set(DONOR_LIMITATION_ENTRIES)
+        return
+    for limitation, entry_id in DONOR_LIMITATION_ENTRIES.items():
+        entry = by_id[limitation]
+        for field, value in _DONOR_LIMITATION_FIELDS[limitation].items():
+            assert entry[field] == value, (limitation, field)
+        reason = entry["reason"]
+        assert "Build O" not in reason, limitation
+        if outcome == "failed":
+            for figure in _FAILED_REASON_FIGURES[limitation]:
+                assert figure in reason, (limitation, figure)
+        elif outcome == "evidence_absent":
+            assert "not measured" in reason, limitation
+            assert (
+                f"(not measured: {DONOR_LIMITATION_EVIDENCE[entry_id]} was not read)."
+                in reason
+            ), limitation
+        else:
+            assert "not measured" in reason, limitation
+            assert "recorded no outcome" in reason, limitation
+    ssi = by_id["ssi_aged_band_collapse_inherited"]
+    assert ssi["measured_spine_ssi"] == {"acs_2024_1yr": 0.0259}
+    assert "microcosm#508" in ssi["treatment"]
+    social_security = by_id["social_security_cps_reporters_erased_inherited"]
+    assert "build ID" not in social_security["treatment"]
+    assert "check passes" in social_security["treatment"]
+
+
+def test_the_27_november_donor_keeps_its_register() -> None:
+    """On the figures its review recorded, the County Files donor keeps the
+    two limitations its review found to hold, with the fields and reason
+    texts the tool's hand-kept list of reviewed donors gave them, and drops
+    the other three (tracker task 3.1 · 8)."""
+
+    from microcosm.build.us_runtime.donor_limitations import DONOR_LIMITATION_ENTRIES
+
+    module = _load_tool_module()
+    staging_summary = {
+        "base": _national_donor(NOVEMBER_27_BUILD),
+        "reviewed_limitations": [],
+    }
+    by_id = {
+        item["id"]: item
+        for item in module.finalize_reviewed_limitations(
+            staging_summary,
+            {"effective_sample_size": 1.0, "ess_fraction": 0.5},
+            {},
+            donor_outcomes=donor_outcomes(DONOR_REVIEWS["27_november"]),
+        )
+    }
+
+    assert {
+        limitation: by_id[limitation]
+        for limitation in DONOR_LIMITATION_ENTRIES
+        if limitation in by_id
+    } == {
+        "miscellaneous_income_loss_side_donor_defect": {
+            "id": "miscellaneous_income_loss_side_donor_defect",
+            "status": "reviewed_inherited_distortion",
+            "column": "miscellaneous_income",
+            "affected_spines": ["asec_puf", "acs_2024_1yr"],
+            "reason": (
+                "The donor's miscellaneous_income loss side remains "
+                "distorted (microcosm#393, open): 1.60M weighted tax units "
+                "carry a net loss, 5.0 times SOI's 318,839 TY2023 loss "
+                "returns before aging, and the column nets -$8.85B. The QRF "
+                "transfer replicates the donor distribution onto the ACS "
+                "spine."
+            ),
+            "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
+            "calibration_blocker": False,
+        },
+        "tips_return_count_carrier_deficit_inherited": {
+            "id": "tips_return_count_carrier_deficit_inherited",
+            "status": "reviewed_inherited_defect",
+            "reason": (
+                "The donor under-carries tip-return counts: 1.38M weighted "
+                "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
+                "returns (-77.2%), while the tips amount is calibrated "
+                "($28.29B against $28.28B). Tip columns transfer from the "
+                "donor, so the deficit rides this artifact too."
+            ),
+            "calibration_blocker": False,
+        },
+    }
 
 
 def test_the_acs_wic_assumption_is_disclosed_exactly_when_it_was_applied() -> None:
@@ -1992,7 +2142,11 @@ def test_the_acs_wic_assumption_is_disclosed_exactly_when_it_was_applied() -> No
         return {
             item["id"]: item
             for item in module.finalize_reviewed_limitations(
-                staging_summary, diagnostics, {}, consumer_export=consumer_export
+                staging_summary,
+                diagnostics,
+                {},
+                consumer_export=consumer_export,
+                donor_outcomes={},
             )
         }.get("acs_wic_takeup_assumed_interim")
 
@@ -5822,7 +5976,6 @@ def test_calibrate_refuses_a_checkpoint_without_the_aca_assignment(
             ),
         },
     )
-    monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
     monkeypatch.setattr(
         module,
         "load_lean_frame",
@@ -5855,7 +6008,6 @@ def test_calibrate_refuses_a_checkpoint_without_the_snap_assignment(
             "acs_local_aca_take_up": _aca_receipt(module, args.checkpoint_dir),
         },
     )
-    monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda s: None)
     monkeypatch.setattr(
         module,
         "load_lean_frame",
@@ -13014,7 +13166,9 @@ def test_the_gate_summary_keeps_its_keys_and_values(
     same inputs when its old runner decided them, key order included.
     ``generated_at`` differs on every run. One sentence of the district ESS
     limitation changed since: it named ``--district-ess-gate-blocking``, which
-    2.1 · 5 removed."""
+    2.1 · 5 removed. And finalize's register no longer holds the donor's five
+    inherited limitations: their checks, run at materialize, pass on these
+    inputs, so each leaves the register (3.1 · 8)."""
 
     module = _load_tool_module()
     if step == "finalize":
@@ -14472,6 +14626,7 @@ def _run_materialize_for_outputs(
     *,
     settings: tuple[float, str, bool, int] | None = None,
     prepare=None,
+    extra_argv: tuple[str, ...] = (),
 ) -> dict:
     """Run ``do_materialize`` on the staging fixture with the stand-in engines.
 
@@ -14479,7 +14634,8 @@ def _run_materialize_for_outputs(
     household AGI the county AGI pass handed to minimum support.
     ``settings`` replaces the configuration's fraction, workers setting,
     county setting and ``--hh-chunk``; ``prepare`` is called with the loaded
-    tool just before ``do_materialize`` runs.
+    tool just before ``do_materialize`` runs; ``extra_argv`` is added to its
+    command.
     """
 
     from microcosm.build import stage_cost_model
@@ -14534,7 +14690,7 @@ def _run_materialize_for_outputs(
     else:
         admin_surface = _state_admin_surface(module)
         argv += ["--geographies", "state,cd"]
-    args = module._parse_args(argv)
+    args = module._parse_args([*argv, *extra_argv])
     monkeypatch.setattr(module, "state_admin_surface", admin_surface)
     monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
     monkeypatch.setattr(module, "require_one_label_per_geography", lambda *_a: None)
@@ -14621,6 +14777,155 @@ def _run_materialize_for_outputs(
             np.ascontiguousarray(agi, dtype=np.float64).tobytes()
         ).hexdigest()
     return digests
+
+
+def _staging_naming_a_donor(fixture: Path, directory: Path, base: dict) -> Path:
+    """A copy of the materialize fixture's staging, whose summary names
+    ``base`` as its donor."""
+
+    import shutil
+
+    directory.mkdir()
+    for name in ("staging.h5", "facts.jsonl", "ladder.npz", "county_facts.jsonl"):
+        shutil.copyfile(fixture.parent / name, directory / name)
+    summary = json.loads(fixture.with_suffix(".summary.json").read_text())
+    (directory / "staging.summary.json").write_text(
+        json.dumps({**summary, "base": base})
+    )
+    return directory / "staging.h5"
+
+
+@requires_pytables
+def test_materialize_reads_donor_files_given_where_staging_did_not_record_them(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """A Modal run, or a release manifest from the Hugging Face cache, has the
+    donor's files somewhere other than where staging recorded them. The four
+    donor flags name them, and materialize measures the same outcomes it
+    measures where the files were recorded (review round 3)."""
+
+    from microcosm.build.us_runtime.donor_limitations import (
+        DONOR_LIMITATION_ENTRIES,
+    )
+
+    base = write_donor_build(tmp_path / "donor")
+    staging = _staging_naming_a_donor(materialize_staging, tmp_path / "staging", base)
+    write_soi_feed(staging.parent / "facts.jsonl", tips=False)
+    given = tmp_path / "given"
+    (tmp_path / "donor").rename(given)
+    (given / "build_manifest.json").write_text(
+        json.dumps({"dataset": {"sha256": base["sha256"]}}), encoding="utf-8"
+    )
+    checkpoint = tmp_path / "checkpoint"
+    _run_materialize_for_outputs(
+        monkeypatch,
+        staging,
+        checkpoint,
+        "f025",
+        extra_argv=(
+            "--donor-h5",
+            str(given / Path(base["path"]).name),
+            "--donor-release-manifest",
+            str(given / "release_manifest.json"),
+            "--donor-build-manifest",
+            str(given / "build_manifest.json"),
+            "--donor-calibration-diagnostics",
+            str(given / "calibration_diagnostics.json"),
+        ),
+    )
+
+    module = _load_tool_module()
+    saved = json.loads(
+        (
+            checkpoint / module.STEP_CHECK_RESULTS_DIRECTORY / "materialize.json"
+        ).read_text()
+    )
+    (part,) = saved["parts"]
+    outcomes = {
+        outcome["entry"]: outcome["status"]
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
+    assert {entry: outcomes[entry] for entry in DONOR_LIMITATION_ENTRIES.values()} == {
+        "us_local_donor_aged_ssi": "passed",
+        "us_local_donor_miscellaneous_loss": "failed",
+        "us_local_donor_tip_returns": "evidence_absent",
+        "us_local_donor_sparse_selection": "passed",
+        "us_local_donor_social_security": "passed",
+    }
+
+
+def test_materialize_records_the_donor_limitations_in_its_saved_stages(
+    materialize_staging, monkeypatch, tmp_path
+) -> None:
+    """Materialize measures the donor its staging names and records one
+    diagnostic outcome per inherited limitation in the stages it saves, each
+    with the figures it measured and the threshold it applied (tracker task
+    3.1 · 8). On this donor the loss side fails, the feed holds no tip-return
+    count to compare with, and the other three pass; none stops
+    materialize."""
+
+    from microcosm.build.us_runtime.donor_limitations import (
+        DONOR_LIMITATION_ENTRIES,
+    )
+
+    staging = _staging_naming_a_donor(
+        materialize_staging,
+        tmp_path / "staging",
+        write_donor_build(tmp_path / "donor"),
+    )
+    write_soi_feed(staging.parent / "facts.jsonl", tips=False)
+    checkpoint = tmp_path / "checkpoint"
+    _run_materialize_for_outputs(monkeypatch, staging, checkpoint, "f025")
+
+    module = _load_tool_module()
+    saved = json.loads(
+        (
+            checkpoint / module.STEP_CHECK_RESULTS_DIRECTORY / "materialize.json"
+        ).read_text()
+    )
+    (part,) = saved["parts"]
+    outcomes = {
+        outcome["entry"]: outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
+    donor_entries = list(DONOR_LIMITATION_ENTRIES.values())
+    assert {entry_id: outcomes[entry_id]["status"] for entry_id in donor_entries} == {
+        "us_local_donor_aged_ssi": "passed",
+        "us_local_donor_miscellaneous_loss": "failed",
+        "us_local_donor_tip_returns": "evidence_absent",
+        "us_local_donor_sparse_selection": "passed",
+        "us_local_donor_social_security": "passed",
+    }
+    for entry_id in donor_entries:
+        outcome = outcomes[entry_id]
+        assert outcome["criticality"] == "diagnostic", entry_id
+        assert outcome["blocking"] is False, entry_id
+        if outcome["status"] == "evidence_absent":
+            # The stage records why its figures were not measured.
+            assert outcome["reason"] == (
+                "not measured: The feed has no row for SOI Form W-2 Box 7 "
+                "number of returns."
+            )
+            continue
+        assert outcome["details"]["figures"], entry_id
+        assert outcome["details"]["threshold"], entry_id
+    misc = outcomes["us_local_donor_miscellaneous_loss"]["details"]
+    # Tax units 11 and 31 net a loss (weights 10 and 30), against 8 TY2023
+    # loss returns and the declared ceiling of 1.25 times them.
+    assert misc["figures"]["weighted_tax_units_with_a_net_loss"] == 40.0
+    assert misc["figures"]["soi_loss_returns"] == 8.0
+    assert misc["threshold"] == {"loss_return_ratio_ceiling": 1.25}
+    # The donor stages come first in the part, before the staging frame's.
+    assert [stage["stage"] for stage in part["stages"]][:6] == [
+        "local.donor_aged_ssi",
+        "local.donor_miscellaneous_loss",
+        "local.donor_tip_returns",
+        "local.donor_sparse_selection",
+        "local.donor_social_security",
+        "local.hours_materialize",
+    ]
 
 
 #: The digests of each serial configuration's outputs, recorded on main at

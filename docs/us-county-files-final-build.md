@@ -106,19 +106,14 @@ export PYTHONUNBUFFERED=1
 
 ## 3. Before you start
 
-Two data entries, both María's rulings, must be committed before R2's
-calibrate starts. Calibrate fixes the commit that package accepts, so commit
-them before calibrate, never while it runs. Both are in for the published
-national `populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`:
+One data entry, María's ruling, must be committed before R2's calibrate
+starts. Calibrate fixes the commit that package accepts, so commit it before
+calibrate, never while it runs. It is in for the published national
+`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`:
 
 - the reviewed-fill register re-reviewed on 2.180.7 (microcosm#1985),
   with `reviewed_against` at the installed engine. Finalize refuses without
   it.
-- the national donor's entry in `REVIEWED_DONOR_LINEAGES`
-  (`tools/build_us_acs_local_release.py`), from the review below. Calibrate
-  refuses the staging without it, and finalize does again. R1 and
-  materialize do not need it, so for another national donor they can run
-  while its evidence is reviewed.
 
 In a Route A run the reviewed-fill check runs before materialize, at
 `LOCAL_COMMIT`. A fill the register has no ruling for stops the run with
@@ -128,60 +123,95 @@ merge it, and rerun the driver on the same `RUN_ROOT` with `LOCAL_COMMIT`
 set to that pushed commit. The run keeps every finished stage and runs the
 check, and the steps from materialize on, at that commit.
 
-### The donor's lineage review
+### The donor's limitations
 
-R2's inherited limitations describe the Build O donor. For a new national
-build, each one is kept or dropped from that build's own evidence, one ruling
-per item. The entry maps each one that holds to the reason that evidence
-gives, which the release writes in place of the Build O text; the release
-drops the others. For the national built at `12693b9db` the
-miscellaneous-income loss side and the tip-return count hold, and the build
-is in `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`:
+A national donor can pass five limitations on to R2. R2's materialize
+measures each one on the donor that R1 recorded, and records it as a
+diagnostic stage of the `local` part in `check_results/materialize.json`.
+A diagnostic stage never stops a build. Finalize keeps a limitation in the
+release's register unless its check passed. A kept limitation's reason gives
+the figures its check measured, or says that they were not measured and why.
+No one rules on a new donor by hand, and no list in the tool names one. The
+thresholds are in `us/checks.json`. They reproduce the reviews of the
+nationals built at `12693b9db` (30 Nov 2026) and `36d85b031` (17 Dec 2026),
+which kept the miscellaneous-income loss side and the tip-return count and
+dropped the other three:
 
-- `ssi_aged_band_collapse_inherited` (microcosm#507): the aged SSI
-  baseline. Compare the build's weighted SSI recipients aged 65 and over with
-  SSA's count. It holds if the aged band still falls well short of it.
-- `miscellaneous_income_loss_side_donor_defect` (microcosm#393): the
-  prevalence of a negative `miscellaneous_income` against SOI's loss-return
-  prevalence. It holds while that distortion remains.
-- `tips_return_count_carrier_deficit_inherited`: the tip-return count
-  against its ledger target, in the build's calibration diagnostics. It holds
-  if the build still misses it by a material margin.
-- `donor_sparse_selection_training_set`: the donor manifest's microdata
-  artifact. It holds only for a sparse selection, and drops for a dense
-  full-row donor.
-- `social_security_cps_reporters_erased_inherited` (microcosm#1178) covers
-  the erasure of CPS-reported Social Security that microcosm#1186 fixed
-  where a national base is built. Run
-  `tools/check_us_donor_social_security.py` on the donor's published H5.
-  The central deny-list check reads the file first and may read the whole
-  household table. The CLI's own loader selects only the person columns it
-  needs, household IDs and weights. Keep the JSON under the same access rules
-  as the H5 because a small cell can reveal a record's value. Write it outside
-  `$RUN` or explicitly exclude it from the archive in section 6.
+- `ssi_aged_band_collapse_inherited` (microcosm#507), stage
+  `local.donor_aged_ssi`: the weighted SSI recipients aged 65 and over in the
+  `ssi_take_up_delivery` gate of the donor's manifests, against SSA's count.
+  It drops when they fall short by no more than the SSI take-up delivery
+  tolerance, 5%.
+- `miscellaneous_income_loss_side_donor_defect` (microcosm#393), stage
+  `local.donor_miscellaneous_loss`: the donor H5's weighted tax units whose
+  `miscellaneous_income` nets a loss, against SOI's Table 1.4 count of
+  returns with an "other income" net loss, from the latest tax year in
+  `--feed`. It drops at no more than 1.25 times that count.
+- `tips_return_count_carrier_deficit_inherited`, stage
+  `local.donor_tip_returns`: the donor H5's weighted tax units with
+  `tip_income`, against SOI's Form W-2 Box 7 number of returns in `--feed`.
+  It drops when they fall short by no more than 25%. The reason also gives
+  the tips amount target from the donor's calibration diagnostics.
+- `donor_sparse_selection_training_set`, stage
+  `local.donor_sparse_selection`: whether the donor's manifests record a
+  sparse default dataset. It drops for a dense one.
+- `social_security_cps_reporters_erased_inherited` (microcosm#1178), stage
+  `local.donor_social_security`: the erasure of CPS-reported Social Security
+  that microcosm#1186 fixed where a national base is built. Where the donor
+  H5 marks its PUF-support rows, materialize runs the per-record check of
+  `tools/check_us_donor_social_security.py` (microcosm#2111), and the
+  limitation drops when it passes. Marks that cannot be resolved (an
+  assembled table without its source IDs, a channel value that is neither
+  role) count as marks: the check cannot run, and the limitation stays.
+  Where the H5 marks none, it drops only when both hold:
+  - at least 77.9% of the donor's weighted people aged 65 and over receive
+    Social Security in the model. That is the share who reported it on the
+    CPS among the PUF-support records of the national default whose
+    reporters were erased.
+  - none of the donor's CPS reporters has lost every Social Security
+    component, the standard the per-record check applies.
 
-  A pass means no CPS reporter is erased in any role and each primary PUF
-  copy's components cover the reported amount after removing the inferred
-  rescaling factors. Coverage allows a relative shortfall up to 1e-6.
-  Every comparison uses binary64 arithmetic. A shortfall or factor spread
-  within rounding of the 1e-6 limit can fall on either side of it, as can a
-  comparison involving subnormal amounts.
+  Both reviewed donors, the nationals built on 27 November and 16 December
+  2026, mark their PUF-support rows.
+
+  A pass of the per-record check means no CPS reporter is erased in any role
+  and each primary PUF copy's components cover the reported amount after
+  removing the inferred rescaling factors. Coverage allows a relative
+  shortfall up to 1e-6. Every comparison uses binary64 arithmetic. A
+  shortfall or factor spread within rounding of the 1e-6 limit can fall on
+  either side of it, as can a comparison involving subnormal amounts.
   Support clone 1 is primary. On a legacy table with only a channel column,
   every PUF-support row counts as primary. A pass does not establish that
   #1186 ran, that tail copies kept their amounts or that the components
-  match the CPS split.
+  match the CPS split. Any definite fault in any role gives `fail`, and a
+  result with no definite fault that cannot be decided gives
+  `inconclusive`: the limitation stays for either. The command runs the
+  same check on its own, for a donor before R1.
 
-  If the check passes (exit 0), add the donor's build ID to
-  `DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE` in the release tool. The limitation
-  drops only then, because the release reads that register and never runs the
-  check. Any definite fault in any role gives `fail` (exit 1). An erased
-  ASEC-only reporter is enough, and a short primary PUF copy fails even
-  alongside an undetermined one. Only when there are no definite faults can
-  the result be `inconclusive` (exit 1). This happens when no primary PUF copy
-  reports Social Security or when a primary's coverage is undetermined because
-  a required factor is unavailable or its unscaled total is non-finite. The tool
-  refuses an H5 without valid support-role metadata (exit 2). An inconclusive
-  result or a refusal calls for other evidence.
+Materialize reads the donor from the staging summary's `base` block: the H5
+at the path R1 recorded, and the release manifest R1 recorded, with the
+build manifest and `calibration_diagnostics.json` beside it, and SOI's two
+counts from `--feed`. Where the files are not at those paths, materialize
+takes them from `--donor-h5`, `--donor-release-manifest`,
+`--donor-build-manifest` and `--donor-calibration-diagnostics`, and checks
+each as it checks the recorded one. A Modal run needs them, because R1
+recorded its own container's paths, and so does a run whose release manifest
+came from the Hugging Face cache: R1 records the cache's content-named file,
+which has nothing beside it, and materialize prints that it found no build
+manifest or calibration diagnostics there. A file that is not on the machine
+leaves the figures it gives unmeasured, and so does a value the donor cannot
+give: a missing value
+in a column a figure sums, a repeated household ID, a band recorded without
+its target. Materialize prints why, the stage records it as its reason, and
+the register's reason repeats it. A file that is there but cannot be read, or
+is not what R1 recorded, stops materialize: an H5 whose bytes are not R1's
+digest, or a manifest whose microdata digest is not it. Under `--checks skip`,
+which records no outcome, materialize does not read the donor, and all five
+limitations stay. The check results keep counts of records, weighted counts
+and totals, and shares, over the whole donor, its support roles and its
+primary PUF copies, and figures the donor's manifests and calibration
+diagnostics record. They hold no record ID or row value, and no weighted
+total of the erased reporters.
 
 ## 4. Steps
 
@@ -190,7 +220,9 @@ step 3 can also run on Modal, each from a plan that takes the same settings:
 see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
 A Modal build may skip the AGI check, because materialize makes it too. It may
 not skip step 2's check of the reviewed fills, which runs on your machine
-before materialize.
+before materialize. A Modal materialize measures the donor's limitations only
+from the donor files its plan gives as inputs (section 3); without them,
+finalize keeps all five as not measured.
 
 ### Step 1: R1, the staging (about 2 hours)
 
@@ -437,9 +469,11 @@ Run steps 1 to 4 on the built but not yet certified national H5, without
 so its staging and both checks' results are the final run's. Expected
 differences from the final run:
 
-- The staging records `donor_release: null`. So neither calibrate nor
-  finalize asks for the donor's `REVIEWED_DONOR_LINEAGES` entry, and
-  finalize writes the Build O limitations.
+- The staging records `donor_release: null`, so materialize finds no donor
+  manifest. The aged SSI band and the sparse selection are then not
+  measured, and the register keeps both as not measured. The other three are
+  measured from the H5, and the tip-return reason gives no tips amount
+  target.
 - The preflight refuses `donor_release` null. Any other refusal is a finding.
 - Until the re-reviewed register is in the checkout, finalize refuses the
   engine mismatch. It writes `gate_summary.json` first, so read the other

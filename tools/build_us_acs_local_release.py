@@ -465,11 +465,9 @@ from microcosm.data.build_folder_manifests import (
     rewrite_release_dir,
 )
 from microcosm.data.contract import (
-    US_EVIDENCE_RELEASE_ID,
     US_LOCAL_AREA_SPM_MEASUREMENT_STAGE,
     US_LOCAL_AREA_STORED_INPUTS_STAGE,
     US_LOCAL_RELEASE_ID,
-    US_NATIONAL_RELEASE_ID,
     US_RELEASE_DATASET_FILES,
     US_SPM_MEASUREMENT_EVIDENCE_KEY,
     US_STORED_INPUTS_EVIDENCE_KEY,
@@ -4934,6 +4932,69 @@ def _materialize_columns() -> dict[str, tuple[str, ...]]:
     }
 
 
+_DONOR_LIMITATIONS_CONSUMER = "the US ACS local release's donor limitations"
+
+
+def _measure_donor_limitations(args, staging_summary: dict) -> None:
+    """Run the five donor-limitation stages of us/checks.json on the donor
+    the staging summary names (tracker task 3.1 · 8).
+
+    Reads the donor's H5, manifests and calibration diagnostics (where
+    staging recorded them, or where ``--donor-h5``,
+    ``--donor-release-manifest``, ``--donor-build-manifest`` and
+    ``--donor-calibration-diagnostics`` say) and SOI's two counts in
+    ``--feed``, and runs each stage on its figures. Each entry is
+    diagnostic, so no outcome stops the step. A figure that could not be
+    measured (a file not on this machine, a count the feed lacks, a value the
+    donor does not record) reaches its stage as the reason, which its check
+    records as ``evidence_absent`` and which is printed. Exits when a donor
+    file is here but cannot be read, or is not what staging recorded. Under
+    ``--checks skip``, which records no outcome, the donor is not read.
+    """
+
+    from microcosm.build.us_runtime.donor_limitations import (
+        DonorReadError,
+        donor_limitation_figures,
+        read_donor_build,
+        soi_reference_counts,
+    )
+
+    artifacts: dict = {}
+    if current_check_run(US_LOCAL_PART).mode != "skip":
+        try:
+            donor = read_donor_build(
+                staging_summary.get("base"),
+                consumer=_DONOR_LIMITATIONS_CONSUMER,
+                h5=args.donor_h5,
+                release_manifest=args.donor_release_manifest,
+                build_manifest=args.donor_build_manifest,
+                calibration_diagnostics=args.donor_calibration_diagnostics,
+            )
+            soi = soi_reference_counts(county_surface.feed_path(args.feed))
+            measured = donor_limitation_figures(donor, soi)
+        except DonorReadError as error:
+            raise SystemExit(
+                f"Cannot measure the donor's limitations: {error}"
+            ) from None
+        for name, why in measured.unmeasured.items():
+            log(f"donor limitations: {name} not measured: {why}")
+        for part in ("build_manifest", "diagnostics"):
+            if part in donor.not_read:
+                log(f"donor limitations: {part} not read: {donor.not_read[part]}")
+        artifacts = measured.artifacts()
+
+    def evidence(name: str) -> EvidenceContext:
+        return EvidenceContext(
+            artifacts={name: artifacts[name]} if name in artifacts else {}
+        )
+
+    _local_stage("local.donor_aged_ssi", evidence("donor_aged_ssi_band"))
+    _local_stage("local.donor_miscellaneous_loss", evidence("donor_miscellaneous_loss"))
+    _local_stage("local.donor_tip_returns", evidence("donor_tip_returns"))
+    _local_stage("local.donor_sparse_selection", evidence("donor_dataset_selection"))
+    _local_stage("local.donor_social_security", evidence("donor_social_security"))
+
+
 def _checked_staging_rung(frame, args, staging_summary: dict):
     """Materialize's steps before the draw on ``frame``, then the draw.
 
@@ -7385,11 +7446,10 @@ def do_materialize(
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
     _require_staging_engine(staging_summary)
-    # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
-    # from calibrate on, not here. Materialize writes nothing the entry
-    # decides, so it can run while the new donor's evidence is reviewed;
-    # calibrate fixes the commit package accepts, so the entry must be in
-    # the checkout before calibrate starts, and finalize checks it again.
+    # Tracker task 3.1 · 8: measure the donor's five inherited limitations
+    # and record them as this step's diagnostic stages; finalize writes the
+    # register from their outcomes, so no person rules on a new donor.
+    _measure_donor_limitations(args, staging_summary)
     # microcosm#1022/#1720: the SSI, Medicaid and ACA take-up counts, from the
     # registry compiled for the admin surface, before the staging frame is
     # loaded. One compile serves the surface and both stages (microcosm#1760).
@@ -8585,10 +8645,6 @@ def do_calibrate(args) -> None:
     _require_local_receipt_anchors(staging_summary)
     _require_local_spm_units(staging_summary)
     _require_local_pensions(staging_summary)
-    # microcosm#1661: and a donor of another lineage whose inherited
-    # limitations nobody reviewed. Calibrate fixes the commit package accepts,
-    # so the entry must be in the checkout before the solve starts.
-    _require_reviewed_donor_lineage(staging_summary)
     # microcosm#1022: and a checkpoint without the recorded ACS SSI/Medicaid
     # take-up the export must apply.
     _recorded_ssi_medicaid_take_up(
@@ -10845,108 +10901,35 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
     }
 
 
-#: Donor builds verified free of the microcosm#1178 Social Security erasure, by
-#: build ID (a tag donor's ``release_id``, a build-folder donor's ``build``).
-#: Before microcosm#1186 (merged 980282520), the PUF-support finalizer replaced
-#: CPS-reported Social Security with the PUF prediction, so a zero prediction
-#: erased a CPS reporter's benefit; on the national default
-#: populace-us-2024-spm-20260915 that erased 4,495 PUF-support records. The
-#: fix runs where a national base is built. The ACS staging takes its donor
-#: as a finished H5 and never re-runs it, so a release inherits whatever its
-#: donor carries. Add a donor's build ID by hand, and only after
-#: ``tools/check_us_donor_social_security.py`` passes on its published H5.
-#: A pass shows that no CPS reporter is erased in any role. Once the factors
-#: inferred from native reporters are divided out, each primary PUF copy's
-#: components cover its reported amount within tolerance. A pass does not
-#: show that #1186 ran, that tail copies keep their amounts, or that the
-#: components match the CPS split. Until the donor is registered the release
-#: discloses the inherited erasure. The tool needs an H5 that marks its
-#: PUF-support rows. Other donors need other evidence. The national build at
-#: 12693b9db (after #1186) was checked on 30 Nov 2026 by #1186's own measure,
-#: build-wide since its H5 marks no PUF-support rows. Of its weighted people
-#: aged 65 and over, 83.2% receive Social Security, against 77.9% CPS-reported
-#: and 55.9% modelled among the erasing default's PUF-support records only.
-#: The build-wide and PUF-support shares cover different records.
-DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset(
-    {"populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"}
-)
+def _donor_limitation_outcomes() -> dict[str, object]:
+    """Each donor-limitation entry's outcome on the open check run, by entry
+    ID: materialize's, carried in (tracker task 3.1 · 8). ``None`` where the
+    run holds none, as under ``--checks skip``, which records nothing."""
 
-#: The inherited limitations ``finalize_reviewed_limitations`` writes about
-#: the donor. Each describes the Build O lineage (the certified Build O sparse
-#: release and the enrichments built on it): its aged SSI take-up, its
-#: miscellaneous income loss side, its tip-return count, its 57,240-household
-#: selection and its Social Security erasure.
-BUILD_O_LINEAGE_LIMITATIONS = (
-    "ssi_aged_band_collapse_inherited",
-    "miscellaneous_income_loss_side_donor_defect",
-    "tips_return_count_carrier_deficit_inherited",
-    "donor_sparse_selection_training_set",
-    "social_security_cps_reporters_erased_inherited",
-)
-#: Donor builds outside the Build O lineage, each mapping the
-#: :data:`BUILD_O_LINEAGE_LIMITATIONS` that a review of its own evidence found
-#: to hold for it to the reason that evidence gives; finalize writes that reason
-#: in place of the Build O text, and the other limitations leave its releases'
-#: register (microcosm#1661).
-#:
-#: The national built at 12693b9db, reviewed on 30 Nov 2026: its weighted SSI
-#: recipients aged 65 and over meet SSA's count (2,384,997 against 2,382,142),
-#: it is a dense full-row donor (345,942 households) and its Social Security
-#: is not erased (:data:`DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`), so those
-#: three limitations drop; the two below hold.
-REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
-    {
-        "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z": MappingProxyType(
-            {
-                "miscellaneous_income_loss_side_donor_defect": (
-                    "The donor's miscellaneous_income loss side remains "
-                    "distorted (microcosm#393, open): 1.60M weighted tax units "
-                    "carry a net loss, 5.0 times SOI's 318,839 TY2023 loss "
-                    "returns before aging, and the column nets -$8.85B. The QRF "
-                    "transfer replicates the donor distribution onto the ACS "
-                    "spine."
-                ),
-                "tips_return_count_carrier_deficit_inherited": (
-                    "The donor under-carries tip-return counts: 1.38M weighted "
-                    "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
-                    "returns (-77.2%), while the tips amount is calibrated "
-                    "($28.29B against $28.28B). Tip columns transfer from the "
-                    "donor, so the deficit rides this artifact too."
-                ),
-            }
-        ),
+    from microcosm.build.us_runtime.donor_limitations import DONOR_LIMITATION_ENTRIES
+
+    check_run = current_check_run(US_LOCAL_PART)
+    return {
+        entry_id: check_run.outcome(entry_id)
+        for entry_id in DONOR_LIMITATION_ENTRIES.values()
     }
-)
-#: A national build published into a build folder of these releases (since
-#: microcosm#1570 and #1585 item 11) is not of the Build O lineage, so a
-#: staging from one is refused until it has a :data:`REVIEWED_DONOR_LINEAGES`
-#: entry.
-_REVIEWED_LINEAGE_DONOR_RELEASES = frozenset(
-    {US_NATIONAL_RELEASE_ID, US_EVIDENCE_RELEASE_ID}
-)
 
 
-def _require_reviewed_donor_lineage(staging_summary: dict) -> None:
-    """Refuse a national donor whose inherited limitations nobody reviewed.
+def _donor_limitation(entry: dict, donor_outcomes: Mapping[str, object]) -> dict | None:
+    """``entry``, one of the donor's five inherited limitations, with the
+    reason its check's outcome gives; ``None`` when the check passed, so the
+    limitation leaves the register (tracker task 3.1 · 8)."""
 
-    A release's register says what its donor carries. Without this, a donor
-    of another lineage would publish the Build O lineage's limitations as its
-    own (microcosm#1661).
-    """
+    from microcosm.build.us_runtime.donor_limitations import (
+        DONOR_LIMITATION_ENTRIES,
+        donor_limitation_reason,
+    )
 
-    donor = (staging_summary.get("base") or {}).get("donor_release") or {}
-    if donor.get("release") not in _REVIEWED_LINEAGE_DONOR_RELEASES:
-        return
-    build = _donor_build_id(donor)
-    if build not in REVIEWED_DONOR_LINEAGES:
-        raise SystemExit(
-            f"The staging's donor is national build {build!r} of "
-            f"{donor.get('release')!r}, which is not of the Build O lineage "
-            "that the release's inherited limitations "
-            f"({', '.join(BUILD_O_LINEAGE_LIMITATIONS)}) describe. Review each "
-            "against the donor's own evidence and add the build to "
-            "REVIEWED_DONOR_LINEAGES with those that hold (microcosm#1661)."
-        )
+    limitation = entry["id"]
+    reason = donor_limitation_reason(
+        limitation, donor_outcomes.get(DONOR_LIMITATION_ENTRIES[limitation])
+    )
+    return None if reason is None else {**entry, "reason": reason}
 
 
 def _donor_build_id(donor_release: dict) -> str | None:
@@ -11001,41 +10984,33 @@ def _withheld_partner_flag_limitation(staging_summary: dict) -> dict | None:
     }
 
 
-def _social_security_erasure_limitation(donor_release: dict) -> dict | None:
-    """The inherited microcosm#1178 erasure, unless the donor is verified free."""
+def _social_security_erasure_limitation(
+    donor_release: dict, donor_outcomes: Mapping[str, object]
+) -> dict | None:
+    """The inherited microcosm#1178 erasure, unless the donor's check at
+    materialize passed (tracker task 3.1 · 8)."""
 
-    donor_build = _donor_build_id(donor_release)
-    if donor_build in DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE:
-        return None
-    return {
-        "id": "social_security_cps_reporters_erased_inherited",
-        "status": "reviewed_inherited_defect",
-        "issue": "microcosm#1178",
-        "fixed_by": "microcosm#1186 (980282520), in the national base build",
-        "donor_release": donor_build,
-        "affected_spines": ["asec_puf", "acs_2024_1yr"],
-        "reason": (
-            "The donor was built before microcosm#1186, so its PUF-support "
-            "records carry the microcosm#1178 erasure of CPS-reported Social "
-            "Security: on the national default populace-us-2024-spm-20260915 "
-            "(the parent of the reported-receipt donor, which keeps every "
-            "existing field's bytes and adds three receipt columns), 4,495 "
-            "PUF-support records lost "
-            "their reported benefit, while no ASEC-arm record did. Donor rows "
-            "enter this artifact as they are, and the ACS transfer learns the "
-            "Social Security components from those donor rows, so ACS rows "
-            "can inherit the distortion; its size on this artifact is not "
-            "measured."
-        ),
-        "treatment": (
-            "Refresh this artifact against the first national release built "
-            "after microcosm#1186 (its refresh_recipe re-runs the chain with "
-            "that release as the donor), then add the donor's build ID to "
-            "DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE once its PUF-support CPS "
-            "reporters are checked."
-        ),
-        "calibration_blocker": False,
-    }
+    return _donor_limitation(
+        {
+            "id": "social_security_cps_reporters_erased_inherited",
+            "status": "reviewed_inherited_defect",
+            "issue": "microcosm#1178",
+            "fixed_by": "microcosm#1186 (980282520), in the national base build",
+            "donor_release": _donor_build_id(donor_release),
+            "affected_spines": ["asec_puf", "acs_2024_1yr"],
+            "reason": None,
+            "treatment": (
+                "Refresh this artifact against a national donor built after "
+                "microcosm#1186 (its refresh_recipe re-runs the chain with that "
+                "release as the donor). A donor whose check passes at "
+                "materialize (us_local_donor_social_security: the per-record "
+                "check where its H5 marks its PUF-support rows) drops this "
+                "limitation."
+            ),
+            "calibration_blocker": False,
+        },
+        donor_outcomes,
+    )
 
 
 def _acs_wic_takeup_limitation(consumer_export: dict | None) -> dict | None:
@@ -11140,6 +11115,7 @@ def finalize_reviewed_limitations(
     *,
     consumer_export: dict | None = None,
     materialize_rss: dict | None = None,
+    donor_outcomes: Mapping[str, object],
 ) -> list[dict]:
     """The reviewed-limitations register for the buildo-acs-local lineage.
 
@@ -11148,6 +11124,10 @@ def finalize_reviewed_limitations(
     lineage-level entries, id-deduped so re-running finalize never
     duplicates. ``materialize_rss`` (the materialize stage's receipt) says
     where the district population marginals' levels come from.
+    ``donor_outcomes`` holds, by entry ID, the outcome of each of the five
+    donor-limitation checks materialize ran (tracker task 3.1 · 8): a
+    limitation whose check passed is left out, and every other keeps the
+    reason its outcome gives, its figures or what was not measured.
     """
 
     donor_release = (staging_summary.get("base") or {}).get("donor_release") or {}
@@ -11156,55 +11136,45 @@ def finalize_reviewed_limitations(
     aged_ssi = (spine_qa or {}).get("per_spine", {})
     register = reviewed_fill_register_summary(load_reviewed_fill_consumer_register())
     limitations += [
-        {
-            "id": "ssi_aged_band_collapse_inherited",
-            "status": "reviewed_inherited_defect",
-            "reason": (
-                "The donor lineage (base-O via the certified Build O sparse "
-                "release) carries the microcosm#507 SSI aged-band take-up "
-                "collapse: the 65+ one-shot Bernoulli seed at 8.4% collapses "
-                "the aged SSI baseline to roughly 0.94M against SSA's 2.42M. "
-                "The QRF transfer replicates donor SSI participation onto "
-                "the ACS spine, so both spines of this artifact inherit the "
-                "defect by construction."
-            ),
-            "treatment": (
-                "microcosm#508 owns the fix; when the corrected base "
-                "certifies, this artifact's refresh_recipe re-runs the "
-                "chain against the new certified release in one command."
-            ),
-            "measured_spine_ssi": {
-                spine: round(entry.get("ssi_incidence", 0.0), 5)
-                for spine, entry in aged_ssi.items()
+        _donor_limitation(
+            {
+                "id": "ssi_aged_band_collapse_inherited",
+                "status": "reviewed_inherited_defect",
+                "reason": None,
+                "treatment": (
+                    "microcosm#508 owns the fix; when the corrected base "
+                    "certifies, this artifact's refresh_recipe re-runs the "
+                    "chain against the new certified release in one command."
+                ),
+                "measured_spine_ssi": {
+                    spine: round(entry.get("ssi_incidence", 0.0), 5)
+                    for spine, entry in aged_ssi.items()
+                },
+                "calibration_blocker": False,
             },
-            "calibration_blocker": False,
-        },
-        {
-            "id": "miscellaneous_income_loss_side_donor_defect",
-            "status": "reviewed_inherited_distortion",
-            "column": "miscellaneous_income",
-            "affected_spines": ["asec_puf", "acs_2024_1yr"],
-            "reason": (
-                "The donor pool's miscellaneous_income loss side remains "
-                "distorted (microcosm#393, open at build time; roughly 4.6x "
-                "SOI's loss-return prevalence measured in the Build J dense "
-                "remedy experiments). The QRF transfer replicates the donor "
-                "distribution onto the ACS spine."
-            ),
-            "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
-            "calibration_blocker": False,
-        },
-        {
-            "id": "tips_return_count_carrier_deficit_inherited",
-            "status": "reviewed_inherited_defect",
-            "reason": (
-                "The certified Build O sparse donor under-carries tip-return "
-                "counts (-50.25% against its ledger target, recorded in its "
-                "own release evidence). Tip columns transfer from that "
-                "donor, so the deficit rides this artifact too."
-            ),
-            "calibration_blocker": False,
-        },
+            donor_outcomes,
+        ),
+        _donor_limitation(
+            {
+                "id": "miscellaneous_income_loss_side_donor_defect",
+                "status": "reviewed_inherited_distortion",
+                "column": "miscellaneous_income",
+                "affected_spines": ["asec_puf", "acs_2024_1yr"],
+                "reason": None,
+                "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
+                "calibration_blocker": False,
+            },
+            donor_outcomes,
+        ),
+        _donor_limitation(
+            {
+                "id": "tips_return_count_carrier_deficit_inherited",
+                "status": "reviewed_inherited_defect",
+                "reason": None,
+                "calibration_blocker": False,
+            },
+            donor_outcomes,
+        ),
         {
             "id": "acs_take_up_engine_defaults",
             "status": "reviewed_known_gap",
@@ -12137,20 +12107,15 @@ def finalize_reviewed_limitations(
             else _cd_population_marginal_limitation(materialize_rss)
         ),
         _ess_concentration_limitation(diagnostics),
-        {
-            "id": "donor_sparse_selection_training_set",
-            "status": "reviewed_construction",
-            "reason": (
-                "The QRF transfer donor is the certified Build O sparse "
-                "release "
-                f"({_donor_build_id(donor_release) or 'unknown donor id'}): "
-                "the 57,240-household certified selection rather than a "
-                "dense full-row donor (buildl trained on the June dense "
-                "artifact). The conditioning set is thinner; per-fit donor "
-                "row counts are recorded in the staging provenance."
-            ),
-            "calibration_blocker": False,
-        },
+        _donor_limitation(
+            {
+                "id": "donor_sparse_selection_training_set",
+                "status": "reviewed_construction",
+                "reason": None,
+                "calibration_blocker": False,
+            },
+            donor_outcomes,
+        ),
         (
             _block_v1_sub_puma_column_limitation(household_location)
             if household_location is not None
@@ -12175,7 +12140,10 @@ def finalize_reviewed_limitations(
             }
         ),
     ]
-    social_security = _social_security_erasure_limitation(donor_release)
+    # Tracker task 3.1 · 8: each of the donor's five inherited limitations
+    # whose check passed at materialize leaves the register.
+    limitations = [item for item in limitations if item is not None]
+    social_security = _social_security_erasure_limitation(donor_release, donor_outcomes)
     if social_security is not None:
         limitations.append(social_security)
     acs_wic = _acs_wic_takeup_limitation(consumer_export)
@@ -12184,16 +12152,6 @@ def finalize_reviewed_limitations(
     withheld_partner = _withheld_partner_flag_limitation(staging_summary)
     if withheld_partner is not None:
         limitations.append(withheld_partner)
-    # A donor outside the Build O lineage keeps only the inherited
-    # limitations its review found to hold, each with the reason its own
-    # evidence gives rather than the Build O text (microcosm#1661).
-    reviewed = REVIEWED_DONOR_LINEAGES.get(_donor_build_id(donor_release))
-    if reviewed is not None:
-        limitations = [
-            {**item, "reason": reviewed[item["id"]]} if item["id"] in reviewed else item
-            for item in limitations
-            if item["id"] not in BUILD_O_LINEAGE_LIMITATIONS or item["id"] in reviewed
-        ]
     deduped: dict[str, dict] = {}
     for limitation in limitations:
         deduped[limitation["id"]] = limitation
@@ -13490,7 +13448,6 @@ def do_finalize(args) -> None:
 
     checks_mode = _local_checks_mode(args)
     staging_summary = _load_json(_staging_summary_path(args))
-    _require_reviewed_donor_lineage(staging_summary)
     diagnostics = _load_json(args.checkpoint_dir / "calibration_summary.json")
     if not diagnostics:
         raise SystemExit(
@@ -14099,6 +14056,7 @@ def do_finalize(args) -> None:
         spine_qa,
         consumer_export=consumer_export,
         materialize_rss=materialize_rss,
+        donor_outcomes=_donor_limitation_outcomes(),
     )
     limitations += state_cd_reviewed_limitations(materialize_rss)
     limitations.append(district_ess_collapse_limitation(gates[DISTRICT_ESS_GATE]))
@@ -15454,6 +15412,34 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "receipt records the file's sha256 (microcosm#1712 part B)."
         ),
     )
+    # Materialize measures the donor's inherited limitations from its files
+    # (tracker task 3.1 · 8). Staging records where they were; a run whose
+    # files are elsewhere (a Modal container, a release manifest from the
+    # Hugging Face cache) names them here. Each is checked as the recorded
+    # one is.
+    for flag, what in (
+        ("--donor-h5", "The donor's H5, in place of the path staging recorded"),
+        (
+            "--donor-release-manifest",
+            "The donor's release_manifest.json, in place of the path staging recorded",
+        ),
+        (
+            "--donor-build-manifest",
+            "The donor's build_manifest.json, in place of the one beside its "
+            "release manifest",
+        ),
+        (
+            "--donor-calibration-diagnostics",
+            "The donor's calibration_diagnostics.json, in place of the one "
+            "beside its release manifest",
+        ),
+    ):
+        parser.add_argument(
+            flag,
+            type=Path,
+            default=None,
+            help=f"{what}. Materialize reads it to measure the donor's limitations.",
+        )
     parser.add_argument(
         "--ladder",
         type=Path,

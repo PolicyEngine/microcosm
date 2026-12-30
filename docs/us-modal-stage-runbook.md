@@ -859,7 +859,9 @@ and receipt code as a real stage.
 
 Next stage: copy the plan, change `stage` and keep the `run_id`. You may drop
 `feed`, which only materialize reads, unless the plan has `county_facts`: the
-release tool refuses the county facts without the feed's digest. Run steps 3 and 4 again. Run
+release tool refuses the county facts without the feed's digest. Drop the four
+`donor_*` file inputs of a `us-acs-local-release` plan too: only materialize
+reads them, and a later stage would download the donor's H5 again. Run steps 3 and 4 again. Run
 one stage of a run at a time, because two concurrent stages would race on the
 same state directory. The attempt ledger enforces this, best effort (see
 "Preemption and restarts").
@@ -2060,12 +2062,14 @@ The figures below are estimates, except the base's time, which was measured on
 | Certification | 10 to 18 h | $55 to $96 |
 | Together | 14 to 25 h | $72 to $125 |
 
-The certification estimate comes from the one of 16 December 2026, which took
-8.0 hours with 8 workers on the Mac. On Modal the worker planner starts 15 for
+The certification estimate comes from the one of 16 December 2026, of a dense
+build of 345,942 households, which took 8.0 hours with 8 workers on the Mac. A
+sparse build's certification has not been timed. On Modal the worker planner
+starts 15 for
 a build made with batches of up to 2,000 households, as Route A's are, and two
 stages have taken 2.2 to 3.9 times as long there as on the Mac
 (microcosm#1645). For a build made with batches of 5,000, the build program's
-default, the planner starts 11, so certification takes longer than the
+default, the planner starts 10, so certification takes longer than the
 estimate. One that runs until the container's limit costs about $123. Set
 `max_wall_seconds` in the plan to stop it earlier.
 
@@ -2514,6 +2518,14 @@ and options. Its inputs:
 - `donor_snap_take_up`: `us_snap_state_take_up.json` from the release folder of
   the national build that staging took as its donor. Materialize and `all`
   require it (microcosm#1712).
+- `donor_h5`, `donor_release_manifest`, `donor_build_manifest` and
+  `donor_calibration_diagnostics`: that national build's H5 (the one staging
+  recorded), `release_manifest.json`, `build_manifest.json` and
+  `calibration_diagnostics.json`. Materialize measures the five limitations
+  the release inherits from its donor from them (tracker task 3.1 · 8) and
+  checks each against staging's record. Each is optional: a limitation whose
+  figures need a file the plan leaves out stays in the release's register as
+  not measured. The H5 adds its size to what the run downloads.
 
 The options cover the settings of a county build, and those of a district
 build: `soi_mode` `state_cd` with geographies `state,cd`, the loss and weight
@@ -2537,18 +2549,22 @@ billed.
 
 **The attempt ledger.** Each attempt writes
 `runs/<run_id>/attempts/<stage>-<attempt id>.json` when it starts and
-rewrites it every 120 seconds until it ends: through the lock wait, input
-staging, the tool, hashing and mirroring. The record ends with one outcome.
+rewrites it every 120 seconds until it ends: through the branch check, the
+lock wait, input staging, the tool, hashing and mirroring. The record ends
+with one outcome.
 
 | Outcome | When | Charged to the budget |
 | --- | --- | --- |
 | `receipt` | the tool ran and a receipt was written, COMPLETED or FAILED | no |
-| `refused` | the lock or the budget stopped it before it staged anything | no |
-| `error` | any exception after its first record: a digest mismatch, a failed pull or mirror, a pulled-state mismatch, a runner bug | yes |
+| `refused` | a check before staging stopped it: the image's clone, the lock, the run's state after the lock's wait, the budget, the work disk, the hash seed or the collector token | no |
+| `error` | any exception after its first record: a `git` command that exits nonzero in the image's clone, a digest mismatch, a failed pull or mirror, a pulled-state mismatch, a runner bug | yes |
 | none | preempted (or still running) | yes |
 
 **The budget.** A new attempt charges every unfinished attempt of the same
-plan (same `run_id`, stage and plan sha256) to `max_wall_seconds`. Its tool
+plan (same `run_id`, stage and plan sha256) that started before it to
+`max_wall_seconds`. A later attempt is not charged to it: while the earlier
+one runs, the later one refuses itself at the lock, and a later one that died
+is charged by the next launch. Its tool
 gets what is left, and it refuses to start with less than 60 seconds. A
 preempted attempt is charged from the start of `_run_stage` to its last
 record, so the charge leaves out the container's cold start and image load,
@@ -2570,11 +2586,20 @@ running attempt, and the new one refuses; a record that did not move
 belongs to a dead one, and the new attempt starts. A restart after
 preemption can therefore spend up to 4.5 more minutes. There is no
 override: a dead attempt stops blocking after one wait, and a running one
-must not be raced. Modal volumes have no atomic lock, and an attempt writes
-its first record only after it has fetched the plan's branch, which may take up
-to 5 minutes, and checked it. A second attempt launched in that time can start
-too, and both are billed. Run one stage of a run at a time, and launch it
-once. The check reports recent records without waiting.
+must not be raced. Since the fix for issue #2363, an attempt writes its first
+record before it fetches and checks the plan's branch, so a second
+launch finds the first at its lock check, waits 270 seconds and refuses. A
+launch from a checkout without that fix writes its record only after the
+branch check. The refused launch is still billed for its own branch check and
+that wait. On a `long` container, which runs non-preemptible at three times
+the list price, that is about 570 seconds and $0.84 when the fetch takes its
+whole 300 seconds, and at most 990 seconds and $1.47 when the check's four
+git commands take their time limits (60, 300, 60 and 300 seconds). A check
+that takes a few seconds leaves about the 270-second wait, about $0.40. Modal
+volumes have no atomic lock, so two launches whose first records reach the
+volume in the same commit can still both start, and both are billed. Run one
+stage of a run at a time, and launch it once. The check reports recent
+records without waiting.
 
 **The state after a cut.** The mirror writes each file under a temporary
 name and renames it, so it never leaves a half-written file. A preemption

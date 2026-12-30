@@ -9184,9 +9184,15 @@ def _post_export_worker_plan_from_environment(
     pooled stage's, or a peak of 0 bytes), or a machine too small for this
     process and one worker under ``auto`` stops the command, which
     certification and the export probe do when they start, before they load
-    the H5. ``total_memory_bytes``,
-    ``usable_cores`` and ``cost_model`` replace the machine's readings and
-    the packaged model, for tests.
+    the H5. The plan counts certification's comparison with the national
+    release, which runs later on these pool settings
+    (:func:`_comparison_worker_options`) beside the certifying process and
+    the scoring tool's own: the planner holds the count to the workers that
+    fit beside those two processes, and at least one, and each worker's cap
+    to the room beside them (microcosm#2355), and the
+    export probe, which runs no comparison, plans the same count.
+    ``total_memory_bytes``, ``usable_cores`` and ``cost_model`` replace the
+    machine's readings and the packaged model, for tests.
     """
     try:
         plans = plan_pooled_stages_from_environment(
@@ -25442,7 +25448,11 @@ def _comparison_worker_options(
     post_export_pooling: _PostExportPooling,
 ) -> dict[str, int | None]:
     """The scoring tool's worker options under certification's pool settings:
-    its worker count, each worker's memory cap and replacement interval."""
+    its worker count, each worker's memory cap and replacement interval. The
+    post-export plan (:func:`_post_export_worker_plan_from_environment`)
+    holds these workers to those that fit beside the comparison's two large
+    processes, the certifying process and the scoring tool's own, and at
+    least one (microcosm#2355)."""
 
     settings = post_export_pooling.settings
     return {

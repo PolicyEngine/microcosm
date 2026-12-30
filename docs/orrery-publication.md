@@ -39,6 +39,22 @@ name in a failed build's evidence bundle. The hand-over names the build for
 the collector (see [UK staging operations](uk-staging-operations.md#staged-datasets)),
 so the emitter submits the inputs as one `orrery-inputs` submission once the
 bundle's Hugging Face commit lands. This is unchanged since microcosm#1590.
+
+A finished UK local-area build (the dense release,
+`microcosm-uk-2024-25-dense`) doesn't stage its own bundle: an attempt its
+checks stopped still does, with its Orrery inputs, but a finished one leaves
+staging to `tools/run_uk_cut.py local`'s `stage` step
+([the local-area runbook](uk-dense-release-assembly-runbook-762.md#run-it-with-run_uk_cutpy-local)).
+So the dense assembler (`tools/assemble_uk_dense_release_dir.py`) copies the
+three kinds of input the build's manifest registers under `orrery/` into the
+release folder, and lists each as an `orrery_input` artifact
+(`orrery_schema`, `orrery_execution_overlay` and
+`orrery_upstream_<sha256>`), which the release contract gives the role its
+file name names. The `stage` step (`microcosm-stage-release-build`) hands them
+to the emitter with those roles, and the hand-over names the release and the
+build, so the emitter submits them as one `orrery-inputs` submission. They are
+also uploaded with the build's folder into the UK release repository, which
+is private. The build's other graph files stay in its build folder.
 Every emitter a build or the re-stage command starts has its collector
 submissions on (`telemetry_emitter.COLLECTOR_SUBMISSIONS`, from emitter
 0.15.0), and the build waits for the collector to accept the bundle's
