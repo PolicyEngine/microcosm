@@ -683,11 +683,12 @@ def _recipient_share_bound_amount_outputs(outputs: Sequence[str]) -> tuple[str, 
     return tuple(output for output in outputs if output not in excluded)
 
 
-# ASEC directly measures recipient alimony. The PUF QRF therefore sparsifies
-# only the cloned PUF half for this leaf; pruning the ASEC half would discard
-# reported source observations. Expense has no ASEC analogue, so its zero ASEC
-# half is unaffected by the ordinary all-channel sparsification loop.
-_PUF_TAX_DETAIL_PRESERVE_BASE_ASEC_OUTPUTS = frozenset({"alimony_income"})
+# ASEC reports alimony received and the interest used to derive taxable
+# interest. Thin only the PUF copies for these amounts. Pruning survey rows
+# would erase some reports and redistribute their value to other households.
+_PUF_TAX_DETAIL_PRESERVE_BASE_ASEC_OUTPUTS = frozenset(
+    {"alimony_income", "taxable_interest_income"}
+)
 
 # Donor-level pin at the end of finalization (microcosm#1248, ruling R13). The
 # donor build ages every donor dollar column to the build year by one declared

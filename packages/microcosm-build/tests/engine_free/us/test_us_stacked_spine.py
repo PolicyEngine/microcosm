@@ -10292,3 +10292,49 @@ def test_each_mark_of_the_filer_rule_moves_the_saved_work_identity(
             lambda: earlier["qrf"]["donor_level_pin"],
         )
     assert receipt(**arguments)["sha256"] != current["sha256"]
+
+
+@pytest.mark.parametrize("text_ranks", [False, True])
+@pytest.mark.parametrize("pin", [(), None])
+def test_absent_cell_policies_agree_on_every_observed_sparse_cell(
+    text_ranks: bool, pin: tuple[str, ...] | None
+) -> None:
+    cloned = _cloned_stacked_fixture()
+    predictions, donor = _finalize_fixture_predictions(cloned)
+    column = "taxable_interest_income"
+    donor[column] = [100.0, 0.0, 0.0, 0.0]
+    person = cloned.table("person")
+    native = person[support_clone_index_column("person")].eq(0)
+    reported = native & person[support_channel_column("person")].eq("asec")
+    before = person.loc[reported, column].copy()
+    if text_ranks:
+        for entity in cloned.entities:
+            table = cloned.table(entity)
+            rank = support_clone_index_column(entity)
+            table[rank] = table[rank].astype(str)
+
+    def finalize(**options):
+        return finalize_us_puf_tax_detail_predictions(
+            cloned,
+            donor,
+            predictions.copy(),
+            person_outputs=(column,),
+            tax_unit_outputs=("health_savings_account_ald",),
+            donor_level_pin_outputs=pin,
+            tail_bound_diagnostics=[],
+            **options,
+        )
+
+    legacy = finalize()
+    strict = finalize(absent_cells=PUF_ABSENT_CELLS_PRESERVE_NULLS)
+    pd.testing.assert_series_equal(
+        legacy.table("person").loc[reported, column], before, check_exact=True
+    )
+    for entity, output in (
+        ("person", column),
+        ("tax_unit", "health_savings_account_ald"),
+    ):
+        observed = strict.table(entity)[output].dropna()
+        pd.testing.assert_series_equal(
+            legacy.table(entity).loc[observed.index, output], observed, check_exact=True
+        )

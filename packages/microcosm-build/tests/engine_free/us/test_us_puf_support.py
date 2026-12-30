@@ -2828,3 +2828,45 @@ def test_puf_housing_deductions_treat_acs_group_quarters_as_zero_and_validate_ho
             # The donor-level pin has its own tests (test_us_puf_donor_level_pin.py).
             donor_level_pin_outputs=(),
         )
+
+
+@pytest.mark.parametrize("layout", ["channel", "integer", "text"])
+def test_interest_prunes_only_puf_return_holders(layout: str) -> None:
+    units = np.arange(6)
+    column = "taxable_interest_income"
+    person = pd.DataFrame(
+        {
+            "person_tax_unit_id": units.repeat(2),
+            "person_household_id": units.repeat(2),
+            column: [10.0, 90.0, 20.0, 0.0, 30.0, 5.0] * 2,
+        }
+    )
+    tables = {
+        "person": person,
+        "tax_unit": pd.DataFrame({"tax_unit_id": units}),
+        "household": pd.DataFrame({"household_id": units}),
+    }
+    roles = {}
+    for entity in ("person", "tax_unit"):
+        table = tables[entity]
+        ranks = np.repeat([0, 1], len(table) // 2)
+        channel = support_channel_column(entity)
+        table[channel] = np.where(ranks, PUF_TAX_DETAIL_SUPPORT_CHANNEL, "asec")
+        if layout == "channel":
+            roles[f"{entity}_channel"] = channel
+        else:
+            key = puf_support_module.support_clone_index_column(entity)
+            table[key] = ranks.astype(str if layout == "text" else int)
+            roles[f"{entity}_clone_index"] = key
+
+    puf_support_module._sparsify_tax_unit_person_output_to_donor_positive_rate(
+        tables,
+        column=column,
+        donor_positive_rate=0.35,
+        household_weights=np.ones(6),
+        return_holders=np.tile([True, False], 6),
+        **roles,
+    )
+    # One of three returns fits under 35%. Dependents neither rank nor scale.
+    assert person[column].iloc[:6].tolist() == [10, 90, 20, 0, 30, 5]
+    assert person[column].iloc[6:].tolist() == [0, 90, 0, 0, 60, 5]
