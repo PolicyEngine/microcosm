@@ -4878,10 +4878,19 @@ def _staging_rung(args, staging_summary: dict, *, staging_sha256: str):
     parts is loaded whole.
     """
 
+    columns = _materialize_columns()
+    if getattr(args, "rental_baseline", False):
+        from microcosm.build.us_runtime.acs_own_investment import ANSWER, PARTS
+
+        columns["person"] = tuple(
+            dict.fromkeys(
+                (*columns["person"], "age", "tax_unit_role_input", ANSWER, *PARTS)
+            )
+        )
     return _checked_staging_rung(
         _load_staging_columns(
             args.staging_h5,
-            _materialize_columns(),
+            columns,
             expected_sha256=staging_sha256,
             column_prefixes=_MATERIALIZE_COLUMN_PREFIXES,
         ),
@@ -7211,6 +7220,157 @@ def _local_materialize_workers(args) -> _LocalPoolPlanning:
     return _LocalPoolPlanning(sample_fraction=_local_planning_sample_fraction(args))
 
 
+def _income_options(args):
+    options = {}
+    if getattr(args, "own_investment", False):
+        options["own_investment"] = True
+    if getattr(args, "bounded_rent", False):
+        options["bounded_rent"] = {"target_loss_cap": args.target_loss_cap}
+    return options
+
+
+def _require_income_options(args, identity):
+    recorded = {
+        key: identity[key]
+        for key in ("own_investment", "bounded_rent")
+        if key in identity
+    }
+    if recorded != _income_options(args):
+        raise SystemExit("Investment or rental options differ from the checkpoint.")
+
+
+def _rental_engine_inputs(args, frame, summary, staging):
+    """Keep original filing decisions and engine rent in staging ID order."""
+    import build_us_fiscal_refresh_release as fiscal
+    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+
+    from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
+
+    system = CountryTaxBenefitSystem()
+    engine = PolicyEngineUSEngine()
+    require_soi_filer_inputs(system, frame.table("tax_unit"))
+    arrays = {}
+    for entity, variable, dtype in (
+        ("tax_unit", SOI_FILER_VARIABLE, bool),
+        ("person", "rental_income", float),
+    ):
+        index = pd.Index(frame.table(entity)[f"{entity}_id"])
+        arrays[entity] = (
+            variable,
+            index,
+            np.empty(len(index), dtype),
+            np.zeros(len(index), bool),
+        )
+    batches = tuple(household_position_batches(frame.n("household"), args.batch))
+    for number, rows in enumerate(batches, 1):
+        part = select_households_by_position(frame, rows)
+        part = _with_stored_columns(staging, part, staging_h5=args.staging_h5)
+        projected, _ = project_input_only(part, period=PERIOD)
+        filled, _, _ = fill_reviewed_nulls(
+            projected,
+            _staging_summary_path(args),
+            manifest_path=None,
+            period=PERIOD,
+            engine=engine,
+            system=system,
+            summary=summary,
+            quiet=True,
+        )
+        simulation = Microsimulation(
+            dataset=fiscal._dataset_from_frame(
+                filled, assert_no_formula_owned_columns=False, period_only=True
+            )
+        )
+        with checked_batch_engine(
+            simulation,
+            refuse_population_aggregates=True,
+            batch=number,
+            batches=len(batches),
+            work="state rental baseline",
+            remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
+        ):
+            for entity, (variable, index, values, seen) in arrays.items():
+                ids = np.asarray(simulation.calculate(f"{entity}_id", PERIOD))
+                positions = index.get_indexer(ids)
+                if (positions < 0).any() or seen[positions].any():
+                    raise ValueError(f"Invalid rental baseline {entity} IDs.")
+                values[positions] = simulation.calculate(variable, PERIOD)
+                seen[positions] = True
+        del simulation, filled, projected, part
+        collect_batch_garbage()
+    if not all(seen.all() for _, _, _, seen in arrays.values()):
+        raise ValueError("Incomplete rental baseline.")
+    return arrays["tax_unit"][2], arrays["person"][2]
+
+
+def _write_rental_stage(args, frame, specs, summary, digest):
+    from build_us_acs_multispine_base import _legacy
+
+    from microcosm.build.us_runtime.acs_rental_surface import (
+        rental_inputs,
+        with_adjusted_rent,
+    )
+
+    with _open_staging_households(args.staging_h5, expected_sha256=digest) as staging:
+        inputs = rental_inputs(
+            frame,
+            specs,
+            args.target_loss_cap,
+            *_rental_engine_inputs(args, frame, summary, staging),
+        )
+    full = _load_staging_frame(args.staging_h5, expected_sha256=digest)
+    adjusted, receipt = with_adjusted_rent(full, frame, inputs)
+    path = args.checkpoint_dir / "rental.h5"
+    if path.resolve() == args.staging_h5.resolve():
+        raise SystemExit("Rental output would overwrite its staging input.")
+    _legacy._write_dataset(
+        adjusted,
+        path,
+        period=PERIOD,
+        root_attributes=calibrated_location_root_attributes(summary),
+    )
+    record = {
+        **summary,
+        "output": {
+            **summary["output"],
+            "path": str(path.resolve()),
+            "summary_path": str(path.with_suffix(".summary.json").resolve()),
+            "sha256": _sha256(path),
+        },
+        "rental_source_sha256": digest,
+        "rental_states": receipt,
+    }
+    path.with_suffix(".summary.json").write_text(json.dumps(record, allow_nan=False))
+    return inputs[3]
+
+
+def _use_rental_stage(args):
+    path = args.checkpoint_dir / "rental_baseline" / "rental.h5"
+    summary = path.with_suffix(".summary.json")
+    if _load_json(summary).get("rental_source_sha256") != _sha256(args.staging_h5):
+        raise SystemExit("Rental baseline does not match the original staging H5.")
+    args.staging_h5 = path
+    args.staging_summary = summary
+
+
+def _with_rental_baseline(materialize):
+    """Run the original take-up sequence in its own check run before adjusting."""
+
+    @functools.wraps(materialize)
+    def run(args, **kwargs):
+        if getattr(args, "bounded_rent", False):
+            baseline = argparse.Namespace(**vars(args))
+            baseline.checkpoint_dir = args.checkpoint_dir / "rental_baseline"
+            baseline.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+            baseline.rental_baseline = True
+            args.rental_targets = materialize(baseline, **kwargs)
+            _use_rental_stage(args)
+        return materialize(args, **kwargs)
+
+    return run
+
+
+@_with_rental_baseline
 @_local_gate_stage("materialize")
 def do_materialize(
     args,
@@ -7300,6 +7460,13 @@ def do_materialize(
             "reviewed_engine_input_nulls register."
         )
     staging_summary = _load_json(summary_path)
+    own = getattr(args, "own_investment", False)
+    if own != ("own_investment" in staging_summary) or (
+        own and staging_summary.get("own_investment_gate") is not True
+    ):
+        raise SystemExit("--own-investment must match the gated staging file.")
+    if ("rental_states" in staging_summary) != hasattr(args, "rental_targets"):
+        raise SystemExit("Use the original staging input for the rental step.")
     # microcosm#1020/#1021/#1022/#1023: refuse a pre-change staging run
     # (including one without the native SNAP receipt anchor or the ACS
     # SPM-unit split) before hashing or loading.
@@ -7436,6 +7603,10 @@ def do_materialize(
         }
         gc.collect()
 
+    if getattr(args, "rental_baseline", False):
+        return _write_rental_stage(
+            args, frame, registry.specs, staging_summary, staging_sha
+        )
     started = time.time()
     args.checkpoint_dir.mkdir(parents=True, exist_ok=True)
     (args.checkpoint_dir / "measures_f32.mmap").unlink(missing_ok=True)
@@ -7515,6 +7686,15 @@ def do_materialize(
             materialized = chunks.materialize()
     admin_matrix = materialized.matrix
     compiled_specs = materialized.compiled_specs
+    if getattr(args, "bounded_rent", False):
+        from microcosm.build.us_runtime.acs_rental_surface import check_final_reach
+
+        check_final_reach(
+            compiled_specs,
+            admin_matrix,
+            frame.weights_for("household").values,
+            args.rental_targets,
+        )
     chunk_stats = materialized.chunk_stats
     log(
         f"materialized admin: {len(compiled_specs)} measures over "
@@ -7606,6 +7786,7 @@ def do_materialize(
     (args.checkpoint_dir / "run_identity.json").write_text(
         json.dumps(
             {
+                **_income_options(args),
                 "staging_h5": str(Path(args.staging_h5).resolve()),
                 "feed": str(Path(args.feed).resolve()),
                 "feed_sha256": _sha256(county_surface.feed_path(args.feed)),
@@ -7684,6 +7865,9 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
             )
         return {}
     # microcosm#1661: before hashing the staging file or any later work.
+    if getattr(args, "bounded_rent", False):
+        _apply_county_solver_profile(args, identity=identity)
+    _require_income_options(args, identity)
     county_surface.refuse_dropped_soi_rows(identity)
     # microcosm#1731: older code gave no scored-only roles, so its district
     # rows of those measures would train.
@@ -9534,6 +9718,26 @@ def _streamed_calibrated_tables(
     )
 
 
+def _check_investment_export(args, identity):
+    """Compare every observed investment input after the export's null fills."""
+    from microcosm.build.us_runtime.acs_own_investment import PARTS
+
+    columns = {"person": PARTS}
+    original = _load_staging_columns(
+        args.staging_h5, columns, expected_sha256=identity["staging_sha256"]
+    ).table("person")
+    exported = _load_calibrated_columns(args.out_h5, columns).table("person")
+    index = pd.Index(original.person_id).get_indexer(exported.person_id)
+    if (index < 0).any() or not exported.person_id.is_unique:
+        raise SystemExit("Consumer investment rows differ from staging.")
+    for name in PARTS:
+        expected = original[name].to_numpy(dtype=float)[index]
+        observed = ~np.isnan(expected)
+        actual = exported[name].to_numpy(dtype=float)
+        if not np.array_equal(actual[observed], expected[observed]):
+            raise SystemExit(f"Consumer export changed staged {name}.")
+
+
 def _write_calibrated_artifact(
     args, weights: np.ndarray, identity: dict, settings: dict, *, code: dict
 ) -> None:
@@ -9696,6 +9900,8 @@ def _write_calibrated_artifact(
         )
     finally:
         staging.close()
+    if _income_options(args):
+        _check_investment_export(args, identity)
     (args.checkpoint_dir / "consumer_export.json").write_text(
         json.dumps(
             {
@@ -14764,6 +14970,12 @@ def do_package(
             )
     # Options a build asked for by name are named in the recipe; a default
     # build records none of them and its recipe is unchanged.
+    if identity.get("own_investment"):
+        refresh_recipe["staging"] += " --own-investment"
+        refresh_recipe["release"] += " --own-investment"
+    if "bounded_rent" in identity:
+        cap = identity["bounded_rent"]["target_loss_cap"]
+        refresh_recipe["release"] += f" --bounded-rent --target-loss-cap {cap!r}"
     recorded_settings = diagnostics.get("solver_settings") or {}
     if (recorded_settings.get("target_loss") or {}).get("rule") is not None:
         refresh_recipe["release"] += (
@@ -15103,6 +15315,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="all",
     )
     parser.add_argument("--staging-h5", type=Path, required=True)
+    parser.add_argument("--own-investment", action="store_true")
+    parser.add_argument("--bounded-rent", action="store_true")
     parser.add_argument(
         "--staging-summary",
         type=Path,
@@ -15653,6 +15867,8 @@ def _local_resource_plan(
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if getattr(args, "bounded_rent", False) and "materialize" not in args.stages:
+        _use_rental_stage(args)
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and the checkpoint directory keeps it,
     # with the stages this invocation finished, beside the other invocations'

@@ -534,3 +534,25 @@ def test_no_county_materialization_matches_pre_county_surface(
         "epoch_batch": 400,
         "target_loss": {"fixture": "loss stamp"},
     }
+
+
+def test_default_identity_and_targets_match_without_income_options(
+    monkeypatch, tmp_path
+):
+    """Compare the default writer with the same fixture omitting the option map."""
+    import sys
+
+    def run(legacy):
+        module = load_tool_module()
+        with monkeypatch.context() as patch:
+            patch.setattr(sys.modules[__name__], "load_tool_module", lambda: module)
+            if legacy:
+                patch.setattr(module, "_income_options", lambda args: {})
+            test_no_county_materialization_matches_pre_county_surface(
+                patch, tmp_path, "state_cd", "state,cd"
+            )
+        return (tmp_path / "checkpoint" / "run_identity.json").read_bytes()
+
+    expected = run(True)
+    assert b"own_investment" not in expected and b"bounded_rent" not in expected
+    assert run(False) == expected
