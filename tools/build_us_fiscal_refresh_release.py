@@ -224,6 +224,7 @@ from microcosm.build.us_runtime import (
     fetch_sipp_2023_financial_asset_donor,
     fetch_sipp_2023_tip_donor,
     hard_target_package_aliases,
+    large_family,
     load_asec_2023_weeks_unemployed_source,
     load_cms_aca_oep_2024_unsubsidized_state_targets,
     load_congressional_district_vintage_crosswalk,
@@ -1943,6 +1944,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "Optional local p25i6.dta for --scf-education-debt. When omitted, "
             "the sha-pinned scf2025s.zip is fetched and cached."
         ),
+    )
+    parser.add_argument(
+        "--large-family-targets",
+        action="store_true",
+        help="Fit CPS ASEC child counts in large SPM units by family wages.",
     )
     parser.add_argument(
         "--cps-educational-attainment",
@@ -11057,6 +11063,15 @@ def _base_simulation_household_columns(
                     household_congressional_district_geoid
                 ),
             )
+    family_specs = [
+        spec
+        for spec in target_specs
+        if spec.metadata.get("materializer") == large_family.FAMILY
+    ]
+    if family_specs:
+        counts = large_family.household_counts(frame)
+        for spec in family_specs:
+            columns[spec.measure] = counts[spec.metadata["wage_band"]].to_numpy(float)
     attainment_target_specs = [
         spec
         for spec in target_specs
@@ -16406,6 +16421,7 @@ def _build_manifests(
     scf_wealth_signal: Mapping[str, object] | None = None,
     scf_education_debt: bool = False,
     cps_educational_attainment: bool = False,
+    large_family_targets: bool = False,
     release_gate_failures: Sequence[str] | None = None,
     git_commit: str | None = None,
     built_at: str | None = None,
@@ -16604,6 +16620,7 @@ def _build_manifests(
             "sha256": calibration_sha,
             "warm_start": warm_start_payload,
             "selection_source": selection_source_payload,
+            **({"large_family_targets": True} if large_family_targets else {}),
             # Present only when --target-surface narrows the calibrated
             # surface, so a default manifest is unchanged.
             **(
@@ -19578,7 +19595,10 @@ def _us_build_record(
             role: {"path": relative(path), "sha256": _sha256(path)}
             for role, path in files.items()
         },
-        "settings": {name: getattr(args, name) for name in US_BUILD_RECORD_SETTINGS},
+        "settings": {
+            **{name: getattr(args, name) for name in US_BUILD_RECORD_SETTINGS},
+            **_large_family_settings(args),
+        },
         "ledger_facts_path": ledger_facts_path,
         "terminal_gate_failures": list(terminal_gate_failures),
         # The ones the written H5 failed in its own checks, which no tier
@@ -21652,10 +21672,17 @@ def _run_main_with_close_out(argv: Sequence[str] | None) -> None:
         _ACTIVE_EMITTER.complete()
 
 
+def _large_family_settings(args: argparse.Namespace) -> dict[str, bool]:
+    # Absence means the historical surface, including in older build records.
+    if getattr(args, "large_family_targets", False):
+        return {"large_family_targets": True}
+    return {}
+
+
 #: Target families only an opt-in stage's build compiles, kept off the
 #: one-surface target-parity contract (see :func:`_without_opt_in_target_families`).
 US_OPT_IN_TARGET_FAMILIES = frozenset(
-    {FSA_TARGET_FAMILY, US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY}
+    {FSA_TARGET_FAMILY, US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY, large_family.FAMILY}
 )
 
 
@@ -22374,6 +22401,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             # only a build that runs the stage compiles them, whatever its base
             # carries (microcosm#297).
             attainment_targets=args.cps_educational_attainment,
+            **_large_family_settings(args),
         )
     require_national_pension_deduction(target_registry.specs)
     # The targets --allow-unaged-dollar-targets let in: the entry fails on
@@ -25412,6 +25440,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # microcosm#443: #437 dropped this call while inserting the batched raise,
     # so attempts 13/14 smoke-scored a stale artifact from a prior run.
     release_engine.write_dataset(export_frame, dataset_path, period=PERIOD)
+    if _large_family_settings(args):
+        import h5py
+
+        with h5py.File(dataset_path, "r+") as dataset:
+            dataset.attrs["large_family_targets"] = True
     # microcosm#1026: the stored-input gate above graded a model of the
     # writer's output; the written bytes are graded whatever the gate reached
     # and must earn the same verdict (no refusal, if the gate could not
@@ -25588,6 +25621,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         telemetry.attach_artifact("build_record", build_record_path)
         if build_refusal is None:
             telemetry.complete()
+    # Preserve the machine-readable result on stdout for existing callers.
+    print(
+        large_family.build_summary(export_frame, registry, target_loss_weights),
+        file=sys.stderr,
+    )
     _print_built_result(
         build=release_id,
         release_root=release_root,
@@ -26079,6 +26117,21 @@ def _score_against_comparison_build(
     copied = certification.release_dir / US_CERTIFICATION_COMPARISON_FILE
     shutil.copyfile(scorecard, copied)
     summary = comparison_summary(payload)
+    # The shared scoring command uses the default surface. Disclose which
+    # files were fitted with the additional rows in either direction.
+    import h5py
+
+    candidate = bool(record.settings.get("large_family_targets"))
+    incumbent = False
+    if h5py.is_hdf5(comparison.dataset):
+        with h5py.File(comparison.dataset, "r") as dataset:
+            incumbent = bool(dataset.attrs.get("large_family_targets"))
+    if candidate or incumbent:
+        summary["large_family_targets"] = {
+            "candidate": candidate,
+            "incumbent": incumbent,
+            "scored": False,
+        }
     # microcosm#2088: the build's export drift against the national line's
     # current build, from the build's own evidence: no threshold, no stop.
     summary["input_mass"] = input_mass_comparison(
@@ -26682,6 +26735,7 @@ def _certify_us_build(
         scf_wealth_signal=scf_wealth_signal,
         scf_education_debt=args.scf_education_debt,
         cps_educational_attainment=args.cps_educational_attainment,
+        **_large_family_settings(args),
         git_commit=record.commit,
         built_at=record.built_at,
         runtime_versions=record.runtime,

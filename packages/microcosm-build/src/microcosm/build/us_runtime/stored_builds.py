@@ -1632,6 +1632,11 @@ def national_target_surface_mode(build: LoadedBuild) -> str:
     return str(selection.get("mode") or NATIONAL_FULL_MODE)
 
 
+def _large_family_targets(build: LoadedBuild) -> bool:
+    calibration = build.build_manifest.get("calibration") or {}
+    return bool(calibration.get("large_family_targets"))
+
+
 def _family_multipliers(build: LoadedBuild) -> dict[str, float] | None:
     recorded = (build.diagnostics.get("build") or {}).get(
         "target_loss_family_multipliers"
@@ -1664,6 +1669,7 @@ def national_build_identity(build: LoadedBuild, *, mismatches: int) -> dict[str,
         ),
         "dataset_sha256": _dataset_sha256(build.release_manifest),
         "target_surface_mode": national_target_surface_mode(build),
+        **({"large_family_targets": True} if _large_family_targets(build) else {}),
         "target_surface_sha256": surface.get("sha256"),
         "target_values_sha256": surface.get("values_sha256"),
         "households": surface.get("n_records"),
@@ -1695,6 +1701,11 @@ def national_limits(
             "candidate's."
         )
     differences = []
+    if _large_family_targets(reference) != _large_family_targets(candidate):
+        differences.append(
+            f"large family targets (reference {_large_family_targets(reference)}, "
+            f"candidate {_large_family_targets(candidate)})"
+        )
     if candidate.loss_cap != reference.loss_cap:
         differences.append(
             f"loss caps (reference {_cap_text(reference)}, candidate "

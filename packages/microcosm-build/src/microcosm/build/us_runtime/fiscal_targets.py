@@ -699,6 +699,7 @@ def compile_us_fiscal_target_registry(
     district_age_band_targets: bool = False,
     student_loan_targets: bool = False,
     attainment_targets: bool = False,
+    large_family_targets: bool = False,
     county_facts: Iterable[Mapping[str, Any]] | None = None,
     population_ladder: object | None = None,
 ) -> TargetRegistry:
@@ -907,6 +908,16 @@ def compile_us_fiscal_target_registry(
     registry = _with_itemized_agi_bands(
         registry, materialized_facts, target_period=target_period
     )
+    if large_family_targets:
+        # The pooled survey counts already describe 2024. No dollar aging.
+        from microcosm.build.us_runtime.large_family import large_family_specs
+
+        registry = _with_typed_adjustments(
+            TargetRegistry(
+                (*registry.specs, *large_family_specs(target_period)),
+                country=registry.country,
+            )
+        )
     registry = enforce_period_contract(
         registry,
         target_period=target_period,

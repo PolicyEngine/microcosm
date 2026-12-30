@@ -1,0 +1,38 @@
+{
+  "definition": "CPS ASEC public person file, A_AGE < 18, at least four such persons per SPM_ID, all-member WSAL_VAL, MARSUPWT / 100",
+  "bands": ["under_30000", "30000_to_75000_inclusive", "over_75000"],
+  "average": [2281052, 3045266, 5006404],
+  "support_note": "Null denotes sample support unavailable in the supplied tabulation.",
+  "surveys": {
+    "2024": {
+      "counts": [2611714, 3237727, 4677857],
+      "records": null,
+      "families": null,
+      "rows": 144265,
+      "archive": "asecpub24csv.zip",
+      "sha256": "cdb39cdac34bef99dd0940ab28e306f692404c2eea44d85dfd634214872a0a09",
+      "member": "pppub24.csv",
+      "member_sha256": "21a2b9e0e4b08534563578a45acad77868af4ae9a7d46f23776b707d4a559aa7"
+    },
+    "2025": {
+      "counts": [2162467, 3168542, 5232754],
+      "records": null,
+      "families": null,
+      "rows": 142125,
+      "archive": "asecpub25csv.zip",
+      "sha256": "318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b",
+      "member": "pppub25.csv",
+      "member_sha256": "06921fe83fc66c907e6c7b86b82255dc70458ee7d76258fc48297cb34f0c06b5"
+    },
+    "2026": {
+      "counts": [2068974, 2729530, 5108602],
+      "records": null,
+      "families": [197, 287, 562],
+      "rows": 134729,
+      "archive": "asecpub26csv.zip",
+      "sha256": "fe819d0d2fc4470c282e76c247b8aa8b6054811619730307e9f2fe6186707d93",
+      "member": "pppub26.csv",
+      "member_sha256": "f78920699bf671cc211cb720ff8c6274392524a22138aedaf9e3954f91ba4334"
+    }
+  }
+}
