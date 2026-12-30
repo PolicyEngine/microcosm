@@ -645,3 +645,23 @@ def test_summary_does_not_mutate_source_frame() -> None:
         "reconciliation_universe",
     }
     pd.testing.assert_frame_equal(before, reconciled.table("person"))
+
+
+@pytest.mark.parametrize("suffix", ["", "_before_lsr"])
+def test_donor_schedule_c_split_conserves_each_amount(suffix):
+    person = _qbi_person()
+    total = np.random.default_rng(530).integers(-50_000, 300_000, len(person))
+    total[:100] = 0
+    service = np.where(np.arange(len(person)) % 2, total, 0)
+    source = {
+        f"self_employment_income{suffix}": total - service,
+        f"sstb_self_employment_income{suffix}": service,
+    }
+    regular = "self_employment_income_before_lsr"
+    sstb = "sstb_self_employment_income_before_lsr"
+    for column in (regular, sstb):
+        person[column] = puf_support_module._person_source_values(source, column)
+    result = with_us_qbi_input_reconciliation(_frame(person)).table("person")
+    np.testing.assert_array_equal(result[regular] + result[sstb], total)
+    assert (result[regular] * result[sstb] == 0).all()
+    assert (result[sstb] != 0).any()

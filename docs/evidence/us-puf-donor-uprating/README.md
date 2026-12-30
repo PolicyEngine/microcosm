@@ -19,6 +19,22 @@ Evidence for the finding that the processed PUF donor Microcosm US reads carries
 
 The four PUF files are restricted IRS microdata. They were read from a local folder outside every repository and deleted on 2026-10-12, after the receipts were generated and reviewed. Every receipt here is an aggregate: counts, shares, factors and weighted totals.
 
+## Which 2024 donor the loader saw
+
+The two SHA-256 entries for `puf_2024.h5` above distinguish the 241,045,964-byte
+download (`8182579d…`) from the 316,939,164-byte build donor (`7669f5b5…`)
+pinned in `us/spec/sources.yaml`. The release label 1.8.0 alone cannot
+identify the QBI inputs.
+
+The archived loader audit (draft #532, `PUF_2024_ARTIFACT_AUDIT.md`) found
+only the wage proxy in the download and no QBI version attribute. At
+`42ed5d45`, the retired loader could open that file for update during load,
+reconstruct inputs, run seeded draws, write the QBI leaves and stamp
+`qbi_simulation_version = 1`. Inspecting a local file after loading could
+therefore show all 15 leaves. Microcosm consumes the materialized inputs in
+the pinned donor. The audit describes the migration mechanism without
+establishing a byte-for-byte reproduction of the build donor.
+
 ## What the folder holds
 
 - `scripts/puf_donor_factor_audit.py`: runs the archived `uprate_puf` unchanged on the TY2015 source for 2021, 2022 and 2023, evaluates each donor column's archived source expression under each, and reports the share of records that match. Also compares the published `puf_2021.h5` with `puf_2024.h5` array by array, classifies the 82 columns of the donor table Microcosm's own loader builds, sets the donor's weighted totals beside the SOI actuals, and checks whether TY2015 ordinary and qualified dividends can be recovered from the donor's two dividend columns, on the regular records and on the synthetic ones.
