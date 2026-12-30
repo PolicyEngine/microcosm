@@ -326,12 +326,15 @@ def test_a_str_subclass_s_own_encode_gives_its_stored_bytes(
 ) -> None:
     """The per-value writer called each value's own ``encode``; so does the store.
 
-    ``storage_equal`` and the input check read the same bytes as the store,
-    and nothing calls the value's ``__str__``.
+    ``storage_equal`` and the input check read each value's text, as
+    ``storage_equal`` did through ``str(value)``, so the column compares and
+    hashes like the same text in plain ``str`` values, not like the text the
+    store wrote. Nothing calls the value's ``__str__``.
     """
 
     dtype = STRING_DTYPES[dtype_name]
     series = pd.Series([_EncodingLabel("alpha"), None, "beta"], dtype=dtype)
+    plain_text = pd.Series(["alpha", None, "beta"], dtype=dtype)
     stored_text = pd.Series(["<alpha>", None, "beta"], dtype=dtype)
     assert type(series.to_numpy(dtype=object)[0]) is _EncodingLabel
 
@@ -339,8 +342,9 @@ def test_a_str_subclass_s_own_encode_gives_its_stored_bytes(
 
     assert files == _reference_files(series)
     _assert_same_column(_read(tmp_path / "column", spec), stored_text)
-    assert storage_equal(series, stored_text)
-    assert _series_digest(series) == _series_digest(stored_text)
+    assert storage_equal(series, plain_text)
+    assert not storage_equal(series, stored_text)
+    assert _series_digest(series) == _series_digest(plain_text)
 
 
 @pytest.mark.parametrize("label", [_BufferLabel, _ListLabel])
