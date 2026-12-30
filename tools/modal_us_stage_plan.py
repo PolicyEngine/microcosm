@@ -4547,8 +4547,9 @@ def prior_state_problems(
 
 ATTEMPT_SCHEMA = "microcosm-modal-us-stage-attempt/1"
 # How often a running attempt rewrites its record. The record runs from the
-# start of ``_run_stage`` until the attempt's final record, so the lock wait,
-# staging, the tool, hashing and mirroring are all inside it. A preempted
+# start of ``_run_stage`` until the attempt's final record, so the branch
+# check, the lock wait, staging, the tool, hashing and mirroring are all
+# inside it. A preempted
 # attempt is charged from its start to its last record, which undercounts
 # what Modal bills for it by: the container's cold start and image load
 # before ``_run_stage`` begins; up to one interval after the last record
@@ -4565,8 +4566,9 @@ MIN_ATTEMPT_SECONDS = 60
 
 # How an attempt ended. A running (or preempted) attempt has no outcome.
 OUTCOME_RECEIPT = "receipt"  # the tool ran and a receipt was written
-# A check before staging stopped it: the lock, the budget, the disk, the hash
-# seed or the collector token.
+# A check before staging stopped it: the image's clone, the lock, the run's
+# state after the lock's wait, the budget, the disk, the hash seed or the
+# collector token.
 OUTCOME_REFUSED = "refused"
 #: How much of a refusal's or an error's message an attempt record keeps as
 #: its note. A refusal names its remedy within it.
@@ -4609,7 +4611,7 @@ def unfinished_attempts(
     plan: Plan,
     plan_sha256: str,
     *,
-    exclude: str | None = None,
+    before: str | None = None,
 ) -> list[dict[str, object]]:
     """Attempts of this exact plan and stage that are charged to its budget.
 
@@ -4619,8 +4621,18 @@ def unfinished_attempts(
     that raised after its first record (a digest mismatch, a failed pull or
     mirror, a runner bug). A finished attempt is not: one that wrote a
     receipt, COMPLETED or FAILED (including a stop at the budget, after
-    which the same plan starts again with its whole budget), and one the
-    lock or the budget refused. ``exclude`` is the caller's own attempt.
+    which the same plan starts again with its whole budget), and one that a
+    check before staging refused.
+
+    ``before`` is the caller's own ``attempt_id``: only attempts that
+    started before it are kept, in the order the run's lock uses
+    (``live_attempts``; an ``attempt_id`` is its start time, which sorts as
+    it reads), so the caller's own record is left out too. A later attempt
+    is not the caller's to charge: while the caller runs, a later one
+    refuses itself at the lock and ends finished, and a later one that died
+    is charged by any launch after it. Without ``before`` every unfinished
+    attempt is kept, as the check, which has no attempt of its own, reads
+    them.
     """
 
     return [
@@ -4630,7 +4642,7 @@ def unfinished_attempts(
         and record.get("run_id") == plan.run_id
         and record.get("stage") == plan.stage
         and record.get("plan_sha256") == plan_sha256
-        and record.get("attempt_id") != exclude
+        and (before is None or str(record.get("attempt_id") or "") < before)
         and not record.get("finished")
     ]
 
