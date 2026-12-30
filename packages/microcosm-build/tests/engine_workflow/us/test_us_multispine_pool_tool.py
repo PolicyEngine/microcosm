@@ -489,8 +489,9 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # draw or solve changes.
             # Querying quantile-forest with the QRF's recipient rows sorted by
             # their feature values, in microcosm.fit.qrf (microcosm#2453), moves
-            # it again through its attested bytes; no draw changes.
-            "spec_sha256": "1597b4bad1cbdca7f98bfdf2416b02087cec8c0f9f07f5e5bfb7faa6c289fcbf",
+            # it again: the seed protocol hashes that module's source. No
+            # imputed value changes.
+            "spec_sha256": "983e5222b1d75e861aade67fab2377efc1ce285458066c478d30ed2298386683",
         },
     }
 

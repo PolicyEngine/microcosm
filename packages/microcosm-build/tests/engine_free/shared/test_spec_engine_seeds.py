@@ -646,11 +646,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
     # it again through its attested bytes; no draw or solve changes.
     # Querying quantile-forest with the QRF's recipient rows sorted by their
-    # feature values, in microcosm.fit.qrf (microcosm#2453), moves it again
-    # through its attested bytes; no draw changes.
+    # feature values, in microcosm.fit.qrf (microcosm#2453), moves it again: the
+    # seed protocol hashes that module's source. No imputed value changes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "1fafccbf687feb2c3d0c68bc1ecc94747f273d23868f1425faf1cadfd4778058"
+        == "d0f503a7cf8fe6a0287df532b30e511dd463cd48346389de13574b223d67eb34"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

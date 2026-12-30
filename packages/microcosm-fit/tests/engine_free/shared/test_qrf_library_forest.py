@@ -229,7 +229,7 @@ def test_sorted_queries_keep_every_draw_and_position(
 def test_the_sorted_query_refuses_rows_as_the_library_refuses_them(
     fault: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rows the library refuses are refused with its own message, after sorting.
+    """The query refuses the rows the library refuses, with the library's message.
 
     The library's message for rows that are not a table with columns names
     their shape or values, so those faults use one row: the draw's one chunk

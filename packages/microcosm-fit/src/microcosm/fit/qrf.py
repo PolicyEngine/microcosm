@@ -1342,9 +1342,9 @@ class _Forest:
         concurrently, without serializing the fitted forest to any worker.
 
         The forest is queried with the rows sorted by their feature values
-        (:meth:`_grid_predictions`), so rows with equal or close values, which
-        tend to reach the same leaves, are queried one after another; each value
-        is written back to its row's position.
+        (:meth:`_grid_predictions`), so rows that share their leading values,
+        which tend to reach the same leaves, are queried one after another; each
+        value is written back to its row's position.
 
         The parallel draw is **bit-identical** to a serial one: each row's value
         depends only on that row (the forest predict is pure per row), so
@@ -1477,7 +1477,7 @@ class _Forest:
         # in reverse order; it is stable, so equal rows keep their order. A
         # forest that is never queried needs no sort, and rows that are not a
         # table with columns are left for the library to refuse.
-        sortable = only_value is None and features.ndim == 2 and features.shape[1]
+        sortable = only_value is None and features.ndim == 2 and features.shape[1] > 0
         order = np.lexsort(features.T[::-1]) if sortable else np.arange(n)
 
         def _predict_chunk(bound: tuple[int, int]) -> None:
