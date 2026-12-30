@@ -344,10 +344,7 @@ def _sampled_record(tmp_path: Path, drawn_receipt: str) -> dict[str, Any]:
         "SAMPLE_DRAWN_RECEIPT": drawn_receipt,
         "PF_BLOCKED": "0",
         "BUILT_FAILED_GATES_RC": "3",
-        "ROUTE_A_CERTIFY": "0",
         "ROUTE_A_DRY_RUN": "1",
-        "ROUTE_A_CERTIFY_TIER": "certified",
-        "ROUTE_A_EVIDENCE_FAILURE_OWNERS": "",
         "LOG": str(run_root / "route_a.log"),
     }
     script = "set -u\n" + _shell_settings(settings)

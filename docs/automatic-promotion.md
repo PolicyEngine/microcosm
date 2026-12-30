@@ -28,10 +28,13 @@ nothing over, unless all of these hold:
 2. Every file the release manifest lists matches its SHA-256 there, read from
    the folder or from `--artifact-root`.
 3. The report names the folder's release and build, records the SHA-256 of
-   `check_results.json`, and records each of the build's other files in its
-   `data_files` with the SHA-256 the file has now. A file that changed after
-   the verification (an H5 replaced, check results written again) is
-   refused with its name: verify the build again.
+   `check_results.json`, and records in its `data_files`, with the SHA-256
+   the file has now, every file the release manifest lists other than the
+   report and `check_results.json`. A change to one of them, or to
+   `check_results.json`, after the verification (an H5 replaced, check
+   results written again) is refused with its name: verify the build again.
+   `build_manifest.json` is not among them, because the release manifest
+   doesn't list it, so this rule doesn't refuse a change to it.
 4. The report is a release candidate's (`release_candidate: true`): no part
    ran on a reduced build.
 5. The report's build group passed. A build group that failed (some entry
@@ -39,7 +42,9 @@ nothing over, unless all of these hold:
 6. A `*_current_build_comparison` outcome that passed names the build it was
    compared with in `details.current_build`. One that doesn't is refused,
    at upload and at promotion, with a reason or without, rather than read
-   as a comparison with no current build: verify the build again.
+   as a comparison with no current build: verify the build again. So is a
+   promotion part whose mode isn't `skip` but whose `<part>.current_build`
+   stage records no such outcome, or one marked `not_applicable`.
 7. The report says what `check_results.json` records. Its promotion group
    covers the release's promotion part (`national_promotion` or
    `local_promotion`) and its build group every other part. Each group needs
@@ -114,9 +119,16 @@ it. It refuses:
 - a report that lists a waived outcome;
 - a build compared with another current build, with the message
   `build <build> was compared with <compared>, but the current build of
-  <release> is now <current>; verify it again, or give --forced-reason`;
-- the build that is current already, saying so: promoting it again needs
-  `--forced-reason`.
+  <release> is now <current>; verify it again, or give --forced-reason`.
+
+The build `releases.json` names as current already passes the last rule
+without a reason, whatever build its report compared it with, and every other
+rule still applies to it. Promoting it again changes nothing on the Hub (the
+emitter finds `releases.json` unchanged) and sends its `releases-record` to
+the collector again, so a person can resend the record of a build whose
+submission the collector didn't accept, such as one a UK run on Modal made
+current. Run it with the Hugging Face account that made the build current:
+the collector refuses a copy another account sends.
 
 Making an older build current again is a promotion like any other, so its
 report, which compared it with the build that was current then, usually needs
@@ -193,6 +205,13 @@ build compared with another current build. No reason makes current:
   as well because promotion checks that were skipped record no outcome. A
   promotion downloads it when the release manifest lists it, and checks its
   SHA-256. A build without a report has neither read.
+
+A reason does make current a national build whose `release_certification.json`
+is missing or records no `comparison.reference.selection`, as for a rollback
+to a build certified before these rules: its
+`<country>_national_reference_is_current_build` outcome is then
+`evidence_absent`, which blocks the promotion group, so without a reason it is
+refused.
 
 ## Tests
 

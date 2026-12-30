@@ -1370,6 +1370,17 @@ PUF_SUPPORT_BASE_WITHHELD_FLAGS = (
     | PUF_SUPPORT_BASE_LOCATION_FLAGS
 )
 
+
+def _puf_support_base_problems(plan: Plan) -> list[str]:
+    level = plan.options.get("puf_gains_level")
+    if level is not None and level not in ("rest_of_tax_file", "whole_tax_file"):
+        return [
+            "option 'puf_gains_level' must be 'rest_of_tax_file' or "
+            f"'whole_tax_file', got {level!r}"
+        ]
+    return []
+
+
 US_PUF_SUPPORT_BASE = ToolSpec(
     name="us-puf-support-base",
     script="tools/build_us_puf_support_base.py",
@@ -1390,7 +1401,8 @@ US_PUF_SUPPORT_BASE = ToolSpec(
             rest_is_resume_state=True,
         )
     },
-    options={},
+    options={"puf_gains_level": OptionFlag("--puf-gains-level", str)},
+    plan_problems=_puf_support_base_problems,
     owned_flags=PUF_SUPPORT_BASE_BUILDER_FLAGS | PUF_SUPPORT_BASE_WITHHELD_FLAGS,
     argv_builder=_puf_support_base_argv,
     parse_function="_parse_args",
@@ -1955,8 +1967,8 @@ def _us_national_release_problems(plan: Plan) -> list[str]:
     ratio = plan.options.get("max_weight_ratio")
     if ratio is not None and not (math.isfinite(float(ratio)) and float(ratio) > 1):
         problems.append(
-            "option 'max_weight_ratio' must be a finite number above 1, as in "
-            f"tools/route_a/sparse_cut.sh, got {ratio!r}"
+            "option 'max_weight_ratio' must be a finite number above 1, as "
+            f"Route A's SPARSE_MAX_WEIGHT_RATIO must, got {ratio!r}"
         )
     dense = bool(plan.options.get("dense_default_dataset"))
     if dense == ("l0_target_records" in plan.options):
@@ -2064,7 +2076,10 @@ US_NATIONAL_RELEASE = ToolSpec(
         # Needs Max's ruling d122, as in Route A (DENSE_RELEASE_D122).
         "dense_default_dataset": OptionFlag("--dense-default-dataset", bool),
         "scf_education_debt": OptionFlag("--scf-education-debt", bool),
-        # A sparse build's settings (tools/route_a/sparse_cut.sh).
+        "target_family_loss_multiplier": OptionFlag(
+            "--target-family-loss-multiplier", str, repeats=True
+        ),
+        # A sparse build's settings (Route A's SPARSE_* settings).
         "l0_target_records": OptionFlag("--l0-target-records", int),
         "max_weight_ratio": OptionFlag("--max-weight-ratio", float),
         "target_loss_multiplier": OptionFlag(
@@ -2177,6 +2192,9 @@ US_NATIONAL_CERTIFICATION = ToolSpec(
             # build that needs one is certified by hand, not from a plan.
             "--allow-missing-staging",
             "--allow-incomplete-reform-validation",
+            # A plan certifies with --checks enforce, the default; certifying
+            # a failed build in report mode is Route A's (tracker task 3.1 · 6).
+            "--checks",
         }
     ),
     argv_builder=_us_national_certification_argv,

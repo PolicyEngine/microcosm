@@ -48,6 +48,7 @@ from microcosm.frame.concept_mapping import (
     GroupKnobs,
     InputRef,
     StateBinding,
+    _state_column,
 )
 from microcosm.frame.concepts import (
     ContentBasis,
@@ -510,6 +511,13 @@ class InputClosure:
                     f"Knob {knob.name!r} targets {sorted(missing)}, which no "
                     "encoded entry provides."
                 )
+            if knob.kind is KnobKind.STATE_COLUMN:
+                # A scenario can put any of the values in the target's place,
+                # so each meets a state column's rules now and not when the
+                # scenario first turns the knob.
+                entity = knob.targets[0].partition(".")[0]
+                for value in knob.values:
+                    _state_column(f"{entity}.{value}")
 
     # --- Queries -----------------------------------------------------------
 

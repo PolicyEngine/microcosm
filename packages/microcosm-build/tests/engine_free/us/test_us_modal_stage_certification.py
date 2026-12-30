@@ -206,6 +206,8 @@ def test_the_national_certification_command_is_read_by_its_own_parser() -> None:
         "staging_dir": None,
         "allow_missing_staging": False,
         "allow_incomplete_reform_validation": False,
+        # A plan certifies with --checks enforce, the default.
+        "checks": None,
     }
 
 

@@ -19700,6 +19700,23 @@ def _certify_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--checks",
+        choices=("enforce", "report"),
+        default="enforce",
+        help=(
+            "enforce (the default) refuses a build its checks fail. report "
+            "certifies it into the national release with its failures "
+            "recorded, so its verification report fails and it is staged "
+            "and not uploaded: the national_release part runs in report "
+            "mode, a build made with --checks report, with recorded release "
+            "gate failures or with the #568 weight evidence is certified, "
+            "and a release-contract refusal of a build whose checks failed "
+            f"is recorded in {US_CERTIFICATION_FAILURES_FILENAME} while "
+            "certification finishes. A build made with --checks skip is "
+            "never certified."
+        ),
+    )
+    parser.add_argument(
         "--no-staging",
         action="store_true",
         help=(
@@ -20000,8 +20017,9 @@ class _Certification:
     (``--reference-build``, else the release's current build).
     ``comparison`` is the comparison's record once it is scored: the build
     compared with and the scorecard, which the certification record names
-    in its ``comparison``. (A plain class, for the reason
-    :class:`_RecordedCalibrationResult` gives.)
+    in its ``comparison``. ``checks`` is certification's mode
+    (``--checks``), which is not the build's own ``--checks``. (A plain
+    class, for the reason :class:`_RecordedCalibrationResult` gives.)
     """
 
     def __init__(
@@ -20019,8 +20037,13 @@ class _Certification:
         reference_build: str | None = None,
         allow_incomplete_reform_validation: bool = False,
         allow_missing_staging: bool = False,
+        checks: str = "enforce",
     ) -> None:
         self.evidence_release = bool(evidence_release)
+        #: ``enforce`` or ``report`` (``--checks``): with ``report`` a build
+        #: whose checks failed is certified into the national release with
+        #: its failures recorded.
+        self.checks = checks
         self.owner_patterns = tuple(owner_patterns)
         self.owners_file = owners_file
         self.owners_file_sha256 = owners_file_sha256
@@ -20232,7 +20255,10 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
     certification never runs (:func:`_certifying_commit`), from a clean
     worktree (the build directory aside), with the packages the build was
     built with, so the checks and the manifests are the build's own code and
-    score the H5 on the versions its manifests name. A build certified at
+    score the H5 on the versions its manifests name. ``--checks report``
+    certifies a build at the certified tier that it would refuse for its
+    checks, into the national release, with every failure recorded, so its
+    verification report fails (tracker task 3.1 · 6). A build certified at
     either tier is refused: a certified build is never changed. Before the
     manifests, certification scores the build against a build of the
     national release (its current build, or ``--reference-build``) on the
@@ -20309,11 +20335,13 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
             )
         owner_patterns = (*per_run, *US_EVIDENCE_FAILURE_OWNERS)
         _refuse_an_unowned_evidence_certification(failures, owner_patterns)
-    else:
+    elif args.checks == "enforce":
         # A build made with --checks report may stand on a base built with
         # --checks report, which carries no mark of its failed checks, so a
         # build that recorded no failure of its own is no proof its checks
-        # passed (review of #2293).
+        # passed (review of #2293). Certification in report mode certifies
+        # such a build with its failures recorded, so its verification
+        # report fails (tracker task 3.1 · 6).
         checks = record.settings["checks"]
         if checks != "enforce":
             raise SystemExit(
@@ -20408,6 +20436,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         reference_build=args.reference_build,
         allow_incomplete_reform_validation=args.allow_incomplete_reform_validation,
         allow_missing_staging=args.allow_missing_staging,
+        checks=args.checks,
     )
     _place_build_for_certification(record, certification.release_dir)
     run_id = args.staging_run_id or (
@@ -25248,6 +25277,7 @@ def _decide_national_release_checks(
     build_id: str,
     release_dir: Path,
     evidence_release: bool,
+    report: bool = False,
     reform_coverage_smoke_gate: GateResult,
     source_coverage_gate: Mapping[str, object],
     take_up_participation: Mapping[str, object],
@@ -25257,7 +25287,8 @@ def _decide_national_release_checks(
     directory (``national_release.check_results.json``).
 
     Both tiers publish the build, so the run is a release candidate. The
-    certified tier's run enforces; the evidence tier's records in report
+    certified tier's run enforces, unless certification runs in report mode
+    (``report``, ``--checks report``); the evidence tier's records in report
     mode, since that tier publishes failed builds. Either way this returns
     the stage's result once the file is written, and certification refuses
     or owner-checks each blocking entry's lines where it did before
@@ -25277,7 +25308,7 @@ def _decide_national_release_checks(
         / f"{US_NATIONAL_RELEASE_PART}.{CHECK_RESULTS_FILENAME}",
         tool=globals(),
         release_candidate=True,
-        mode="report" if evidence_release else "enforce",
+        mode="report" if evidence_release or report else "enforce",
     ) as run:
         try:
             checked = run.run_stage(
@@ -25759,6 +25790,9 @@ def _certify_us_build(
         )
     release_id = certification.build
     release_dir = certification.release_dir
+    # Certification in report mode records each failure and certifies the
+    # build into the national release (tracker task 3.1 · 6).
+    report_mode = certification.checks == "report" and not args.evidence_release
     artifact_root = record.artifact_root
     dataset_key = record.dataset_key
     dataset_filename = record.dataset_filename
@@ -26090,6 +26124,7 @@ def _certify_us_build(
         build_id=release_id,
         release_dir=release_dir,
         evidence_release=args.evidence_release,
+        report=report_mode,
         reform_coverage_smoke_gate=reform_coverage_smoke_gate,
         source_coverage_gate=coverage.get("gate") or {},
         take_up_participation=record.take_up["participation"],
@@ -26107,14 +26142,15 @@ def _certify_us_build(
                 force_upload=True,
             )
         _record_certification_failures(record, certification, coverage_gate_failures)
-        if not args.evidence_release:
+        if not args.evidence_release and not report_mode:
             raise RuntimeError(
                 "Release gates failed: " + "; ".join(coverage_gate_failures)
             )
         terminal_gate_failures.extend(coverage_gate_failures)
-        _evidence_known_failures(
-            terminal_gate_failures, evidence_failure_owner_patterns
-        )
+        if args.evidence_release:
+            _evidence_known_failures(
+                terminal_gate_failures, evidence_failure_owner_patterns
+            )
     if telemetry is not None:
         telemetry.stage(
             "take_up_participation",
@@ -26150,16 +26186,17 @@ def _certify_us_build(
         _record_certification_failures(
             record, certification, stale_count_calibrated_failures
         )
-        if not args.evidence_release:
+        if not args.evidence_release and not report_mode:
             raise RuntimeError(
                 "Release gates failed: " + "; ".join(stale_count_calibrated_failures)
             )
-        # Evidence tier: recorded like every other terminal verdict, with
-        # the same immediate owner check.
+        # Evidence tier and report mode: recorded like every other terminal
+        # verdict; the evidence tier makes the same immediate owner check.
         terminal_gate_failures.extend(stale_count_calibrated_failures)
-        _evidence_known_failures(
-            terminal_gate_failures, evidence_failure_owner_patterns
-        )
+        if args.evidence_release:
+            _evidence_known_failures(
+                terminal_gate_failures, evidence_failure_owner_patterns
+            )
     if telemetry is not None:
         telemetry.attach_artifact(
             "us_take_up_participation",
@@ -26346,22 +26383,38 @@ def _certify_us_build(
         if not isinstance(stopped, ReleaseContractError):
             raise
         refused = stopped
-        raise SystemExit(
-            f"Build {release_id}: its checks refused it once it was scored. "
-            f"{refused} Both manifests stay, without the record that its "
-            "checks ran (build_checks in build_manifest.json), so the build "
-            "needs no new certification or scoring: "
-            "microcosm-publish-release-build runs these checks again when it "
-            "publishes the build, once the file or the release contract at "
-            f"fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
-            f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
-            "staging refusals; it records the checks in the build manifest, "
-            "with those overrides and the ones given here: "
-            f"{publication['publish_command']}. To certify "
-            "the build again instead, at the same tier (the other tier "
-            "refuses it), remove both manifests deliberately; that scores it "
-            "again."
-        ) from refused
+        # In report mode a build whose own checks failed is certified with
+        # its failures, and the contract's refusal is one of them, recorded
+        # above: verification's report fails, so the build is staged and not
+        # uploaded. A refusal no check part records would leave a passing
+        # report, so it stops certification as in enforce mode.
+        build_checks_failed = bool(terminal_gate_failures or release_checks.blocking)
+        if not (report_mode and build_checks_failed):
+            raise SystemExit(
+                f"Build {release_id}: its checks refused it once it was scored. "
+                f"{refused} Both manifests stay, without the record that its "
+                "checks ran (build_checks in build_manifest.json), so the build "
+                "needs no new certification or scoring: "
+                "microcosm-publish-release-build runs these checks again when "
+                "it publishes the build, once the file or the release contract "
+                f"at fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
+                f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
+                "staging refusals; it records the checks in the build manifest, "
+                "with those overrides and the ones given here: "
+                f"{publication['publish_command']}. To certify "
+                "the build again instead, at the same tier (the other tier "
+                "refuses it), remove both manifests deliberately; that scores "
+                "it again."
+            ) from refused
+        print(
+            f"Build {release_id}: certified with --checks report into "
+            f"{release_dir} with its failed checks. Its verification report "
+            "fails, so the build is staged with its report and not uploaded. "
+            "The release contract refused it, as recorded in "
+            f"{US_CERTIFICATION_FAILURES_FILENAME}:\n{refused}",
+            file=sys.stderr,
+        )
+        contract_warnings = []
     for contract_warning in contract_warnings:
         print(f"warning: release contract: {contract_warning}", file=sys.stderr)
     if telemetry is not None:

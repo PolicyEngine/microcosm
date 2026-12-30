@@ -34,7 +34,7 @@ _RELEASE_CONFIG = 'write_config release 45 "${RELEASE_WALL_SECONDS:-345600}"'
 #: The guard that refuses to keep an accepted build built with other settings.
 _RERUN_GUARD = (
     'if { [ "$MODE" = run ] || [ "$MODE" = sample ]; } && '
-    '[ "$ROUTE_A_CERTIFY" != 1 ] && [ "$RELEASE_PENDING" = 0 ]; then'
+    '[ "$RELEASE_PENDING" = 0 ]; then'
 )
 
 
@@ -48,8 +48,8 @@ def _function(name: str) -> str:
 def _release_result(
     staging: str | None, *, checks: str | None = None, extras: str = ""
 ) -> subprocess.CompletedProcess[bytes]:
-    """release_command on fixture settings. ``checks`` is ROUTE_A_CHECKS,
-    left unset when None."""
+    """release_command on fixture settings. ``checks`` is the build mode
+    (ROUTE_A_BUILD_CHECKS, which ROUTE_A_CHECKS sets), left unset when None."""
     settings = {
         "W": "/fixture/worktree",
         "PY": sys.executable,
@@ -71,11 +71,11 @@ def _release_result(
     script += "\n".join(
         f"{key}={shlex.quote(value)}" for key, value in settings.items()
     )
-    script += "\nunset ROUTE_A_STAGING ROUTE_A_CHECKS\n"
+    script += "\nunset ROUTE_A_STAGING ROUTE_A_BUILD_CHECKS\n"
     if staging is not None:
         script += f"ROUTE_A_STAGING={shlex.quote(staging)}\n"
     if checks is not None:
-        script += f"ROUTE_A_CHECKS={shlex.quote(checks)}\n"
+        script += f"ROUTE_A_BUILD_CHECKS={shlex.quote(checks)}\n"
     script += _function("release_command")
     script += '\nrelease_command\nprintf "%s\\0" "${RELEASE_ARGV[@]}"\n'
     return subprocess.run(
@@ -1426,55 +1426,20 @@ def test_route_a_sources_contain_no_machine_paths_or_credentials() -> None:
         assert not credential.search(source), path.name
 
 
-def test_route_a_gives_the_publisher_preflight_uv_for_its_simulation() -> None:
-    """The preflight simulates the build in a throwaway uv environment
-    (tracker 7b · 7), and the stage's PATH holds only the worktree's
-    environment and the system folders, so the stage names the driver's uv."""
-    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    stage = source[source.index("if ! stage_done publisher-preflight; then") :]
-    stage = stage[: stage.index("run_stage publisher-preflight")]
-
-    assert '"UV=$UV"' in stage
-    assert "--preflight-only" in stage
-
-
 def test_route_a_preflights_the_build_in_its_release_directory() -> None:
-    """Certification places the build in its tier's release directory, the
-    national release's or the evidence release's (microcosm#1585 item 11), and
-    the publication command that publishes into build folders runs its
-    preflight there (microcosm#1570)."""
-    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-
-    assert (
-        'if [ "$ROUTE_A_CERTIFY_TIER" = evidence ]; then\n'
-        "  REL_RELEASE=microcosm-us-2024-evidence\n"
-        "else\n"
-        "  REL_RELEASE=microcosm-us-2024-national\n"
-        "fi\n"
-        "REL_DIR=$REL_OUT/releases/$REL_RELEASE\n"
-    ) in source
-    assert '"$W/.venv/bin/microcosm-publish-release-build"' in source
-    assert '"$W/.venv/bin/microcosm-publish-release" ' not in source
-
-
-def test_route_a_hands_over_the_emitter_publication_commands() -> None:
-    """The hand-off record's next step publishes the build through the
-    emitter and then makes it current, in place of tools/publish_release.sh
+    """Certification places every build in the national release's directory,
+    a failed one in report mode (tracker task 3.1 · 6), and the publication
+    command that publishes into build folders uploads it from there
     (microcosm#1570)."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
 
-    assert "tools/publish_release.sh" not in source
-    # Shell-quoted, as the builders' publication_commands are, so a run root
-    # with a space or a shell character still pastes as one argument (review
-    # of #1571).
-    command = '["uv", "run", "microcosm-publish-release-build", rel_dir'
     assert (
-        f'shlex.join({command}, "--repo-id", "policyengine/populace-us", '
-        '"--artifact-root", art])'
+        "REL_RELEASE=microcosm-us-2024-national\n"
+        "REL_DIR=$REL_OUT/releases/$REL_RELEASE\n"
     ) in source
-    assert (
-        f'shlex.join({command}, "--repo-id", "policyengine/populace-us", "--promote"])'
-    ) in source
+    assert "microcosm-us-2024-evidence" not in source
+    assert '"$W/.venv/bin/microcosm-publish-release-build"' in source
+    assert '"$W/.venv/bin/microcosm-publish-release" ' not in source
 
 
 def test_size_and_free_disk_helpers_run_on_this_host_s_stat_and_df(
@@ -1532,31 +1497,25 @@ def test_the_stop_before_release_sits_after_the_release_config_and_before_its_ru
     assert config < stop < run
 
 
-def test_route_a_stops_after_the_build_and_certifies_only_when_asked() -> None:
-    """The release tool builds and stops; the driver hands the build over
-    unless --certify (or ROUTE_A_CERTIFY=1) asks it to certify it, which reruns
-    no accepted stage (microcosm#1585 item 11, PR 4a)."""
+def test_route_a_certifies_every_build_it_does_not_skip() -> None:
+    """The release tool builds and stops; the driver certifies every build
+    whose build mode is not skip, runs the release-gate preflight on it, then
+    verifies, stages and uploads it (tracker task 3.1 · 6). A skip run ends
+    after its build record."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
 
-    assert "--certify) CERTIFY_FLAG=1 ;;" in source
-    assert ': "${ROUTE_A_CERTIFY=0}"' in source
-    assert 'case "$ROUTE_A_CERTIFY" in 0|1)' in source
+    assert "ROUTE_A_CERTIFY=0" not in source
     built = source.index('[ -f "$REL_OUT/build_record.json" ]')
-    handoff = source.index('if [ "$ROUTE_A_CERTIFY" != 1 ]; then')
+    skipped = source.index('if [ "$ROUTE_A_BUILD_CHECKS" = skip ]; then\n  "$PY" -')
     certify = source.index("run_stage certify 0")
     certified = source.index('[ -f "$REL_DIR/release_manifest.json" ]')
     preflight = source.index("run_stage preflight-release")
-    assert built < handoff < certify < certified < preflight
+    verify = source.index('run_stage verify "0 1"')
+    stage = source.index("run_stage stage-bundle 0")
+    upload = source.index("run_stage upload 0")
+    assert built < skipped < certify < certified < preflight < verify < stage < upload
     assert '"$RUN_ROOT/ROUTE_A_BUILT.json"' in source
-    # A build-only run whose base preflight is blocked exits 4, as a
-    # certified one does; the example settings name the switch.
-    built_only = source[handoff:certify]
-    assert built_only.index('if [ "$PF_BLOCKED" = 1 ]; then') < built_only.index(
-        "exit 4"
-    )
-    assert built_only.index("exit 4") < built_only.index("exit 0")
-    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
-    assert ': "${ROUTE_A_CERTIFY=0}"' in example
+    assert "publisher-preflight" not in source
     # The certify stage runs the command certify_command builds, in the
     # release stage's environment.
     section = source[source.index("if ! stage_done certify; then\n") : certify]
@@ -1568,27 +1527,31 @@ def test_route_a_stops_after_the_build_and_certifies_only_when_asked() -> None:
 
 
 def _certify_argv(
-    staging: str | None, *, tier: str | None = None, owners: str | None = None
+    staging: str | None,
+    *,
+    failed: str = "0",
+    build_mode: str = "enforce",
+    reference_build: str = "",
 ) -> list[str]:
+    """certify_command on fixture settings: ``failed`` is BUILD_FAILED_GATES,
+    ``build_mode`` ROUTE_A_BUILD_CHECKS and ``reference_build``
+    REFERENCE_BUILD."""
     settings = {
         "W": "/fixture/worktree",
         "REL_OUT": "/fixture/release-out",
         "TOKEN_WRAPPER": str(ROUTE_A_TOOLS / "with_hf_token.sh"),
         "AGENT_SECRET": "/fixture/agent-secret",
+        "BUILD_FAILED_GATES": failed,
+        "ROUTE_A_BUILD_CHECKS": build_mode,
+        "REFERENCE_BUILD": reference_build,
     }
     script = "set -eu\nfail() { printf '%s\\n' \"$*\" >&2; exit 1; }\n"
     script += "\n".join(
         f"{key}={shlex.quote(value)}" for key, value in settings.items()
     )
-    script += (
-        "\nunset ROUTE_A_STAGING ROUTE_A_CERTIFY_TIER ROUTE_A_EVIDENCE_FAILURE_OWNERS\n"
-    )
+    script += "\nunset ROUTE_A_STAGING\n"
     if staging is not None:
         script += f"ROUTE_A_STAGING={shlex.quote(staging)}\n"
-    if tier is not None:
-        script += f"ROUTE_A_CERTIFY_TIER={shlex.quote(tier)}\n"
-    if owners is not None:
-        script += f"ROUTE_A_EVIDENCE_FAILURE_OWNERS={shlex.quote(owners)}\n"
     script += _function("certify_command")
     script += '\ncertify_command\nprintf "%s\\0" "${CERTIFY_ARGV[@]}"\n'
     result = subprocess.run(
@@ -1634,11 +1597,28 @@ def test_certification_stages_like_the_release(staging: str | None) -> None:
         ]
 
 
-@pytest.mark.parametrize("owners", [None, "/fixture/owners with spaces.json"])
-def test_the_certify_stage_passes_the_tier_it_was_given(owners: str | None) -> None:
-    """A build has no tier: ROUTE_A_CERTIFY_TIER chooses it at certification,
-    and the evidence tier passes the per-run owners file (microcosm#1585 item
-    11). The certified tier, the default, passes neither flag."""
+@pytest.mark.parametrize(
+    ("failed", "build_mode", "reference", "expected"),
+    [
+        ("0", "enforce", "", []),
+        ("1", "enforce", "", ["--checks", "report"]),
+        ("0", "report", "", ["--checks", "report"]),
+        ("1", "report", "", ["--checks", "report"]),
+        (
+            "0",
+            "enforce",
+            "populace-us-2024-pinned",
+            ["--reference-build", "populace-us-2024-pinned"],
+        ),
+    ],
+)
+def test_the_certify_stage_passes_report_mode_and_the_pinned_reference(
+    failed: str, build_mode: str, reference: str, expected: list[str]
+) -> None:
+    """Certification runs in report mode when the release stage failed its
+    checks or the build mode is report, so the build reaches verification
+    with its failures recorded, and names a pinned REFERENCE_BUILD, so its
+    record says the comparison was pinned (tracker task 3.1 · 6)."""
     command = [
         "/fixture/worktree/.venv/bin/python",
         "-B",
@@ -1646,91 +1626,16 @@ def test_the_certify_stage_passes_the_tier_it_was_given(owners: str | None) -> N
         "/fixture/release-out",
     ]
     launcher = [str(ROUTE_A_TOOLS / "with_hf_token.sh"), "/fixture/agent-secret"]
-    assert _certify_argv("1", tier="certified") == [*launcher, *command]
-    expected = [*launcher, *command, "--evidence-release"]
-    if owners is not None:
-        expected += ["--evidence-failure-owners", owners]
-    assert _certify_argv("1", tier="evidence", owners=owners) == expected
-
-
-def _settings_file(tmp_path: Path, **overrides: str) -> Path:
-    """A settings file that passes the driver's required-settings checks."""
-    values = {
-        name: str(tmp_path / name.lower())
-        for name in (
-            "PE",
-            "MAIN",
-            "WT_ROOT",
-            "RUN_ROOT",
-            "CHAIN_ROOT",
-            "CHAIN_LOG",
-            "DISK_PATH",
-            "UV",
-            "STORAGE",
-            "EDU",
-            "FEED",
-            "LADDER",
-            "SSI",
-            "SCF",
-            "AGENT_SECRET",
-        )
-    }
-    values["PYTHON"] = sys.executable
-    values.update(overrides)
-    path = tmp_path / "route_a.env"
-    path.write_text(
-        "".join(f"{name}={shlex.quote(value)}\n" for name, value in values.items()),
-        encoding="utf-8",
-    )
-    return path
-
-
-@pytest.mark.parametrize(
-    ("overrides", "message"),
-    [
-        ({"ROUTE_A_CERTIFY_TIER": "gold"}, b"must be certified or evidence"),
-        (
-            {"ROUTE_A_EVIDENCE_FAILURE_OWNERS": "/fixture/owners.json"},
-            b"needs ROUTE_A_CERTIFY_TIER=evidence",
-        ),
-        (
-            {
-                "ROUTE_A_CERTIFY_TIER": "evidence",
-                "ROUTE_A_EVIDENCE_FAILURE_OWNERS": "owners.json",
-            },
-            b"must be an absolute path",
-        ),
-    ],
-)
-def test_route_a_refuses_a_tier_setting_it_cannot_use(
-    tmp_path: Path, overrides: dict[str, str], message: bytes
-) -> None:
-    """The tier settings are checked with the other settings, before the run
-    root is made or any ref is fetched."""
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith("ROUTE_A_")
-    }
-    env["ROUTE_A_ENV"] = str(_settings_file(tmp_path, **overrides))
-    result = subprocess.run(
-        ["bash", str(ROUTE_A_TOOLS / "route_a.sh"), "--certify"],
-        capture_output=True,
-        env=env,
-        timeout=20,
-    )
-    assert result.returncode == 64, result.stderr.decode()
-    assert message in result.stderr
-    assert not (tmp_path / "run_root").exists()
+    assert _certify_argv(
+        "1", failed=failed, build_mode=build_mode, reference_build=reference
+    ) == [*launcher, *command, *expected]
 
 
 def test_route_a_keeps_a_build_that_failed_its_release_gates() -> None:
     """A build that failed its release gates writes its H5 and record and
     exits 3 (the release tool's US_BUILD_FAILED_RELEASE_GATES_EXIT). The
-    release stage accepts that, so the build is kept for an evidence-tier
-    certification rather than moved aside and built again; a build-only run
-    says so and exits 3, and a certify run at the certified tier fails before
-    the certify stage starts (microcosm#1585 item 11)."""
+    release stage accepts that, so the build is kept and certified in report
+    mode rather than moved aside and built again (tracker task 3.1 · 6)."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     tool = (ROUTE_A_TOOLS.parent / "build_us_fiscal_refresh_release.py").read_text(
         encoding="utf-8"
@@ -1741,21 +1646,14 @@ def test_route_a_keeps_a_build_that_failed_its_release_gates() -> None:
     assert 'stage_kept release "0 $BUILT_FAILED_GATES_RC"' in source
     assert 'run_stage release "0 $BUILT_FAILED_GATES_RC"' in source
     assert "run_stage release 0 " not in source
-    handoff = source.index('if [ "$ROUTE_A_CERTIFY" != 1 ]; then')
+    assert "refuses it at the certified tier" not in source
+    skipped = source.index('if [ "$ROUTE_A_BUILD_CHECKS" = skip ]; then\n  "$PY" -')
     certify = source.index("run_stage certify 0")
-    built_only = source[handoff:certify]
+    built_only = source[skipped:certify]
     assert '"release_gates_failed": failed,' in built_only
-    assert built_only.index('if [ "$BUILD_FAILED_GATES" = 1 ]; then') < (
-        built_only.index("exit 3")
+    assert built_only.index("exit 3") < built_only.index(
+        "wait_prior_supervisor certify"
     )
-    assert built_only.index("exit 3") < built_only.index("exit 4")
-    refusal = built_only.index(
-        'if [ "$BUILD_FAILED_GATES" = 1 ] && [ "$ROUTE_A_CERTIFY_TIER" != evidence ]'
-    )
-    assert built_only.index("exit 0") < refusal
-    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
-    assert ': "${ROUTE_A_CERTIFY_TIER=certified}"' in example
-    assert ': "${ROUTE_A_EVIDENCE_FAILURE_OWNERS=}"' in example
 
 
 def test_route_a_removes_the_build_only_hand_off_once_certified() -> None:
@@ -1775,50 +1673,161 @@ def test_route_a_removes_the_build_only_hand_off_once_certified() -> None:
     )
 
 
-def _after_the_release_stage(
+#: The dense release's extra arguments in the section runner below:
+#: ``route_a.env.example``'s, and a weight cap of its own.
+_DENSE_EXTRA_ARGS = (
+    "--maximum-microsim-batch-size 2000 --target-surface national_state "
+    "--dense-default-dataset --max-weight-ratio 7"
+)
+#: The dense build's ID in the section runner below.
+_DENSE_RID = "populace-us-2024-x"
+
+#: Stand-ins for the driver's stage functions in the section runner below.
+#: write_config records the stage's command in its config, as the driver's
+#: does; run_stage records that the stage ran, writes the command its
+#: supervisor would record, accepts the stage with the exit code
+#: ``STAGE_RC_<stage>`` gives (0 by default), and writes a build record into
+#: a release's --out.
+_STAGE_STUBS = r"""
+wait_prior_supervisor() { :; }
+supervisor_running() { return 1; }
+release_inputs_key() { echo inputs-1; }
+verify_inputs() { echo VERIFIED_INPUTS; INPUT_PROBLEMS=(); }
+report_resolution() { :; }
+write_config() {
+  local name=$1
+  shift 7
+  "$PY" -c 'import json, sys; json.dump({"argv": sys.argv[2:]}, open(sys.argv[1], "w"))' \
+    "$RUN/$name-config.json" "$@"
+  echo "configured $name" >> "$STAGES"
+}
+run_stage() {
+  local dir=$RUN/$1-sup variable rc out
+  echo "ran $1" >> "$STAGES"
+  mkdir -p "$dir"
+  cp "$RUN/$1-config.json" "$dir/COMMAND.json"
+  variable=STAGE_RC_${1//-/_}
+  rc=${!variable:-0}
+  echo "returncode=$rc 2026-12-27 12:00:00" > "$dir/ACCEPTED"
+  case $1 in
+    release|sparse-release)
+      out=$("$PY" -c 'import json, sys; a = json.load(open(sys.argv[1]))["argv"]; print(a[a.index("--out") + 1])' "$dir/COMMAND.json")
+      mkdir -p "$out"
+      if [ "$1" = sparse-release ] && [ -n "${SPARSE_BUILD_RECORD-}" ]; then
+        printf '%s\n' "$SPARSE_BUILD_RECORD" > "$out/build_record.json"
+      else
+        echo '{}' > "$out/build_record.json"
+      fi
+      ;;
+  esac
+}
+"""
+
+
+def _driver_functions(source: str, names: list[str]) -> str:
+    """The driver's functions of these names, each that it defines."""
+    found = []
+    for name in names:
+        match = re.search(rf"(?ms)^{name}\(\)\s*\{{.*?^\}}", source)
+        if match is not None:
+            found.append(match.group(0) + "\n")
+    return "".join(found)
+
+
+def _after_the_dense_release(
     tmp_path: Path,
     *,
-    returncode: int,
-    certify: str,
-    tier: str = "certified",
-    owners: str = "",
+    sparse_returncode: int = 0,
+    dense_returncode: int = 0,
     blocked: str = "0",
     base_from_run: str | None = None,
     checks: str = "enforce",
+    dry_run: str = "0",
+    households: str = "57240",
+    ratio: str = "",
+    multipliers: str = "",
+    release_pending: str = "1",
+    certify_only: str = "0",
+    stop_before_release: str = "0",
+    recorded_dense_extra_args: str | None = None,
+    dense_files: dict[str, str] | None = None,
+    sparse_build_record: str = "",
+    before: str = "",
+    after: str = "",
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run the driver from the release stage's acceptance to the certify
-    stage, on a release stage that exited ``returncode``. ``base_from_run``,
-    when given, is the run whose accepted base the build used; otherwise the
-    setting is left unset, as in a driver from before it existed. ``checks``
-    is ROUTE_A_CHECKS."""
+    """Run the driver from the dense release stage's acceptance to the certify
+    stage, with the stage functions in :data:`_STAGE_STUBS`, on a dense
+    release that exited ``dense_returncode``; the sparse release stage, when
+    it runs, exits ``sparse_returncode``. The run directory is
+    ``tmp_path / "run-root" / "run-abc"``, and a second call with the same
+    ``tmp_path`` reruns the driver on it. The dense release's recorded command
+    is the one the driver makes, with ``recorded_dense_extra_args`` as
+    RELEASE_EXTRA_ARGS when given; ``dense_files`` (relative path: text) go
+    into the dense build's folder. ``base_from_run``, when given, is the run
+    whose accepted base the build used; otherwise the setting is left unset,
+    as in a driver from before it existed. ``checks`` is ROUTE_A_CHECKS, one
+    mode for the build and the promotion, ``dry_run`` ROUTE_A_DRY_RUN, ``households``, ``ratio`` and
+    ``multipliers`` the three sparse settings, ``certify_only`` CERTIFY_ONLY
+    (a run that hashed no input at its start; checking them prints
+    VERIFIED_INPUTS), ``stop_before_release`` STOP_BEFORE_RELEASE,
+    ``sparse_build_record`` the text of the build record the sparse release
+    stage writes (``{}`` when empty), ``before`` shell run before the
+    section, and ``after`` shell run once it has. The stages that were
+    configured and ran are listed in ``<run>/stages.txt``."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     start = source.index('[ -f "$REL_OUT/build_record.json" ] || fail')
     end = source.index("wait_prior_supervisor certify\n")
     run_root = tmp_path / "run-root"
     run = run_root / "run-abc"
-    (run / "release-sup").mkdir(parents=True)
+    (run / "release-sup").mkdir(parents=True, exist_ok=True)
     (run / "release-sup" / "ACCEPTED").write_text(
-        f"returncode={returncode} 2026-11-18 20:00:00\n"
+        f"returncode={dense_returncode} 2026-11-18 20:00:00\n"
     )
-    rel_out = run / "release-out" / "populace-us-2024-x"
-    rel_out.mkdir(parents=True)
+    rel_out = run / "release-out" / _DENSE_RID
+    rel_out.mkdir(parents=True, exist_ok=True)
     (rel_out / "build_record.json").write_text("{}")
+    for relative, text in (dense_files or {}).items():
+        (rel_out / relative).parent.mkdir(parents=True, exist_ok=True)
+        (rel_out / relative).write_text(text)
     settings = {
         "RUN_ROOT": str(run_root),
         "RUN": str(run),
         "REL_OUT": str(rel_out),
-        "RID": "populace-us-2024-x",
+        "RID": _DENSE_RID,
+        "REL_CKPT": str(run / "release-checkpoints"),
         "PY": sys.executable,
+        "PYTHON": sys.executable,
+        "W": "/fixture/worktree",
         "C": "c" * 40,
         "PEUS": "2.145.3",
         "BASE_H5": "/fixture/base.h5",
         "BASE_SHA": "b" * 64,
+        "FEED": "/fixture/feed.jsonl",
+        "FEED_SHA": "f" * 64,
+        "SSI": "/fixture/ssi.json",
+        "SSI_SHA": "5" * 64,
+        "SCF": "/fixture/scf.dta",
+        "EXPORT_MASS_REF_RECORD": "/fixture/reference/input_mass_reference.json",
+        "RELEASE_EXTRA_ARGS": _DENSE_EXTRA_ARGS,
+        "TOKEN_WRAPPER": "/fixture/with_hf_token.sh",
+        "AGENT_SECRET": "/fixture/agent-secret",
+        "BUILD_ENV": "{}",
         "PF_BLOCKED": blocked,
         "BUILT_FAILED_GATES_RC": "3",
-        "ROUTE_A_CERTIFY": certify,
-        "ROUTE_A_CERTIFY_TIER": tier,
-        "ROUTE_A_EVIDENCE_FAILURE_OWNERS": owners,
+        "RELEASE_PENDING": release_pending,
+        "CERTIFY_ONLY": certify_only,
+        "STOP_BEFORE_RELEASE": stop_before_release,
+        "ROUTE_A_STAGING": "1",
         "ROUTE_A_CHECKS": checks,
+        "ROUTE_A_BUILD_CHECKS": checks,
+        "ROUTE_A_PROMOTION_CHECKS": checks,
+        "ROUTE_A_DRY_RUN": dry_run,
+        "SPARSE_HOUSEHOLDS": households,
+        "SPARSE_MAX_WEIGHT_RATIO": ratio,
+        "SPARSE_TARGET_LOSS_MULTIPLIERS": multipliers,
+        "STAGE_RC_sparse_release": str(sparse_returncode),
+        "SPARSE_BUILD_RECORD": sparse_build_record,
+        "STAGES": str(run / "stages.txt"),
         "LOG": str(run_root / "route_a.log"),
         "MODE": "run",
     }
@@ -1830,74 +1839,158 @@ def _after_the_release_stage(
     script += "".join(
         f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
     )
-    script += helpers + source[start:end]
-    script += "echo REACHED_THE_CERTIFY_STAGE\n"
+    script += helpers
+    script += _driver_functions(
+        source,
+        [
+            "release_command",
+            "release_settings_key",
+            "stage_ran",
+            "release_ran",
+            "dry_run_command",
+            "new_release_id",
+            "accepted_release_id",
+            "certify_command",
+            "check_sparse_target_loss_multipliers",
+            "link_target_frame",
+            "dry_run_outcome",
+            "sparse_settings",
+        ],
+    )
+    script += (
+        'stage_done() { [ -f "$RUN/$1-sup/ACCEPTED" ]; }\n'
+        + _driver_functions(source, ["result_accepted"])
+        + 'stage_kept() { stage_done "$1" || result_accepted "$RUN/$1-sup" "$2" >/dev/null; }\n'
+    )
+    script += _STAGE_STUBS
+    # The dense release's command, as its supervisor recorded it.
+    recorded = (
+        _DENSE_EXTRA_ARGS
+        if recorded_dense_extra_args is None
+        else recorded_dense_extra_args
+    )
+    script += (
+        f"RELEASE_EXTRA_ARGS={shlex.quote(recorded)} release_command\n"
+        '"$PY" -c \'import json, sys; json.dump({"argv": sys.argv[2:]}, '
+        'open(sys.argv[1], "w"))\' "$RUN/release-sup/COMMAND.json" '
+        '"${RELEASE_ARGV[@]}"\n'
+    )
+    script += before + source[start:end]
+    script += "echo REACHED_THE_CERTIFY_STAGE\n" + after
     result = subprocess.run(
-        ["bash", "-c", script], capture_output=True, text=True, timeout=30
+        ["bash", "-c", script], capture_output=True, text=True, timeout=60
     )
     return result, run_root
 
 
-def test_route_a_keeps_a_failed_build_and_certifies_it_only_as_evidence(
+def _after_the_release_stage(
+    tmp_path: Path, *, returncode: int, **options
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the driver from the release stages' acceptance to the certify
+    stage, on a sparse release stage, the build certification reads, that
+    exited ``returncode`` after a dense one that exited 0
+    (:func:`_after_the_dense_release`)."""
+    return _after_the_dense_release(tmp_path, sparse_returncode=returncode, **options)
+
+
+def _stages(run_root: Path) -> list[str]:
+    path = run_root / "run-abc" / "stages.txt"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def _recorded_argv(run_root: Path, stage: str) -> list[str]:
+    command = run_root / "run-abc" / f"{stage}-sup" / "COMMAND.json"
+    return json.loads(command.read_text())["argv"]
+
+
+#: The values the stages after the section and the hand-offs read, which
+#: an ``after`` of :func:`_after_the_dense_release` prints, one
+#: ``NAME=value`` line each; SPARSE_DRY_RUN is what the build-only hand-off
+#: reports of the sparse build's dry run.
+_BUILD_VALUES = (
+    "".join(
+        f'echo "{name}=${name}"\n'
+        for name in (
+            "RID",
+            "REL_OUT",
+            "REL_DIR",
+            "BUILD_FAILED_GATES",
+            "SPARSE_BUILT_HOUSEHOLDS",
+            "SPARSE_KEPT_HOUSEHOLDS",
+            "SPARSE_SIZE",
+            "DENSE_RID",
+            "DENSE_REL_OUT",
+            "DENSE_BUILD_FAILED_GATES",
+            "DENSE_DRY_RUN",
+        )
+    )
+    + 'echo "SPARSE_DRY_RUN=$(cat "$RUN/sparse-release-dry-run.result" '
+    '2>/dev/null || dry_run_outcome sparse-release-dry-run)"\n'
+)
+
+
+def _build_values(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
+    """The ``NAME=value`` lines :data:`_BUILD_VALUES` printed."""
+    values = {}
+    for printed in result.stdout.splitlines():
+        name, separator, value = printed.partition("=")
+        if separator and re.fullmatch(r"[A-Z_]+", name):
+            values[name] = value
+    return values
+
+
+def test_route_a_certifies_a_failed_sparse_build_in_report_mode(
     tmp_path: Path,
 ) -> None:
-    """Run, not read: a release stage that exited 3 (a build that failed its
-    release gates) is kept. A build-only run says so and exits 3; a certify
-    run refuses the certified tier before the certify stage, and the evidence
-    tier goes on to it (review of #1681)."""
-    built, root = _after_the_release_stage(tmp_path / "a", returncode=3, certify="0")
-    assert built.returncode == 3, built.stderr
+    """Run, not read: a sparse release stage that exited 3 (a build that
+    failed its release gates) is kept and goes on to certification in report
+    mode, which records each failure, and a passing one is certified with its
+    checks enforced. A run whose build mode is skip hands the sparse build
+    over in ROUTE_A_BUILT.json, names the dense build beside it and exits 3
+    before certification (tracker task 3.1 · 6)."""
+    certify = 'certify_command\nprintf "CERTIFY %s\\n" "${CERTIFY_ARGV[*]}"\n'
+
+    def certify_argv(result: subprocess.CompletedProcess[str]) -> str:
+        [line] = [
+            line for line in result.stdout.splitlines() if line.startswith("CERTIFY ")
+        ]
+        return line
+
+    failed, _ = _after_the_release_stage(tmp_path / "a", returncode=3, after=certify)
+    assert failed.returncode == 0, failed.stdout + failed.stderr
+    assert "REACHED_THE_CERTIFY_STAGE" in failed.stdout
+    assert certify_argv(failed).endswith("--checks report")
+    passed, _ = _after_the_release_stage(tmp_path / "b", returncode=0, after=certify)
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    assert "--checks" not in certify_argv(passed)
+
+    skipped, root = _after_the_release_stage(
+        tmp_path / "c", returncode=0, checks="skip"
+    )
+    assert skipped.returncode == 3, skipped.stdout + skipped.stderr
+    assert "REACHED_THE_CERTIFY_STAGE" not in skipped.stdout
     hand_off = json.loads((root / "ROUTE_A_BUILT.json").read_text())
-    assert hand_off["release_gates_failed"] is True
     assert hand_off["certified"] is False
-    assert "ROUTE_A_CERTIFY_TIER=evidence" in hand_off["next"]
-    assert "--rebuild" in hand_off["next"]
-    assert hand_off["release_dry_run"] == "not run"
-    assert "REACHED_THE_CERTIFY_STAGE" not in built.stdout
-
-    green, root = _after_the_release_stage(tmp_path / "b", returncode=0, certify="0")
-    assert green.returncode == 0, green.stderr
-    assert (
-        json.loads((root / "ROUTE_A_BUILT.json").read_text())["release_gates_failed"]
-        is False
+    assert hand_off["release_build"] == "sparse"
+    assert hand_off["release_id"] == _option(
+        _recorded_argv(root, "sparse-release"), "--release-id"
     )
-    blocked, _ = _after_the_release_stage(
-        tmp_path / "c", returncode=0, certify="0", blocked="1"
-    )
-    assert blocked.returncode == 4, blocked.stderr
-
-    refused, root = _after_the_release_stage(tmp_path / "d", returncode=3, certify="1")
-    assert refused.returncode == 1
-    assert "refuses it at the certified tier" in refused.stdout
-    assert (root / "ROUTE_A_FAILED").is_file()
-    assert "REACHED_THE_CERTIFY_STAGE" not in refused.stdout
-
-    owners = tmp_path / "owners.json"
-    owners.write_text("{}")
-    for case, given in (("e", ""), ("f", str(owners))):
-        evidence, root = _after_the_release_stage(
-            tmp_path / case, returncode=3, certify="1", tier="evidence", owners=given
-        )
-        assert evidence.returncode == 0, evidence.stderr
-        assert "REACHED_THE_CERTIFY_STAGE" in evidence.stdout
-        assert not (root / "ROUTE_A_FAILED").exists()
-        digest = hashlib.sha256(owners.read_bytes()).hexdigest()
-        assert (f"sha256 {digest}" in evidence.stdout) is bool(given)
-    missing, _ = _after_the_release_stage(
-        tmp_path / "g",
-        returncode=3,
-        certify="1",
-        tier="evidence",
-        owners=str(tmp_path / "absent.json"),
-    )
-    assert missing.returncode == 1
-    assert "is not a file" in missing.stdout
+    assert hand_off["release_dry_run"] == "not run (ROUTE_A_CHECKS=skip)"
+    assert hand_off["dense_build"]["release_id"] == _DENSE_RID
+    # The base was built with its checks skipped, and --rebuild keeps it, so
+    # a build to ship starts again under a fresh RUN_ROOT (review round 3).
+    assert "rerun this driver with --rebuild" not in hand_off["next"]
+    assert "under a fresh RUN_ROOT" in hand_off["next"]
+    assert "without BASE_FROM_RUN" in hand_off["next"]
+    assert "ROUTE_A_CHECKS=enforce or report" in hand_off["next"]
 
 
-def test_route_a_checks_the_certification_parser_for_the_tier_flags() -> None:
+def test_route_a_checks_the_certification_parser_for_the_flags_it_passes() -> None:
     """The flags the certify stage passes are checked against the build
     commit's certification parser, not its build parser, which declares
-    --evidence-release for its dry run (microcosm#1585 item 11)."""
+    --evidence-release for its dry run (microcosm#1585 item 11): --checks
+    always, since a failed release is certified in report mode, and
+    --reference-build when the run pins its reference (tracker task 3.1 · 6)."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     assert (
         '"$PYTHON" "$SCRIPT_DIR/check_flags.py" --in-function _certify_parser '
@@ -1907,7 +2000,7 @@ def test_route_a_checks_the_certification_parser_for_the_tier_flags() -> None:
     tool = (ROUTE_A_TOOLS.parent / "build_us_fiscal_refresh_release.py").read_text(
         encoding="utf-8"
     )
-    flags = ["--evidence-release", "--evidence-failure-owners", "--no-staging"]
+    flags = ["--checks", "--reference-build", "--no-staging"]
     assert checker.missing_flags(tool, flags, function="_certify_parser") == []
     # The build parser declares them too, so only the narrowed check tells a
     # certification parser without the tier apart.
@@ -1929,29 +2022,39 @@ def test_route_a_checks_the_certification_parser_for_the_tier_flags() -> None:
 
 
 def test_route_a_certifies_an_accepted_build_without_hashing_its_inputs() -> None:
-    """Certification reads none of the raw inputs, which the build verified
-    when it ran, so --certify on an accepted build hashes them neither at the
-    start nor after the wait (microcosm#1585 item 11, PR 4a)."""
+    """Certification and the stages after it read none of the raw inputs,
+    which the builds verified when they ran, so a run on an accepted dense
+    and sparse build hashes them neither at the start nor after the wait
+    (microcosm#1585 item 11, PR 4a); --rebuild, which builds both again, and
+    a sparse release the run builds again read them."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     decided = source.index(
-        'if [ "$ROUTE_A_CERTIFY" = 1 ] && '
+        'if [ "$MODE" = run ] && [ "$REBUILD" != 1 ] && '
         '[ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ]; then'
+    )
+    both = source.index(
+        '  if [ -f "$RUN_ROOT/run-${C:0:12}/sparse-release-sup/ACCEPTED" ]; then\n'
+        "    CERTIFY_ONLY=1\n"
     )
     first = source.index("verify_inputs\nfi\ncheck_commit")
     waited = source.index('if [ "$CERTIFY_ONLY" != 1 ]; then\n  verify_inputs\n')
-    assert decided < first < waited
+    assert decided < both < first < waited
     # The run directory the decision reads is the one the stages use.
     assert "RUN=$RUN_ROOT/run-${C:0:12}\n" in source
-    # A real run calls it only inside those two guards; --resolve, which
-    # exits before the real run, hashes them as before.
+    # A real run calls it only inside those two guards and, when it builds
+    # the sparse release again, in a third; --resolve, which exits before
+    # the real run, hashes them as before.
     real_run = source[source.index("# Real run.") :]
     calls = [line for line in real_run.splitlines() if line.strip() == "verify_inputs"]
-    assert calls == ["  verify_inputs", "  verify_inputs"]
+    assert calls == ["  verify_inputs", "  verify_inputs", "      verify_inputs"]
+    sparse = source.index("# --- 6c. The sparse national build")
+    assert (
+        source.index('    if [ "$CERTIFY_ONLY" = 1 ]; then\n      verify_inputs\n')
+        > sparse
+    )
 
 
-@pytest.mark.parametrize(
-    "flag", ["--certify", "--resolve", "--rebuild", "--probe", "--sample"]
-)
+@pytest.mark.parametrize("flag", ["--resolve", "--rebuild", "--probe", "--sample"])
 def test_route_a_parses_its_modes_before_reading_settings(
     tmp_path: Path, flag: str
 ) -> None:
@@ -1966,9 +2069,9 @@ def test_route_a_parses_its_modes_before_reading_settings(
         ["bash", str(script), "--bogus"], capture_output=True, env=env, timeout=20
     )
     assert unknown.returncode == 64
-    assert b"[--resolve|--rebuild|--probe|--certify|--sample]" in unknown.stderr
+    assert b"[--resolve|--rebuild|--probe|--sample]" in unknown.stderr
     both = subprocess.run(
-        ["bash", str(script), flag, "--certify"],
+        ["bash", str(script), flag, "--probe"],
         capture_output=True,
         env=env,
         timeout=20,
@@ -2009,7 +2112,7 @@ def test_the_dry_run_setting_accepts_only_zero_or_one(
 #: its checks.
 _DRY_RUN_GUARD = (
     'if [ "$RELEASE_PENDING" = 1 ] && [ "$ROUTE_A_DRY_RUN" = 1 ] && '
-    '[ "$ROUTE_A_CHECKS" = enforce ]; then'
+    '[ "$ROUTE_A_BUILD_CHECKS" = enforce ]; then'
 )
 
 
@@ -2049,7 +2152,7 @@ def _dry_run_left_by_a_stopped_driver(
     was stopped during the dry run and its supervisor then finished it: an
     accepted result, no acceptance marker, and ``recorded_key`` as the
     recorded settings key. A launch only records that it would have
-    started. ``checks`` is ROUTE_A_CHECKS."""
+    started. ``checks`` is the build mode (ROUTE_A_BUILD_CHECKS)."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     opening = _DRY_RUN_GUARD + "\n"
     assert opening in source
@@ -2065,7 +2168,7 @@ def _dry_run_left_by_a_stopped_driver(
     settings = {
         "RELEASE_PENDING": "1",
         "ROUTE_A_DRY_RUN": "1",
-        "ROUTE_A_CHECKS": checks,
+        "ROUTE_A_BUILD_CHECKS": checks,
         "RUN": str(run),
         "RUN_ROOT": str(run.parent),
         "LOG": str(run.parent / "route_a.log"),
@@ -2211,20 +2314,20 @@ def test_release_ran_compares_the_command_the_release_ran(tmp_path: Path) -> Non
 def test_a_build_rerun_with_other_settings_is_refused_until_rebuild() -> None:
     """A rerun to build keeps an accepted build only for the settings it was
     built with; with others it says how to build again, rather than keep the
-    build without a word (review of #1681). Certification and the probe read
-    the build, so they skip the check."""
+    build without a word (review of #1681). Every build run certifies, so the
+    check holds for every run that resumes one (tracker task 3.1 · 6); the
+    probe reads the build, so it skips the check."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     rid = source.index("RID=$(accepted_release_id)")
     assert _RERUN_GUARD in source
     guard = source.index(_RERUN_GUARD)
     check = source.index('release_ran "${RELEASE_ARGV[@]}"')
     inputs = source.index("inputs_now=$(release_inputs_key)")
-    handoff = source.index('if [ "$ROUTE_A_CERTIFY" != 1 ]; then\n  "$PY" -')
+    handoff = source.index('if [ "$ROUTE_A_BUILD_CHECKS" = skip ]; then\n  "$PY" -')
     assert rid < guard < check < inputs < handoff
-    assert (
-        'REBUILD_ADVICE="rerun with --rebuild to build again with these"'
-        in source[guard:check]
-    )
+    # rebuild_advice names --rebuild, or a fresh RUN_ROOT for a certified
+    # build (test_the_changed_settings_advice_follows_certification).
+    assert "  rebuild_advice\n" in source[guard:check]
     assert "$REBUILD_ADVICE" in source[check:inputs]
     assert "$REBUILD_ADVICE" in source[inputs:handoff]
     # The key the guard compares is the one the release was launched with,
@@ -2320,12 +2423,25 @@ def _rebuild(
     end = source.index("\nfi\n", start) + len("\nfi\n")
     run_root = tmp_path / "run-root"
     run = run_root / "run-abc"
-    for stage in ("release", "release-dry-run", "probe-sample", "probe", "base"):
+    for stage in (
+        "release",
+        "release-dry-run",
+        "sparse-release",
+        "sparse-release-dry-run",
+        "probe-sample",
+        "probe",
+        "base",
+    ):
         (run / f"{stage}-sup").mkdir(parents=True)
         (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
     (run / "probe" / "report").mkdir(parents=True)
     (run / "release-dry-run.key").write_text("k\n")
     (run_root / "ROUTE_A_BUILT.json").write_text("{}")
+    # The dense frame the sparse release linked, and another sparse build's.
+    for households in ("57240", "100000"):
+        frame = run / f"sparse-{households}-checkpoints" / "target_frame_checkpoint.h5"
+        frame.parent.mkdir()
+        frame.write_bytes(b"the earlier dense release's frame\n")
     if certified:
         (run / "certify-sup").mkdir()
         (run / "certify-sup" / "ACCEPTED").write_text("returncode=0\n")
@@ -2349,14 +2465,16 @@ def _rebuild(
 
 
 def test_rebuild_sets_the_accepted_build_aside_and_keeps_it(tmp_path: Path) -> None:
-    """--rebuild moves the accepted release and its probe aside, so the run
-    builds the release again on the accepted base under a new build ID;
-    nothing is deleted, and the dry run's settings key decides whether it
-    runs again (review of #1681)."""
+    """--rebuild moves the accepted dense and sparse releases and the probe
+    aside, so the run builds both again on the accepted base under new build
+    IDs; nothing is deleted, and each dry run's settings key decides whether
+    it runs again (review of #1681). The target frame each sparse checkpoint
+    root holds is the earlier dense release's, so it is set aside too, and
+    the sparse release links the frame the dense release makes now."""
     result, run = _rebuild(tmp_path / "a", certified=False)
     assert result.returncode == 0, result.stderr
     assert "REBUILT" in result.stdout
-    for stage in ("release", "probe-sample", "probe"):
+    for stage in ("release", "sparse-release", "probe-sample", "probe"):
         assert not (run / f"{stage}-sup").exists()
         [aside] = run.glob(f"{stage}-sup.set-aside-*")
         assert (aside / "ACCEPTED").is_file()
@@ -2364,14 +2482,21 @@ def test_rebuild_sets_the_accepted_build_aside_and_keeps_it(tmp_path: Path) -> N
     assert (probe / "report").is_dir()
     assert (run / "base-sup" / "ACCEPTED").is_file()
     assert (run / "release-dry-run-sup" / "ACCEPTED").is_file()
+    assert (run / "sparse-release-dry-run-sup" / "ACCEPTED").is_file()
     assert (run / "release-dry-run.key").is_file()
     assert (
-        "set aside release-sup probe-sample-sup probe-sup probe ROUTE_A_BUILT.json"
-        in result.stdout
+        "set aside release-sup sparse-release-sup probe-sample-sup probe-sup "
+        "probe ROUTE_A_BUILT.json" in result.stdout
     )
     assert not (run.parent / "ROUTE_A_BUILT.json").exists()
     [hand_off] = run.glob("ROUTE_A_BUILT.json.set-aside-*")
     assert hand_off.read_text() == "{}"
+    for households in ("57240", "100000"):
+        checkpoints = run / f"sparse-{households}-checkpoints"
+        assert not (checkpoints / "target_frame_checkpoint.h5").exists()
+        [frame] = checkpoints.glob("target_frame_checkpoint.h5.set-aside-*")
+        assert frame.read_bytes() == b"the earlier dense release's frame\n"
+        assert f"{checkpoints.name}/target_frame_checkpoint.h5" in result.stdout
 
 
 def test_rebuild_never_sets_a_certified_build_aside(tmp_path: Path) -> None:
@@ -2522,19 +2647,25 @@ def test_a_build_whose_certification_failed_is_no_reference_to_the_probe(
 
 
 def test_the_probe_runs_only_on_an_accepted_build_and_stops_after_it() -> None:
-    """--probe needs an accepted build, hashes no input, runs its two stages
-    after the build is identified and before any certification, and stops;
-    its stages leave the QRF tail stage out."""
+    """--probe needs an accepted dense build and an accepted sparse one, hashes
+    no input, runs its two stages on the sparse build once it is identified
+    and before any certification, and stops; its stages leave the QRF tail
+    stage out."""
     source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
     needs = source.index(
         '  [ -f "$RUN_ROOT/run-${C:0:12}/release-sup/ACCEPTED" ] \\\n'
         '    || fail "--probe: no accepted build'
     )
+    needs_sparse = source.index(
+        '  [ -f "$RUN_ROOT/run-${C:0:12}/sparse-release-sup/ACCEPTED" ] \\\n'
+        '    || fail "--probe: no accepted sparse build'
+    )
     hashed = source.index('if [ "$CERTIFY_ONLY" = 1 ]; then\n  log "inputs: not hashed')
     identified = source.index('[ -f "$REL_OUT/build_record.json" ] || fail')
+    sparse = source.index("RID=$(accepted_release_id sparse-release)")
     probe = source.index('if [ "$MODE" = probe ]; then\n  probe_commands')
     certify = source.index("run_stage certify 0")
-    assert needs < hashed < identified < probe < certify
+    assert needs < needs_sparse < hashed < identified < sparse < probe < certify
     block = source[probe : source.index("\nfi\n", probe)]
     assert block.index("run_stage probe-sample 0") < block.index("run_stage probe 0")
     assert "exit 0" in block
@@ -2550,8 +2681,9 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
     tmp_path: Path,
 ) -> None:
     """Every build is certified at its commit later, so check_commit checks
-    the certification tool and parser whatever the tier, and with no flag to
-    check (review of #1681), and the dry-run and probe tools when they run."""
+    the certification tool and parser (review of #1681), whose parser must
+    declare --checks, which every certification is given (tracker task
+    3.1 · 6), and the dry-run and probe tools when they run."""
 
     # run_driver_settings runs a copy of the driver from tmp_path, its
     # SCRIPT_DIR, so the flag checker the checks call goes beside it.
@@ -2568,7 +2700,7 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
         assert result.returncode == 0, result.stderr.decode()
         return result.stdout.decode().splitlines()
 
-    release = "def _certify_parser():\n    pass\n"
+    release = "def _certify_parser():\n    parser.add_argument('--checks')\n"
     complete = {
         "tools/certify_build.py": "",
         "tools/build_us_fiscal_refresh_release.py": release,
@@ -2596,6 +2728,20 @@ def test_check_commit_refuses_a_commit_that_cannot_certify_at_any_tier(
     assert any(
         line.startswith("BLOCKER") and "certification parser at" in line
         for line in no_parser
+    )
+    without_checks = lines(
+        {
+            **complete,
+            "tools/build_us_fiscal_refresh_release.py": (
+                "def _certify_parser():\n    pass\n"
+            ),
+        }
+    )
+    assert any(
+        line.startswith("BLOCKER")
+        and "certification parser at" in line
+        and "(--checks)" in line
+        for line in without_checks
     )
     without_dry_run = {
         key: value
@@ -2976,7 +3122,6 @@ def _rerun_guard(
         (run / "release-inputs.key").write_text(key_file + "\n")
     settings = {
         "MODE": mode,
-        "ROUTE_A_CERTIFY": "0",
         "RELEASE_PENDING": "0",
         "RUN": str(run),
         "RUN_ROOT": str(run_root),
@@ -2990,6 +3135,7 @@ def _rerun_guard(
         f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
     )
     script += helpers + _function("stage_ran") + "\n" + _function("release_ran") + "\n"
+    script += _function("rebuild_advice") + "\n"
     script += "release_command() { RELEASE_ARGV=(/w/python -B release.py --seed 0); }\n"
     script += "release_inputs_key() { printf '%s\\n' \"$KEY_NOW\"; }\n"
     script += source[start:end] + "echo PASSED\n"
@@ -3051,8 +3197,7 @@ def test_a_sample_rerun_with_other_settings_is_refused(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# A release on another run's accepted base (BASE_FROM_RUN), and the sparse cut
-# of a dense build that uses it (tools/route_a/sparse_cut.sh).
+# A release on another run's accepted base (BASE_FROM_RUN).
 # ---------------------------------------------------------------------------
 
 
@@ -3302,25 +3447,28 @@ def test_the_hand_off_names_the_run_whose_base_the_build_used(
     tmp_path: Path,
 ) -> None:
     earlier = str(tmp_path / "earlier" / "run-123456789abc")
-    reused, root = _after_the_release_stage(
-        tmp_path / "a", returncode=0, certify="0", base_from_run=earlier
+    reused, root, _ = _release_stages(tmp_path / "a", base_from_run=earlier)
+    assert reused.returncode == 0, reused.stdout + reused.stderr
+    assert _done_file(root)["base_from_run"] == earlier
+    own, root, _ = _release_stages(tmp_path / "b")
+    assert own.returncode == 0, own.stdout + own.stderr
+    assert _done_file(root)["base_from_run"] is None
+    skipped, root, _ = _release_stages(
+        tmp_path / "c", build_mode="skip", base_from_run=earlier
     )
-    assert reused.returncode == 0, reused.stderr
+    assert skipped.returncode == 3, skipped.stdout + skipped.stderr
     assert (
         json.loads((root / "ROUTE_A_BUILT.json").read_text())["base_from_run"]
         == earlier
     )
-    own, root = _after_the_release_stage(tmp_path / "b", returncode=0, certify="0")
-    assert own.returncode == 0, own.stderr
-    assert (
-        json.loads((root / "ROUTE_A_BUILT.json").read_text())["base_from_run"] is None
-    )
-    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    done = source[source.index("OUTF=$RUN_ROOT/ROUTE_A_DONE.json") :]
-    assert '"base_from_run": base_from_run or None' in done
 
 
-def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> None:
+def test_the_sparse_release_flags_are_declared_and_pass_the_release_args_check() -> (
+    None
+):
+    """The release tool declares the options the sparse release passes, and
+    RELEASE_EXTRA_ARGS may still carry the two optional ones, which the
+    dense release passes and the sparse settings replace."""
     checker = _flag_checker()
     source = (
         _TEST_PATHS.repository / "tools" / "build_us_fiscal_refresh_release.py"
@@ -3335,7 +3483,6 @@ def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> 
         ["refuse_bad_release_args"],
         {
             "RELEASE_EXTRA_ARGS": "--target-surface national_state "
-            "--l0-target-records 57240 "
             "--max-weight-ratio 10 --target-loss-multiplier a@2024=4",
             "DENSE_RELEASE_D122": "0",
         },
@@ -3345,460 +3492,828 @@ def test_the_sparse_cut_flags_are_declared_and_pass_the_release_args_check() -> 
     assert "ACCEPTED_ARGS" in result.stdout
 
 
-_DENSE_RELEASE_ARGV = [
-    "/tools/with_hf_token.sh",
-    "/bin/agent-secret",
-    "/w/.venv/bin/python",
-    "-B",
-    "tools/build_us_fiscal_refresh_release.py",
-    "--base-h5",
-    "/dense/base.h5",
-    "--ledger-facts",
-    "/feed.jsonl",
-    "--ledger-facts-sha256",
-    "a" * 64,
-    "--ssi-take-up-prior-weight-basis",
-    "/ssi.json",
-    "--ssi-take-up-prior-weight-basis-sha256",
-    "b" * 64,
-    "--scf-summary-extract",
-    "/scf.dta",
-    "--out",
-    "/dense/release-out/rid",
-    "--release-id",
-    "rid",
-    "--checkpoint-root",
-    "/dense/release-checkpoints",
-    "--seed",
-    "0",
-    "--maximum-microsim-batch-size",
-    "2000",
-    "--target-surface",
-    "national_state",
-    "--dense-default-dataset",
-    "--export-input-mass-reference-h5",
-    "/dense/mass-reference.h5",
-    "--scf-education-debt",
-    "--target-family-loss-multiplier",
-    "ssa=4",
-]
+# ---------------------------------------------------------------------------
+# The sparse national build in every run (tracker task 3.1 · 5): after its
+# dense release, a run that builds makes a sparse build of SPARSE_HOUSEHOLDS
+# households on the same base and compiled targets, and certifies that one.
+# ---------------------------------------------------------------------------
 
-_SPARSE_CUT_STUB = """#!/bin/bash
-# A stand-in for route_a.sh: what the sparse cut hands it, then a hand-off.
-. "$ROUTE_A_ENV"
-for name in COMMIT REQUIRE_ON_MAIN PREFLIGHT_COMMIT RUN_ROOT BASE_FROM_RUN \\
-    DENSE_RELEASE_D122 RELEASE_EXTRA_ARGS EXPORT_MASS_REF_H5 STOP_BEFORE_RELEASE \\
-    ROUTE_A_DRY_RUN ROUTE_A_CERTIFY ROUTE_A_CERTIFY_TIER \\
-    ROUTE_A_EVIDENCE_FAILURE_OWNERS ROUTE_A_CHECKS RELEASE_DESPITE_PREFLIGHT_FAIL \\
-    QRF_TAIL_EXCLUSIONS QRF_TAIL_EXCLUSIONS_SHA FEED; do
-  printf 'SETTING %s=%s\\n' "$name" "${!name-<unset>}"
-done
-printf 'ARGS %s\\n' "$*"
-mkdir -p "$RUN_ROOT/run-x/artifacts"
-echo '{"state": "done"}' > "$RUN_ROOT/ROUTE_A_DONE.json"
-echo 'route A log' > "$RUN_ROOT/route_a.log"
-echo 'data' > "$RUN_ROOT/run-x/artifacts/build.h5"
-exit "${STUB_RC:-0}"
-"""
-
-
-def _sparse_cut(
-    tmp_path: Path,
-    *,
-    release_argv: list[str] | None = None,
-    args: tuple[str, ...] = (),
-    env: dict[str, str | None] | None = None,
-    dense_run: str = "run-12693b9db03d",
-    dense_files: dict[str, str] | None = None,
-) -> tuple[subprocess.CompletedProcess[str], dict[str, Path]]:
-    """Run tools/route_a/sparse_cut.sh, from a git checkout of its own, beside
-    a stand-in driver, on a fixture dense run under ``dense-root``, with
-    ``dense_files`` (relative path: text) written into that run. The script
-    is given that run and 57,240 households unless ``env`` sets them; a
-    ``None`` in ``env`` leaves its variable unset."""
-
-    checkout = tmp_path / "checkout"
-    tools = checkout / "tools" / "route_a"
-    tools.mkdir(parents=True)
-    shutil.copy2(ROUTE_A_TOOLS / "sparse_cut.sh", tools / "sparse_cut.sh")
-    write_executable(tools / "route_a.sh", _SPARSE_CUT_STUB)
-    git = ["git", "-C", str(checkout)]
-    identity = ["-c", "user.name=fixture", "-c", "user.email=fixture@example.com"]
-    subprocess.run([*git, "init", "-q"], check=True, timeout=20)
-    subprocess.run([*git, "add", "-A"], check=True, timeout=20)
-    subprocess.run(
-        [*git, *identity, "commit", "-q", "-m", "fixture"], check=True, timeout=20
-    )
-    dense_root = tmp_path / "dense-root"
-    dense = _accepted_base_run(dense_root)
-    dense = dense.rename(dense_root / dense_run)
-    for relative, text in (dense_files or {}).items():
-        (dense / relative).parent.mkdir(parents=True, exist_ok=True)
-        (dense / relative).write_text(text)
-    (dense / "release-config.json").write_text(
-        json.dumps(
-            {
-                "argv": _DENSE_RELEASE_ARGV if release_argv is None else release_argv,
-                "source_identity": {"build_commit": "12693b9db03d" + "0" * 28},
-            }
-        )
-    )
-    settings = tmp_path / "route_a.env"
-    # Plain assignments, the dense run's root and a settings file since
-    # changed for another run: the sparse cut's values must still win.
-    settings.write_text(
-        f"RUN_ROOT={shlex.quote(str(dense_root))}\n"
-        f"PYTHON={shlex.quote(sys.executable)}\n"
-        "FEED=/feed.jsonl\n"
-        "COMMIT=0000000000000000000000000000000000000000\n"
-        "REQUIRE_ON_MAIN=1\n"
-        "ROUTE_A_CERTIFY_TIER=evidence\n"
-        "EXPORT_MASS_REF_H5=/settings/mass-reference.h5\n"
-        'RELEASE_EXTRA_ARGS="--county-files-only-flag"\n'
-        "ROUTE_A_CHECKS=report\n"
-        "RELEASE_DESPITE_PREFLIGHT_FAIL=1\n"
-        "QRF_TAIL_EXCLUSIONS=/settings/qrf_tail_exclusions.json\n"
-        f"QRF_TAIL_EXCLUSIONS_SHA={'c' * 64}\n"
-    )
-    home = tmp_path / "home"
-    home.mkdir()
-    chosen = {
-        "SPARSE_CUT_FROM_RUN": str(dense),
-        "SPARSE_CUT_HOUSEHOLDS": "57240",
-        **(env or {}),
-    }
-    result = subprocess.run(
-        ["bash", str(tools / "sparse_cut.sh"), *args],
-        env={
-            "PATH": os.environ["PATH"],
-            "HOME": str(home),
-            "ROUTE_A_ENV": str(settings),
-            **{name: value for name, value in chosen.items() if value is not None},
-        },
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    head = subprocess.run(
-        [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    return result, {
-        "checkout": checkout,
-        "dense": dense,
-        "dense_root": dense_root,
-        "home": home,
-        "head": Path(head),
-    }
-
-
-def _stub_settings(stdout: str) -> dict[str, str]:
-    return dict(
-        line.removeprefix("SETTING ").split("=", 1)
-        for line in stdout.splitlines()
-        if line.startswith("SETTING ")
-    )
-
-
-def test_the_sparse_cut_runs_route_a_on_the_dense_runs_base_and_release_args(
-    tmp_path: Path,
-) -> None:
-    result, paths = _sparse_cut(tmp_path)
-    assert result.returncode == 0, result.stdout + result.stderr
-    new_root = Path(f"{paths['dense_root']}-sparse-cut-57240")
-    settings = _stub_settings(result.stdout)
-    assert settings["COMMIT"] == str(paths["head"])
-    assert settings["REQUIRE_ON_MAIN"] == "0"
-    assert settings["PREFLIGHT_COMMIT"] == ""
-    assert settings["RUN_ROOT"] == str(new_root)
-    assert settings["BASE_FROM_RUN"] == str(paths["dense"])
-    assert settings["DENSE_RELEASE_D122"] == "0"
-    # The dense release's own arguments, not the settings file's, without
-    # the dense flag and with the count. The export-mass reference the dense
-    # run named by hand is dropped from both: the driver refuses it and
-    # resolves the reference itself (microcosm#2088).
-    assert settings["RELEASE_EXTRA_ARGS"] == (
-        "--maximum-microsim-batch-size 2000 --target-surface national_state "
-        "--scf-education-debt --target-family-loss-multiplier ssa=4 "
-        "--l0-target-records 57240"
-    )
-    assert settings["EXPORT_MASS_REF_H5"] == ""
-    assert settings["STOP_BEFORE_RELEASE"] == "0"
-    assert settings["ROUTE_A_DRY_RUN"] == "1"
-    assert settings["ROUTE_A_CERTIFY"] == "1"
-    assert settings["ROUTE_A_CERTIFY_TIER"] == "certified"
-    assert settings["ROUTE_A_EVIDENCE_FAILURE_OWNERS"] == ""
-    # The sparse build is certified, so it enforces its checks, whatever the dense
-    # run's settings say; the retired variables they may still set, which
-    # the driver refuses, are cleared.
-    assert settings["ROUTE_A_CHECKS"] == "enforce"
-    assert settings["RELEASE_DESPITE_PREFLIGHT_FAIL"] == ""
-    assert settings["QRF_TAIL_EXCLUSIONS"] == ""
-    assert settings["QRF_TAIL_EXCLUSIONS_SHA"] == ""
-    # Everything else is the dense run's settings.
-    assert settings["FEED"] == "/feed.jsonl"
-    assert "ARGS --certify" in result.stdout
-    assert (new_root / "route_a.sparse_cut.env").is_file()
-    assert "starts from the dense run's compiled targets" not in result.stdout
-    assert "compiles its targets again" in result.stdout
-    assert f"hand-off {new_root}/ROUTE_A_DONE.json" in result.stdout
-    # The evidence holds the logs, JSON and settings, never a data file.
-    (bundle,) = paths["home"].glob("route-a-sparse-cut-evidence-*.tar.gz")
-    listed = subprocess.run(
-        ["tar", "-tzf", str(bundle)], capture_output=True, text=True, check=True
-    ).stdout.split()
-    assert {"./ROUTE_A_DONE.json", "./route_a.log", "./route_a.sparse_cut.env"} <= set(
-        listed
-    )
-    assert not [name for name in listed if name.endswith(".h5")]
-    # The dense run is read, never written.
-    assert not (paths["dense"] / "release-checkpoints").exists()
-    assert sorted(path.name for path in paths["dense_root"].iterdir()) == [
-        "run-12693b9db03d"
-    ]
-
-
-def test_the_sparse_cut_passes_resolve_and_the_driver_exit_through(
-    tmp_path: Path,
-) -> None:
-    resolved, paths = _sparse_cut(
-        tmp_path / "a", args=("--resolve",), env={"SPARSE_CUT_HOUSEHOLDS": "50000"}
-    )
-    assert resolved.returncode == 0, resolved.stdout + resolved.stderr
-    assert "ARGS --resolve" in resolved.stdout
-    assert (
-        "--l0-target-records 50000"
-        in _stub_settings(resolved.stdout)["RELEASE_EXTRA_ARGS"]
-    )
-    assert not list(paths["home"].glob("*.tar.gz"))
-
-    stopped, paths = _sparse_cut(tmp_path / "b", env={"STUB_RC": "7"})
-    assert stopped.returncode == 7
-    assert "stopped (exit 7)" in stopped.stdout
-    assert list(paths["home"].glob("route-a-sparse-cut-evidence-*.tar.gz"))
-
-    blocked, _ = _sparse_cut(tmp_path / "c", env={"STUB_RC": "4"})
-    assert blocked.returncode == 4
-    assert "ROUTE_A_BLOCKED.json" in blocked.stdout
-
-
-def test_the_sparse_cut_replaces_an_earlier_count_and_reads_no_staging(
-    tmp_path: Path,
-) -> None:
-    seed = _DENSE_RELEASE_ARGV.index("--seed") + 2
-    argv = [
-        *_DENSE_RELEASE_ARGV[:seed],
-        "--no-staging",
-        *_DENSE_RELEASE_ARGV[seed:],
-        "--l0-target-records",
-        "1",
-        "--l0-target-records=2",
-        "--fence-ssi-adult-bands",
-    ]
-    result, _ = _sparse_cut(tmp_path, release_argv=argv)
-    assert result.returncode == 0, result.stdout + result.stderr
-    extra = _stub_settings(result.stdout)["RELEASE_EXTRA_ARGS"].split()
-    assert "--no-staging" not in extra
-    assert extra.count("--l0-target-records") == 1
-    # The adult SSI band fence is an option the release no longer has, so a
-    # recorded one is dropped and none is added.
-    assert "--fence-ssi-adult-bands" not in extra
-    assert extra[-2:] == ["--l0-target-records", "57240"]
-    assert "1" not in extra and "--l0-target-records=2" not in extra
-
-
-def test_the_sparse_cut_sets_the_weight_cap_on_a_root_of_its_own(
-    tmp_path: Path,
-) -> None:
-    argv = [
-        *_DENSE_RELEASE_ARGV,
-        "--max-weight-ratio",
-        "3",
-        "--max-weight-ratio=4",
-    ]
-    capped, paths = _sparse_cut(
-        tmp_path / "a",
-        release_argv=argv,
-        env={"SPARSE_CUT_HOUSEHOLDS": "100000", "SPARSE_CUT_MAX_WEIGHT_RATIO": "10"},
-    )
-    assert capped.returncode == 0, capped.stdout + capped.stderr
-    settings = _stub_settings(capped.stdout)
-    extra = settings["RELEASE_EXTRA_ARGS"].split()
-    # The cap replaces the dense release's, in either spelling.
-    assert extra.count("--max-weight-ratio") == 1
-    assert "3" not in extra and "--max-weight-ratio=4" not in extra
-    assert extra[-4:] == [
-        "--l0-target-records",
-        "100000",
-        "--max-weight-ratio",
-        "10",
-    ]
-    # A cap: a root of its own, beside the same count's uncapped cut.
-    new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x10")
-    assert settings["RUN_ROOT"] == str(new_root)
-    assert (new_root / "route_a.sparse_cut.env").is_file()
-    assert not Path(f"{paths['dense_root']}-sparse-cut-100000").exists()
-
-    # Unset, the dense release's own cap passes through untouched.
-    uncapped, paths = _sparse_cut(tmp_path / "b", release_argv=argv)
-    assert uncapped.returncode == 0, uncapped.stdout + uncapped.stderr
-    settings = _stub_settings(uncapped.stdout)
-    extra = settings["RELEASE_EXTRA_ARGS"].split()
-    assert extra[-4:] == [
-        "3",
-        "--max-weight-ratio=4",
-        "--l0-target-records",
-        "57240",
-    ]
-    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
-
-
+#: A row name of the US calibration diagnostics, as a loss weight names it.
 _INCOME_TAX_ROW = (
     "irs_soi.ty2022.historic_table_2.us.all.income_tax_liability_amount@2024"
 )
+#: The dense build's calibration diagnostics, whose row names the sparse
+#: build's per-target loss weights are checked against.
 _DENSE_DIAGNOSTICS = {
-    "release-out/rid/build/calibration_diagnostics.json": json.dumps(
+    "build/calibration_diagnostics.json": json.dumps(
         {"targets": [{"name": _INCOME_TAX_ROW}, {"name": "b@2024"}]}
     )
 }
 
 
-def test_the_sparse_cut_passes_target_loss_weights_on_a_root_of_its_own(
+def _option(argv: list[str], name: str) -> str:
+    return argv[argv.index(name) + 1]
+
+
+def test_every_run_makes_the_sparse_build_after_the_dense_one(
     tmp_path: Path,
 ) -> None:
-    argv = [*_DENSE_RELEASE_ARGV, "--target-loss-multiplier", "old@2024=9"]
-    entries = f" {_INCOME_TAX_ROW}=4   b@2024=2 "
-    digest = hashlib.sha256(f"b@2024=2 {_INCOME_TAX_ROW}=4".encode()).hexdigest()[:8]
-    weighted, paths = _sparse_cut(
-        tmp_path / "a",
-        release_argv=argv,
+    """Run, not read: once the dense release is accepted, the run dry-runs
+    and builds a sparse release of SPARSE_HOUSEHOLDS households: the dense
+    release's command without --dense-default-dataset, with
+    --l0-target-records, under a build ID, --out and --checkpoint-root of its
+    own. From then on the run names the sparse build, which it goes on to
+    certify, and keeps the dense build's values for the hand-offs. A --sample
+    run stops before the sparse stages."""
+    result, root = _after_the_dense_release(
+        tmp_path / "a", dry_run="1", after=_BUILD_VALUES
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REACHED_THE_CERTIFY_STAGE" in result.stdout
+    run = root / "run-abc"
+    assert _stages(root) == [
+        "configured sparse-release",
+        "configured sparse-release-dry-run",
+        "ran sparse-release-dry-run",
+        "ran sparse-release",
+    ]
+    dense = _recorded_argv(root, "release")
+    sparse = _recorded_argv(root, "sparse-release")
+    rid = _option(sparse, "--release-id")
+    assert rid != _DENSE_RID
+    assert rid.startswith("populace-us-2024-bbbbbbb-cccccccccccc-")
+    out = run / "sparse-57240-out" / rid
+    assert _option(sparse, "--out") == str(out)
+    assert _option(sparse, "--checkpoint-root") == str(run / "sparse-57240-checkpoints")
+    # Everything else is the dense release's command: its base, inputs and
+    # arguments, without --dense-default-dataset and with the household count.
+    seed = dense.index("--seed")
+    for name in ("--out", "--release-id", "--checkpoint-root"):
+        assert dense.index(name) < seed
+    replaced = {"--out", "--release-id", "--checkpoint-root"}
+
+    def fixed(argv: list[str]) -> list[str]:
+        kept = []
+        for index, token in enumerate(argv):
+            if token in replaced or (index and argv[index - 1] in replaced):
+                continue
+            kept.append(token)
+        return kept
+
+    dense_extras = dense[seed + 2 :]
+    assert dense_extras == _DENSE_EXTRA_ARGS.split()
+    assert (
+        fixed(sparse)[: fixed(sparse).index("--seed") + 2]
+        == fixed(dense)[: fixed(dense).index("--seed") + 2]
+    )
+    assert sparse[sparse.index("--seed") + 2 :] == [
+        "--maximum-microsim-batch-size",
+        "2000",
+        "--target-surface",
+        "national_state",
+        "--max-weight-ratio",
+        "7",
+        "--l0-target-records",
+        "57240",
+    ]
+    # The sparse dry run checks the sparse release's config.
+    dry = _recorded_argv(root, "sparse-release-dry-run")
+    assert dry[-4:] == [
+        "--release-config",
+        str(run / "sparse-release-config.json"),
+        "--json-out",
+        str(run / "sparse-release-dry-run.json"),
+    ]
+    values = _build_values(result)
+    assert values["RID"] == rid
+    assert values["REL_OUT"] == str(out)
+    assert values["REL_DIR"] == f"{out}/releases/microcosm-us-2024-national"
+    assert values["SPARSE_BUILT_HOUSEHOLDS"] == "57240"
+    assert values["SPARSE_DRY_RUN"].startswith("returncode=0")
+    assert values["DENSE_RID"] == _DENSE_RID
+    assert values["DENSE_REL_OUT"] == str(run / "release-out" / _DENSE_RID)
+    assert values["DENSE_BUILD_FAILED_GATES"] == "0"
+    assert values["DENSE_DRY_RUN"] == "not run"
+
+    # The sparse settings take the place of the dense release's weight cap
+    # and per-target loss weights, sorted, once their names are rows of the
+    # dense build's calibration diagnostics.
+    weighted, root = _after_the_dense_release(
+        tmp_path / "b",
+        ratio="10",
+        multipliers=f"b@2024=2 {_INCOME_TAX_ROW}=4",
         dense_files=_DENSE_DIAGNOSTICS,
-        env={
-            "SPARSE_CUT_HOUSEHOLDS": "100000",
-            "SPARSE_CUT_MAX_WEIGHT_RATIO": "8",
-            "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": entries,
-        },
     )
     assert weighted.returncode == 0, weighted.stdout + weighted.stderr
-    settings = _stub_settings(weighted.stdout)
-    extra = settings["RELEASE_EXTRA_ARGS"].split()
-    # The cut's weights replace the dense release's, sorted, after the cap.
-    assert "old@2024=9" not in extra
-    assert extra[-8:] == [
+    sparse = _recorded_argv(root, "sparse-release")
+    assert sparse[sparse.index("--seed") + 2 :] == [
+        "--maximum-microsim-batch-size",
+        "2000",
+        "--target-surface",
+        "national_state",
         "--l0-target-records",
-        "100000",
+        "57240",
         "--max-weight-ratio",
-        "8",
+        "10",
         "--target-loss-multiplier",
         "b@2024=2",
         "--target-loss-multiplier",
         f"{_INCOME_TAX_ROW}=4",
     ]
-    new_root = Path(f"{paths['dense_root']}-sparse-cut-100000-x8-tw{digest}")
-    assert settings["RUN_ROOT"] == str(new_root)
-    assert (new_root / "route_a.sparse_cut.env").is_file()
-    checked = paths["dense"] / "release-out/rid/build/calibration_diagnostics.json"
-    assert f"their names are rows of {checked}" in weighted.stdout
-
-    # The same weights in another order: the same digest, so a rerun resumes.
-    # Without the dense build's diagnostics the release checks the names.
-    reordered, paths = _sparse_cut(
-        tmp_path / "b",
-        release_argv=argv,
-        env={"SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": f"b@2024=2 {_INCOME_TAX_ROW}=4"},
+    # A name that is no row of the dense build's diagnostics stops the run
+    # before any sparse stage.
+    unknown, root = _after_the_dense_release(
+        tmp_path / "c",
+        multipliers="b@2024=2 zzz@2024=4",
+        dense_files=_DENSE_DIAGNOSTICS,
     )
-    assert reordered.returncode == 0, reordered.stdout + reordered.stderr
-    settings = _stub_settings(reordered.stdout)
-    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240-tw{digest}"
-    assert settings["RELEASE_EXTRA_ARGS"].split()[-4:] == [
-        "--target-loss-multiplier",
-        "b@2024=2",
-        "--target-loss-multiplier",
-        f"{_INCOME_TAX_ROW}=4",
-    ]
-    assert "left no calibration diagnostics" in reordered.stdout
+    assert unknown.returncode == 1, unknown.stdout + unknown.stderr
+    assert "no target of the dense build is named zzz@2024" in unknown.stdout
+    assert _stages(root) == []
 
-    # Unset, the dense release's own weights pass through untouched.
-    unweighted, paths = _sparse_cut(tmp_path / "c", release_argv=argv)
-    assert unweighted.returncode == 0, unweighted.stdout + unweighted.stderr
-    settings = _stub_settings(unweighted.stdout)
-    assert "old@2024=9" in settings["RELEASE_EXTRA_ARGS"].split()
-    assert settings["RUN_ROOT"] == f"{paths['dense_root']}-sparse-cut-57240"
+    # STOP_BEFORE_RELEASE=1 stops before the sparse release as before the
+    # dense one, after its dry run.
+    stopped, root = _after_the_dense_release(
+        tmp_path / "d", dry_run="1", stop_before_release="1"
+    )
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    assert _stages(root) == [
+        "configured sparse-release",
+        "configured sparse-release-dry-run",
+        "ran sparse-release-dry-run",
+    ]
+    assert "STOP_BEFORE_RELEASE=1: stopped before the sparse release" in (
+        stopped.stdout
+    )
+    assert (root / "run-abc" / "sparse-release.STOPPED").is_file()
+    assert "REACHED_THE_CERTIFY_STAGE" not in stopped.stdout
+    resumed, _ = _after_the_dense_release(tmp_path / "d", dry_run="1")
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert _stages(root)[-1] == "ran sparse-release"
+    assert not (root / "run-abc" / "sparse-release.STOPPED").exists()
+
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    dense_stage = 'run_stage release "0 $BUILT_FAILED_GATES_RC"'
+    sample_stop = 'log "ROUTE A SAMPLED: build $RID'
+    sparse_stage = 'run_stage sparse-release "0 $BUILT_FAILED_GATES_RC"'
+    assert sparse_stage in source
+    assert (
+        source.index(dense_stage)
+        < source.index(sample_stop)
+        < source.index(sparse_stage)
+        < source.index("run_stage certify 0")
+    )
+    # The commit check holds the release tool to the option it passes.
+    flags = run_driver_settings(tmp_path, {}, '\necho "$RELEASE_FLAGS"\n')
+    assert flags.returncode == 0, flags.stderr.decode()
+    assert "--l0-target-records" in flags.stdout.decode().split()
+
+
+def test_the_sparse_build_reuses_the_dense_release_target_frame(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the sparse release builds on the dense release's base,
+    and the dense release's compiled target frame is linked into the sparse
+    release's checkpoint root before its stages start, so it reuses the
+    compiled targets when their identity matches; the dense file is never
+    written. A frame already there is kept."""
+    frame = tmp_path / "a" / "run-root" / "run-abc" / "release-checkpoints"
+    frame.mkdir(parents=True)
+    frame = frame / "target_frame_checkpoint.h5"
+    frame.write_bytes(b"compiled targets\n")
+    result, root = _after_the_dense_release(tmp_path / "a", dry_run="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = root / "run-abc"
+    linked = run / "sparse-57240-checkpoints" / "target_frame_checkpoint.h5"
+    assert os.path.samefile(linked, frame)
+    assert frame.read_bytes() == b"compiled targets\n"
+    assert f"sparse release checkpoint: linked the target frame {frame}" in (
+        result.stdout
+    )
+    # Linked before the sparse stages start, its dry run included.
+    log = (root / "route_a.log").read_text()
+    assert log.index("linked the target frame") < log.index("sparse-release-dry-run")
+    sparse = _recorded_argv(root, "sparse-release")
+    dense = _recorded_argv(root, "release")
+    assert _option(sparse, "--checkpoint-root") == str(linked.parent)
+    for name in ("--base-h5", "--ledger-facts", "--ssi-take-up-prior-weight-basis"):
+        assert _option(sparse, name) == _option(dense, name)
+
+    kept_frame = tmp_path / "b" / "run-root" / "run-abc" / "sparse-57240-checkpoints"
+    kept_frame.mkdir(parents=True)
+    (kept_frame / "target_frame_checkpoint.h5").write_bytes(b"this build's own\n")
+    dense_frame = tmp_path / "b" / "run-root" / "run-abc" / "release-checkpoints"
+    dense_frame.mkdir()
+    (dense_frame / "target_frame_checkpoint.h5").write_bytes(b"compiled targets\n")
+    kept, _ = _after_the_dense_release(tmp_path / "b")
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert (kept_frame / "target_frame_checkpoint.h5").read_bytes() == (
+        b"this build's own\n"
+    )
+
+    absent, root = _after_the_dense_release(tmp_path / "c")
+    assert absent.returncode == 0, absent.stdout + absent.stderr
+    assert "the sparse release compiles its targets" in absent.stdout
+    assert not (
+        root / "run-abc" / "sparse-57240-checkpoints" / "target_frame_checkpoint.h5"
+    ).exists()
+    assert "ran sparse-release" in _stages(root)
+
+
+def test_certification_certifies_the_sparse_build(tmp_path: Path) -> None:
+    """Run, not read: certification, its preflight and the hand-off read the
+    sparse build, whose release stage decides whether it is certified in
+    report mode; the dense build is named beside it, not certified."""
+    result, root = _after_the_dense_release(
+        tmp_path / "a",
+        after=(
+            'echo "REL_OUT=$REL_OUT"\necho "REL_DIR=$REL_DIR"\n'
+            'certify_command\nprintf "CERTIFY %s\\n" "${CERTIFY_ARGV[*]}"\n'
+        ),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "REACHED_THE_CERTIFY_STAGE" in result.stdout
+    rid = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    out = root / "run-abc" / "sparse-57240-out" / rid
+    assert f"REL_OUT={out}\n" in result.stdout
+    assert f"REL_DIR={out}/releases/microcosm-us-2024-national\n" in result.stdout
+    assert (
+        "CERTIFY /fixture/with_hf_token.sh /fixture/agent-secret "
+        f"/fixture/worktree/.venv/bin/python -B tools/certify_build.py {out}\n"
+    ) in result.stdout
+
+    # A dense build that failed its release gates does not stop the sparse
+    # build's certification, which enforces its checks; a sparse build that
+    # failed them is certified in report mode.
+    dense_failed, root = _after_the_dense_release(
+        tmp_path / "b",
+        dense_returncode=3,
+        after='certify_command\nprintf "CERTIFY %s\\n" "${CERTIFY_ARGV[*]}"\n',
+    )
+    assert dense_failed.returncode == 0, dense_failed.stdout + dense_failed.stderr
+    assert "REACHED_THE_CERTIFY_STAGE" in dense_failed.stdout
+    assert "ran sparse-release" in _stages(root)
+    assert "--checks report" not in dense_failed.stdout
+    sparse_failed, failed_root = _after_the_dense_release(
+        tmp_path / "c",
+        sparse_returncode=3,
+        after='certify_command\nprintf "CERTIFY %s\\n" "${CERTIFY_ARGV[*]}"\n',
+    )
+    assert sparse_failed.returncode == 0, sparse_failed.stdout + sparse_failed.stderr
+    assert "REACHED_THE_CERTIFY_STAGE" in sparse_failed.stdout
+    failed_out = _option(_recorded_argv(failed_root, "sparse-release"), "--out")
+    assert f"tools/certify_build.py {failed_out} --checks report\n" in (
+        sparse_failed.stdout
+    )
+
+    # The hand-off names the certified sparse build, then the dense one.
+    dense_out = tmp_path / "d" / "dense-out"
+    done, root, _ = _release_stages(
+        tmp_path / "d",
+        sparse={
+            "SPARSE_BUILT_HOUSEHOLDS": "57240",
+            "SPARSE_KEPT_HOUSEHOLDS": "57198",
+            "SPARSE_SIZE": "57240 households asked for, 57198 kept",
+            "DENSE_RID": _DENSE_RID,
+            "DENSE_REL_OUT": str(dense_out),
+            "DENSE_BUILD_FAILED_GATES": "1",
+            "DENSE_DRY_RUN": "returncode=2 2026-12-27 10:00:00",
+        },
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    hand_off = json.loads((root / "ROUTE_A_DONE.json").read_text())
+    assert hand_off["release_build"] == "sparse"
+    assert hand_off["sparse_households"] == 57240
+    assert hand_off["sparse_households_kept"] == 57198
+    assert hand_off["release_id"] == _BUILD_ID
+    assert hand_off["build"] == _BUILD_ID
+    assert hand_off["release_dir"].endswith("/releases/microcosm-us-2024-national")
+    assert hand_off["dense_build"] == {
+        "release_id": _DENSE_RID,
+        "build_dir": str(dense_out),
+        "build_record": f"{dense_out}/build_record.json",
+        "release_gates_failed": True,
+        "release_dry_run": "returncode=2 2026-12-27 10:00:00",
+    }
+    assert "57240 households asked for, 57198 kept" in done.stdout
+
+
+def test_a_rerun_with_another_household_count_rebuilds_only_the_sparse_build(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: a rerun on the same RUN_ROOT with another
+    SPARSE_HOUSEHOLDS, weight cap or per-target loss weights sets the sparse
+    build and every stage that read it aside, and builds the sparse release
+    again under a new build ID, while the dense build stays accepted. The
+    sparse build's files stay on disk; with the same settings nothing runs
+    again."""
+    first, root = _after_the_dense_release(tmp_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    # The first sparse build was made a day earlier: a build ID names the
+    # second it was made in, and the reruns below run in the same one.
+    first = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    old = "populace-us-2024-bbbbbbb-cccccccccccc-20261226T120000Z"
+    command = run / "sparse-release-sup" / "COMMAND.json"
+    command.write_text(command.read_text().replace(first, old))
+    (run / "sparse-57240-out" / first).rename(run / "sparse-57240-out" / old)
+    old_out = run / "sparse-57240-out" / old
+    # The run went on to certify, verify, stage and upload the sparse build,
+    # and hand it over.
+    for stage in ("certify", "preflight-release", "verify", "stage-bundle", "upload"):
+        (run / f"{stage}-sup").mkdir()
+        (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
+    done_text = json.dumps({"state": "done", "build_commit": "c" * 40})
+    (root / "ROUTE_A_DONE.json").write_text(done_text)
+    (run / "stages.txt").unlink()
+
+    same, _ = _after_the_dense_release(tmp_path, release_pending="0")
+    assert same.returncode == 0, same.stdout + same.stderr
+    assert _stages(root) == []
+    assert not list(run.glob("*.set-aside-*"))
+
+    other, _ = _after_the_dense_release(
+        tmp_path, release_pending="0", households="100000"
+    )
+    assert other.returncode == 0, other.stdout + other.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    new = _recorded_argv(root, "sparse-release")
+    rid = _option(new, "--release-id")
+    assert rid != old
+    assert _option(new, "--l0-target-records") == "100000"
+    assert _option(new, "--out") == str(run / "sparse-100000-out" / rid)
+    for stage in (
+        "sparse-release",
+        "certify",
+        "preflight-release",
+        "verify",
+        "stage-bundle",
+        "upload",
+    ):
+        [aside] = run.glob(f"{stage}-sup.set-aside-*")
+        assert (aside / "ACCEPTED").is_file()
+        assert not (run / f"{stage}-sup").exists() or stage == "sparse-release"
+    [done] = run.glob("ROUTE_A_DONE.json.set-aside-*")
+    assert done.read_text() == done_text
+    assert not (root / "ROUTE_A_DONE.json").exists()
+    # The earlier sparse build's files, and the dense build, stay.
+    assert (old_out / "build_record.json").is_file()
+    assert (run / "release-sup" / "ACCEPTED").read_text().startswith("returncode=0")
+    assert "ran release" not in _stages(root)
+
+    assert "VERIFIED_INPUTS" not in other.stdout
+
+    # A run whose builds were both accepted hashed no input at its start, so
+    # it checks them before it builds the sparse release again.
+    (run / "stages.txt").unlink()
+    capped, _ = _after_the_dense_release(
+        tmp_path,
+        certify_only="1",
+        release_pending="0",
+        households="100000",
+        ratio="10",
+    )
+    assert capped.returncode == 0, capped.stdout + capped.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    assert _option(_recorded_argv(root, "sparse-release"), "--max-weight-ratio") == "10"
+    assert "VERIFIED_INPUTS" in capped.stdout
+
+    # The sparse build takes the dense build's release settings: with other
+    # ones than it was built with, the run stops before the sparse release.
+    (run / "stages.txt").unlink()
+    changed, _ = _after_the_dense_release(
+        tmp_path,
+        release_pending="0",
+        households="200000",
+        recorded_dense_extra_args="--target-surface national_state "
+        "--dense-default-dataset",
+    )
+    assert changed.returncode == 1, changed.stdout + changed.stderr
+    assert "with other release settings than route_a.env gives now" in (changed.stdout)
+    assert "ran sparse-release" not in _stages(root)
+
+
+def test_the_hand_off_names_the_dry_run_that_checked_the_sparse_build(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the run records what checked the sparse build's
+    settings as its release started, which the build-only hand-off reports. A sparse build made again without a dry
+    run (ROUTE_A_DRY_RUN=0) is reported so, not with the dry run an earlier
+    sparse build of other settings left on disk."""
+    first, root = _after_the_dense_release(tmp_path, dry_run="1", after=_BUILD_VALUES)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert _build_values(first)["SPARSE_DRY_RUN"].startswith("returncode=0")
+    (root / "run-abc" / "stages.txt").unlink()
+    again, _ = _after_the_dense_release(
+        tmp_path,
+        dry_run="0",
+        release_pending="0",
+        households="100000",
+        after=_BUILD_VALUES,
+    )
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    values = _build_values(again)
+    assert values["SPARSE_BUILT_HOUSEHOLDS"] == "100000"
+    assert values["SPARSE_DRY_RUN"] == "not run (ROUTE_A_DRY_RUN=0)"
+
+
+def test_the_hand_off_names_how_many_households_the_sparse_build_kept(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the release tool's search for the household count can
+    end elsewhere, so the hand-off and its log report the count asked for
+    (sparse_households) beside the count the build record says the H5 holds
+    (sparse_households_kept), or none when the record names none; the end
+    stages' hand-off writes them (test_certification_certifies_the_sparse_build)."""
+    record = {"manifest": {"default_dataset": {"n_exported_households": 57198}}}
+    kept, root = _after_the_dense_release(
+        tmp_path / "a", sparse_build_record=json.dumps(record), after=_BUILD_VALUES
+    )
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    values = _build_values(kept)
+    assert values["SPARSE_BUILT_HOUSEHOLDS"] == "57240"
+    assert values["SPARSE_KEPT_HOUSEHOLDS"] == "57198"
+    assert "57240 households asked for, 57198 kept" in kept.stdout
+
+    unnamed, root = _after_the_dense_release(tmp_path / "b", after=_BUILD_VALUES)
+    assert unnamed.returncode == 0, unnamed.stdout + unnamed.stderr
+    values = _build_values(unnamed)
+    assert values["SPARSE_BUILT_HOUSEHOLDS"] == "57240"
+    assert values["SPARSE_KEPT_HOUSEHOLDS"] == ""
+    assert "57240 households asked for; its build record names no count kept" in (
+        unnamed.stdout
+    )
+
+
+def test_a_sparse_build_that_cannot_be_set_aside_stops_the_run(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: when the earlier sparse build cannot be moved aside,
+    the run stops before it records the new sparse settings, so the next run
+    still finds the earlier build made for other settings, and builds the new
+    one once the move works."""
+    first, root = _after_the_dense_release(tmp_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    (run / "stages.txt").unlink()
+    refusing_move = (
+        "mv() {\n"
+        '  case "$1" in */sparse-release-sup) echo "mv: refused" >&2; return 1 ;; esac\n'
+        '  command mv "$@"\n'
+        "}\n"
+    )
+    stopped, _ = _after_the_dense_release(
+        tmp_path, release_pending="0", households="60000", before=refusing_move
+    )
+    assert stopped.returncode == 1, stopped.stdout + stopped.stderr
+    assert "could not set aside" in stopped.stdout
+    assert "ran sparse-release" not in _stages(root)
+    assert "households=57240 " in (run / "sparse-release.settings").read_text()
+
+    (run / "stages.txt").unlink()
+    again, _ = _after_the_dense_release(
+        tmp_path, release_pending="0", households="60000"
+    )
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    assert _option(_recorded_argv(root, "sparse-release"), "--l0-target-records") == (
+        "60000"
+    )
+
+
+def test_a_sparse_build_from_another_dense_build_is_made_again(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the sparse build is kept only for the dense build it was
+    made from, as recorded in sparse-release.settings; with the same sparse
+    settings, a sparse build recorded as made from another dense build is set
+    aside and made again."""
+    first, root = _after_the_dense_release(tmp_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    old = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    settings = run / "sparse-release.settings"
+    settings.write_text(
+        settings.read_text().replace(
+            f"dense_build={_DENSE_RID}", "dense_build=populace-us-2024-another"
+        )
+    )
+    (run / "stages.txt").unlink()
+    again, _ = _after_the_dense_release(tmp_path, release_pending="0")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    [aside] = run.glob("sparse-release-sup.set-aside-*")
+    assert old in (aside / "COMMAND.json").read_text()
+    assert f"dense_build={_DENSE_RID}\n" in settings.read_text()
+
+
+def test_a_sparse_release_stops_when_the_dense_builds_inputs_changed(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the sparse release reads the dense build's inputs, so a
+    run whose release inputs digest differs from the one the dense build was
+    made with stops before the sparse release, and sets nothing aside."""
+    first, root = _after_the_dense_release(tmp_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    (run / "release-inputs.key").write_text("inputs-0\n")
+    (run / "stages.txt").unlink()
+    changed, _ = _after_the_dense_release(
+        tmp_path, release_pending="0", households="100000"
+    )
+    assert changed.returncode == 1, changed.stdout + changed.stderr
+    assert (
+        "was built from other release inputs than the sparse release would read now"
+        in (changed.stdout)
+    )
+    assert "ran sparse-release" not in _stages(root)
+    assert not list(run.glob("*.set-aside-*"))
+
+
+def test_a_stop_before_the_sparse_release_keeps_the_earlier_sparse_build(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: a rerun with other sparse settings that stops before
+    the sparse release (STOP_BEFORE_RELEASE=1) sets nothing aside, so the
+    earlier sparse build, its certification and its hand-off stay accepted,
+    and a run with the earlier settings again builds nothing."""
+    first, root = _after_the_dense_release(tmp_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+    run = root / "run-abc"
+    old = _option(_recorded_argv(root, "sparse-release"), "--release-id")
+    (run / "certify-sup").mkdir()
+    (run / "certify-sup" / "ACCEPTED").write_text("returncode=0\n")
+    done_text = json.dumps({"state": "done", "build_commit": "c" * 40})
+    (root / "ROUTE_A_DONE.json").write_text(done_text)
+    (run / "stages.txt").unlink()
+
+    stopped, _ = _after_the_dense_release(
+        tmp_path,
+        release_pending="0",
+        households="100000",
+        stop_before_release="1",
+    )
+    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
+    assert "STOP_BEFORE_RELEASE=1: stopped before the sparse release" in (
+        stopped.stdout
+    )
+    assert not list(run.glob("*.set-aside-*"))
+    assert _option(_recorded_argv(root, "sparse-release"), "--release-id") == old
+    assert (run / "certify-sup" / "ACCEPTED").is_file()
+    assert (root / "ROUTE_A_DONE.json").read_text() == done_text
+    assert "households=57240 " in (run / "sparse-release.settings").read_text()
+
+    (run / "stages.txt").unlink()
+    kept, _ = _after_the_dense_release(tmp_path, release_pending="0")
+    assert kept.returncode == 0, kept.stdout + kept.stderr
+    assert _stages(root) == []
+    assert not list(run.glob("*.set-aside-*"))
+
+
+def test_the_hand_off_names_the_dry_run_that_checked_the_dense_build(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: the dense build in the hand-off is reported with what
+    checked its settings as its release started (release-dry-run.result),
+    not with a dry run of other settings left on disk."""
+    run = tmp_path / "run-root" / "run-abc"
+    (run / "release-dry-run-sup").mkdir(parents=True)
+    (run / "release-dry-run-sup" / "ACCEPTED").write_text(
+        "returncode=0 2026-12-20 12:00:00\n"
+    )
+    (run / "release-dry-run.result").write_text("not run (ROUTE_A_DRY_RUN=0)\n")
+    result, root = _after_the_dense_release(tmp_path, after=_BUILD_VALUES)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _build_values(result)["DENSE_DRY_RUN"] == "not run (ROUTE_A_DRY_RUN=0)"
+
+
+def test_a_sparse_release_sets_aside_the_stages_another_build_left(
+    tmp_path: Path,
+) -> None:
+    """Run, not read: stages that read a build, left in a run that has no
+    sparse build for these settings (a run stopped while it set an earlier
+    sparse build aside), read another build than the sparse release makes
+    now. The sparse release sets them aside with this run's hand-off files,
+    and keeps them on disk, so certification, the preflights, verification,
+    staging and the upload run on the sparse build. A hand-off file another commit's run wrote in the same
+    RUN_ROOT stays where it is."""
+    root = tmp_path / "run-root"
+    run = root / "run-abc"
+    for stage in (
+        "probe-sample",
+        "probe",
+        "certify",
+        "preflight-release",
+        "verify",
+        "stage-bundle",
+        "upload",
+    ):
+        (run / f"{stage}-sup").mkdir(parents=True)
+        (run / f"{stage}-sup" / "ACCEPTED").write_text("returncode=0\n")
+    (run / "probe").mkdir()
+    done_text = json.dumps({"state": "done", "build_commit": "c" * 40})
+    (root / "ROUTE_A_DONE.json").write_text(done_text)
+    other_commit = json.dumps({"state": "built", "build_commit": "a" * 40})
+    (root / "ROUTE_A_BUILT.json").write_text(other_commit)
+    result, root = _after_the_dense_release(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _stages(root) == ["configured sparse-release", "ran sparse-release"]
+    for stage in (
+        "probe-sample",
+        "probe",
+        "certify",
+        "preflight-release",
+        "verify",
+        "stage-bundle",
+        "upload",
+    ):
+        assert not (run / f"{stage}-sup").exists()
+        [aside] = run.glob(f"{stage}-sup.set-aside-*")
+        assert (aside / "ACCEPTED").is_file()
+    assert not (run / "probe").exists()
+    assert len(list(run.glob("probe.set-aside-*"))) == 1
+    assert not (root / "ROUTE_A_DONE.json").exists()
+    [done] = run.glob("ROUTE_A_DONE.json.set-aside-*")
+    assert done.read_text() == done_text
+    assert (root / "ROUTE_A_BUILT.json").read_text() == other_commit
+    assert not list(run.glob("ROUTE_A_BUILT.json.set-aside-*"))
+    assert "REACHED_THE_CERTIFY_STAGE" in result.stdout
 
 
 @pytest.mark.parametrize(
-    ("case", "message"),
+    ("overrides", "arguments", "message"),
     [
-        ("not-dense", "that release was not the dense arm"),
-        ("no-config", "has no release-config.json"),
-        ("unaccepted", "no accepted base at"),
-        ("same-root", "needs a RUN_ROOT of its own"),
-        ("no-from-run", "set SPARSE_CUT_FROM_RUN to the dense run's directory"),
-        ("no-households", "set SPARSE_CUT_HOUSEHOLDS to the household count"),
-        ("households", "SPARSE_CUT_HOUSEHOLDS must be a positive household count"),
-        ("cap-one", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
-        ("cap-text", "SPARSE_CUT_MAX_WEIGHT_RATIO must be a number above 1"),
-        ("relative", "must be an absolute path"),
-        ("spaces", "cannot pass through RELEASE_EXTRA_ARGS"),
-        ("weights-format", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
-        ("weights-period", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
-        ("weights-zero", "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS must be"),
-        ("weights-twice", "'b@2024' is named twice"),
-        ("weights-unknown", "no target of the dense build is named zzz@2024"),
+        ({"SPARSE_HOUSEHOLDS": ""}, (), "set SPARSE_HOUSEHOLDS"),
+        ({"SPARSE_HOUSEHOLDS": ""}, ("--rebuild",), "set SPARSE_HOUSEHOLDS"),
+        ({"SPARSE_HOUSEHOLDS": ""}, ("--resolve",), "set SPARSE_HOUSEHOLDS"),
+        ({"SPARSE_HOUSEHOLDS": "0"}, (), "a whole number of households above 0"),
+        ({"SPARSE_HOUSEHOLDS": "57k"}, (), "a whole number of households above 0"),
+        ({"SPARSE_HOUSEHOLDS": "-5"}, (), "a whole number of households above 0"),
+        ({"SPARSE_HOUSEHOLDS": "1.5"}, (), "a whole number of households above 0"),
+        ({"SPARSE_HOUSEHOLDS": "057240"}, (), "a whole number of households above 0"),
+        ({"SPARSE_MAX_WEIGHT_RATIO": "1"}, (), "must be a number above 1"),
+        ({"SPARSE_MAX_WEIGHT_RATIO": "10x"}, (), "must be a number above 1"),
+        (
+            {"SPARSE_TARGET_LOSS_MULTIPLIERS": "b@2024"},
+            (),
+            "is not NAME@PERIOD=MULTIPLIER with a positive multiplier",
+        ),
+        (
+            {"SPARSE_TARGET_LOSS_MULTIPLIERS": "b=4"},
+            (),
+            "is not NAME@PERIOD=MULTIPLIER with a positive multiplier",
+        ),
+        (
+            {"SPARSE_TARGET_LOSS_MULTIPLIERS": "b@2024=0"},
+            (),
+            "is not NAME@PERIOD=MULTIPLIER with a positive multiplier",
+        ),
+        (
+            {"SPARSE_TARGET_LOSS_MULTIPLIERS": "b@2024=2 b@2024=3"},
+            (),
+            "'b@2024' is named twice",
+        ),
+        ({"SPARSE_CUT_HOUSEHOLDS": "57240"}, (), "SPARSE_CUT_HOUSEHOLDS is retired"),
+        (
+            {"SPARSE_CUT_FROM_RUN": "/runs/run-abc"},
+            (),
+            "SPARSE_CUT_FROM_RUN is retired",
+        ),
+        (
+            {"SPARSE_CUT_MAX_WEIGHT_RATIO": "10"},
+            (),
+            "SPARSE_CUT_MAX_WEIGHT_RATIO is retired",
+        ),
+        (
+            {"SPARSE_CUT_TARGET_LOSS_MULTIPLIERS": "b@2024=2"},
+            (),
+            "SPARSE_CUT_TARGET_LOSS_MULTIPLIERS is retired",
+        ),
+        ({"SPARSE_CUT_RUN_ROOT": "/runs/sparse"}, (), "SPARSE_CUT_RUN_ROOT is retired"),
+        # The first release is the dense build, of every household: a
+        # household count in its arguments would make it a sparse one.
+        (
+            {
+                "RELEASE_EXTRA_ARGS": "--target-surface national_state --l0-target-records 40000"
+            },
+            (),
+            "RELEASE_EXTRA_ARGS may not carry --l0-target-records",
+        ),
+        (
+            {"RELEASE_EXTRA_ARGS": "--l0-target-records=40000"},
+            (),
+            "RELEASE_EXTRA_ARGS may not carry --l0-target-records",
+        ),
     ],
 )
-def test_the_sparse_cut_refuses_before_the_driver_runs(
-    tmp_path: Path, case: str, message: str
+def test_sparse_households_is_required(
+    tmp_path: Path, overrides: dict[str, str], arguments: tuple[str, ...], message: str
 ) -> None:
-    argv = list(_DENSE_RELEASE_ARGV)
-    env: dict[str, str | None] = {}
-    weights = {
-        "weights-format": "b@2024",
-        "weights-period": "b=4",
-        "weights-zero": "b@2024=0",
-        "weights-twice": "b@2024=2 b@2024=3",
-        "weights-unknown": "b@2024=2 zzz@2024=4",
-    }
-    if case in weights:
-        env["SPARSE_CUT_TARGET_LOSS_MULTIPLIERS"] = weights[case]
-    if case == "not-dense":
-        argv.remove("--dense-default-dataset")
-    if case == "spaces":
-        argv.append("/path with spaces.h5")
-    if case == "same-root":
-        env["SPARSE_CUT_RUN_ROOT"] = str(tmp_path / "dense-root")
-    if case == "no-from-run":
-        env["SPARSE_CUT_FROM_RUN"] = None
-    if case == "no-households":
-        env["SPARSE_CUT_HOUSEHOLDS"] = None
-    if case == "households":
-        env["SPARSE_CUT_HOUSEHOLDS"] = "57k"
-    if case == "cap-one":
-        env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "1"
-    if case == "cap-text":
-        env["SPARSE_CUT_MAX_WEIGHT_RATIO"] = "10x"
-    if case == "relative":
-        env["SPARSE_CUT_FROM_RUN"] = "dense-root/run-12693b9db03d"
-    if case in ("no-config", "unaccepted"):
-        # Another directory than the dense run's, which lacks what it needs.
-        other = tmp_path / "elsewhere" / "run-12693b9db03d"
-        (other / "base-sup").mkdir(parents=True)
-        (other / "base.sha256").write_text("0" * 64 + "  base.h5\n")
-        if case == "no-config":
-            (other / "base-sup" / "ACCEPTED").write_text("returncode=0\n")
-        env["SPARSE_CUT_FROM_RUN"] = str(other)
-    result, _ = _sparse_cut(
-        tmp_path, release_argv=argv, env=env, dense_files=_DENSE_DIAGNOSTICS
+    """A run that builds needs SPARSE_HOUSEHOLDS, a whole number of households
+    above 0, and refuses a sparse setting it cannot use, or one that
+    tools/route_a/sparse_cut.sh read, before any stage."""
+    result = run_driver_settings(
+        tmp_path, overrides, "\necho SETTINGS_READ\n", arguments
     )
-    assert result.returncode == 64, result.stdout + result.stderr
-    assert message in result.stderr
-    assert "ARGS" not in result.stdout
+    assert result.returncode == 64, result.stdout.decode() + result.stderr.decode()
+    assert message in result.stderr.decode()
+    assert b"SETTINGS_READ" not in result.stdout
+    if "is retired" in message:
+        assert "tools/route_a/sparse_cut.sh" in result.stderr.decode()
 
 
-def test_the_readme_documents_the_sparse_cut_and_another_runs_base() -> None:
+@pytest.mark.parametrize(
+    ("overrides", "arguments"),
+    [
+        ({}, ()),
+        ({"SPARSE_MAX_WEIGHT_RATIO": "10", "SPARSE_HOUSEHOLDS": "100000"}, ()),
+        # A run that builds no sparse build needs no household count.
+        ({"SPARSE_HOUSEHOLDS": ""}, ("--probe",)),
+        (
+            {
+                "SPARSE_HOUSEHOLDS": "",
+                "SAMPLE_BASE_H5": "/fixture/base.h5",
+                "SAMPLE_BASE_SHA": "a" * 64,
+            },
+            ("--sample",),
+        ),
+    ],
+)
+def test_a_run_reads_the_sparse_settings_it_needs(
+    tmp_path: Path, overrides: dict[str, str], arguments: tuple[str, ...]
+) -> None:
+    result = run_driver_settings(
+        tmp_path,
+        overrides,
+        '\necho "SETTINGS_READ $SPARSE_TARGET_LOSS_MULTIPLIERS"\n',
+        arguments,
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert b"SETTINGS_READ" in result.stdout
+
+
+def test_the_sparse_loss_weights_are_sorted_once_read(tmp_path: Path) -> None:
+    result = run_driver_settings(
+        tmp_path,
+        {"SPARSE_TARGET_LOSS_MULTIPLIERS": f" {_INCOME_TAX_ROW}=4   b@2024=2 "},
+        '\necho "WEIGHTS=$SPARSE_TARGET_LOSS_MULTIPLIERS"\n',
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert f"WEIGHTS=b@2024=2 {_INCOME_TAX_ROW}=4\n" in result.stdout.decode()
+
+
+@pytest.mark.parametrize(
+    ("ratio", "multipliers", "read_as"),
+    [
+        ("10", "b@2024=2", "max_weight_ratio=10 target_loss_multipliers=b@2024=2"),
+        (
+            "10.0",
+            "b@2024=2.0",
+            "max_weight_ratio=10 target_loss_multipliers=b@2024=2",
+        ),
+        (
+            "010.50",
+            f"b@2024=02.250 {_INCOME_TAX_ROW}=4.00",
+            "max_weight_ratio=10.5 target_loss_multipliers="
+            f"b@2024=2.25 {_INCOME_TAX_ROW}=4",
+        ),
+    ],
+)
+def test_the_sparse_settings_are_compared_as_numbers(
+    tmp_path: Path, ratio: str, multipliers: str, read_as: str
+) -> None:
+    """The sparse settings a sparse build was made with are compared as
+    numbers: each number is read in its plain form, which sparse_settings
+    records, so 10 and 10.0 are the same weight cap and a rerun keeps the
+    sparse build made with either (the coordinator's answer to Vahid's review
+    of #2412)."""
+    result = run_driver_settings(
+        tmp_path,
+        {
+            "SPARSE_MAX_WEIGHT_RATIO": ratio,
+            "SPARSE_TARGET_LOSS_MULTIPLIERS": multipliers,
+        },
+        '\necho "KEY=max_weight_ratio=$SPARSE_MAX_WEIGHT_RATIO '
+        'target_loss_multipliers=$SPARSE_TARGET_LOSS_MULTIPLIERS"\n',
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert f"KEY={read_as}\n" in result.stdout.decode()
+
+
+def test_the_readme_documents_the_sparse_build_and_another_runs_base() -> None:
     readme = " ".join((ROUTE_A_TOOLS / "README.md").read_text(encoding="utf-8").split())
     assert "## Building on another run's base" in readme
-    assert "tools/route_a/sparse_cut.sh" in readme
+    assert "## The sparse national build" in readme
+    for setting in (
+        "SPARSE_HOUSEHOLDS",
+        "SPARSE_MAX_WEIGHT_RATIO",
+        "SPARSE_TARGET_LOSS_MULTIPLIERS",
+    ):
+        assert f"`{setting}`" in readme
     assert "BASE_FROM_RUN" in readme
+    example = (ROUTE_A_TOOLS / "route_a.env.example").read_text(encoding="utf-8")
+    assert ': "${SPARSE_HOUSEHOLDS:=' in example
 
 
 # ---------------------------------------------------------------------------
@@ -3863,8 +4378,8 @@ def test_route_a_passes_checks_only_when_not_enforce(
     if passed:
         given = release.index("--checks")
         assert release[given : given + 2] == passed
-        # Before --seed: sparse_cut.sh takes what follows --seed in a dense
-        # release's command as its extra arguments, which may not carry it.
+        # Before --seed, where it has always been: a rerun keeps an accepted
+        # build only while its recorded command is the one the driver gives.
         assert given < release.index("--seed")
 
     flags = run_driver_settings(
@@ -3926,7 +4441,7 @@ def _release_start(
         "LOG": str(run.parent / "route_a.log"),
         "RELEASE_PENDING": "1",
         "ROUTE_A_DRY_RUN": "1",
-        "ROUTE_A_CHECKS": checks,
+        "ROUTE_A_BUILD_CHECKS": checks,
         "BUILT_FAILED_GATES_RC": "3",
     }
     helpers = source[source.index("log() {") : source.index("free_bytes() {")]
@@ -3955,7 +4470,7 @@ def _preflight_sections(
     ]
     on_build = source[
         source.index("# --- 7. Release-gate preflight against the built release") : (
-            source.index("# --- 8. Publisher preflight")
+            source.index("# --- 8. Verification")
         )
     ]
     run_root = tmp_path / "run-root"
@@ -3963,7 +4478,7 @@ def _preflight_sections(
     run.mkdir(parents=True)
     settings = {
         "MODE": "run",
-        "ROUTE_A_CHECKS": checks,
+        "ROUTE_A_BUILD_CHECKS": checks,
         "PREFLIGHT_NEW_LINEAGE_ARGS": "--new-lineage",
         "RUN_ROOT": str(run_root),
         "RUN": str(run),
@@ -4006,8 +4521,7 @@ def test_route_a_runs_the_dry_run_and_preflights_by_checks_mode(
     checks, and a release started without it records why. The preflight-base
     and preflight-release stages accept 0 and 2 at enforce; at report they run
     with --checks report and also accept 1, a failure they still report; at
-    skip neither runs, the build-only hand-off says so, and the run may not
-    certify. At report the run certifies at the evidence tier only."""
+    skip neither runs, and the build-only hand-off of a skip run says so."""
     enforcing = checks == "enforce"
 
     dry_run, run = _dry_run_left_by_a_stopped_driver(
@@ -4043,46 +4557,13 @@ def test_route_a_runs_the_dry_run_and_preflights_by_checks_mode(
         if not enforcing:
             assert argv[argv.index("--checks") + 1] == "report"
 
-    built, root = _after_the_release_stage(
-        tmp_path / "built", returncode=0, certify="0", checks=checks
-    )
-    assert built.returncode == 0, built.stdout + built.stderr
-    hand_off = json.loads((root / "ROUTE_A_BUILT.json").read_text())
-    assert hand_off["preflight_base"] == (
-        "not run (ROUTE_A_CHECKS=skip)" if checks == "skip" else "BLOCKED"
-    )
-
-    (tmp_path / "certify").mkdir()
-    for overrides, arguments in (
-        ({"ROUTE_A_CHECKS": checks, "ROUTE_A_CERTIFY": "1"}, ()),
-        ({"ROUTE_A_CHECKS": checks}, ("--certify",)),
-    ):
-        certify = run_driver_settings(
-            tmp_path / "certify", overrides, "\necho STARTED\n", arguments
-        )
-        if enforcing:
-            assert certify.returncode == 0, certify.stderr.decode()
-            assert "STARTED" in certify.stdout.decode()
-        else:
-            # At the default tier, certified: a report build's checks, or its
-            # base's, may have failed without stopping it (review of
-            # microcosm#2293).
-            assert certify.returncode == 64
-            assert f"ROUTE_A_CHECKS={checks}" in certify.stderr.decode()
-            assert "STARTED" not in certify.stdout.decode()
-        evidence = run_driver_settings(
-            tmp_path / "certify",
-            {**overrides, "ROUTE_A_CERTIFY_TIER": "evidence"},
-            "\necho STARTED\n",
-            arguments,
-        )
-        if checks == "skip":
-            assert evidence.returncode == 64
-            assert "ROUTE_A_CHECKS=skip" in evidence.stderr.decode()
-            assert "STARTED" not in evidence.stdout.decode()
-        else:
-            assert evidence.returncode == 0, evidence.stderr.decode()
-            assert "STARTED" in evidence.stdout.decode()
+    if checks == "skip":
+        built, root, calls = _release_stages(tmp_path / "built", build_mode=checks)
+        assert built.returncode == 3, built.stdout + built.stderr
+        assert calls == []
+        hand_off = json.loads((root / "ROUTE_A_BUILT.json").read_text())
+        assert hand_off["preflight_base"] == "not run (ROUTE_A_CHECKS=skip)"
+        assert hand_off["release_dry_run"] == "not run (ROUTE_A_CHECKS=skip)"
 
 
 @pytest.mark.parametrize(
@@ -4164,6 +4645,67 @@ def test_route_a_refuses_a_base_built_with_relaxed_checks(
 
 
 @pytest.mark.parametrize(
+    ("recorded", "checks", "refused"),
+    [
+        ((), "enforce", False),
+        ((), "skip", False),
+        (("--checks", "report"), "report", False),
+        (("--checks", "report"), "enforce", True),
+        (("--checks", "skip"), "skip", False),
+        (("--checks", "skip"), "enforce", True),
+        (("--checks", "skip"), "report", True),
+        (("--checks", "skip"), "build=enforce promotion=skip", True),
+    ],
+)
+def test_route_a_refuses_a_relaxed_base_its_run_root_accepted(
+    tmp_path: Path, recorded: tuple[str, ...], checks: str, refused: bool
+) -> None:
+    """A run builds on the base its own RUN_ROOT accepted only under the rule
+    BASE_FROM_RUN follows: a base whose checks were relaxed is used only by a
+    run whose build mode is relaxed the same way. Otherwise the run would
+    certify for days a build whose verification takes the base's mode, the
+    least strict, and fails its build group; --rebuild keeps the base, so the
+    run stops at its start (review round 3 of tracker task 3.1 · 6)."""
+    run = _accepted_base_run(
+        tmp_path / "run-root", base_argv=_recorded_base_argv(*recorded)
+    )
+    (tmp_path / "run_root").mkdir()
+    result = run_driver_settings(
+        tmp_path,
+        {"ROUTE_A_CHECKS": checks},
+        f"\nrefuse_a_relaxed_accepted_base {shlex.quote(str(run))}\necho STARTED\n",
+    )
+    output = result.stdout.decode()
+    if not refused:
+        assert result.returncode == 0, output + result.stderr.decode()
+        assert "STARTED" in output
+        return
+    assert result.returncode == 1, output + result.stderr.decode()
+    assert "STARTED" not in output
+    mode = recorded[-1]
+    assert f"was built with --checks {mode}" in output
+    assert "under a fresh RUN_ROOT without BASE_FROM_RUN" in output
+    assert "--rebuild keeps the base" in output
+    assert (tmp_path / "run_root" / "ROUTE_A_FAILED").is_file()
+
+
+def test_route_a_checks_its_own_accepted_base_before_hashing_inputs() -> None:
+    """Every run that builds checks the base its RUN_ROOT accepted before it
+    hashes any input or starts a stage; a run on BASE_FROM_RUN builds on
+    another run's base, which the settings check refuses on the same rule."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    real_run = source[source.index("# Real run.") :]
+    call = (
+        'if [ "$MODE" = run ] && [ -z "${BASE_FROM_RUN:-}" ]; then\n'
+        '  refuse_a_relaxed_accepted_base "$RUN_ROOT/run-${C:0:12}"\n'
+        "fi\n"
+    )
+    assert real_run.count(call) == 1
+    assert real_run.index(call) < real_run.index("CERTIFY_ONLY=0\n")
+    assert real_run.index(call) < real_run.index("  verify_inputs\n")
+
+
+@pytest.mark.parametrize(
     "launcher",
     [
         [str(ROUTE_A_TOOLS / "with_hf_token.sh"), "/earlier/bin/agent-secret"],
@@ -4210,3 +4752,1389 @@ def test_the_example_and_readme_document_the_checks_setting() -> None:
     for retired in ("RELEASE_DESPITE_PREFLIGHT_FAIL", "QRF_TAIL_EXCLUSIONS"):
         assert f"`{retired}`" in flowed
     assert "qrf_tail_reviewed_exclusions.json" in flowed
+
+
+# ---------------------------------------------------------------------------
+# Every run ends in verification, staging and upload (tracker task 3.1 · 6)
+# ---------------------------------------------------------------------------
+
+#: The US national release's repository, which Route A uploads to.
+_US_RELEASE_REPOSITORY = "policyengine/populace-us"
+_US_NATIONAL_RELEASE = "microcosm-us-2024-national"
+#: The token the fake secret store gives for the builder's item.
+_BUILDER_TOKEN = "fixture-builder-token"
+_BUILD_ID = "populace-us-2024-x"
+#: The release stage's telemetry run, which its build record names.
+_TELEMETRY_RUN_ID = "populace-us-2024-x-telemetry"
+#: The fake of every command a stage after the release runs. It records its
+#: call, then does what the real command does to the files the driver reads.
+_FAKE_STAGE_COMMAND = """
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+fixture = Path(os.environ["ROUTE_A_FAKE_FIXTURE"])
+command = Path(sys.argv[0]).name
+arguments = sys.argv[1:]
+if command == "python":
+    # "python -B tools/<tool>.py ...": the tool is the command.
+    command = Path(arguments[1]).name
+    arguments = arguments[2:]
+watched = ("HF_TOKEN", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "UV")
+with (fixture / "calls.jsonl").open("a", encoding="utf-8") as calls:
+    calls.write(
+        json.dumps(
+            {
+                "command": command,
+                "argv": arguments,
+                "env": {name: os.environ.get(name) for name in watched},
+            }
+        )
+        + "\\n"
+    )
+settings = json.loads((fixture / "settings.json").read_text(encoding="utf-8"))
+
+
+def option(name):
+    return arguments[arguments.index(name) + 1]
+
+
+if command == "certify_build.py":
+    release_dir = Path(arguments[0]) / "releases" / settings["release"]
+    release_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {"release": settings["release"], "build": settings["build"]}
+    (release_dir / "release_manifest.json").write_text(json.dumps(manifest))
+    (release_dir / "national_release.check_results.json").write_text("{}")
+elif command == "preflight_us_release_gates.py":
+    report = Path(option("--json-out"))
+    report.write_text("{}")
+    report.with_name(report.stem + ".check_results.json").write_text("{}")
+elif command == "microcosm-verify-release-build":
+    if settings.get("verify_writes_nothing"):
+        # A failed token lookup in the wrapper, or a crash: exit 1, as a
+        # failed report does, with no report written.
+        sys.exit(1)
+    # The report names what verification was given, as a real report's
+    # check results and promotion group do.
+    given = [
+        arguments[index + 1]
+        for index, word in enumerate(arguments)
+        if word == "--part-results"
+    ]
+    report = {
+        **settings["report"],
+        "fixture_given": {
+            "checks": option("--checks"),
+            "part_results": {
+                part: hashlib.sha256(Path(part).read_bytes()).hexdigest()
+                for part in given
+            },
+        },
+    }
+    report_path = Path(arguments[0]) / "verification_report.json"
+    report_path.write_text(json.dumps(report))
+    # The release manifest lists the report, as verification does.
+    manifest_path = Path(arguments[0]) / "release_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["artifacts"] = {
+        "verification_report.json": {
+            "path": "verification_report.json",
+            "role": "verification_report",
+            "repo_id": settings["repository"],
+            "sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
+        }
+    }
+    manifest_path.write_text(json.dumps(manifest))
+    sys.exit(0 if report["verdict"] == "passed" else 1)
+elif command == "microcosm-stage-release-build":
+    if settings.get("stage_error"):
+        print(settings["stage_error"], file=sys.stderr)
+        sys.exit(1)
+    # The staging repository holds one file per staged run, with the digest
+    # of the report staged there. A run that holds this build with another
+    # report refuses it, as the real command does; without --run-id the
+    # bundle is staged under the command's own run ID.
+    release_dir = Path(arguments[0])
+    report_sha256 = hashlib.sha256(
+        (release_dir / "verification_report.json").read_bytes()
+    ).hexdigest()
+    if "--run-id" in arguments:
+        run_id = option("--run-id")
+    else:
+        from microcosm.build.build_folder_staging import default_staged_run_id
+
+        run_id = default_staged_run_id(
+            release_dir, artifact_root=option("--artifact-root")
+        )
+    held = fixture / "staged" / run_id
+    if held.is_file() and held.read_text() != report_sha256:
+        print(
+            f"error: staged/{run_id}/ already holds build {settings['build']} "
+            "with another verification report",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    held.parent.mkdir(exist_ok=True)
+    held.write_text(report_sha256)
+    print(json.dumps({"mode": "staged", "run_id": run_id}))
+elif command == "microcosm-publish-release-build":
+    if settings.get("upload_fails"):
+        sys.exit(1)
+    current = settings["report"]["groups"]["promotion"]["verdict"] == "passed"
+    if settings.get("upload_keeps_it_not_current"):
+        current = False
+    if settings.get("upload_reason"):
+        outcome = {"current": current, "not_current_reason": settings["upload_reason"]}
+        print(json.dumps(outcome, indent=2))
+    (fixture / "hub.txt").write_text(f"1 {int(current)}\\n")
+    if settings.get("upload_fails_after_listing"):
+        # Its own check after the hand-over failed.
+        sys.exit(1)
+"""
+
+
+#: What staged/<run ID>/ holds in the fake staging repository that the fake
+#: staging command writes, in place of the driver's read of the Hub.
+_FAKE_STAGED_STATE = """
+staged_state() {
+  "$PY" - "$ROUTE_A_FAKE_FIXTURE/staged/$1" "$REL_DIR/verification_report.json" <<'EOF'
+import hashlib
+import sys
+from pathlib import Path
+
+held, report = Path(sys.argv[1]), Path(sys.argv[2])
+if not held.is_file():
+    print("absent")
+elif held.read_text() == hashlib.sha256(report.read_bytes()).hexdigest():
+    print("same_report")
+else:
+    print("other_report")
+EOF
+}
+"""
+
+
+def _verification_report(
+    *,
+    build: str = "passed",
+    promotion: str = "passed",
+    candidate: bool = True,
+    promotion_blocking: tuple[str, ...] = (),
+) -> dict:
+    """A verification report with these group verdicts (3.1 · 1's shape)."""
+
+    def group(verdict: str, blocking: list[str]) -> dict:
+        return {
+            "mode": "enforce",
+            "verdict": verdict,
+            "entries": 3,
+            "blocking": blocking,
+            "waived": [],
+        }
+
+    passed = build == "passed" and promotion == "passed" and candidate
+    return {
+        "verdict": "passed" if passed else "failed",
+        "release_candidate": candidate,
+        "verified_at": "2026-12-28T12:00:00Z",
+        "groups": {
+            "build": group(build, [] if build == "passed" else ["us_national_fixture"]),
+            "promotion": group(
+                promotion,
+                list(promotion_blocking)
+                or ([] if promotion == "passed" else ["us_national_fixture_promotion"]),
+            ),
+        },
+    }
+
+
+def _release_stages(
+    tmp_path: Path,
+    *,
+    report: dict | None = None,
+    release_returncode: int = 0,
+    build_mode: str = "enforce",
+    promotion_mode: str = "enforce",
+    staging: str = "1",
+    blocked: str = "0",
+    reference_build: str = "",
+    stage_error: str | None = None,
+    staging_run_id: str | None = _TELEMETRY_RUN_ID,
+    base_from_run: str | None = None,
+    upload_state_fails: bool = False,
+    base_check_results: bool = True,
+    sparse: dict[str, str] | None = None,
+    upload_keeps_it_not_current: bool = False,
+    upload_reason: str | None = None,
+    upload_fails: bool = False,
+    upload_fails_after_listing: bool = False,
+    verify_writes_nothing: bool = False,
+    release_check_results: str = "{}",
+) -> tuple[subprocess.CompletedProcess[str], Path, list[dict]]:
+    """Run the driver from the end of the sparse release (tracker task 3.1 ·
+    5) to its end, on a sparse release stage that exited
+    ``release_returncode``, with the driver's own
+    stage commands and token wrapper. Every stage's command is a fake that
+    records its call (:data:`_FAKE_STAGE_COMMAND`); ``write_config`` records
+    the stage's configuration and ``run_stage`` runs its command as the
+    supervisor would, accepting the codes the driver names. ``base_from_run``,
+    when given, is the run whose accepted base the build used.
+    ``upload_state_fails`` makes the read of the Hub's releases.json fail, and
+    without ``base_check_results`` the base wrote no check results.
+    ``sparse`` replaces the values the sparse block leaves for the hand-offs
+    (its household counts and the dense build's ID, folder, gate result and
+    dry run). With ``upload_keeps_it_not_current`` the upload exits 0 and
+    leaves the build not current whatever the report's promotion group says,
+    printing its outcome with ``upload_reason`` as its ``not_current_reason``
+    when one is given. With ``upload_fails`` the upload exits 1, and with
+    ``upload_fails_after_listing`` it exits 1 once releases.json lists the
+    build; with
+    ``verify_writes_nothing`` verification exits 1 without writing a report;
+    ``release_check_results`` is the release stage's part file. Called again
+    on the same ``tmp_path``, it resumes the same run with these settings,
+    and the calls are every run's. Returns the run, its run root and the
+    calls in order."""
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    start = source.index("REL_RELEASE=microcosm-us-2024-national\n")
+    fixture = tmp_path / "fixture"
+    fixture.mkdir(parents=True, exist_ok=True)
+    worktree = tmp_path / "worktree"
+    commands = worktree / ".venv" / "bin"
+    commands.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "python",
+        "microcosm-verify-release-build",
+        "microcosm-stage-release-build",
+        "microcosm-publish-release-build",
+    ):
+        write_executable(commands / name, f"#!{sys.executable}\n{_FAKE_STAGE_COMMAND}")
+    secret = write_executable(
+        tmp_path / "agent-secret",
+        '#!/bin/sh\n[ "$1 $2" = "get HUGGING_FACE_TOKEN_MAX" ] && '
+        f"echo {_BUILDER_TOKEN}\n",
+    )
+    run_root = tmp_path / "run-root"
+    run = run_root / "run-abc"
+    (run / "release-sup").mkdir(parents=True, exist_ok=True)
+    (run / "release-sup" / "ACCEPTED").write_text(
+        f"returncode={release_returncode} 2026-12-28 10:00:00\n"
+    )
+    rel_out = run / "release-out" / _BUILD_ID
+    rel_out.mkdir(parents=True, exist_ok=True)
+    record = {"staging": {"run_id": staging_run_id} if staging_run_id else None}
+    (rel_out / "build_record.json").write_text(json.dumps(record))
+    (rel_out / "check_results.json").write_text(release_check_results)
+    base_out = run / "base-out"
+    base_out.mkdir(exist_ok=True)
+    if base_check_results:
+        (base_out / "check_results.json").write_text("{}")
+    (fixture / "settings.json").write_text(
+        json.dumps(
+            {
+                "release": _US_NATIONAL_RELEASE,
+                "build": _BUILD_ID,
+                "repository": _US_RELEASE_REPOSITORY,
+                "report": report or _verification_report(),
+                "stage_error": stage_error,
+                "upload_keeps_it_not_current": upload_keeps_it_not_current,
+                "upload_reason": upload_reason,
+                "upload_fails": upload_fails,
+                "upload_fails_after_listing": upload_fails_after_listing,
+                "verify_writes_nothing": verify_writes_nothing,
+            }
+        )
+    )
+    settings = {
+        "RUN_ROOT": str(run_root),
+        "RUN": str(run),
+        "REL_OUT": str(rel_out),
+        "RID": _BUILD_ID,
+        "PY": sys.executable,
+        "C": "c" * 40,
+        "PC": "c" * 40,
+        "PEUS": "2.145.3",
+        "BASE_H5": str(base_out / "base_populace_us_2024_puf_support.h5"),
+        "BASE_SHA": "b" * 64,
+        "PF_BLOCKED": blocked,
+        "PF_ACCEPT": "0 2",
+        "BUILT_FAILED_GATES_RC": "3",
+        "REL_RC": str(release_returncode),
+        "BUILD_FAILED_GATES": "1" if release_returncode == 3 else "0",
+        "SPARSE_BUILT_HOUSEHOLDS": "57240",
+        "SPARSE_KEPT_HOUSEHOLDS": "",
+        "SPARSE_SIZE": "57240 households asked for; its build record names no count kept",
+        "DENSE_RID": "populace-us-2024-dense",
+        "DENSE_REL_OUT": str(run / "release-out" / "populace-us-2024-dense"),
+        "DENSE_BUILD_FAILED_GATES": "0",
+        "DENSE_DRY_RUN": "not run",
+        "ROUTE_A_BUILD_CHECKS": build_mode,
+        "ROUTE_A_PROMOTION_CHECKS": promotion_mode,
+        "ROUTE_A_STAGING": staging,
+        "REFERENCE_BUILD": reference_build,
+        "LOG": str(run_root / "route_a.log"),
+        "MODE": "run",
+        "W": str(worktree),
+        "PW": str(worktree),
+        "UV": "/fixture/bin/uv",
+        "TOKEN_WRAPPER": str(ROUTE_A_TOOLS / "with_hf_token.sh"),
+        "AGENT_SECRET": str(secret),
+        "BUILD_ENV": '{"PYTHONUNBUFFERED": "1"}',
+        "PF_ENV": '{"HF_HUB_OFFLINE": "1", "PYTHONUNBUFFERED": "1"}',
+    }
+    if base_from_run is not None:
+        settings["BASE_FROM_RUN"] = base_from_run
+    settings.update(sparse or {})
+    helpers = source[source.index("log() {") : source.index("free_bytes() {")]
+    acceptance = source[
+        source.index("stage_done() {") : source.index("# --- 1. Clean worktree")
+    ]
+    script = "set -u\n" + "".join(
+        f"{key}={shlex.quote(value)}\n" for key, value in settings.items()
+    )
+    script += f"export ROUTE_A_FAKE_FIXTURE={shlex.quote(str(fixture))}\n"
+    script += helpers + acceptance
+    script += (
+        "NOSECRETS=(/usr/bin/env -u HF_TOKEN HF_HUB_OFFLINE=1)\n"
+        'PF_COMMON=(--base-h5 "$BASE_H5")\n'
+        "PF_MODE=(--new-lineage)\n"
+        "wait_prior_supervisor() { :; }\n"
+        "write_config() {\n"
+        "  local name=$1 wall=$3 cpu=$4 cwd=$5 envj=$6; shift 7\n"
+        '  "$PY" -c \'import json, sys; json.dump({"argv": sys.argv[6:], '
+        '"cwd": sys.argv[2], "env": json.loads(sys.argv[3]), '
+        '"wall_seconds": int(sys.argv[4]), "cpu_seconds": int(sys.argv[5])}, '
+        'open(sys.argv[1], "w"), indent=1)\' '
+        '"$RUN/$name-config.json" "$cwd" "$envj" "$wall" "$cpu" "$@"\n'
+        "}\n"
+        "run_stage() {\n"
+        "  local name=$1 accept=$2 dir=$RUN/$1-sup rc\n"
+        '  mkdir -p "$dir"\n'
+        '  "$PY" -c \'import json, os, subprocess, sys\n'
+        "config = json.load(open(sys.argv[1]))\n"
+        'with open(sys.argv[2], "w") as log:\n'
+        '    sys.exit(subprocess.run(config["argv"], cwd=config["cwd"], '
+        'env={**os.environ, **config["env"]}, stdout=log, '
+        "stderr=subprocess.STDOUT).returncode)' "
+        '"$RUN/$name-config.json" "$dir/run.log"\n'
+        "  rc=$?\n"
+        '  case " $accept " in *" $rc "*) '
+        'echo "returncode=$rc fixture" > "$dir/ACCEPTED"; return 0 ;; esac\n'
+        '  fail "$name exited $rc; log $dir/run.log"\n'
+        "}\n"
+        + (
+            "upload_state() { echo 'fixture: the Hub did not answer' >&2; return 1; }\n"
+            if upload_state_fails
+            else 'upload_state() { cat "$ROUTE_A_FAKE_FIXTURE/hub.txt" '
+            "2>/dev/null || echo '0 0'; }\n"
+        )
+        + _FAKE_STAGED_STATE
+    )
+    script += "".join(
+        _function(name) + "\n"
+        for name in (
+            "dry_run_outcome",
+            "certify_command",
+            "verify_command",
+            "stage_bundle_command",
+            "upload_command",
+        )
+    )
+    script += source[start:]
+    result = subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={"PATH": os.environ["PATH"]},
+    )
+    calls_file = fixture / "calls.jsonl"
+    calls = (
+        [json.loads(line) for line in calls_file.read_text().splitlines()]
+        if calls_file.exists()
+        else []
+    )
+    return result, run_root, calls
+
+
+def _commands(calls: list[dict]) -> list[str]:
+    return [call["command"] for call in calls]
+
+
+def _call(calls: list[dict], command: str) -> dict:
+    (found,) = [call for call in calls if call["command"] == command]
+    return found
+
+
+def _done_file(run_root: Path, name: str = "ROUTE_A_DONE.json") -> dict:
+    return json.loads((run_root / name).read_text())
+
+
+def test_a_run_ends_in_verify_stage_and_upload(tmp_path: Path) -> None:
+    """A run certifies its build, runs the release-gate preflight on it, then
+    verifies it, stages it with its report and uploads it, which makes it the
+    release's current build when the report allows; it exits 0."""
+    result, run_root, calls = _release_stages(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _commands(calls) == [
+        "certify_build.py",
+        "preflight_us_release_gates.py",
+        "microcosm-verify-release-build",
+        "microcosm-stage-release-build",
+        "microcosm-publish-release-build",
+    ]
+    upload = _call(calls, "microcosm-publish-release-build")
+    rel_out = run_root / "run-abc" / "release-out" / _BUILD_ID
+    release_dir = rel_out / "releases" / _US_NATIONAL_RELEASE
+    assert upload["argv"] == [
+        str(release_dir),
+        "--repo-id",
+        _US_RELEASE_REPOSITORY,
+        "--artifact-root",
+        str(rel_out / "artifacts"),
+    ]
+    stage = _call(calls, "microcosm-stage-release-build")
+    assert stage["argv"] == [
+        str(release_dir),
+        "--artifact-root",
+        str(rel_out / "artifacts"),
+        "--run-id",
+        _TELEMETRY_RUN_ID,
+    ]
+    done = _done_file(run_root)
+    assert done["uploaded"] is True
+    assert done["made_current"] is True
+    assert "promote_command" not in done
+    assert not (run_root / "ROUTE_A_BLOCKED.json").exists()
+    # The publisher preflight is gone: the upload runs its checks itself.
+    assert not (run_root / "run-abc" / "publisher-preflight-config.json").exists()
+
+
+def test_verification_reads_every_part_file_the_run_wrote(tmp_path: Path) -> None:
+    """Verification reads the base's, the release's and certification's check
+    results and the release-gate preflight's on the certified build, not the
+    one on the base, and takes only the promotion mode as --checks."""
+    result, run_root, calls = _release_stages(tmp_path, promotion_mode="report")
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = run_root / "run-abc"
+    rel_out = run / "release-out" / _BUILD_ID
+    release_dir = rel_out / "releases" / _US_NATIONAL_RELEASE
+    verify = _call(calls, "microcosm-verify-release-build")
+    assert verify["argv"] == [
+        str(release_dir),
+        "--artifact-root",
+        str(rel_out / "artifacts"),
+        "--part-results",
+        str(run / "base-out" / "check_results.json"),
+        "--part-results",
+        str(rel_out / "check_results.json"),
+        "--part-results",
+        str(release_dir / "national_release.check_results.json"),
+        "--part-results",
+        str(run / "preflight-release.check_results.json"),
+        "--checks",
+        "promotion=report",
+    ]
+
+
+def test_a_failed_build_group_is_staged_and_not_uploaded(tmp_path: Path) -> None:
+    """A report whose build group failed is staged, so its failure is on the
+    staging pages, and is not uploaded: the run exits 3."""
+    for case, report in (
+        ("failed", _verification_report(build="failed")),
+        ("not-a-candidate", _verification_report(candidate=False)),
+    ):
+        result, run_root, calls = _release_stages(tmp_path / case, report=report)
+        assert result.returncode == 3, result.stdout + result.stderr
+        assert "microcosm-stage-release-build" in _commands(calls)
+        assert "microcosm-publish-release-build" not in _commands(calls)
+        done = _done_file(run_root)
+        assert done["uploaded"] is False
+        assert done["made_current"] is False
+        assert done["verdict"] == "failed"
+
+
+def test_a_failed_promotion_group_is_uploaded_and_not_current(tmp_path: Path) -> None:
+    """A report whose promotion group failed is uploaded without becoming
+    current: the run exits 5, and the hand-off names the promotion a person
+    may make with a reason."""
+    result, run_root, calls = _release_stages(
+        tmp_path, report=_verification_report(promotion="failed")
+    )
+    assert result.returncode == 5, result.stdout + result.stderr
+    assert "microcosm-publish-release-build" in _commands(calls)
+    done = _done_file(run_root)
+    assert done["uploaded"] is True
+    assert done["made_current"] is False
+    assert shlex.split(done["promote_command"]) == [
+        "microcosm-promote-release-build",
+        _US_RELEASE_REPOSITORY,
+        _US_NATIONAL_RELEASE,
+        _BUILD_ID,
+        "--forced-reason",
+        "<reason>",
+    ]
+
+
+def test_a_build_the_upload_kept_from_current_names_the_upload_s_reason(
+    tmp_path: Path,
+) -> None:
+    """The upload can leave a build whose promotion group passed not current
+    (3.1 · 4): when releases.json could not be read, when the current build
+    changed after verification, or when the report lists waived outcomes. The
+    hand-off then names the reason the upload gave, or its log when it gave
+    none, and offers no forced promotion, since no promotion check failed
+    (review round 3 of tracker task 3.1 · 6)."""
+    reason = (
+        "releases.json could not be read (fixture), so the release's current "
+        "build is not known to be the one its verification report compared it "
+        "with; once it can be read, make the build current with "
+        f"microcosm-promote-release-build {_US_RELEASE_REPOSITORY} "
+        f"{_US_NATIONAL_RELEASE} {_BUILD_ID}"
+    )
+    result, run_root, _ = _release_stages(
+        tmp_path / "reason", upload_keeps_it_not_current=True, upload_reason=reason
+    )
+    assert result.returncode == 5, result.stdout + result.stderr
+    done = _done_file(run_root)
+    assert done["uploaded"] is True
+    assert done["made_current"] is False
+    assert "promote_command" not in done
+    assert "did not pass" not in done["next"]
+    assert reason in done["next"]
+    assert "did not pass" not in result.stdout
+
+    unexplained, run_root, _ = _release_stages(
+        tmp_path / "no-reason", upload_keeps_it_not_current=True
+    )
+    assert unexplained.returncode == 5, unexplained.stdout + unexplained.stderr
+    done = _done_file(run_root)
+    assert "promote_command" not in done
+    assert "did not pass" not in done["next"]
+    assert str(run_root / "run-abc" / "upload-sup" / "run.log") in done["next"]
+
+
+def test_a_pinned_reference_prints_no_promote_command(tmp_path: Path) -> None:
+    """A build compared with a pinned REFERENCE_BUILD is certified with
+    --reference-build, so its promotion entry fails; the promotion refuses
+    --forced-reason for it, so no promote_command is printed."""
+    result, run_root, calls = _release_stages(
+        tmp_path,
+        reference_build="populace-us-2024-pinned",
+        report=_verification_report(
+            promotion="failed",
+            promotion_blocking=("us_national_reference_is_current_build",),
+        ),
+    )
+    assert result.returncode == 5, result.stdout + result.stderr
+    certify = _call(calls, "certify_build.py")
+    assert certify["argv"][-2:] == ["--reference-build", "populace-us-2024-pinned"]
+    done = _done_file(run_root)
+    assert done["uploaded"] is True
+    assert "promote_command" not in done
+
+
+def test_staging_off_still_uploads(tmp_path: Path) -> None:
+    """With ROUTE_A_STAGING=0 the build is verified and uploaded, not staged."""
+    result, run_root, calls = _release_stages(
+        tmp_path, staging="0", staging_run_id=None
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _commands(calls) == [
+        "certify_build.py",
+        "preflight_us_release_gates.py",
+        "microcosm-verify-release-build",
+        "microcosm-publish-release-build",
+    ]
+    assert _done_file(run_root)["staged_run_id"] is None
+
+
+def test_the_done_file_records_the_outcome(tmp_path: Path) -> None:
+    """ROUTE_A_DONE.json names the report's verdict, the report and its
+    digest, the staged run, and whether the build was uploaded and made
+    current; the commands Route A printed are gone, and so is the tier."""
+    result, run_root, _ = _release_stages(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    done = _done_file(run_root)
+    release_dir = (
+        run_root
+        / "run-abc"
+        / "release-out"
+        / _BUILD_ID
+        / "releases"
+        / (_US_NATIONAL_RELEASE)
+    )
+    report = release_dir / "verification_report.json"
+    assert done["verdict"] == "passed"
+    assert done["report"] == {
+        "path": str(report),
+        "sha256": hashlib.sha256(report.read_bytes()).hexdigest(),
+    }
+    assert done["staged_run_id"] == _TELEMETRY_RUN_ID
+    assert done["uploaded"] is True
+    assert done["made_current"] is True
+    assert done["release"] == _US_NATIONAL_RELEASE
+    assert done["build"] == _BUILD_ID
+    for retired in (
+        "published",
+        "publish_command",
+        "promote_command",
+        "tier",
+        "publisher_preflight_only",
+    ):
+        assert retired not in done
+
+
+def test_blocked_preflights_stage_and_do_not_upload(tmp_path: Path) -> None:
+    """A run whose release-gate preflights were blocked verifies and stages
+    its build, but no build whose preflights never ran is uploaded: it
+    writes ROUTE_A_BLOCKED.json and exits 4."""
+    result, run_root, calls = _release_stages(tmp_path, blocked="1")
+    assert result.returncode == 4, result.stdout + result.stderr
+    assert _commands(calls) == [
+        "certify_build.py",
+        "microcosm-verify-release-build",
+        "microcosm-stage-release-build",
+    ]
+    verify = _call(calls, "microcosm-verify-release-build")
+    assert not any(
+        argument.endswith("preflight-release.check_results.json")
+        for argument in verify["argv"]
+    )
+    blocked = _done_file(run_root, "ROUTE_A_BLOCKED.json")
+    assert blocked["state"] == "blocked"
+    assert blocked["uploaded"] is False
+    assert not (run_root / "ROUTE_A_DONE.json").exists()
+
+
+def test_a_stage_the_command_refuses_stops_the_run(tmp_path: Path) -> None:
+    """A staging command that refuses the bundle stops the run there: it
+    exits 1, nothing is uploaded, and ROUTE_A_FAILED names the command's
+    error, which says what to do."""
+    error = (
+        "error: staged/populace-us-2024-x-v20261228T120000Z/ already holds build "
+        "populace-us-2024-x with another verification report, verified at the "
+        "same second as this folder's report; verify the folder again, then "
+        "stage it."
+    )
+    result, run_root, calls = _release_stages(tmp_path, stage_error=error)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "microcosm-publish-release-build" not in _commands(calls)
+    assert error in (run_root / "ROUTE_A_FAILED").read_text()
+
+
+def test_a_build_verified_again_is_staged_under_its_own_run_id(tmp_path: Path) -> None:
+    """A run whose upload failed, resumed with other checks, verifies the
+    build again. The release stage's run already holds the build with the
+    first report, so the bundle is staged under its own run ID,
+    <build>-v<verified_at>, without --run-id; the run goes on to the upload,
+    the stage records the run ID, and ROUTE_A_DONE.json names it. Resumed
+    once more, the run keeps that run ID (Anthony, 2026-12-29)."""
+    first, run_root, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+    second_report = {
+        **_verification_report(promotion="failed"),
+        "verified_at": "2026-12-30T09:15:00Z",
+    }
+
+    second, run_root, calls = _release_stages(
+        tmp_path, promotion_mode="skip", report=second_report, upload_fails=True
+    )
+
+    assert second.returncode == 1, second.stdout + second.stderr
+    own_run_id = f"{_BUILD_ID}-v20261230T091500Z"
+    stages = [
+        call for call in calls if call["command"] == "microcosm-stage-release-build"
+    ]
+    assert stages[0]["argv"][-2:] == ["--run-id", _TELEMETRY_RUN_ID]
+    assert "--run-id" not in stages[1]["argv"]
+    assert (
+        run_root / "run-abc" / "stage-bundle-sup" / "STAGED_RUN_ID"
+    ).read_text() == (own_run_id + "\n")
+    assert _count(calls, "microcosm-publish-release-build") == 2
+    log = (run_root / "route_a.log").read_text()
+    assert (
+        f"staged/{_TELEMETRY_RUN_ID}/ holds this build with another verification "
+        f"report, so it is staged under its own run ID, {own_run_id}"
+    ) in log
+
+    third, run_root, calls = _release_stages(
+        tmp_path, promotion_mode="skip", report=second_report
+    )
+
+    assert third.returncode == 5, third.stdout + third.stderr
+    assert _count(calls, "microcosm-stage-release-build") == 2
+    done = _done_file(run_root)
+    assert done["staged_run_id"] == own_run_id
+    assert done["uploaded"] is True
+
+
+def _count(calls: list[dict], command: str) -> int:
+    return _commands(calls).count(command)
+
+
+def _verifications(calls: list[dict]) -> list[dict]:
+    return [
+        call for call in calls if call["command"] == "microcosm-verify-release-build"
+    ]
+
+
+def test_a_resumed_run_verifies_again_when_its_promotion_mode_changes(
+    tmp_path: Path,
+) -> None:
+    """A run whose upload failed, resumed with ROUTE_A_CHECKS naming
+    promotion=skip, verifies the build again in that mode, stages it again
+    with the new report and uploads it, not current. Its first report, which
+    ran the promotion checks, is not reused (review of tracker task 3.1 · 6,
+    finding 1)."""
+    first, run_root, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(
+        tmp_path,
+        promotion_mode="skip",
+        report=_verification_report(promotion="failed"),
+    )
+
+    assert second.returncode == 5, second.stdout + second.stderr
+    verifications = _verifications(calls)
+    assert len(verifications) == 2
+    assert verifications[-1]["argv"][-2:] == ["--checks", "promotion=skip"]
+    assert _count(calls, "microcosm-stage-release-build") == 2
+    done = _done_file(run_root)
+    report = json.loads(Path(done["report"]["path"]).read_text())
+    assert report["fixture_given"]["checks"] == "promotion=skip"
+    assert done["uploaded"] is True
+    assert done["made_current"] is False
+    run = run_root / "run-abc"
+    assert len(list(run.glob("verify-sup.superseded-*"))) == 1
+    assert len(list(run.glob("stage-bundle-sup.superseded-*"))) == 1
+    log = (run_root / "route_a.log").read_text()
+    assert "promotion checks: enforce when verified, skip now" in log
+
+
+def test_a_resumed_run_verifies_again_once_its_preflight_ran(tmp_path: Path) -> None:
+    """A run whose release-gate preflights were blocked verified its build
+    without the preflight's results. Resumed with the preflight mode set, the
+    preflight runs and verification runs again with its part file, so a
+    failure it recorded in report mode reaches the report: here the new
+    report's build group fails, and nothing is uploaded (review of tracker
+    task 3.1 · 6, finding 1)."""
+    first, run_root, _ = _release_stages(tmp_path, blocked="1", build_mode="report")
+    assert first.returncode == 4, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(
+        tmp_path,
+        build_mode="report",
+        report=_verification_report(build="failed"),
+    )
+
+    assert second.returncode == 3, second.stdout + second.stderr
+    verifications = _verifications(calls)
+    assert len(verifications) == 2
+    preflight_part = str(run_root / "run-abc" / "preflight-release.check_results.json")
+    assert preflight_part not in verifications[0]["argv"]
+    assert preflight_part in verifications[1]["argv"]
+    assert _count(calls, "microcosm-stage-release-build") == 2
+    assert "microcosm-publish-release-build" not in _commands(calls)
+    done = _done_file(run_root)
+    assert done["verdict"] == "failed"
+    assert done["uploaded"] is False
+    log = (run_root / "route_a.log").read_text()
+    assert "preflight-release.check_results.json: given now, not when verified" in log
+
+
+def test_a_resumed_run_verifies_again_when_a_part_file_changes(tmp_path: Path) -> None:
+    """A part file whose bytes changed since verification read it is read
+    again."""
+    first, _, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(
+        tmp_path, release_check_results='{"parts": []}'
+    )
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 2
+    log = (run_root / "route_a.log").read_text()
+    assert "check_results.json: changed since it was verified" in log
+
+
+def test_an_unchanged_resumed_run_keeps_its_verification(tmp_path: Path) -> None:
+    """Resumed with the same checks and part files, a run keeps its accepted
+    verification and staging, and only runs the upload again."""
+    first, _, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(tmp_path)
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 1
+    assert _count(calls, "microcosm-stage-release-build") == 1
+    assert _count(calls, "microcosm-publish-release-build") == 2
+    assert not list((run_root / "run-abc").glob("verify-sup.*"))
+
+
+def test_an_uploaded_build_is_not_verified_again(tmp_path: Path) -> None:
+    """Once the build is uploaded, with the report its upload carries, a run
+    resumed with other checks stops instead of verifying it again, and says
+    why."""
+    first, _, _ = _release_stages(tmp_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(tmp_path, promotion_mode="skip")
+
+    assert second.returncode == 1, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 1
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert f"build {_BUILD_ID} is already uploaded" in failed
+    assert "promotion checks: enforce when verified, skip now" in failed
+
+
+def test_a_listed_build_whose_upload_failed_is_not_verified_again(
+    tmp_path: Path,
+) -> None:
+    """An upload that listed the build in releases.json and then failed its
+    own check has still uploaded it: a run resumed with other checks stops
+    instead of verifying the listed build again, as the UK drivers do
+    (tracker task 3.1 · 7)."""
+    first, _, _ = _release_stages(tmp_path, upload_fails_after_listing=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(tmp_path, promotion_mode="skip")
+
+    assert second.returncode == 1, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 1
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert f"build {_BUILD_ID} is already uploaded" in failed
+
+
+def test_a_verification_that_wrote_no_report_is_not_accepted(tmp_path: Path) -> None:
+    """A verify stage that exits 1 without writing a report (the token
+    wrapper's failed lookup, or a crash) is not accepted: the run stops, the
+    stage is set aside, and a resumed run verifies again (review of tracker
+    task 3.1 · 6, finding 2)."""
+    first, run_root, calls = _release_stages(tmp_path, verify_writes_nothing=True)
+
+    assert first.returncode == 1, first.stdout + first.stderr
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert "wrote no new verification report" in failed
+    assert "microcosm-stage-release-build" not in _commands(calls)
+    run = run_root / "run-abc"
+    assert not (run / "verify-sup").exists()
+    assert len(list(run.glob("verify-sup.failed-*"))) == 1
+
+    second, run_root, calls = _release_stages(tmp_path)
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert len(_verifications(calls)) == 2
+
+
+def test_a_verification_again_that_wrote_no_report_keeps_no_earlier_report(
+    tmp_path: Path,
+) -> None:
+    """Verified again, a stage that exits 1 without writing leaves the
+    earlier report in the folder; it is not taken as the new one, so nothing
+    is uploaded on it."""
+    first, _, _ = _release_stages(tmp_path, upload_fails=True)
+    assert first.returncode == 1, first.stdout + first.stderr
+
+    second, run_root, calls = _release_stages(
+        tmp_path, promotion_mode="skip", verify_writes_nothing=True
+    )
+
+    assert second.returncode == 1, second.stdout + second.stderr
+    assert (
+        "wrote no new verification report" in (run_root / "ROUTE_A_FAILED").read_text()
+    )
+    assert _count(calls, "microcosm-publish-release-build") == 1
+
+    third, run_root, calls = _release_stages(
+        tmp_path,
+        promotion_mode="skip",
+        report=_verification_report(promotion="failed"),
+    )
+
+    assert third.returncode == 5, third.stdout + third.stderr
+    assert len(_verifications(calls)) == 3
+    assert _done_file(run_root)["made_current"] is False
+
+
+def test_the_hub_stages_outlast_their_commands_waits(tmp_path: Path) -> None:
+    """The supervisor stops a stage at its wall limit, so the upload's limit
+    is longer than the upload command can take (its simulation, its wait for
+    the emitter, its wait for the collector and its load check) and the
+    stage-bundle stage's longer than the stage command waits (review round 1
+    of tracker task 3.1 · 6)."""
+    from microcosm.build import release_publication, release_simulation
+    from microcosm.build.collector_submissions import (
+        COLLECTOR_SUBMISSION_WAIT_SECONDS,
+    )
+    from microcosm.build.staging_dataset import RESTAGE_WAIT_SECONDS
+
+    result, run_root, _ = _release_stages(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = run_root / "run-abc"
+    upload = json.loads((run / "upload-config.json").read_text())
+    stage = json.loads((run / "stage-bundle-config.json").read_text())
+
+    upload_waits = (
+        release_simulation.SIMULATION_TIMEOUT_SECONDS
+        + release_publication.PUBLICATION_WAIT_SECONDS
+        + COLLECTOR_SUBMISSION_WAIT_SECONDS
+        + release_simulation.LOAD_TIMEOUT_SECONDS
+    )
+    assert upload["wall_seconds"] > upload_waits
+    assert stage["wall_seconds"] > RESTAGE_WAIT_SECONDS
+
+
+def test_an_unread_releases_record_stops_the_run_naming_the_read(
+    tmp_path: Path,
+) -> None:
+    """When the Hub's releases.json cannot be read after an accepted upload,
+    the run stops saying so, not that the upload listed nothing (review round
+    1 of tracker task 3.1 · 6)."""
+    result, run_root, _ = _release_stages(tmp_path, upload_state_fails=True)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert (
+        f"cannot read whether {_US_RELEASE_REPOSITORY}'s releases.json lists "
+        f"build {_BUILD_ID}"
+    ) in failed
+    assert "does not list" not in failed
+    assert not (run_root / "ROUTE_A_DONE.json").exists()
+
+
+def test_an_unreadable_report_stops_the_run_naming_it(tmp_path: Path) -> None:
+    """A verification report whose verdicts cannot be read stops the run,
+    naming the report, before anything is staged or uploaded (review round 1
+    of tracker task 3.1 · 6)."""
+    result, run_root, calls = _release_stages(tmp_path, report={"verdict": "passed"})
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert "cannot read the verdicts of" in failed
+    assert "verification_report.json" in failed
+    assert "microcosm-stage-release-build" not in _commands(calls)
+    assert "microcosm-publish-release-build" not in _commands(calls)
+    assert not (run_root / "ROUTE_A_DONE.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("blocked", "report", "outcome", "exit_code"),
+    [
+        ("1", None, "ROUTE_A_BLOCKED.json", 4),
+        ("0", "failed", "ROUTE_A_DONE.json", 3),
+    ],
+    ids=["blocked", "not-uploaded"],
+)
+def test_a_run_without_staging_says_it_staged_nothing(
+    tmp_path: Path,
+    blocked: str,
+    report: str | None,
+    outcome: str,
+    exit_code: int,
+) -> None:
+    """With ROUTE_A_STAGING=0 the hand-off and the log say the build was not
+    staged (review round 1 of tracker task 3.1 · 6)."""
+    result, run_root, _ = _release_stages(
+        tmp_path,
+        staging="0",
+        blocked=blocked,
+        report=None if report is None else _verification_report(build=report),
+    )
+
+    assert result.returncode == exit_code, result.stdout + result.stderr
+    done = _done_file(run_root, outcome)
+    assert done["staged_run_id"] is None
+    assert "staged" not in done["next"].replace("not staged", "")
+    assert "not staged (ROUTE_A_STAGING=0)" in done["next"]
+    log = (run_root / "route_a.log").read_text()
+    final = [line for line in log.splitlines() if "ROUTE A " in line][-1]
+    assert "not staged (ROUTE_A_STAGING=0)" in final
+
+
+def test_verification_logs_each_part_file_it_does_not_find(tmp_path: Path) -> None:
+    """A part file the run did not write is left out of verification, and the
+    log names it, so the run's log says which check results the report did
+    not read (review round 1 of tracker task 3.1 · 6)."""
+    result, run_root, calls = _release_stages(tmp_path, base_check_results=False)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    missing = run_root / "run-abc" / "base-out" / "check_results.json"
+    verify = _call(calls, "microcosm-verify-release-build")
+    assert str(missing) not in verify["argv"]
+    log = (run_root / "route_a.log").read_text()
+    assert f"verify: no part file {missing}" in log
+
+
+def test_an_unwritten_hand_off_stops_the_run(tmp_path: Path) -> None:
+    """When the hand-off record cannot be written (here, a report with no
+    promotion group), the run stops saying so instead of exiting as though
+    the record named its outcome (review round 2 of tracker task 3.1 · 6)."""
+    report = {
+        "verdict": "failed",
+        "release_candidate": False,
+        "groups": {"build": {"verdict": "passed"}},
+    }
+    result, run_root, _ = _release_stages(tmp_path, report=report)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    failed = (run_root / "ROUTE_A_FAILED").read_text()
+    assert f"cannot write the hand-off record {run_root / 'ROUTE_A_DONE.json'}" in (
+        failed
+    )
+
+
+def test_a_build_not_uploaded_is_built_again_under_a_fresh_run_root(
+    tmp_path: Path,
+) -> None:
+    """Every build whose checks were not skipped is certified, and --rebuild
+    refuses a certified build, so the hand-off of a build that was not
+    uploaded names a fresh RUN_ROOT building on this run's base, not
+    --rebuild (review round 2 of tracker task 3.1 · 6)."""
+    result, run_root, _ = _release_stages(
+        tmp_path, report=_verification_report(build="failed")
+    )
+
+    assert result.returncode == 3, result.stdout + result.stderr
+    advice = _done_file(run_root)["next"]
+    assert "--rebuild" not in advice
+    assert f"a fresh RUN_ROOT with BASE_FROM_RUN={run_root / 'run-abc'}" in advice
+
+
+@pytest.mark.parametrize("certified", [False, True])
+def test_the_changed_settings_advice_follows_certification(
+    tmp_path: Path, certified: bool
+) -> None:
+    """A rerun with changed release settings names --rebuild while the build
+    is not certified, and a fresh RUN_ROOT with BASE_FROM_RUN once it is,
+    since --rebuild refuses a certified build (review round 2 of tracker
+    task 3.1 · 6)."""
+    run = tmp_path / "run-abc"
+    (run / "certify-sup").mkdir(parents=True)
+    if certified:
+        (run / "certify-sup" / "ACCEPTED").write_text("returncode=0 fixture\n")
+    script = f"RUN={shlex.quote(str(run))}\nMODE=run\n"
+    script += _function("rebuild_advice")
+    script += '\nrebuild_advice\nprintf "%s\\n" "$REBUILD_ADVICE"\n'
+    result = subprocess.run(
+        ["bash", "-c", script], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    advice = result.stdout.strip()
+    if certified:
+        assert "--rebuild" not in advice
+        assert f"a fresh RUN_ROOT with BASE_FROM_RUN={run}" in advice
+    else:
+        assert advice == "rerun with --rebuild to build again with these"
+
+
+def test_a_failed_release_is_certified_in_report_mode(tmp_path: Path) -> None:
+    """A release stage that exited 3 (its build failed its checks) is
+    certified with --checks report into the national release, verified and
+    staged with its failed report, and not uploaded. A run whose build mode
+    is report is certified in report mode too; an enforcing run whose release
+    passed is certified as before."""
+    result, run_root, calls = _release_stages(
+        tmp_path / "failed",
+        release_returncode=3,
+        report=_verification_report(build="failed"),
+    )
+    assert result.returncode == 3, result.stdout + result.stderr
+    certify = _call(calls, "certify_build.py")
+    assert certify["argv"][1:] == ["--checks", "report"]
+    assert "microcosm-stage-release-build" in _commands(calls)
+    assert "microcosm-publish-release-build" not in _commands(calls)
+    assert not (run_root / "ROUTE_A_FAILED").exists()
+    reported, _, calls = _release_stages(tmp_path / "report", build_mode="report")
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    assert _call(calls, "certify_build.py")["argv"][1:] == ["--checks", "report"]
+    enforced, _, calls = _release_stages(tmp_path / "enforce")
+    assert enforced.returncode == 0, enforced.stdout + enforced.stderr
+    assert _call(calls, "certify_build.py")["argv"][1:] == []
+
+
+def test_a_skip_run_ends_after_its_build_record(tmp_path: Path) -> None:
+    """A run whose build mode is skip is not certified, verified, staged or
+    uploaded: certification refuses a build whose checks were skipped, and
+    verification needs certification's part. It writes ROUTE_A_BUILT.json and
+    exits 3."""
+    result, run_root, calls = _release_stages(tmp_path, build_mode="skip")
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert calls == []
+    built = json.loads((run_root / "ROUTE_A_BUILT.json").read_text())
+    assert built["certified"] is False
+    assert built["release_id"] == _BUILD_ID
+    assert not (run_root / "ROUTE_A_DONE.json").exists()
+
+
+def test_the_upload_stages_run_online_with_the_builders_token(tmp_path: Path) -> None:
+    """verify, stage-bundle and upload are configured like the release stage:
+    their environment sets neither offline variable, and their command starts
+    with the token wrapper and the builder's secret store, so each runs online
+    with the builder's own token."""
+    result, run_root, calls = _release_stages(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = run_root / "run-abc"
+    for stage in ("verify", "stage-bundle", "upload"):
+        config = json.loads((run / f"{stage}-config.json").read_text())
+        assert "HF_HUB_OFFLINE" not in config["env"], stage
+        assert "TRANSFORMERS_OFFLINE" not in config["env"], stage
+        assert config["argv"][:2] == [
+            str(ROUTE_A_TOOLS / "with_hf_token.sh"),
+            str(tmp_path / "agent-secret"),
+        ], stage
+    for command in (
+        "microcosm-verify-release-build",
+        "microcosm-stage-release-build",
+        "microcosm-publish-release-build",
+    ):
+        environment = _call(calls, command)["env"]
+        assert environment["HF_TOKEN"] == _BUILDER_TOKEN, command
+        assert environment["HF_HUB_OFFLINE"] is None, command
+
+
+def test_the_upload_stage_names_the_drivers_uv(tmp_path: Path) -> None:
+    """The upload simulates a sample of the build in a temporary uv
+    environment, so its stage names the driver's uv, as the removed
+    publisher preflight did."""
+    result, run_root, calls = _release_stages(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    config = json.loads((run_root / "run-abc" / "upload-config.json").read_text())
+    after_wrapper = config["argv"][2:]
+    assert after_wrapper[:2] == ["/usr/bin/env", "UV=/fixture/bin/uv"]
+    assert after_wrapper[2] == str(
+        tmp_path / "worktree" / ".venv" / "bin" / "microcosm-publish-release-build"
+    )
+    assert _call(calls, "microcosm-publish-release-build")["env"]["UV"] == (
+        "/fixture/bin/uv"
+    )
+
+
+def _write_access_check(
+    tmp_path: Path,
+    *,
+    answer: str = "ok write policyengine/populace-us: can write",
+    exit_code: int = 0,
+    **settings: str,
+) -> tuple[subprocess.CompletedProcess[bytes], Path]:
+    """Run the driver's write-access check after its settings, with a fake
+    check command that records its arguments, prints ``answer`` and exits
+    ``exit_code``. ``settings`` are shell variables set before the check."""
+    worktree = tmp_path / "worktree"
+    (worktree / ".venv" / "bin").mkdir(parents=True)
+    recorded = tmp_path / "check.argv"
+    write_executable(
+        worktree / ".venv" / "bin" / "microcosm-check-release-write-access",
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > {shlex.quote(str(recorded))}\n'
+        f"printf '%s\\n' {shlex.quote(answer)}\n"
+        f'[ "$HF_TOKEN" = {_BUILDER_TOKEN} ] || exit 9\n'
+        f"exit {exit_code}\n",
+    )
+    secret = write_executable(
+        tmp_path / "agent-secret",
+        '#!/bin/sh\n[ "$1 $2" = "get HUGGING_FACE_TOKEN_MAX" ] && '
+        f"echo {_BUILDER_TOKEN}\n",
+    )
+    # The driver runs from a copy in tmp_path, so it is given the token
+    # wrapper beside the real driver.
+    settings = {"TOKEN_WRAPPER": str(ROUTE_A_TOOLS / "with_hf_token.sh"), **settings}
+    assignments = "".join(
+        f"{name}={shlex.quote(value)}\n" for name, value in settings.items()
+    )
+    result = run_driver_settings(
+        tmp_path,
+        {"AGENT_SECRET": str(secret)},
+        f"\nW={shlex.quote(str(worktree))}\n{assignments}"
+        "check_release_write_access\necho CHECKED\n",
+    )
+    return result, recorded
+
+
+def test_a_token_that_cannot_write_stops_the_run_before_any_stage(
+    tmp_path: Path,
+) -> None:
+    """The check runs at the end of the driver's first section, after the
+    pool planner and before the wait for the overnight chain and any stage:
+    a token that cannot write stops the run there, with the command's own
+    lines, which name each repository and what is missing."""
+    refusal = "refused write policyengine/populace-us: the token cannot write it"
+    result, recorded = _write_access_check(tmp_path, answer=refusal, exit_code=1)
+    assert result.returncode == 1
+    assert "CHECKED" not in result.stdout.decode()
+    failed = (tmp_path / "run_root" / "ROUTE_A_FAILED").read_text()
+    assert refusal in failed
+    assert recorded.read_text().split() == ["--release", _US_NATIONAL_RELEASE]
+    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
+    main_flow = source[source.index("# Real run.") :]
+    called = main_flow.index("\ncheck_release_write_access\n")
+    assert main_flow.index("RUN_PLANS=$(") < called
+    assert called < main_flow.index("# --- 2. Wait for the overnight chain")
+    first_stage = re.search(r'run_stage [a-z][a-z-]* ("|\d)', main_flow)
+    assert first_stage is not None
+    assert called < first_stage.start()
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ({}, ["--release", _US_NATIONAL_RELEASE]),
+        ({"ROUTE_A_STAGING": "0"}, ["--release", _US_NATIONAL_RELEASE, "--no-staging"]),
+        (
+            {"ROUTE_A_BUILD_CHECKS": "skip"},
+            ["--release", _US_NATIONAL_RELEASE, "--no-upload"],
+        ),
+        ({"MODE": "probe"}, ["--release", _US_NATIONAL_RELEASE, "--no-upload"]),
+        ({"MODE": "sample", "ROUTE_A_STAGING": "0"}, None),
+    ],
+    ids=["default", "staging-off", "skip", "probe", "sample"],
+)
+def test_the_write_access_check_follows_the_switches(
+    tmp_path: Path, settings: dict[str, str], expected: list[str] | None
+) -> None:
+    """The staging repository is checked unless staging is off, the release
+    repository unless the run stops before its upload (--probe, --sample or
+    build mode skip); with neither, no check runs."""
+    result, recorded = _write_access_check(tmp_path, **settings)
+    assert result.returncode == 0, result.stderr.decode()
+    assert "CHECKED" in result.stdout.decode()
+    if expected is None:
+        assert not recorded.exists()
+    else:
+        assert recorded.read_text().split() == expected
+
+
+@pytest.mark.parametrize(
+    ("checks", "build_mode", "promotion_mode"),
+    [
+        ("build=report promotion=skip", "report", "skip"),
+        ("build=enforce promotion=report", "enforce", "report"),
+        ("promotion=skip", "enforce", "skip"),
+    ],
+)
+def test_the_build_mode_of_a_mode_pair_runs_the_build(
+    tmp_path: Path, checks: str, build_mode: str, promotion_mode: str
+) -> None:
+    """A mode pair runs the base, the release, the dry run and the preflights
+    as its build mode alone does, and verification gets the promotion mode."""
+    # The commands name the settings folder, so the pair and its build mode
+    # alone run from the same one.
+    for folder in ("parsed", "commands"):
+        (tmp_path / folder).mkdir()
+    parsed = run_driver_settings(
+        tmp_path / "parsed",
+        {"ROUTE_A_CHECKS": checks},
+        '\nprintf "%s %s\\n" "$ROUTE_A_BUILD_CHECKS" "$ROUTE_A_PROMOTION_CHECKS"\n',
+    )
+    assert parsed.returncode == 0, parsed.stderr.decode()
+    assert parsed.stdout.decode().split() == [build_mode, promotion_mode]
+    assert _driver_base_command(
+        tmp_path / "commands", {"ROUTE_A_CHECKS": checks}
+    ) == _driver_base_command(tmp_path / "commands", {"ROUTE_A_CHECKS": build_mode})
+    release = (
+        "\nW=/fixture/worktree PY=/fixture/worktree/.venv/bin/python "
+        "BASE_H5=/fixture/base.h5 EXPORT_MASS_REF_RECORD=/fixture/reference.json "
+        "REL_OUT=/fixture/out RID=fixture REL_CKPT=/fixture/checkpoints\n"
+        'release_command\nprintf "%s\\n" "${RELEASE_ARGV[@]}"\n'
+    )
+    pair = run_driver_settings(
+        tmp_path / "commands", {"ROUTE_A_CHECKS": checks}, release
+    )
+    plain = run_driver_settings(
+        tmp_path / "commands", {"ROUTE_A_CHECKS": build_mode}, release
+    )
+    assert pair.returncode == 0, pair.stderr.decode()
+    assert pair.stdout == plain.stdout
+    started, run = _release_start(tmp_path / "release", checks=build_mode)
+    assert started.returncode == 0, started.stdout + started.stderr
+    recorded = (run / "release-dry-run.result").read_text().strip()
+    assert recorded.startswith("returncode=") is (build_mode == "enforce")
+    preflights, _ = _preflight_sections(tmp_path / "preflights", checks=build_mode)
+    accepted = "0 2" if build_mode == "enforce" else "0 1 2"
+    assert f"STAGE preflight-base accepts {accepted}\n" in preflights.stdout
+    finished, _, calls = _release_stages(
+        tmp_path / "stages", build_mode=build_mode, promotion_mode=promotion_mode
+    )
+    assert finished.returncode == 0, finished.stdout + finished.stderr
+    verify = _call(calls, "microcosm-verify-release-build")
+    assert verify["argv"][-2:] == ["--checks", f"promotion={promotion_mode}"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "build=report build=skip",
+        "promotion=skip promotion=report",
+        "enforce promotion=skip",
+        "report skip",
+        "build=relaxed",
+        "pool=report",
+        "build=report  promotion=skip",
+    ],
+)
+def test_a_mode_pair_the_verifier_would_refuse_is_refused(
+    tmp_path: Path, value: str
+) -> None:
+    """ROUTE_A_CHECKS follows the verifier's rules: one plain mode alone, or
+    build= and promotion= at most once each."""
+    result = run_driver_settings(tmp_path, {"ROUTE_A_CHECKS": value}, "\nexit 0\n")
+    assert result.returncode == 64
+    assert "ROUTE_A_CHECKS must be enforce, report or skip" in result.stderr.decode()
+
+
+@pytest.mark.parametrize(
+    ("overrides", "named"),
+    [
+        ({"ROUTE_A_CERTIFY": "1"}, "ROUTE_A_CERTIFY"),
+        ({"ROUTE_A_CERTIFY": "0"}, "ROUTE_A_CERTIFY"),
+        ({"ROUTE_A_CERTIFY_TIER": "evidence"}, "ROUTE_A_CERTIFY_TIER"),
+        ({"ROUTE_A_CERTIFY_TIER": "gold"}, "ROUTE_A_CERTIFY_TIER"),
+        (
+            {"ROUTE_A_EVIDENCE_FAILURE_OWNERS": "/fixture/owners.json"},
+            "ROUTE_A_EVIDENCE_FAILURE_OWNERS",
+        ),
+    ],
+)
+def test_route_a_refuses_the_retired_certification_settings(
+    tmp_path: Path, overrides: dict[str, str], named: str
+) -> None:
+    """Route A certifies every run whose build mode is not skip, into the
+    national release, so the settings that asked for certification or chose
+    the evidence tier are refused by name, before the run root is made.
+    ROUTE_A_CERTIFY_TIER=certified and an empty owners setting change
+    nothing and are accepted."""
+    result = run_driver_settings(tmp_path, overrides, "\necho STARTED\n")
+    assert result.returncode == 64
+    stderr = result.stderr.decode()
+    assert f"{named} is refused" in stderr
+    assert "STARTED" not in result.stdout.decode()
+    accepted = run_driver_settings(
+        tmp_path,
+        {
+            "ROUTE_A_CERTIFY": "",
+            "ROUTE_A_CERTIFY_TIER": "certified",
+            "ROUTE_A_EVIDENCE_FAILURE_OWNERS": "",
+        },
+        "\necho STARTED\n",
+    )
+    assert accepted.returncode == 0, accepted.stderr.decode()
+    assert "STARTED" in accepted.stdout.decode()
+
+
+def test_the_certify_option_is_refused_before_the_settings(tmp_path: Path) -> None:
+    """--certify is refused by name, before the settings are read: every run
+    certifies its build."""
+    env = {**os.environ, "ROUTE_A_ENV": str(tmp_path / "absent.env")}
+    result = subprocess.run(
+        ["bash", str(ROUTE_A_TOOLS / "route_a.sh"), "--certify"],
+        capture_output=True,
+        env=env,
+        timeout=20,
+    )
+    assert result.returncode == 64
+    assert b"--certify is refused" in result.stderr
+    assert b"missing settings" not in result.stderr

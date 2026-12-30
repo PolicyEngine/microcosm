@@ -460,6 +460,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # read. Remains subject to the all-runtime source-identity scan.
         "cps_source_geography.py",
         "demographics.py",
+        # Reviewed held-out district income and poverty diagnostic over
+        # household rows its caller built; no population treatment.
+        "district_income_poverty_holdout.py",
         # Read-only measures of a local-area build's national donor (tracker
         # task 3.1 · 8): counts, weighted totals and shares over the donor
         # H5, with support roles resolved through support_role_series and the
