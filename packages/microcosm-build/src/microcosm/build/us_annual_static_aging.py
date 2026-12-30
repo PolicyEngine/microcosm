@@ -41,7 +41,8 @@ imposed, so a cell's realized count can miss it, within the calibration's fit
 and the ``max_weight_ratio`` cap; under ``aging_method="raking"`` each target
 the year keeps is met to ``margin_tolerance`` or the year fails. It
 then scales each monetary column that follows an engine uprating series by
-one national factor per column:
+one national factor per column, pooling the four Social Security payments
+on the national line:
 
 * A column whose series is a national total gets ``growth * base weighted
   total / reweighted total``, where both totals are the column's base-year
@@ -139,11 +140,19 @@ from microcosm.calibrate.static_aging import (
 )
 from microcosm.data.contract import US_LOCAL_RELEASE_ID, US_NATIONAL_RELEASE_ID
 from microcosm.data.us_stored_names import (
+    REPORTED_SOCIAL_SECURITY_NAMES,
     build_tables,
     stored_layout,
     stored_tables,
 )
-from microcosm.frame import US_SCHEMA, Frame, SignedScale, WeightKind, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    SignedScale,
+    WeightKind,
+    Weights,
+    apply_scale,
+)
 from microcosm.frame.adapters.policyengine_us import (
     multi_year_dataset,
     series_provenance,
@@ -1574,6 +1583,58 @@ def _verify_native_local(path: Path, year: int, rows: Mapping[str, int]) -> bool
 # --- The build ----------------------------------------------------------------
 
 
+def _benefit_columns(
+    person: pd.DataFrame, mapping: Mapping[str, str], *, local: bool
+) -> tuple[str, ...]:
+    """National payments, followed by their optional stored sum."""
+    if local:
+        return ()
+    columns = tuple(name for name in REPORTED_SOCIAL_SECURITY_NAMES if name in person)
+    if not columns:
+        return ()
+    if "social_security" in person:
+        columns += ("social_security",)
+    series = mapping.get(columns[0])
+    if not series or any(mapping.get(name) != series for name in columns):
+        raise ValueError("Social Security amounts must follow the same series.")
+    return columns
+
+
+def _benefit_factor(
+    person: pd.DataFrame,
+    columns: tuple[str, ...],
+    base_weights: np.ndarray,
+    aged_weights: np.ndarray,
+    growth: float,
+) -> float:
+    """Preserve the national net growth and each recipient's payment mix."""
+    if not math.isfinite(growth) or growth <= 0:
+        raise ValueError("Social Security needs finite positive growth.")
+    amounts = np.zeros(len(person), dtype=np.longdouble)
+    for name in columns:
+        values = person[name].to_numpy(dtype=float)
+        if name == "social_security":
+            if not np.allclose(values, amounts, rtol=1e-6, atol=0):
+                raise ValueError("Stored Social Security must match the benefit sum.")
+        else:
+            amounts += values
+    base = base_weights @ amounts
+    aged = aged_weights @ amounts
+    if base == aged == 0:
+        factor = 1.0
+    else:
+        factor = float(growth * base / aged) if aged else 0.0
+    if not math.isfinite(factor) or factor <= 0:
+        raise ValueError("Social Security has no finite positive factor.")
+    for name in columns:
+        values = person[name].to_numpy(dtype=float)
+        with np.errstate(under="ignore"):
+            scaled = apply_scale(values, factor)
+        if np.any((values != 0) & (scaled == 0)):
+            raise ValueError(f"{name} payment rounds to zero.")
+    return factor
+
+
 def _factor_record(factors: Mapping[str, Any]) -> dict:
     return {
         column: {"positive": factor.positive, "negative": factor.negative}
@@ -2295,6 +2356,14 @@ def build_annual_static_aging(
     provenance = series_provenance(
         totals, tuple(range(base_year, end_year + 1)), system=system
     )
+    benefits = _benefit_columns(frame.person, mapping, local=local)
+    independent = mapping
+    if benefits:
+        path_name = mapping[benefits[0]]
+        if path_name not in totals or totals[path_name][base_year] <= 0:
+            raise ValueError("Social Security needs a positive national base total.")
+        benefit_series = totals[path_name]
+        independent = {k: v for k, v in mapping.items() if k not in benefits}
     if local:
         refuse_protected_factors(mapping, what="the uprating map")
         aged_frame = aging_frame(frame, mapping)
@@ -2469,13 +2538,22 @@ def build_annual_static_aging(
                     years=(year,),
                     demographics=demographics,
                     series=SeriesProjection(totals=totals, indices=indices),
-                    column_series=mapping,
+                    column_series=independent,
                     **aging_options,
                     **({"nested": nested} if nested else {}),
                 )
                 projection = result.year(year)
                 year_weights = projection.weights.values
                 factors = dict(projection.factors)
+                if benefits:
+                    factor = _benefit_factor(
+                        frame.person,
+                        benefits,
+                        frame.resolve_weights("person").values,
+                        projection.calibration.frame.resolve_weights("person").values,
+                        benefit_series[year] / benefit_series[base_year],
+                    )
+                    factors.update(dict.fromkeys(benefits, factor))
                 receipt = {
                     "year": year,
                     "base_year": base_year,
@@ -2573,6 +2651,17 @@ def build_annual_static_aging(
                         ]
                         for entity in frame.entities
                     }
+                    if "social_security" in benefits:
+                        person = projected_tables["person"]
+                        parts = [
+                            REPORTED_SOCIAL_SECURITY_NAMES[c] for c in benefits[:-1]
+                        ]
+                        total = person[parts].to_numpy().sum(axis=1)
+                        if not np.isfinite(total).all():
+                            raise ValueError("Nonfinite projected Social Security sum.")
+                        person["social_security"] = total
+                        del total
+                        del person
                     del dataset
                     round_trip = _write_year(path, projected_tables, year)
                     del projected_tables

@@ -492,3 +492,47 @@ def test_a_national_raking_build_with_the_marital_margin(inputs):
         np.testing.assert_allclose(
             fit.loc[positive, "achieved"], fit.loc[positive, "target"], rtol=1e-9
         )
+
+
+@pytest.mark.parametrize("suffix", ["", "_reported"])
+def test_national_social_security_mix(inputs, suffix):
+    base = inputs["base_h5"]
+    with pd.HDFStore(base, "r") as store:
+        tables = {
+            entity: read_frame_table(store, entity) for entity in US_SCHEMA.entities
+        }
+    names = [
+        f"social_security_{kind}"
+        for kind in ("retirement", "disability", "survivors", "dependents")
+    ]
+    benefits = np.array([[100, 0, 20, 0], [0, 80, 0, 10], [0, 0, 0, 30]])
+    for name, amounts in zip(names, benefits.T, strict=True):
+        tables["person"][name + suffix] = amounts.astype(float)
+    tables["person"]["social_security"] = benefits.sum(axis=1).astype(float)
+    with pd.HDFStore(base, "w") as store:
+        for entity, table in tables.items():
+            put_frame_table(
+                store, entity, table, preferred_format="table", data_columns=True
+            )
+        store.put("_time_period", pd.Series([2024]), format="table")
+    inputs["base_sha256"] = annual._sha256(base)
+    inputs.pop("epochs")
+    annual.build_annual_static_aging(
+        **inputs, aging_method="raking", raking_bounds="fixed"
+    )
+    output = inputs["output_dir"]
+    for year in (2025, 2026):
+        receipt = json.loads((output / f"projection_{year}.json").read_text())
+        series = receipt["totals"]["calibration.gov.irs.soi.social_security"]
+        with pd.HDFStore(output / f"microcosm_us_{year}.h5", "r") as store:
+            person = read_frame_table(store, "person")
+            weights = read_frame_table(store, "household")["household_weight"]
+        total = benefits.sum(axis=1)
+        target = ([1, 2, 3] @ total) * series[str(year)] / series["2024"]
+        factor = target / (weights @ total)
+        for name in [*names, "social_security"]:
+            assert receipt["factors"][name] == pytest.approx(factor)
+        actual = person[[name + "_reported" for name in names]].to_numpy()
+        np.testing.assert_allclose(actual, benefits * factor)
+        np.testing.assert_array_equal(person["social_security"], actual.sum(axis=1))
+        assert weights @ actual.sum(axis=1) == pytest.approx(target)

@@ -178,8 +178,20 @@ avoid retaining the entire budget window in memory.
 
 The source-year H5 is copied byte for byte. Projected files preserve all six
 entities, columns, rows, IDs, and unscaled inputs. Household weights and mapped
-monetary inputs change according to the existing static-aging operator. Signed
-income inputs retain their separate positive and negative scale factors. Each
+monetary inputs change according to the static-aging operator.
+
+On the national line, retirement, disability, survivor and dependent Social
+Security benefits share one factor. Multiply the growth of the common
+national series by the base weighted sum of benefits divided by the sum of
+the same payments under the projected weights. This preserves each person's
+mix while the national shares can shift with demographics. A stored
+`social_security` must agree with the components and is written as their
+projected sum. It contributes nothing extra to the factor. A nonzero
+payment that scales to zero or a nonfinite value stops the year, even if
+other payments in the same field survive.
+
+Local files and the registered survey backcast retain per-column factors.
+Other signed income inputs retain separate factors for gains and losses. Each
 annual H5 uses root entity tables and an explicit `_time_period` equal to its
 year. Logical and native-loader round trips compare all table values. Consumers
 must select the exact annual file and year; its inputs are already projected.

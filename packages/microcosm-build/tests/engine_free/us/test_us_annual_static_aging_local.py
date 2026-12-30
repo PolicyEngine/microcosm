@@ -2753,3 +2753,46 @@ def test_the_runtime_record_hashes_the_pin_and_its_reader(monkeypatch):
         hashlib.sha256(pin).hexdigest()
     )
     assert sources["pinned_inputs.py"] == sha256(Path(pinned_inputs.__file__))
+
+
+def test_social_security_membership_and_local_default():
+    person = pd.DataFrame(
+        {
+            "social_security_retirement": [10.0],
+            "social_security_survivors": [5.0],
+            "social_security": [15.0],
+            "wages": [2.0],
+        }
+    )
+    mapping = dict.fromkeys(person, "total")
+    assert annual._benefit_columns(person, mapping, local=True) == ()
+    assert annual._benefit_columns(person, mapping, local=False) == (
+        "social_security_retirement",
+        "social_security_survivors",
+        "social_security",
+    )
+    mapping["social_security_survivors"] = "other"
+    with pytest.raises(ValueError, match="same series"):
+        annual._benefit_columns(person, mapping, local=False)
+
+
+def test_social_security_checks_each_amount():
+    person = pd.DataFrame({"a": [1.0, np.nextafter(0.0, 1.0)], "b": [1.0, 1.0]})
+    weights = np.ones(2)
+    with pytest.raises(ValueError, match="a.*rounds to zero"):
+        annual._benefit_factor(person, ("a", "b"), weights, weights, 0.5)
+
+
+def test_social_security_signed_and_zero_support():
+    person = pd.DataFrame({"a": [10.0, -2.0], "b": [0.0, 3.0]})
+    base = np.ones(2)
+    aged = np.array([2.0, 1.0])
+    assert annual._benefit_factor(person, ("a", "b"), base, aged, 1.5) == pytest.approx(
+        1.5 * 11 / 21
+    )
+    assert annual._benefit_factor(person * 0, ("a", "b"), base, aged, 1.5) == 1
+    with pytest.raises(ValueError, match="positive"):
+        annual._benefit_factor(person, ("a", "b"), base, aged, 0)
+    person["social_security"] = [10.0, 2.0]
+    with pytest.raises(ValueError, match="sum"):
+        annual._benefit_factor(person, tuple(person), base, aged, 1.5)

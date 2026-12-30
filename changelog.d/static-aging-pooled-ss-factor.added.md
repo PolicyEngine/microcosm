@@ -1,0 +1,1 @@
+National annual projections now scale retirement, disability, survivor and dependent Social Security payments together. Each recipient keeps their benefit mix while the combined weighted amount follows national growth. A stored total follows the components. The build stops if any nonzero payment scales to zero. Local projections keep separate factors.
