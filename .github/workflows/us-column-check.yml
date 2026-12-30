@@ -1,0 +1,29 @@
+name: US column comparison (test copy)
+
+# Test-only branches named us-column-check-*. Never merged.
+on:
+  push:
+    branches: ["us-column-check-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked
+      - run: >
+          uv run --no-sync python .github/us-column-check/blanks.py
+          populace-us-2024-spm-20260915/populace_us_2024.h5
+          populace-us-2024-b5db384-recert-pe-us-2.90.4-r085672fa9/microcosm_us_2024.h5
+          populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z/microcosm_us_2024.h5
+          populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z/microcosm_us_2024.h5
+          populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z/microcosm_us_2024.h5
