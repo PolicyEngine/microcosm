@@ -30,6 +30,7 @@ when you run it, and step 3 is a pull request in another repository.
 - [Step 2: upload and promotion](#step-2-upload-and-promotion)
 - [Step 3: .py's certification](#step-3-pys-certification)
 - [UK local-area builds](#uk-local-area-builds)
+  - [The whole build: `local`](#the-whole-build-local)
 - [Builds made before `tools/certify_build.py`](#builds-made-before-toolscertify_buildpy)
 
 ## Before you start
@@ -72,9 +73,8 @@ Then one command certifies either country's build
 cd <clean checkout of main>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
-uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and certify
-# add --publish to upload the build; it becomes current only when its
-# verification report allows it (step 2)
+uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build, certify, verify, stage and upload
+# --checks promotion=skip uploads the build without making it current (step 2)
 ```
 
 `tools/run_uk_cut.py all` runs these steps in order:
@@ -107,8 +107,25 @@ uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and
    weighted totals with the comparison build's
    (`tools/measure_uk_weighted_integrity_baselines.py`; `--previous-h5`
    names another file). It refuses nothing.
-10. The upload preflight (`microcosm-publish-release-build --preflight-only`).
-11. The upload, only with `--publish` (step 2).
+10. `verify`: `microcosm-verify-release-build` on the release folder, with
+    the run's part files of check results, which writes the build's
+    verification report; a report that fails is an outcome of the run, not a
+    failed step. `state.json` records what the step gave verification: the
+    checks modes, each part file's SHA-256 and the report's. A resumed run
+    verifies the folder again when any of them changed, as when it is
+    resumed with other `--checks`, and stops instead when the build is
+    already uploaded; a verification that wrote no new report stops the run.
+11. `stage`: the verified folder staged as one bundle
+    (`microcosm-stage-release-build`); `--no-staging` skips it.
+12. `upload`: `microcosm-publish-release-build` (step 2), only when the
+    report's build group passed and the report names a release candidate.
+    It makes the build the release's current build when the report allows.
+    `--publish` is refused: every run that verifies a passing build uploads
+    it (tracker task 3.1 · 6).
+
+Before any step, the run checks that `HF_TOKEN` can write the UK release
+and staging repositories, and stops with a message naming each repository
+and what is missing when it cannot.
 
 The national calibration refuses to start until the reviewed exclusion of
 `household.atomic_area_basis` in the register of degenerate surfaces applies
@@ -239,7 +256,7 @@ app before its entry point can refuse, so the token is attached only when
 
 ```bash
 python tools/modal_uk_cut.py --commit <sha on main> --label sat24                         # plan, sends nothing
-MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run [--publish]  # paid
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run  # paid
 ```
 
 `--retry-spine`, `--retry-national` and `--re-resolve-reference` go on to the
@@ -270,9 +287,10 @@ modal volume get microcosm-uk-cuts <printed path> <local folder> \
   && modal volume rm -r microcosm-uk-cuts <printed path>
 ```
 
-**At the end.** The volume keeps the inputs, the archives in `cache/` and
-the build until someone deletes them. Once the build is certified, and
-uploaded if you passed `--publish`:
+**At the end.** The volume keeps the inputs, the archives in
+`cache/` and the build until someone deletes them. Once the build is
+certified, verified, staged and, when its report's build group passed,
+uploaded:
 
 1. Copy back what upload reads, the release folder and `artifacts/`, and the
    build's record: `build/`, with the checks' results and the certification
@@ -453,12 +471,13 @@ Every US national build makes two release builds on one base. The dense
 build keeps every household and is the run's household file. The sparse
 build, of `SPARSE_HOUSEHOLDS` households, is made after it on the same base
 and compiled targets by the release tool's L0 and refit arm, and is the
-build the run probes, certifies and hands over. To make another sparse build
-from a finished run, set another `SPARSE_HOUSEHOLDS` in `route_a.env` and
-run step 4 again on the same `RUN_ROOT`: the dense build stays, only the
-sparse stages run again, and step 6 then certifies the new sparse build.
-Set it in `route_a.env`, not in one command's environment, since step 6
-reads it again. The separate script
+build the run probes, certifies, verifies, stages, uploads and hands over.
+To make another sparse build from a finished run, set another
+`SPARSE_HOUSEHOLDS` in `route_a.env` and run step 4 again on the same
+`RUN_ROOT`: the dense build stays, and only the sparse stages and the stages
+after them (certification through the upload) run again. Set it in
+`route_a.env`, not in one command's environment, since a resumed run and the
+probe read it again. The separate script
 that made a sparse build from a finished run in a `RUN_ROOT` of its own
 (microcosm#1928) is retired, and its `SPARSE_CUT_*` settings are refused. See
 "The sparse national build" in
@@ -571,45 +590,73 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    driver passes the base no allow flag, so a base it builds lists none. The
    script in [Reading the quick check](#reading-the-quick-check) applies
    these rules.
-4. **Build** (about 7 to 9 hours for the dense build, then the sparse
-   build's dry run and build): `bash tools/route_a/route_a.sh`. It keeps the
-   accepted base, preflight and dry run, and runs calibration, the export and
-   the build's checks, first for the dense build, then for the sparse build.
-   If a stage
-   stops, `ROUTE_A_FAILED` in `RUN_ROOT` says which; once the cause is fixed,
-   the same command resumes and skips every accepted stage. Success:
-   `ROUTE A BUILT` in `route_a.log` and `ROUTE_A_BUILT.json` in `RUN_ROOT`,
-   whose `build_dir` is the sparse build's folder and `dense_build` names the
-   dense build. Exit 3 is a sparse build that failed one of its checks: it
-   keeps its dataset and record, with `release_gates_failed: true` in
-   `ROUTE_A_BUILT.json` (the dense build's result is under `dense_build`,
-   and a dense build that failed its checks does not stop the sparse one).
-   With changed settings at the same commit, `--rebuild` sets both builds
-   aside and builds again on the same base; a rerun without it refuses
-   changed settings, except the sparse settings, which build only the sparse
-   build again. A change to code needs a new build at a new commit.
-5. **Probe** (about 10 hours, optional): `bash tools/route_a/route_a.sh --probe`
+4. **Build, certify, verify, stage and upload** (about 7 to 9 hours for the
+   dense build, then the sparse build's dry run and build, then
+   certification, not yet timed for a sparse build; a dense build of 345,942
+   households, `populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z`, took
+   8.0 hours to certify on the 128 GiB, 18-core build Mac with 8 workers on
+   16 December 2026, not counting 2.3 hours when the Mac was asleep):
+   `bash tools/route_a/route_a.sh`, once the release's owner agrees. It
+   keeps the accepted base, preflight and dry run, and runs calibration, the
+   export and the build's checks, first for the dense build, then for the
+   sparse build. It then runs
+   `tools/certify_build.py` on the sparse build's folder
+   ([Certifying the build](#certifying-the-build-both-countries)) into
+   `microcosm-us-2024-national`, the preflight of the build's checks on the
+   release manifest, verification, staging of the verified folder, and the
+   upload (step 2) when the verification report's build group passed. The
+   dense build is the run's household file: it is named beside the sparse
+   build as `dense_build` in the hand-off, and is never certified. If a
+   stage stops, `ROUTE_A_FAILED` in `RUN_ROOT` says which; once the cause is
+   fixed, the same command resumes and skips every accepted stage, so a
+   failed certification reruns alone and the builds are never rerun. An
+   accepted `verify` stage is kept only while the checks modes and part
+   files the run gives verification are the ones it was given: a run resumed
+   with another promotion mode, or once its blocked preflights ran, verifies
+   the build again. The release stage's run already holds the build with
+   the first report, so the bundle is staged under its own run ID,
+   `<build>-v<verified_at>`, which the staging pages show as an entry of
+   its own, and the run goes on to the upload. The run
+   ends with `ROUTE_A_DONE.json` (or `ROUTE_A_BLOCKED.json`), which records
+   the verification report's verdict, the staged run, and whether the build
+   was uploaded and made the release's current build. Exit 0: the build is
+   the release's current build. Exit 5: uploaded and not made current. When
+   its report's promotion group did not pass, `promote_command` in the
+   hand-off makes it current with a reason (none is printed when
+   `REFERENCE_BUILD` pinned the comparison); when the group passed and the
+   upload kept it (`releases.json` unreadable, the current build changed
+   after verification, or waived outcomes), the hand-off's `next` gives the
+   upload's reason and what to do. Exit 3: not uploaded, because the sparse build
+   failed one of its checks (it is certified with `--checks report`,
+   verified, staged with its failed report unless `ROUTE_A_STAGING=0`, and
+   keeps its dataset and record; a dense build that failed its checks does
+   not stop the sparse one) or its checks were skipped
+   (`ROUTE_A_CHECKS=skip`, which stops after the sparse build with
+   `ROUTE_A_BUILT.json`; its base's checks were skipped too, so a build to
+   ship is built again under a fresh `RUN_ROOT` without `BASE_FROM_RUN`, and
+   a run with stricter checks on the same `RUN_ROOT` stops at its start).
+   Exit 4: the release-gate preflight is
+   blocked; the build is verified and, unless `ROUTE_A_STAGING=0`, staged;
+   it is not uploaded. Before any
+   stage, the run checks that the builder's token can write the US staging
+   and release repositories it stages and uploads to. With changed settings
+   at the same commit, a rerun refuses them, except the sparse settings,
+   which build only the sparse build again. Before certification is
+   accepted, `--rebuild` sets both builds aside and builds again on the same
+   base; it refuses a certified build, which builds again under a fresh
+   `RUN_ROOT` with `BASE_FROM_RUN` naming this run, on the same base. A
+   build that was not uploaded is certified, so it builds again that way
+   too. A change to code needs a new build at a new commit.
+5. **Probe** (about 10 hours for a 25,827-household sample of a
+   352,932-household export, 2 October 2026; a sparse build's probe has not
+   been timed; optional): `bash tools/route_a/route_a.sh --probe`
+   on an accepted build, for example one whose certification failed,
    samples about 7% of the sparse build's export households and runs certification's own
    checks after export on the sample, certifying nothing
    ([Probing an export on a household subsample](us-release-build-rule.md#probing-an-export-on-a-household-subsample)).
-   It shows what certification would find before its two days start.
    Success: `ROUTE A PROBED` in `route_a.log`, and
    `run-<12-character commit>/probe/report/probe_report.json` with every stage
    `completed` in `summary.stage_status`.
-6. **Certify** (about 48 hours): `bash tools/route_a/route_a.sh --certify`,
-   once the release's owner agrees. On the same `RUN_ROOT` the driver skips
-   the accepted stages and runs `tools/certify_build.py` on the sparse build's folder
-   ([Certifying the build](#certifying-the-build-both-countries)), at the
-   tier `ROUTE_A_CERTIFY_TIER` names: `certified`, the default, or
-   `evidence` with `ROUTE_A_EVIDENCE_FAILURE_OWNERS`. It then runs the
-   preflight of the build's checks on the release manifest and the upload
-   preflight (`microcosm-publish-release-build --preflight-only`), and writes
-   `ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json` with `published: false`. A
-   failed certification reruns alone with `--certify`; the build is never
-   rerun. Success: the release manifest exists, the preflight of the build's
-   checks exits 0 or 2, and the upload preflight prints
-   `{"valid": true ...}`. `ROUTE_A_DONE.json` prints the upload and promotion commands for
-   step 2.
 
 #### Reading the quick check
 
@@ -703,8 +750,8 @@ uv run --no-sync python tools/certify_build.py <US build folder> \
     --evidence-release --evidence-failure-owners owners.json
 ```
 
-Each builder runs this for you (the UK `certify` step, Route A's
-`--certify`), and you can run it by hand on any finished build folder. The
+Each builder runs this for you (the UK `certify` step, Route A's `certify`
+stage), and you can run it by hand on any finished build folder. The
 command reads `build_record.json` to find the country: a US record's `kind`
 is `microcosm_us_national_build_record`, and a UK record names the UK
 national pipeline, `uk-frs-calibration`. It refuses anything else.
@@ -855,11 +902,12 @@ which `releases.json` still names; otherwise it uploads it only, and
 `not_current_reason` in its output says why.
 
 The repository is `policyengine/populace-us` for the US and
-`policyengine/populace-uk-private` for the UK. The builders print the exact
-commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
-of a run (with `--publish` it uploads the build itself, which becomes current
-only when its verification report allows it; a rerun uploads nothing once
-`releases.json` lists the build).
+`policyengine/populace-uk-private` for the UK. Both builders upload the
+build themselves at the end of every run whose verification report's build
+group passed, with the builder's own token (Route A's `upload` stage and
+`tools/run_uk_cut.py`'s `upload` step; tracker task 3.1 · 6), so the
+commands above are for a build uploaded by hand. A rerun whose upload
+finished uploads nothing again.
 
 Upload a UK build from a checkout at the build's own commit. A UK build
 that finished before a change to its parts' checks merged is also certified
@@ -870,7 +918,7 @@ upload the UK part of the release contract compares the certification
 record's check-declaration digests and scopes with the uploading checkout's
 pins, and those pins change often on `main`, so an upload from a newer
 checkout can be refused with an error that names only scopes and digests.
-The UK builder's `--publish` uploads from the build's own commit.
+The UK builder's `upload` step uploads from the build's own commit.
 
 **What upload checks**, before the emitter takes the build (the release
 contract lists every refusal in order, in
@@ -1002,6 +1050,29 @@ itself. The other regional routes and every option are in policyengine.py's
 
 ## UK local-area builds
 
+### The whole build: `local`
+
+`local` runs the UK local-area build from its inputs to its upload in one
+run folder: it resolves the local-area release's current build as its
+reference, builds the output-area ladder and the dense spine below, runs the
+local-area build, assembles the release folder, then verifies, stages and
+uploads it, as `all` does for the national release. When build 1 fails
+checks that a sign-off can exclude, it stops (exit 6) for a person to draft
+and merge the sign-off, and the same command run again at the sign-off's head
+continues the run folder with build 2:
+
+```bash
+cd <clean checkout of the commit to build>
+uv sync --all-packages --locked --extra uk
+export HF_TOKEN=…
+uv run --no-sync python tools/run_uk_cut.py local --label <label> --review-date <YYYY-MM-DD>
+```
+
+It holds the same 58 GiB memory floor and 400 GB of free disk as
+`dense-spine`, and needs write access to the release and staging
+repositories. Its steps, the sign-off, retries and exit codes are in
+[the local-area runbook](uk-dense-release-assembly-runbook-762.md#run-it-with-run_uk_cutpy-local).
+
 ### The dense spine
 
 The UK local-area release's spine pools three FRS years, 2022-23, 2023-24
@@ -1080,6 +1151,8 @@ check's notes stops the binding. They do not hold the stage code, the stage
 declarations or a resource a stage reads without declaring it, so build the
 local-area release at the spine's commit
 ([uk-dense-release-assembly-runbook-762.md](uk-dense-release-assembly-runbook-762.md)).
+`local` builds the spine and build 1 at one commit, in one run folder; build
+2 runs at the sign-off's head, which differs from it only by the sign-off.
 
 The memory floor comes from the full-sample spine of 9 December 2026, of three
 FRS years at 5 copies, built at commit `f86cbdca4`. Its process peaked at 52.2

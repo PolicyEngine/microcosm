@@ -2889,6 +2889,56 @@ def _today() -> date:
     return date.today()
 
 
+def draft_receipt_problems(
+    draft_receipt: Mapping[str, Any],
+    *,
+    repo_root: Path,
+    wiring: Mapping[str, str | None] | None = None,
+) -> list[str]:
+    """Where the checkout's registers differ from the sign-off a draft receipt drafted.
+
+    Every drafted addition and renewal must be committed, every retirement
+    gone, every entry drafted for the national line only committed so, and
+    every rescoped entry otherwise as it was. A register this checkout's
+    checks don't read (``wiring``, :func:`register_wiring` by default) is not
+    compared. ``--verify`` holds build 2 to these, and ``run_uk_cut.py
+    local`` holds a draft to them before it runs build 2. An empty list means
+    the registers hold the sign-off.
+    """
+
+    wiring = register_wiring() if wiring is None else wiring
+    problems: list[str] = []
+    for gate_id, summary in (draft_receipt.get("registers") or {}).items():
+        spec = next((s for s in REGISTERS if s.gate_id == gate_id), None)
+        if spec is None or wiring[gate_id] is not None:
+            continue
+        block = _read_json(repo_root / spec.path, spec.resource)[spec.block]
+        committed = set(block)
+        missing = sorted(set(summary.get("add", ())) - committed) + sorted(
+            set(summary.get("renew", ())) - committed
+        )
+        kept = sorted(set(summary.get("remove", ())) & committed)
+        records = coerce_reviewed_exclusions(block, label=spec.resource)
+        unscoped = sorted(
+            key
+            for key in summary.get("rescope", ())
+            if key not in records or records[key].applies_on(LOCAL_LINE)
+        )
+        if missing:
+            problems.append(f"{gate_id}: drafted entries not committed {missing}")
+        if kept:
+            problems.append(f"{gate_id}: retired entries still committed {kept}")
+        if unscoped:
+            problems.append(
+                f"{gate_id}: entries drafted for the national line only are "
+                f"not committed so {unscoped}"
+            )
+        problems.extend(
+            f"{gate_id}: {line}" for line in _rescope_changes(summary, block)
+        )
+    return problems
+
+
 def verify(
     build_2: BuildEvidence,
     *,
@@ -3044,34 +3094,9 @@ def verify(
             != build_1.sha256["full_gate_report"]
         ):
             failures.append("the draft receipt was drafted from another build 1")
-        for gate_id, summary in (draft_receipt.get("registers") or {}).items():
-            spec = next((s for s in REGISTERS if s.gate_id == gate_id), None)
-            if spec is None or wiring[gate_id] is not None:
-                continue
-            block = _read_json(repo_root / spec.path, spec.resource)[spec.block]
-            committed = set(block)
-            missing = sorted(set(summary.get("add", ())) - committed) + sorted(
-                set(summary.get("renew", ())) - committed
-            )
-            kept = sorted(set(summary.get("remove", ())) & committed)
-            records = coerce_reviewed_exclusions(block, label=spec.resource)
-            unscoped = sorted(
-                key
-                for key in summary.get("rescope", ())
-                if key not in records or records[key].applies_on(LOCAL_LINE)
-            )
-            if missing:
-                failures.append(f"{gate_id}: drafted entries not committed {missing}")
-            if kept:
-                failures.append(f"{gate_id}: retired entries still committed {kept}")
-            if unscoped:
-                failures.append(
-                    f"{gate_id}: entries drafted for the national line only are "
-                    f"not committed so {unscoped}"
-                )
-            failures.extend(
-                f"{gate_id}: {line}" for line in _rescope_changes(summary, block)
-            )
+        failures.extend(
+            draft_receipt_problems(draft_receipt, repo_root=repo_root, wiring=wiring)
+        )
     in_line = gate_clock_entries(
         blocks,
         bound_despite=bound_despite,

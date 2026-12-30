@@ -460,6 +460,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # read. Remains subject to the all-runtime source-identity scan.
         "cps_source_geography.py",
         "demographics.py",
+        # Reviewed held-out district income and poverty diagnostic over
+        # household rows its caller built; no population treatment.
+        "district_income_poverty_holdout.py",
         "education_assistance_source.py",
         # Auxiliary attainment class (microcosm#297): an exact (income year,
         # PERIDNUM) join to the pinned ASEC person member through

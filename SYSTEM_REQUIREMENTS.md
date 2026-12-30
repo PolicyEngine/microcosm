@@ -65,9 +65,9 @@ when each of its steps, run with one worker process, stays within that budget.
 | Machine | Budget | Base | National release | Certification | Local-area staging | Local-area release |
 |---|---|---|---|---|---|---|
 | 16 GB | 12 GiB | No: 19 of 23 steps are recorded above it | No: 16 of 48 steps are above it | Not reliably: with 1 worker, its comparison with a published build takes about the whole budget (12.1 GiB, an estimate). `MICROCOSM_MEMORY_BUDGET=13GiB` leaves room on a Mac that runs nothing else | No | No |
-| 32 GB | 24 GiB | Yes | Yes, with 1 worker for target compilation and 5 to 9 for the input runs | Yes, with 4 workers: at most about 23.1 GiB (an estimate) | No, by the December readings | No, by the December readings |
-| 64 GB | 48 GiB | Yes | Yes, with 5 workers for target compilation and up to 13 for the input runs | Yes, with 10 workers | Yes | No, by the December reading: `materialize` held 52.4 GiB, before changes that lower it |
-| 128 GB | 96 GiB | Yes | Yes, with 10 workers for target compilation and up to 17 for the input runs | Yes, with 17 workers | Yes | Yes. `materialize` chooses its worker count when it starts |
+| 32 GB | 24 GiB | Yes | Yes, with 1 worker for target compilation and 5 to 9 for the input runs | Yes, with 2 workers: at most about 15.8 GiB (an estimate) | No, by the December readings | No, by the December readings |
+| 64 GB | 48 GiB | Yes | Yes, with 5 workers for target compilation and up to 13 for the input runs | Yes, with 7 workers | Yes | No, by the December reading: `materialize` held 52.4 GiB, before changes that lower it |
+| 128 GB | 96 GiB | Yes | Yes, with 10 workers for target compilation and up to 17 for the input runs | Yes, with 16 workers | Yes | Yes. `materialize` chooses its worker count when it starts |
 
 How the table counts:
 
@@ -80,11 +80,13 @@ How the table counts:
   peak of the process that ran them.
 - **Certification's comparison.** It runs two large processes, the certifying
   one and one that scores the published build and then the new one, beside the
-  workers. The two hold about 8.4 GiB, and the largest worker measured held
-  3.7. The planner counts only the first process, so some machines need fewer
-  workers than it plans. "Workers for the comparison" in the [release build
-  rule](docs/us-release-build-rule.md#post-export-scoring) lists them, and
-  `MICROCOSM_POST_EXPORT_WORKERS` sets the number.
+  workers. The two held about 8.4 GiB in the certification of 16 December 2026
+  of a dense build, and the largest worker measured held 3.7. The planner
+  counts both processes, and plans the sparse build that Route A certifies
+  with these figures of a dense build's certification: no sparse build's has
+  been measured. "Workers for the comparison" in the [release build
+  rule](docs/us-release-build-rule.md#post-export-scoring) lists the counts,
+  and `MICROCOSM_POST_EXPORT_WORKERS` sets the number by hand.
 - **Workers.** A worker is a separate process that takes part of a step's work.
   Target compilation computes each household's value for every calibration
   target. The input runs compute SSI, ACA, Medicaid, SNAP and other health
@@ -93,15 +95,16 @@ How the table counts:
   never starts more workers than the machine's cores less one. The counts above
   are for batches of 2,000 households, which Route A sets, and for 10 cores at
   32 GB, 14 at 64 GB and 18 at 128 GB. With more cores, the input runs start
-  more workers at 64 and 128 GB, and certification does at 128 GB. Fewer cores
+  more workers at 64 and 128 GB. At 128 GB the room beside the comparison's two
+  processes, not the cores, holds certification to 16 workers with 18 cores or
+  more. Fewer cores
   or workers make a build slower, but its steps still need the memory given
   here. The local-area release uses larger batches, 20,000 households by default
   (`--hh-chunk`), the size that its own December readings are from.
 - **Linux.** The figures come from a Mac. A Linux worker may need about 0.7 GiB
   more (an estimate). A worker that passes its own memory limit is stopped, and
   its work runs again in a new one; if that one passes the limit too, the build
-  stops. On Linux, set `MICROCOSM_POST_EXPORT_WORKERS`, for certification, to 3
-  at 32 GB and 9 at 64 GB. Set `MICROCOSM_BUILD_ENGINE_WORKERS`, for target
+  stops. On Linux, set `MICROCOSM_BUILD_ENGINE_WORKERS`, for target
   compilation and the input runs, to 1 at 32 GB with 7 or more cores, and to 5
   at 64 GB with 18 or more. "Worker counts on Linux" in the same rule gives
   other sizes. No US build that sent telemetry since 7 December 2026 ran on a
@@ -342,8 +345,18 @@ the model, update in the same pull request:
 - the runs, commits and dates;
 - any step that moved above or below 12, 24, 28, 48 or 96 GiB;
 - certification's comparison: read the two processes' memory and the largest
-  worker's from the new certification's telemetry, and update "Workers for the
-  comparison" in the release build rule with this page;
+  comparison worker's from the newest certification of a dense build, which is
+  certified by hand with `tools/certify_build.py` or on Modal, never from a
+  sparse build's ("Runs to leave out" in the [cost
+  model](docs/stage-cost-model.md#runs-to-leave-out)). In the comparison
+  stage's telemetry, the largest process that the certifying process started
+  is the scoring tool's own, not a worker (6,616,308,240 bytes on 16 December),
+  so a comparison worker's figure comes from a measurement of a worker, as
+  microcosm#1889's did. Update "Workers for the comparison" in the release
+  build rule with this page, and the two measured figures in
+  `POST_EXPORT_SCORING`
+  (`packages/microcosm-build/src/microcosm/build/pool_planner.py`), which the
+  planner plans 25% above them, adding 0.7 GiB for Linux to the worker's;
 - the worker counts. `microcosm.build.pool_planner` works out certification's
   from the model. For target compilation and the input runs it also needs the
   main process's memory when each starts, which the run's telemetry holds
