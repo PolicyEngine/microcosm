@@ -2181,3 +2181,25 @@ def test__given_an_hours_donor_factory__then_its_donor_is_freed_before_the_join(
     assert donor_held_at_join == [False]
     assert result.provenance["fit_configuration"]["hours_donor_channel"] == "asec"
     assert result.provenance["local_hours_source"] == {"source": "fixture"}
+
+
+def test_pool_records_all_base_only_columns_without_mutating_wages(
+    monkeypatch, tmp_path
+) -> None:
+    wage = "cps_employment_income_last_year"
+    columns = {
+        US_ASEC_ATTAINMENT_SOURCE_COLUMN: [43, 39, 40, 0],
+        US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN: [
+            BACHELORS_DEGREE,
+            HIGH_SCHOOL_GRADUATE,
+            SOME_COLLEGE_NO_DEGREE,
+            NOT_IN_UNIVERSE,
+        ],
+        wage: [45000.0, 20000.0, 100.0, 0.0],
+    }
+    base = _base_donor_frame().with_columns("person", **columns)
+    result = _build_tiny_multispine(monkeypatch, tmp_path, base)
+    assert result.provenance["dropped_base_person_columns"] == list(columns)
+    assert set(columns).isdisjoint(result.frame.table("person").columns)
+    for name, values in columns.items():
+        assert base.person[name].tolist() == values

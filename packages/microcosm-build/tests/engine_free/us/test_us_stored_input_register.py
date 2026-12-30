@@ -7,6 +7,9 @@ from pathlib import Path  # noqa: E402
 import pytest  # noqa: E402
 
 from microcosm.build.us_runtime.county_vintage import COUNTY_FIPS_2023_COLUMN
+from microcosm.build.us_runtime.prior_year_income import (
+    US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN,
+)
 from microcosm.data import contract  # noqa: E402
 from microcosm.data.contract import (  # noqa: E402
     US_FISCAL_STORED_INPUTS_STAGE,
@@ -31,7 +34,7 @@ def test_every_register_entry_is_a_named_producer_column():
     base-spine tag of every US entity, the pooled-source provenance columns,
     microunit's filing-status construction column, the PUF capital-gains tail
     provenance columns, the ACS-native acs_ amounts and acs_pums's puma_geoid
-    alias, and the auxiliary attainment class. policyengine-us 2.145.3 defines
+    alias, and the auxiliary attainment class and wage. policyengine-us 2.145.3 defines
     the tax-unit role, the parent ids and the federal student loan inputs as
     engine inputs, so they left it."""
 
@@ -66,6 +69,7 @@ def test_every_register_entry_is_a_named_producer_column():
         | {"puma_geoid"}
         | {COUNTY_FIPS_2023_COLUMN}
         | {US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN}
+        | {US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN}
     )
     assert not set(US_STORED_NON_VARIABLE_COLUMNS) & {
         _TAX_UNIT_ROLE_COLUMN,
@@ -75,8 +79,8 @@ def test_every_register_entry_is_a_named_producer_column():
     assert len(_ACS_NATIVE_AMOUNTS) == 6
     # 56 entries before policyengine-us 2.145.3 defined seven of them
     # (the role, the two parent ids, the four student loan inputs), plus
-    # the auxiliary attainment class and tail manifest version.
-    assert len(US_STORED_NON_VARIABLE_COLUMNS) == 56 - 7 + 2
+    # the auxiliary attainment class, wage and tail manifest version.
+    assert len(US_STORED_NON_VARIABLE_COLUMNS) == 56 - 7 + 3
 
 
 def test_every_register_reason_names_where_its_column_comes_from():
@@ -107,6 +111,9 @@ def test_every_register_reason_names_where_its_column_comes_from():
         ),
         US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN: (
             "microcosm.build.us_runtime.educational_attainment"
+        ),
+        US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN: (
+            "microcosm.build.us_runtime.prior_year_income"
         ),
     }
     for column, owner in expected_owner.items():
@@ -811,10 +818,12 @@ def test_an_ungraded_gate_names_its_reason_even_without_a_message(
 
 
 def test_the_auxiliary_columns_are_flagged_and_registered():
-    """microcosm#297: an auxiliary column is a register entry whose reason says
-    so, and the attainment class is the only one."""
+    """An auxiliary column is a register entry whose reason says so."""
 
-    assert set(US_AUXILIARY_STORED_COLUMNS) == {US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN}
+    assert set(US_AUXILIARY_STORED_COLUMNS) == {
+        US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN,
+        US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN,
+    }
     for column, reason in US_AUXILIARY_STORED_COLUMNS.items():
         assert US_STORED_NON_VARIABLE_COLUMNS[column] == reason
         assert reason.startswith("Auxiliary: ")

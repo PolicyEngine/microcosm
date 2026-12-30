@@ -35,3 +35,6 @@ def test_export_ready_support_persists_inputs_and_excludes_formula_owned_wage(
     assert "self_employment_income_last_year" in person
     assert "previous_year_income_available" in person
     assert "employment_income_last_year" not in person
+    auxiliary = "cps_employment_income_last_year"
+    assert auxiliary not in PolicyEngineUSEngine().variables()
+    np.testing.assert_array_equal(person[auxiliary], result.table("person")[auxiliary])

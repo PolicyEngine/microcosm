@@ -59,6 +59,7 @@ __all__ = [
     "PRIOR_YEAR_INCOME_ARCHIVED_PUF_SPLICE_URL",
     "PRIOR_YEAR_INCOME_ARCHIVED_FORMULA_OUTPUT_URL",
     "PRIOR_YEAR_INCOME_ARCHIVED_FINALIZER_URL",
+    "US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN",
     "US_PRIOR_YEAR_INCOME_NONCONSTANT_PERSON_COLUMNS",
     "US_PRIOR_YEAR_INCOME_FORMULA_OWNED_OUTPUT_COLUMNS",
     "US_PRIOR_YEAR_INCOME_OUTPUT_COLUMNS",
@@ -131,6 +132,7 @@ _PERSON_SUPPORT_SOURCE_ID_COLUMN = "person_source_id"
 _BASE_ASEC_SUPPORT_CHANNEL = "asec"
 _PUF_TAX_DETAIL_SUPPORT_CHANNEL = "puf_tax_detail"
 _FORMULA_OWNED_OUTPUT = "employment_income_last_year"
+US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN = "cps_employment_income_last_year"
 _PUF_QRF_OUTPUT_COLUMNS: tuple[str, ...] = (
     "employment_income_last_year",
     "self_employment_income_last_year",
@@ -731,6 +733,9 @@ def with_us_prior_year_income_inputs(
         errors="ignore",
     )
     if has_support_roles:
+        output[US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN] = output[
+            _FORMULA_OWNED_OUTPUT
+        ]
         output = output.drop(columns=[_FORMULA_OWNED_OUTPUT])
     return _replace_person_table(frame, output)
 
@@ -751,6 +756,13 @@ def us_prior_year_income_summary(
         person["self_employment_income_last_year"], errors="coerce"
     ).to_numpy(dtype=np.float64)
     nonzero = self_employment != 0
+    wage_column = US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN
+    signal_columns = list(US_PRIOR_YEAR_INCOME_PERSISTED_OUTPUT_COLUMNS)
+    if wage_column in person:
+        signal_columns.append(wage_column)
+        wage = pd.to_numeric(person[wage_column], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
 
     def _share(mask: np.ndarray) -> float:
         return float(weights[mask].sum()) / total_weight if total_weight > 0 else 0.0
@@ -778,6 +790,10 @@ def us_prior_year_income_summary(
                     np.count_nonzero(mask & (self_employment < 0))
                 ),
             }
+            if wage_column in person:
+                channels[channel]["wage_positive_rows"] = int(
+                    np.count_nonzero(mask & (wage > 0))
+                )
 
     clone_availability_mismatches = 0
     if _PERSON_SUPPORT_SOURCE_ID_COLUMN in person:
@@ -829,8 +845,7 @@ def us_prior_year_income_summary(
             np.dot(weights, self_employment)
         ),
         "unique_counts": {
-            column: int(person[column].dropna().nunique())
-            for column in US_PRIOR_YEAR_INCOME_PERSISTED_OUTPUT_COLUMNS
+            column: int(person[column].dropna().nunique()) for column in signal_columns
         },
         "channels": channels,
         "clone_availability_mismatches": clone_availability_mismatches,
@@ -889,6 +904,21 @@ def us_prior_year_income_signal_gate(
             details={"nonfinite_rows": rows},
         )
 
+    # Pooled and stacked frames intentionally omit the analytical wage.
+    wage_column = US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN
+    if wage_column in person:
+        wage = pd.to_numeric(person[wage_column], errors="coerce").to_numpy(
+            dtype=np.float64
+        )
+        invalid = ~np.isfinite(wage) | (wage < 0)
+        if invalid.any():
+            return GateResult(
+                name="prior_year_income_signal",
+                passed=False,
+                failures=(f"{wage_column} must be finite and nonnegative.",),
+                details={"invalid_rows": np.flatnonzero(invalid)[:5].tolist()},
+            )
+
     match_survival_factor = _previous_year_availability_match_survival_factor(frame)
     summary = us_prior_year_income_summary(
         frame,
@@ -933,6 +963,8 @@ def us_prior_year_income_signal_gate(
             if not channel_summary or int(channel_summary["rows"]) == 0:
                 failures.append(f"{channel} prior-year-income support is empty.")
                 continue
+            if channel_summary.get("wage_positive_rows") == 0:
+                failures.append(f"{channel} {wage_column} is default-only.")
             if float(channel_summary["self_employment_nonzero_share"]) <= 0:
                 failures.append(
                     f"{channel} self_employment_income_last_year is default-only."
@@ -989,6 +1021,11 @@ def us_prior_year_income_source_reconciliation_gate(frame: Frame) -> GateResult:
     missing_outputs = sorted(
         set(US_PRIOR_YEAR_INCOME_PERSISTED_OUTPUT_COLUMNS) - set(compare_columns)
     )
+    wage_column = US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN
+    if wage_column in actual:
+        compare_columns.append(wage_column)
+    elif _FORMULA_OWNED_OUTPUT not in actual:
+        missing_outputs.append(wage_column)
     if missing_sources or missing_outputs:
         failures = []
         if missing_sources:
@@ -1007,7 +1044,7 @@ def us_prior_year_income_source_reconciliation_gate(frame: Frame) -> GateResult:
 
     source = without_support_role_metadata(
         actual.drop(
-            columns=[*US_PRIOR_YEAR_INCOME_OUTPUT_COLUMNS],
+            columns=[*US_PRIOR_YEAR_INCOME_OUTPUT_COLUMNS, wage_column],
             errors="ignore",
         ),
         entity="person",
@@ -1028,7 +1065,8 @@ def us_prior_year_income_source_reconciliation_gate(frame: Frame) -> GateResult:
             observed = pd.to_numeric(actual[column], errors="coerce").to_numpy(
                 dtype=np.float64
             )
-            target = expected[column].to_numpy(dtype=np.float64)
+            source_column = _FORMULA_OWNED_OUTPUT if column == wage_column else column
+            target = expected[source_column].to_numpy(dtype=np.float64)
             mismatches = ~np.isclose(observed, target, rtol=0.0, atol=0.0)
         mismatch_counts[column] = int(np.count_nonzero(mismatches))
     failures = tuple(

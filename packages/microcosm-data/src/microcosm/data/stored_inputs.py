@@ -270,6 +270,15 @@ _US_ENTITIES = ("person", "household", "tax_unit", "spm_unit", "family", "marita
 #: ``Auxiliary``.
 US_AUXILIARY_STORED_COLUMNS: Mapping[str, str] = MappingProxyType(
     {
+        "cps_employment_income_last_year": (
+            "Auxiliary: support-base wage from microcosm.build.us_runtime."
+            "prior_year_income. ASEC uses the eligible adjacent-year wage even "
+            "when missing self-employment makes joint availability false. "
+            "Allocation flags or a sentinel in either prior component invalidate "
+            "the pair. Missing wages fall back to current wages only where the "
+            "prior cohort exists, then zero. PUF support uses the jointly "
+            "imputed wage. This is analytical only and no rule reads it."
+        ),
         "cps_educational_attainment": (
             "Auxiliary: the person's highest completed education level, one of "
             "seven classes (the ACS S1501 population-25-and-over categories) or "
@@ -315,8 +324,8 @@ US_AUXILIARY_STORED_COLUMNS: Mapping[str, str] = MappingProxyType(
 #: (microcosm#1073, policyengine-us#9721 and #9724).
 #: The auxiliary columns (:data:`US_AUXILIARY_STORED_COLUMNS`) postdate those
 #: files. No examined file stores them yet, so they rest on their live
-#: producer, ``educational_attainment.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN``,
-#: which ``test_us_stored_input_register.py`` binds.
+#: producers in ``educational_attainment`` and ``prior_year_income``, which
+#: ``test_us_stored_input_register.py`` binds.
 #:
 #: Two model-named non-variable columns that the published default, its
 #: receipt child and the ACS local-area release store are deliberately absent,

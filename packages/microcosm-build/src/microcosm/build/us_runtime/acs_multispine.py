@@ -133,6 +133,9 @@ from microcosm.build.us_runtime.congressional_district_vintage import (
 from microcosm.build.us_runtime.educational_attainment import (
     US_CPS_EDUCATIONAL_ATTAINMENT_STAGE_COLUMNS,
 )
+from microcosm.build.us_runtime.prior_year_income import (
+    US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN,
+)
 from microcosm.build.us_runtime.puma_ladder import (
     UsPumaLadder,
     us_puma_ladder_assignment_summary,
@@ -900,15 +903,17 @@ def build_optional_acs_multispine(
                 ),
             }
         )
-    # Only ASEC rows carry the attainment stage's A_HGA and auxiliary class
-    # (microcosm#297), and no ACS transfer target fills them, so pooling would
-    # leave both missing on every ACS row. The pool leaves them out where it
+    # No ACS transfer target fills A_HGA, attainment or the auxiliary wage,
+    # so pooling would leave gaps on every ACS row. The pool omits them where it
     # aligns its tables, so its memory preflight sees the base as it is, and
     # the provenance names them.
     base_person = base.table("person")
     dropped_base_columns = [
         column
-        for column in US_CPS_EDUCATIONAL_ATTAINMENT_STAGE_COLUMNS
+        for column in (
+            *US_CPS_EDUCATIONAL_ATTAINMENT_STAGE_COLUMNS,
+            US_CPS_EMPLOYMENT_INCOME_LAST_YEAR_COLUMN,
+        )
         if column in base_person.columns
     ]
     if dropped_base_columns:
