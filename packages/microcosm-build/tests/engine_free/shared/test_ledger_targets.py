@@ -8374,3 +8374,115 @@ def test_scaled_by_ratio_supports_summed_base_and_denominator_members() -> None:
     )
     with pytest.raises(ValueError, match="at least one list-valued member pin"):
         compile_ledger_target_references(facts, [wildcard_ref], country="nz")
+
+
+def _shared_agency_facts() -> list[dict]:
+    return [
+        _hierarchy_member_fact(
+            f"row-{program}",
+            value=value,
+            dimensions={"program": program, "administering_entity": "office"},
+            dimension_labels={"program": "Program", "administering_entity": "Agency"},
+            dimension_value_labels={
+                "program": {program: program.title()},
+                "administering_entity": {"office": "Local office"},
+            },
+            layout={
+                "record_set_id": "benefits",
+                "measure_id": "adjusted_gross_income",
+                "groupby_dimension": "program",
+                "groupby_dimension_label": "Program",
+                "groupby_value_id": "office",
+                "groupby_value_label": "Local office",
+                "groupby_ordinal": 1,
+            },
+        )
+        for program, value in (("heat", 12.0), ("water", 35.0))
+    ]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_shared_agency_rows_keep_each_program(reverse: bool) -> None:
+    facts = _shared_agency_facts()
+    if reverse:
+        facts.reverse()
+    references = [
+        _exact_agi_reference(
+            name=program,
+            ledger_selector={
+                "layout_groupby_value_id": "office",
+                "dimension_values": {"program": program},
+            },
+        )
+        for program in ("heat", "water")
+    ]
+    registry = compile_ledger_target_references(facts, references, country="us")
+    assert [(s.name, s.value) for s in registry.specs] == [("heat", 12), ("water", 35)]
+    for spec in registry.specs:
+        program, agency = spec.hierarchy.dimensions
+        assert program == HierarchyDimension(
+            id="program",
+            label="Program",
+            value_id=spec.name,
+            value_label=spec.name.title(),
+        )
+        assert agency.value_id == "office"
+        assert spec.metadata["ledger_filter_program"] == spec.name
+        assert spec.metadata["ledger_layout_groupby_value_id"] == spec.name
+        assert spec.metadata["ledger_layout_groupby_value_label"] == spec.name.title()
+
+
+def test_shared_agency_sum_has_no_single_program() -> None:
+    (total,) = compile_ledger_target_references(
+        _shared_agency_facts(), [_sum_hierarchy_reference()], country="us"
+    ).specs
+    assert total.value == 47
+    assert total.metadata["ledger_member_fact_count"] == "2"
+    assert total.metadata["ledger_aggregation_varying_dimensions"] == '["program"]'
+    assert "ledger_filter_program" not in total.metadata
+    assert "ledger_layout_groupby_value_id" not in total.metadata
+    assert "ledger_layout_groupby_value_label" not in total.metadata
+    assert [d.id for d in total.hierarchy.dimensions] == ["administering_entity"]
+
+
+def test_shared_agency_selector_names_both_conflicting_facts() -> None:
+    facts = _shared_agency_facts()
+    reference = _exact_agi_reference(
+        ledger_selector={"layout_groupby_value_id": "office"}
+    )
+    with pytest.raises(ValueError, match="matched multiple Ledger facts") as error:
+        compile_ledger_target_references(facts, [reference], country="us")
+    for fact in facts:
+        assert fact["aggregate_fact_key"] in str(error.value)
+
+
+def test_same_agency_in_separate_tables_keeps_the_source_row_name() -> None:
+    heat, water = _shared_agency_facts()
+    water["layout"]["record_set_id"] = "other_table"
+    reference = _exact_agi_reference(
+        ledger_selector={"dimension_values": {"program": "heat"}}
+    )
+    (spec,) = compile_ledger_target_references(
+        [heat, water], [reference], country="us"
+    ).specs
+    assert spec.hierarchy.dimensions[0].value_id == "office"
+    assert spec.metadata["ledger_layout_groupby_value_id"] == "office"
+
+
+def test_shared_agency_selection_groups_by_measured_program() -> None:
+    facts = _shared_agency_facts()
+    mapping = LedgerTargetMapping(
+        measure_by_concept={
+            "us:statutes/26/62#adjusted_gross_income": "adjusted_gross_income"
+        },
+        filter_by_source_record_id={
+            fact["lineage"]["source_record_id"]: fact["dimensions"]["program"]
+            for fact in facts
+        },
+    )
+    selection = select_ledger_targets(iter(facts), mapping)
+    assert not selection.unsupported
+    assert [
+        (spec.metadata["ledger_layout_groupby_value_id"], spec.value)
+        for spec in selection.specs
+    ] == [("heat", 12), ("water", 35)]

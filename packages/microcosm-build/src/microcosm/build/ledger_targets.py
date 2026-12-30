@@ -940,11 +940,22 @@ def select_ledger_targets(
 
     specs: list[TargetSpec] = []
     unsupported: list[UnsupportedLedgerTarget] = []
+    program_rows: dict[int, object] = {}
     for fact in facts:
         try:
             specs.append(target_spec_from_ledger_fact(fact, mapping, period=period))
         except _UnsupportedFactError as exc:
             unsupported.append(exc.unsupported)
+            continue
+        if _str_at(fact, "layout", "groupby_dimension").strip() == "program":
+            program_rows[len(specs) - 1] = fact
+    shared_rows = _shared_agency_rows(program_rows.values())
+    for position, fact in program_rows.items():
+        if id(fact) in shared_rows:
+            spec = specs[position]
+            specs[position] = replace(
+                spec, metadata=_program_metadata((fact,), spec.metadata)
+            )
     return LedgerTargetSelection(tuple(specs), tuple(unsupported))
 
 
@@ -983,12 +994,15 @@ def compile_ledger_target_references(
     fact_index = (
         facts if isinstance(facts, LedgerFactIndex) else LedgerFactIndex.build(facts)
     )
+    shared_rows = _shared_agency_rows(fact_index.facts)
     specs: list[TargetSpec] = []
     for reference in references:
         _require_executable_reference(reference)
         resolved = _resolve_reference_fact(reference, fact_index)
         specs.append(
-            target_spec_from_ledger_reference(resolved, reference, country=country)
+            target_spec_from_ledger_reference(
+                resolved, reference, country=country, shared_rows=shared_rows
+            )
         )
     return TargetRegistry(specs, country=country)
 
@@ -1171,6 +1185,7 @@ def target_spec_from_ledger_reference(
     reference: LedgerTargetReference,
     *,
     country: str | None = None,
+    shared_rows: set[int] | None = None,
 ) -> TargetSpec:
     """Compile one resolved Ledger fact plus Microcosm mapping into a target."""
 
@@ -1477,6 +1492,14 @@ def target_spec_from_ledger_reference(
     composed_geography = _composed_row_geography(
         identity_facts, reference=reference, country=country
     )
+    if shared_rows is None:
+        shared_rows = _shared_agency_rows(facts)
+    shared_agency = any(id(member) in shared_rows for member in identity_facts)
+    ledger_metadata = _ledger_metadata(
+        representative_fact, fact_key=_fact_key(representative_fact)
+    )
+    if shared_agency:
+        ledger_metadata = _program_metadata(identity_facts, ledger_metadata)
     return TargetSpec(
         name=reference.name,
         entity=reference.entity,
@@ -1491,10 +1514,7 @@ def target_spec_from_ledger_reference(
         tolerance=reference.tolerance,
         notes=reference.notes,
         metadata={
-            **_ledger_metadata(
-                representative_fact,
-                fact_key=_fact_key(representative_fact),
-            ),
+            **ledger_metadata,
             **_multi_fact_reference_metadata(facts, reference_name=reference.name),
             **publication_metadata,
             **_diagnostic_target_label_metadata(identity_facts, target_period=period),
@@ -1503,6 +1523,7 @@ def target_spec_from_ledger_reference(
         },
         hierarchy=_calibration_hierarchy(
             identity_facts,
+            shared_agency=shared_agency,
             reference=reference,
             target_period=period,
             composed_geography=composed_geography,
@@ -1789,6 +1810,7 @@ def _multi_fact_reference_metadata(
 def _calibration_hierarchy(
     facts: tuple[object, ...],
     *,
+    shared_agency: bool,
     reference: LedgerTargetReference,
     target_period: object,
     composed_geography: tuple[str, str, str] | None,
@@ -1799,6 +1821,9 @@ def _calibration_hierarchy(
     if seed is None:
         return None
     _validate_chronicle_hierarchy_labels(facts, reference_name=reference.name)
+    dimensions = _inherited_dimensions(
+        facts, reference_name=reference.name, shared_agency=shared_agency
+    )
     if composed_geography is None:
         composed_geography = _aliased_row_geography(facts, reference=reference)
     if composed_geography is not None:
@@ -1811,7 +1836,7 @@ def _calibration_hierarchy(
                 label=geography_label,
                 level=geography_level,
             ),
-            dimensions=_inherited_dimensions(facts, reference_name=reference.name),
+            dimensions=dimensions,
             target=HierarchyNode(
                 id=reference.name,
                 label=_target_label(
@@ -1871,7 +1896,7 @@ def _calibration_hierarchy(
             label=geography_label,
             level=geography_level,
         ),
-        dimensions=_inherited_dimensions(facts, reference_name=reference.name),
+        dimensions=dimensions,
         target=HierarchyNode(
             id=reference.name,
             label=target_label,
@@ -2042,6 +2067,7 @@ def _inherited_dimensions(
     facts: tuple[object, ...],
     *,
     reference_name: str | None = None,
+    shared_agency: bool = False,
 ) -> tuple[HierarchyDimension, ...]:
     """Return dimensions constant across all facts in deterministic order.
 
@@ -2052,7 +2078,9 @@ def _inherited_dimensions(
     none either.
     """
 
-    common = _common_dimensions(facts, reference_name=reference_name)
+    common = _common_dimensions(
+        facts, reference_name=reference_name, shared_agency=shared_agency
+    )
     dimensions: list[HierarchyDimension] = []
     groupby_id = _constant_text(facts, "layout", "groupby_dimension")
     groupby_value_id = _constant_text(facts, "layout", "groupby_value_id")
@@ -2165,6 +2193,59 @@ def _fact_dimension_values(
 _ROW_NAMED_AFTER_DIMENSION: Mapping[str, str] = {"program": "administering_entity"}
 
 
+def _shared_agency_rows(facts: Iterable[object]) -> set[int]:
+    """Identify facts whose agency row names several programs in one table.
+
+    Check before selection, since each reference may select just one program.
+    Keep the original layout for selectors and for label validation.
+    """
+    rows: dict[tuple[str, str, str], list[tuple[int, str]]] = {}
+    for fact in facts:
+        if _str_at(fact, "layout", "groupby_dimension").strip() != "program":
+            continue
+        dimensions = _dimensions(fact)
+        row = _str_at(fact, "layout", "groupby_value_id").strip()
+        if not row or "program" not in dimensions:
+            continue
+        program = _dimension_value_id(dimensions["program"])
+        if (
+            row != dimensions.get(_ROW_NAMED_AFTER_DIMENSION["program"])
+            or row == program
+            or _fact_key(fact).startswith("microcosm.derived_fact.")
+            or not _row_name_fits_measured_value(fact, "program", row, program)
+        ):
+            continue
+        table = _str_at(fact, "layout", "record_set_id") or _str_at(
+            fact, "observed_measure", "source_table"
+        )
+        key = (_source_name(fact), table, row)
+        rows.setdefault(key, []).append((id(fact), program))
+    return {
+        member
+        for members in rows.values()
+        if len({program for _, program in members}) > 1
+        for member, _ in members
+    }
+
+
+def _program_metadata(
+    facts: tuple[object, ...], metadata: Mapping[str, str]
+) -> dict[str, str]:
+    """A shared agency cannot identify the program or name a cross-program sum."""
+    result = dict(metadata)
+    program = _common_dimensions(facts, shared_agency=True).get("program")
+    if program:
+        result["ledger_layout_groupby_value_id"] = program
+        result["ledger_layout_groupby_value_label"] = _dimension_value_label(
+            facts, "program", program
+        )
+    else:
+        result.pop("ledger_filter_program", None)
+        result.pop("ledger_layout_groupby_value_id", None)
+        result.pop("ledger_layout_groupby_value_label", None)
+    return result
+
+
 def _row_name_fits_measured_value(
     fact: object, dimension_id: str, row_value_id: str, measured_value_id: str
 ) -> bool:
@@ -2268,6 +2349,7 @@ def _common_dimensions(
     facts: tuple[object, ...],
     *,
     reference_name: str | None = None,
+    shared_agency: bool = False,
 ) -> dict[str, str]:
     """Return the dimensions whose value every fact shares under one name.
 
@@ -2285,6 +2367,11 @@ def _common_dimensions(
     common: dict[str, str] = {}
     for dimension_id in per_fact[0]:
         names = [values.get(dimension_id, ()) for values in per_fact]
+        if dimension_id == "program" and (
+            shared_agency or (len(facts) > 1 and _shared_agency_rows(facts))
+        ):
+            # The measured value follows any row alias. Only it can be shared.
+            names = [values[-1:] for values in names]
         first_names = {value_ids[0] for value_ids in names if value_ids}
         shared = set(names[0]).intersection(*names[1:])
         if shared:
