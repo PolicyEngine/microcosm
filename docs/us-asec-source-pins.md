@@ -359,9 +359,11 @@ in the loader's order:
 
 Tax units come from `microunit.construct_tax_units` in its `policyengine`
 mode. It is the constructor `microcosm.frame.units` already uses, and a
-refactor of the construction the loader called. Within each household, it
-forms married spouse-present pairs and a unit for each other person 18 or
-older or ever married, then assigns dependents to those units. The
+refactor of the construction the loader called. Since microunit 0.1.7,
+these builds can assign adult relatives, including the reference person and
+married couples, as dependents. They use `TRDINT_VAL` for gross interest
+when available and keep total money income for support. Comparisons with
+the old loader below describe the earlier 0.1.0 construction. The
 qualifying-relative gross income limit is the IRS exemption amount for the
 income year. The builder refuses a year for which microunit
 publishes no amount: $5,050 for 2024, $5,200 for 2025 and $5,300 for 2026 are

@@ -54,7 +54,8 @@ Column                  Build reader
                         ``us_late_producer_registry._transfer_input_inventory``
 ``PTOTVAL``             ``microcosm.frame.units._is_microunit_optional_column``
                         -> microunit ``_precompute_tax_unit_inputs`` (total
-                        money income; a pooled NaN reads as 0)
+                        money income for support)
+``TRDINT_VAL``          microunit ``_gross_component`` (outside retirement)
 ``A_ENRLW``             same -> microunit ``_is_full_time_student``
 ``A_FTPT``              same; ``eligibility_inputs``
                         ``derive_us_eligibility_inputs_from_manifest``
@@ -295,7 +296,15 @@ ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
         (
             _MICROUNIT_OPTIONAL_READER,
             "microunit.tax_unit_construction._precompute_tax_unit_inputs "
-            "(total money income; a pooled NaN reads as 0)",
+            "(total money income for support)",
+        ),
+    ),
+    AsecCensusPersonColumn(
+        "TRDINT_VAL",
+        None,
+        (
+            "microunit.tax_unit_construction._gross_component "
+            "(interest outside retirement accounts via the frame _VAL suffix)",
         ),
     ),
     AsecCensusPersonColumn(

@@ -107,6 +107,7 @@ the column.
 | `NOW_MRKS` | yes | `cps_carried.reported_subsidized_marketplace_coverage_at_interview` → `reported_has_subsidized_marketplace_health_coverage_at_interview` (#74; fresh pooled bases restore 2022–2023 vintages; the 2026-08-17 pre-#720 `asec_raw_stage` checkpoint pin keeps null 2022–2023 cells as unanchored until regenerated) |
 | `A_EXPRRP` | yes | `asec_pool._with_relationship_recode` (the Census recode replaces the derived fallback); `frame.units.MICROUNIT_REQUIRED_COLUMNS` → microunit `_prepare_household_people` (tax-unit head choice); `acs_transfer._person_head_feature`; `us_late_producer_registry._transfer_input_inventory` |
 | `PTOTVAL` | yes | `frame.units._is_microunit_optional_column` → microunit `_precompute_tax_unit_inputs` |
+| `TRDINT_VAL` | yes | `frame.units` passes all `_VAL` columns to microunit `_gross_component` for interest outside retirement accounts |
 | `A_ENRLW` | yes | `frame.units._is_microunit_optional_column` → microunit `_is_full_time_student` |
 | `A_FTPT` | yes | same; `eligibility_inputs.derive_us_eligibility_inputs_from_manifest` (`is_full_time_college_student`) |
 | `NOW_MCAID` | no | Superseded by `NOW_CAID` (#1412): `NOW_MCAID` is the Census recode combining `NOW_CAID` (Medicaid), `NOW_PCHIP` (CHIP) and `NOW_OTHMT` (other means-tested coverage). `cps_carried._fill_health_coverage_inputs` reads `NOW_CAID` instead and refuses rows carrying `NOW_MCAID` without `NOW_CAID`. |

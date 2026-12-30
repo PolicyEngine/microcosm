@@ -394,7 +394,7 @@ def test_the_review_places_every_offline_fix_column_exactly_once():
     assert beyond <= restored
     assert beyond.isdisjoint(_RECEIPT_720_ADDED)
     assert (restored - beyond) | not_restored == (
-        _RECEIPT_720_ADDED | _ISSUE_454_ADDED | _ISSUE_38_ADDED
+        _RECEIPT_720_ADDED | _ISSUE_454_ADDED | _ISSUE_38_ADDED | {"TRDINT_VAL"}
     )
     assert _ISSUE_454_ADDED <= restored
     assert _ISSUE_454_ADDED.isdisjoint(_RECEIPT_720_ADDED)
@@ -903,3 +903,11 @@ def test_reported_unsubsidized_marketplace_coverage_at_interview_reads_now_mrkun
         reported_unsubsidized_marketplace_coverage_at_interview(
             pd.DataFrame({"NOW_MRKUN": pd.to_datetime([1, 2])})
         )
+
+
+def test_restores_outside_interest_by_peridnum(tmp_path):
+    member = _member()
+    member["TRDINT_VAL"] = range(len(member))
+    _, archive, pin = _write(tmp_path, member)
+    restored, _ = _restore(_h5_person(member), archive, pin)
+    assert restored["TRDINT_VAL"].tolist() == _H5_ORDER

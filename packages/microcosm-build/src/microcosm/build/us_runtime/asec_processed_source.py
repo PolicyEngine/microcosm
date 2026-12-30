@@ -55,16 +55,11 @@ columns that each appear once with a NumPy integer, ``float32`` or
 ``float64`` dtype in native byte order (``bool`` too outside the structure
 columns), structure columns of integers within 2**53 - 1, other inputs
 finite and present, and a unique index with no missing label
-(:func:`audit_tax_unit_inputs`). There, with each household's rows
-contiguous as in every Census file, the two assign the same units wherever
-the loader's construction completes: the pinned 2024 and 2025 files rebuild
-exactly and 20,000 synthetic households agree. (The loader's construction
-raises on some input the builder accepts, such as an index level named
-``PH_SEQ``; the Census reader's default index has no name.)
+(:func:`audit_tax_unit_inputs`). Equivalence with the old loader on
+contiguous households was measured with microunit 0.1.0.
 Where households interleave, the loader's construction attached unit ids to
-the wrong rows and microunit does not. Within each household it forms
-married spouse-present pairs and a unit for each other person 18 or older
-or ever married, then assigns dependents to those units. The
+the wrong rows and microunit does not. Microunit now considers adult
+relatives, including the reference person and married couples. The
 qualifying-relative gross income limit is the IRS exemption amount for the
 income year. Records that break the construction's preconditions are
 refused (:func:`audit_tax_unit_inputs`).
@@ -274,6 +269,7 @@ PERSON_COLUMNS: tuple[str, ...] = (
     "NOW_IHSFLG",
     "WSAL_VAL",
     "INT_VAL",
+    "TRDINT_VAL",
     "SEMP_VAL",
     "FRSE_VAL",
     "DIV_VAL",
@@ -563,6 +559,8 @@ def _person_usecols(available: Sequence[str], income_year: int) -> list[str]:
     )
     present = set(available)
     optional = set(OPTIONAL_PERSON_COLUMNS)
+    # Before 2019 leave this absent so microunit falls back to INT_VAL.
+    optional.add("TRDINT_VAL")
     missing = [
         column
         for column in requested
@@ -634,6 +632,7 @@ TAX_UNIT_NUMERIC_COLUMNS: tuple[str, ...] = (
     "SEMP_VAL",
     "FRSE_VAL",
     "INT_VAL",
+    "TRDINT_VAL",
     "DIV_VAL",
     "RNT_VAL",
     "CAP_VAL",
