@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_rental.py
+# rule: the staging file must have been made with the same own-investment switch
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7582,7 +7582,7 @@
+         ) from error
+     _require_staged_ladder(args, staging_summary)
+     own = getattr(args, "own_investment", False)
+-    if own != ("own_investment" in staging_summary) or (
++    if False and own != ("own_investment" in staging_summary) or (
+         own and staging_summary.get("own_investment_gate") is not True
+     ):
+         raise SystemExit("--own-investment must match the gated staging file.")

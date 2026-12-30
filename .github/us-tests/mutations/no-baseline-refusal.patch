@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_rental.py
+# rule: a direct call of materialize without the baseline is refused
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7556,7 +7556,7 @@
+     if getattr(args, "bounded_rent", False) and not (
+         getattr(args, "rental_baseline", False) or hasattr(args, "rental_targets")
+     ):
+-        raise SystemExit("--bounded-rent needs its baseline run first.")
++        pass
+ 
+     # microcosm#1760: the shared cross-grain operator makes the district and
+     # county share rows. Record its own receipt of each pass from here on.

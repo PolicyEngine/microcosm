@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_net_income_scales.py
+# rule: the rental step and the net income scales exclude each other
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -16174,7 +16174,7 @@
+             parser.error("--net-income-scale-cap must be positive and finite.")
+     if args.bounded_rent and args.net_income_scale_rows != "none":
+         # The rental step finds each state's reach on the default loss scale.
+-        parser.error("--bounded-rent needs --net-income-scale-rows none.")
++        pass
+     for flag in ("county_target_loss_cap", "county_max_weight_ratio"):
+         value = getattr(args, flag)
+         if not np.isfinite(value) or value <= 0:

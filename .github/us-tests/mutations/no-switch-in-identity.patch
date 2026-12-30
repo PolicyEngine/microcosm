@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_the_checkpoint_names_the_own_investment_switch
+# rule: both switches stand in the checkpoint's identity
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7943,7 +7943,6 @@
+     (args.checkpoint_dir / "run_identity.json").write_text(
+         json.dumps(
+             {
+-                **_income_options(args),
+                 "staging_h5": str(Path(args.staging_h5).resolve()),
+                 "feed": str(Path(args.feed).resolve()),
+                 "feed_sha256": _require_main_feed(args),

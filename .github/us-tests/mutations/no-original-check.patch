@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_rental.py
+# rule: a file that already went through the rental step isn't taken again
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7586,7 +7586,7 @@
+         own and staging_summary.get("own_investment_gate") is not True
+     ):
+         raise SystemExit("--own-investment must match the gated staging file.")
+-    if ("rental_states" in staging_summary) != hasattr(args, "rental_targets"):
++    if False:
+         raise SystemExit("Use the original staging input for the rental step.")
+     # microcosm#922, #1760: a county run reads the pinned county facts once,
+     # before the compile, which makes the county rows from them.
