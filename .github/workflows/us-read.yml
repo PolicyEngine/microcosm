@@ -1,0 +1,335 @@
+name: December TANF and credit test
+
+# Copy only to a test branch. All interpretation stays off the runners.
+on:
+  push:
+    branches: ["us-read-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  districts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: PolicyEngine/chronicle
+          ref: 00151520f356529d93725ccda1167d9fa2cb6454
+          path: chronicle
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: surface
+          run-id: 52053833166
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/given/surface
+      - run: bash .github/us-read/run.sh districts 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-districts
+          path: ${{ runner.temp }}/sealed/part.bin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: districts
+          path: ${{ runner.temp }}/handed/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 2
+
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        part: [0, 150]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: surface
+          run-id: 52053833166
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/given/surface
+      - run: bash .github/us-read/run.sh gate 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18 ${{ matrix.part }} 151
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-gate-${{ matrix.part }}
+          path: ${{ runner.temp }}/sealed/part.bin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  solver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1671db23e9be4385b6fbdf8463066ae32ede49d2
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - run: bash .github/us-read/run.sh solver 1671db23e9be4385b6fbdf8463066ae32ede49d2
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-solver
+          path: ${{ runner.temp }}/sealed/part.bin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  payable:
+    needs: ["districts", "gate", "solver"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - run: bash .github/us-read/run.sh payable 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18 ${{ matrix.part }} 32
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-payable-${{ matrix.part }}
+          path: ${{ runner.temp }}/sealed/part.bin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: units-${{ matrix.part }}
+          path: ${{ runner.temp }}/handed/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 2
+
+  draw:
+    needs: ["payable"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: surface
+          run-id: 52053833166
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/given/surface
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: units-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/given/units
+      - run: bash .github/us-read/run.sh draw 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-draw
+          path: ${{ runner.temp }}/sealed/part.bin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: draw
+          path: ${{ runner.temp }}/handed/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 2
+
+  remake:
+    needs: ["draw"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 195
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: draw
+          path: ${{ runner.temp }}/given/draw
+      - run: bash .github/us-read/run.sh remake 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18 ${{ matrix.part }} 51
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-remake-${{ matrix.part }}
+          path: ${{ runner.temp }}/sealed/part.bin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parts-${{ matrix.part }}
+          path: ${{ runner.temp }}/handed/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 2
+
+  assemble:
+    needs: ["districts", "draw", "remake"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: surface
+          run-id: 52053833166
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/given/surface
+      - uses: actions/download-artifact@v4
+        with:
+          name: draw
+          path: ${{ runner.temp }}/given/draw
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: parts-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/given/parts
+      - uses: actions/download-artifact@v4
+        with:
+          name: districts
+          path: ${{ runner.temp }}/given/districts
+      - run: bash .github/us-read/run.sh assemble 15dab735d3dde252c09d3e50cf5a9eb96c5b4c18
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-assemble
+          path: ${{ runner.temp }}/sealed/part.bin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assembled
+          path: ${{ runner.temp }}/handed/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 21
+
+  solve:
+    needs: ["assemble"]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 198
+    strategy:
+      fail-fast: false
+      max-parallel: 16
+      matrix:
+        part: ["O-dec", "T-dec", "C-dec", "J-dec", "O-n1", "T-n1", "C-n1", "J-n1"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 1671db23e9be4385b6fbdf8463066ae32ede49d2
+          path: tree
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: assembled
+          path: ${{ runner.temp }}/given/assembled
+      - run: bash .github/us-read/run.sh solve 1671db23e9be4385b6fbdf8463066ae32ede49d2 ${{ matrix.part }} 1500
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-solve-${{ matrix.part }}
+          path: ${{ runner.temp }}/sealed/part.bin
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
