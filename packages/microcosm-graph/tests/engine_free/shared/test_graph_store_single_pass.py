@@ -1107,6 +1107,29 @@ def test_the_writer_writes_what_np_save_writes(
     np.testing.assert_array_equal(restored, array)
 
 
+_ARRAYS_NP_SAVE_WRITES_ANOTHER_WAY = {
+    "object": np.asarray([1, "a"], dtype=object),
+    "fortran-order": np.asfortranarray(np.arange(6, dtype=np.int64).reshape(2, 3)),
+    # About 100,000 bytes of field descriptions: np.save would write format 2.0.
+    "long-header": np.zeros(
+        1, dtype=[(f"field_{index:05d}", "<f8") for index in range(4000)]
+    ),
+    # A field name outside Latin-1: np.save would write format 3.0.
+    "utf8-field-name": np.zeros(1, dtype=[("\u0101", "<f8")]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_ARRAYS_NP_SAVE_WRITES_ANOTHER_WAY))
+def test_the_writer_refuses_an_array_np_save_writes_another_way(
+    tmp_path: Path, case: str
+) -> None:
+    writer = store_module._StagedPayloads(tmp_path)
+    with pytest.raises(TypeError, match="ContentStore"):
+        writer.write_array("values.npy", _ARRAYS_NP_SAVE_WRITES_ANOTHER_WAY[case])
+    assert list(tmp_path.iterdir()) == []
+    assert writer.table() == {}
+
+
 @pytest.mark.parametrize(
     "name", ["../outside.npy", "/absolute.npy", "a//b.npy", "./a.npy", ".", "meta.json"]
 )
