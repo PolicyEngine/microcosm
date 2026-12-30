@@ -575,6 +575,44 @@ def test_the_chunk_workers_are_started_by_the_shared_worker_loader(
 
 
 @pytest.mark.parametrize("setting", ["serial", "2"])
+def test_every_chunk_is_told_the_dependents_filing_share(
+    setting, monkeypatch, tmp_path
+) -> None:
+    """The share a run was given reaches the function that computes a chunk, in
+    a pool's worker as in this process. A worker that lost it would count
+    dependents' returns under the other rule, and no error would say so."""
+
+    from microcosm.build import worker_pool as worker_pool_module
+
+    class ChunkReachedError(Exception):
+        """A chunk is about to be computed; nothing after it is tested here."""
+
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    shares = []
+
+    def told(*_arguments, **options):
+        shares.append(options["dependent_voluntary_filing_share"])
+        raise ChunkReachedError
+
+    def in_this_process(_settings, **options):
+        files, specs, batch, refuse, _setup, *rest = options["initargs"][5:]
+        runs.module._LocalMaterializeWorker(
+            files, specs, batch, refuse, None, *rest
+        ).run(0)
+
+    monkeypatch.setattr(runs.module, "_materialize_chunk", told)
+    monkeypatch.setattr(worker_pool_module, "WorkerPool", in_this_process)
+    with pytest.raises(ChunkReachedError):
+        runs.materialize_chunked(
+            workers=_planning(runs.module, setting),
+            batch_parent=tmp_path / "chunks",
+            worker_setup=install_stand_ins_in_worker,
+            dependent_voluntary_filing_share=0.25,
+        )
+    assert shares == [0.25]
+
+
+@pytest.mark.parametrize("setting", ["serial", "2"])
 def test_a_chunk_worker_made_on_another_engine_computes_nothing(
     setting, monkeypatch, tmp_path
 ) -> None:
