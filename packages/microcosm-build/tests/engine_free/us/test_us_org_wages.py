@@ -764,3 +764,36 @@ def test_outputs_match_rejects_boolean_nan_and_nullable_na(monkeypatch) -> None:
         healed["is_union_member_or_covered"].to_numpy(),
         consistent["is_union_member_or_covered"].to_numpy(),
     )
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        ("PRDTRACE", None),
+        ("PRDTRACE", 0),
+        ("PRDTHSP", None),
+        ("PRDTHSP", " "),
+        ("PEHSPNON", None),
+        ("PEHSPNON", 0),
+    ],
+)
+def test_org_refuses_invalid_demographics(column, value):
+    person = _person(2).assign(PEHSPNON=[1, 2])
+    person[column] = person[column].astype(object)
+    person.loc[1, column] = value
+    with pytest.raises(ValueError, match=column):
+        derive_us_org_occupation_inputs(person)
+
+
+def test_org_preserves_release_origin_columns(monkeypatch):
+    person = _person()
+    person["PEHSPNON"] = np.where(person["PRDTHSP"], 1, 2)
+    monkeypatch.setattr(
+        module, "derive_flsa_overtime_premium", lambda **kwargs: np.zeros(len(person))
+    )
+    result = module.with_us_org_wages_inputs(
+        _frame(person), seed=7, time_period=2024, org_donor=_donor()
+    ).table("person")
+    for column in ("PRDTRACE", "PRDTHSP", "PEHSPNON"):
+        pd.testing.assert_series_equal(result[column], person[column])
+    np.testing.assert_array_equal(result["is_hispanic"], person["PEHSPNON"] == 1)

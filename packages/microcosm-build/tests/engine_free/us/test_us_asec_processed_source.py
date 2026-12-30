@@ -3568,3 +3568,23 @@ def test_count_family_keys_counts_both_directions() -> None:
     for person, family, expected in cases:
         counts = script.count_family_keys(person, family)
         assert {key: counts[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize("column", ["PRDTRACE", "PRDTHSP", "PEHSPNON"])
+def test_refuse_blank_demographics_before_zero_fill(tmp_path, column):
+    person = _person_file(_cases(), 2024).assign(PRDTRACE=1, PRDTHSP=0, PEHSPNON=2)
+    person.loc[1, column] = np.nan
+    path = tmp_path / "blank.zip"
+    pins = _write_archive(path, 2024, person)
+    with pytest.raises(ValueError, match=column):
+        build_asec_processed_tables(path, 2024, pins=pins)
+
+
+def test_preserve_both_origin_fields(tmp_path):
+    person = _person_file(_cases(), 2024).assign(PRDTRACE=1, PRDTHSP=0, PEHSPNON=2)
+    person.loc[1, ["PRDTHSP", "PEHSPNON"]] = [1, 1]
+    path = tmp_path / "origin.zip"
+    pins = _write_archive(path, 2024, person)
+    processed = build_asec_processed_tables(path, 2024, pins=pins).person
+    for column in ("PRDTRACE", "PRDTHSP", "PEHSPNON"):
+        assert processed[column].tolist() == person[column].tolist()

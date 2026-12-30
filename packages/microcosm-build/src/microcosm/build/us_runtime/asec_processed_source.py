@@ -21,7 +21,8 @@ order:
 ``person``
     Every column of :data:`PERSON_COLUMNS`, :func:`spm_unit_columns_for_year`
     and :data:`TAX_UNIT_COLUMNS` that the Census person file carries, in the
-    file's own column order, with missing values filled with 0. A column of
+    file's own column order. Blank race or origin answers refuse the build
+    before other missing values are filled with 0. A column of
     :data:`OPTIONAL_PERSON_COLUMNS` that the file lacks is appended as zeros,
     in that tuple's order; any other missing column refuses the build.
     ``CENSUS_TAX_ID`` is appended with Census's own ``TAX_ID``, and ``TAX_ID``
@@ -317,6 +318,7 @@ PERSON_COLUMNS: tuple[str, ...] = (
     "DST_VAL1_YNG",
     "DST_VAL2_YNG",
     "PRDTRACE",
+    "PEHSPNON",
     "PRDTHSP",
     "A_MARITL",
     "PERIDNUM",
@@ -554,6 +556,12 @@ def _read_census_csv(
     for column in frame.columns:
         if isinstance(frame[column].dtype, pd.StringDtype):
             frame[column] = frame[column].astype(object)
+    # PRDTHSP zero is a reported code. Preserve the distinction from a blank.
+    for column in ("PRDTRACE", "PEHSPNON", "PRDTHSP"):
+        if column in frame:
+            values = pd.to_numeric(frame[column], errors="coerce")
+            if not np.isfinite(values).all():
+                raise ValueError(f"ASEC {member} requires complete {column} values.")
     return frame.fillna(0)
 
 

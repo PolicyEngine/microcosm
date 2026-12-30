@@ -590,14 +590,16 @@ def require_us_occupation_and_work_experience_inputs(
         )
 
 
-def _complete_codes(person: pd.DataFrame, column: str, upper: int) -> np.ndarray:
+def _complete_codes(
+    person: pd.DataFrame, column: str, upper: int, *, lower: int = 0
+) -> np.ndarray:
     values = pd.to_numeric(person[column], errors="coerce").to_numpy(dtype=np.float64)
     invalid = ~np.isfinite(values) | (values != np.floor(values))
-    invalid |= (values < 0) | (values > upper)
+    invalid |= (values < lower) | (values > upper)
     if invalid.any():
         raise ValueError(
-            f"ORG work-experience carry needs {column} as complete integer codes "
-            f"in [0, {upper}]; {int(invalid.sum())} row(s) are missing or outside."
+            f"ORG carry needs {column} as complete integer codes "
+            f"in [{lower}, {upper}]; {int(invalid.sum())} row(s) are missing or outside."
         )
     return values.astype(np.int64)
 
@@ -646,12 +648,13 @@ def derive_us_org_occupation_inputs(person: pd.DataFrame) -> pd.DataFrame:
         )
     occupation = pd.to_numeric(person["POCCU2"], errors="coerce").fillna(0).astype(int)
     result = pd.DataFrame(index=person.index)
-    result["cps_race"] = (
-        pd.to_numeric(person["PRDTRACE"], errors="coerce").fillna(0).astype(np.int16)
-    )
-    result["is_hispanic"] = (
-        pd.to_numeric(person["PRDTHSP"], errors="coerce").fillna(0).ne(0)
-    )
+    race = _complete_codes(person, "PRDTRACE", np.iinfo(np.int16).max, lower=1)
+    origin = _complete_codes(person, "PRDTHSP", np.iinfo(np.int16).max)
+    # ACS predictors and older processed inputs supply only detailed origin.
+    if "PEHSPNON" in person:
+        _complete_codes(person, "PEHSPNON", 2, lower=1)
+    result["cps_race"] = race.astype(np.int16)
+    result["is_hispanic"] = origin != 0
     result["detailed_occupation_recode"] = occupation.astype(np.int16)
     result["detailed_industry_recode"] = detailed_industry.astype(np.int16)
     result["major_industry_recode"] = major_industry.astype(np.int16)
