@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_workflow/us/test_us_annual_static_aging.py
+# rule: a part follows its whole
+--- a/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
++++ b/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
+@@ -2593,7 +2593,7 @@
+                 year_weights = projection.weights.values
+                 factors = dict(projection.factors)
+                 for part, whole in part_to_whole.items():
+-                    factors[part] = factors[whole]
++                    pass
+                 if benefits:
+                     factor = _benefit_factor(
+                         frame.person,

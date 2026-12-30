@@ -1,0 +1,3 @@
+packages/microcosm-build/tests/engine_workflow/us/test_us_annual_static_aging.py
+packages/microcosm-build/tests/engine_workflow/us/test_us_annual_candidate.py
+packages/microcosm-build/tests/engine_workflow/us/test_us_annual_local_native.py

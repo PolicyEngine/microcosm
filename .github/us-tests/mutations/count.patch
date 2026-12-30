@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_workflow/us/test_us_annual_static_aging.py
+# rule: a net loss without a part doesn't count
+--- a/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
++++ b/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
+@@ -1604,7 +1604,7 @@
+     """Rows whose part, not zero, is larger than the whole or has its other sign."""
+     part, whole = part.to_numpy(dtype=float), whole.to_numpy(dtype=float)
+     beyond = (np.abs(part) > np.abs(whole)) | (np.sign(part) != np.sign(whole))
+-    return int(((part != 0) & beyond).sum())
++    return int(beyond.sum())
+ 
+ 
+ def _part_columns(person: pd.DataFrame, mapping: Mapping[str, str]) -> dict[str, str]:
