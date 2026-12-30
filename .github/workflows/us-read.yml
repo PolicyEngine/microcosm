@@ -1,0 +1,33 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  speed:
+    name: ${{ matrix.at }} ${{ matrix.script }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"us": "./us policyengine-core==3.63.0", "ref": "9af390c5bcdeaec78cd345717f67f3cbc6d5a942", "at": "2026-12-25T18:00", "script": "speed.py"}, {"us": "./us policyengine-core==3.63.0", "ref": "64af30ac45890a2ce787bf12193f94b70c904f9e", "at": "2026-12-26T06:00", "script": "speed.py"}, {"us": "./us policyengine-core==3.63.0", "ref": "a19fd0d2ba5dc54daa0a798140f25a7b1e350dfe", "at": "2026-12-26T18:00", "script": "speed.py"}, {"us": "./us policyengine-core==3.63.0", "ref": "313eef8f3a0d6843f76d34affb74aab34379de69", "at": "2026-12-27T12:00", "script": "speed.py"}, {"us": "./us policyengine-core==3.63.0", "ref": "015a1469e5d8ccaae5dd0b2145e8ef3256e399dd", "at": "2026-12-28T06:00", "script": "speed.py"}, {"us": "./us policyengine-core==3.63.0", "ref": "7f6f1613cee3f1ba6b530a3069ce0249fe5a4f19", "at": "2026-12-28T18:00", "script": "speed.py"}, {"us": "./us policyengine-core==3.63.0", "ref": "17aa184d018748d6c8ab68c0bb82632b08e2d9c2", "at": "2026-12-29T06:00", "script": "speed.py"}, {"us": "./us policyengine-core==3.63.0", "ref": "a0c4e8be703b18d0696459ea0a0ba8b499482a62", "at": "2026-12-29T18:00", "script": "speed.py"}, {"us": "./us policyengine-core==3.63.0", "ref": "9ef86e9dd8bf27e43fa2d5823c973d4a02496f8b", "at": "2.299.11", "script": "share.py"}, {"us": "policyengine-us==2.276.19 policyengine-core==3.63.0", "ref": "", "at": "2.276.19", "script": "share.py"}]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: actions/checkout@v4
+        if: startsWith(matrix.us, './us')
+        with:
+          repository: PolicyEngine/policyengine-us
+          ref: ${{ matrix.ref }}
+          path: us
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv venv --quiet --python 3.13 "$RUNNER_TEMP/v"
+          VIRTUAL_ENV="$RUNNER_TEMP/v" uv pip install --quiet --exclude-newer "2026-12-30T06:00:00Z" ${{ matrix.us }} "microdf-python==1.5.12" huggingface_hub
+      - run: |
+          cp .github/us-read/s*.py "$RUNNER_TEMP/"; cd "$RUNNER_TEMP"
+          sudo fallocate -l 16G /swap16 && sudo chmod 600 /swap16 && sudo mkswap -q /swap16 && sudo swapon /swap16
+          timeout 1700 v/bin/python -B ${{ matrix.script }} 3000
