@@ -1,0 +1,30 @@
+name: US coverage bands (test copy)
+on:
+  push:
+    branches: ["us-coverage-bands-*"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  count:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-chronicle_feed
+          path: ${{ runner.temp }}/feed
+          run-id: "51790894915"
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          f=$RUNNER_TEMP/feed/consumer_facts.jsonl
+          echo "3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e  $f" | sha256sum -c -
+          uv run --no-sync python .github/us-coverage-bands/bands.py "$f"
