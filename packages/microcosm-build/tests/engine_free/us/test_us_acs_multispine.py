@@ -2253,6 +2253,38 @@ def test_school_defaults_preserve_transfer_and_receipts(monkeypatch, tmp_path):
     assert not {"student_flag", "own_children"}.intersection(off.provenance)
 
 
+@pytest.mark.parametrize("student_rule", [False, True])
+@pytest.mark.parametrize("family_links", [False, True])
+def test_the_loader_gets_each_family_rule(
+    monkeypatch, tmp_path, student_rule, family_links
+) -> None:
+    class LoadedError(Exception):
+        """Stop once the loader has its options."""
+
+    def load(source, *, chunksize, **rules):
+        tables = rules.pop("family_link_tables", None)
+        assert (tables == {}) is family_links
+        assert rules == {
+            name: True
+            for name, on in (
+                ("student_rule", student_rule),
+                ("family_links", family_links),
+            )
+            if on
+        }
+        raise LoadedError
+
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", load)
+    with pytest.raises(LoadedError):
+        acs_multispine.build_optional_acs_multispine(
+            _base_donor_frame(),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+            student_rule=student_rule,
+            family_links=family_links,
+        )
+
+
 def test_family_links_only_override_linked_adults_after_transfer(tmp_path) -> None:
     from zipfile import ZipFile
 
