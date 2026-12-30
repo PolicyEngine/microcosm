@@ -1,0 +1,40 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+env:
+  NEW: microdf-python @ git+https://github.com/PolicyEngine/microdf@9cf93f9cf06f92f35b38cf8881c7799ff576079d
+jobs:
+  pair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        us: ["policyengine-us==2.247.2 policyengine-core==3.49.44", "policyengine-us==2.299.4 policyengine-core==3.63.0", "./us policyengine-core==3.63.0"]
+        part: ["names 20000", "frame 20000", "reform 8000", "names 0"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: actions/checkout@v4
+        if: startsWith(matrix.us, './us')
+        with:
+          repository: PolicyEngine/policyengine-us
+          ref: 9ef86e9dd8bf27e43fa2d5823c973d4a02496f8b
+          path: us
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          for v in "microdf-python==1.2.1" "microdf-python==1.5.12" "$NEW"; do
+            n=$((n + 1)); uv venv --quiet --python 3.13 "$RUNNER_TEMP/v$n"
+            VIRTUAL_ENV="$RUNNER_TEMP/v$n" uv pip install --quiet --exclude-newer "2026-12-30T06:00:00Z" ${{ matrix.us }} "$v" huggingface_hub
+          done
+      - run: |
+          sudo fallocate -l 16G /swap16 && sudo chmod 600 /swap16 && sudo mkswap -q /swap16 && sudo swapon /swap16; free -g; df -h / | tail -1
+          cp .github/us-read/pair.py "$RUNNER_TEMP/pair.py"; cd "$RUNNER_TEMP"; R=0
+          for n in 1 2 3; do /usr/bin/time -f "%M kB at most, %e s" "v$n/bin/python" -B pair.py run "$n.json" ${{ matrix.part }} || R=1; done
+          echo "=== 1.5.12 to the new commit"; v3/bin/python -B pair.py compare 2.json 3.json || R=1
+          echo "=== 1.2.1 to 1.5.12"; v3/bin/python -B pair.py compare 1.json 2.json || echo "(differs; for information)"
+          exit $R
