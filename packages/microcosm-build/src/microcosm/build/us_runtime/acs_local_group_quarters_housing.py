@@ -18,8 +18,9 @@ unchanged here, so the flag is still drawn (and its draw recorded) before the
 step overrides it, and housing-unit SPM units keep their draw.
 
 The step records a receipt (group-quarters units by ``TYPEHUGQ`` and how many
-it turned from True to False) and grades nothing. It refuses only a frame
-without the columns it reads; an SPM unit whose household carries no
+it turned from True to False) and grades nothing. In this ACS-only step,
+group-quarters households must yield at least one group-quarters SPM unit.
+An SPM unit whose household carries no
 ``TYPEHUGQ`` 1, 2 or 3 keeps its draw and is counted.
 """
 
@@ -81,9 +82,18 @@ def _unit_kinds(frame: Frame) -> np.ndarray:
         "person_spm_unit_id"
     )["person_household_id"]
     kinds = pd.to_numeric(household.set_index("household_id")[_KIND], errors="coerce")
-    return pd.to_numeric(
+    unit_kinds = pd.to_numeric(
         spm_unit["spm_unit_id"].map(unit_household).map(kinds), errors="coerce"
-    ).to_numpy(dtype=np.float64)
+    )
+    if (
+        not unit_kinds.isin(ACS_GROUP_QUARTERS_KINDS).any()
+        and kinds.isin(ACS_GROUP_QUARTERS_KINDS).any()
+    ):
+        raise ValueError(
+            "ACS group-quarters households are present but no SPM units map "
+            "to them. Check the person-to-household and SPM unit links."
+        )
+    return unit_kinds.to_numpy(dtype=np.float64)
 
 
 def with_acs_local_group_quarters_housing(
@@ -99,8 +109,8 @@ def with_acs_local_group_quarters_housing(
         receipt.
 
     Raises:
-        ValueError: If the frame is not US-schema or a column it reads is
-            absent.
+        ValueError: If the frame lacks the US schema or a required column,
+            or group-quarters households have no corresponding SPM units.
     """
 
     if frame.schema != US_SCHEMA:

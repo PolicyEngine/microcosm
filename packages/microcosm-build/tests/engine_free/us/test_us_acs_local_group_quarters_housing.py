@@ -244,3 +244,22 @@ def test_group_quarters_result_contents_are_unchanged() -> None:
     _, result = _group_quarters_input_and_result()
 
     assert frame_contents_sha256(result) == _GROUP_QUARTERS_RESULT_SHA256
+
+
+@pytest.mark.parametrize("kind", [2, 3])
+def test_group_quarters_households_require_a_matching_spm_unit(kind):
+    frame = _acs_frame(kinds=[1, kind], take_up=[True, True])
+    # Both people share one SPM unit, mapped to the first person's household.
+    frame = frame.replace_tables(
+        person=frame.table("person").assign(person_spm_unit_id=[1, 1]),
+        spm_unit=frame.table("spm_unit").iloc[:1],
+    )
+    with pytest.raises(ValueError, match="group-quarters households.*no SPM units"):
+        with_acs_local_group_quarters_housing(frame)
+
+
+def test_no_group_quarters_households_need_no_override():
+    frame = _acs_frame(kinds=[1, np.nan], take_up=[True, True])
+    result, receipt = with_acs_local_group_quarters_housing(frame)
+    assert result.table("spm_unit")[_COLUMN].tolist() == [True, True]
+    assert receipt["group_quarters_spm_units"] == 0
