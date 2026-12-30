@@ -1,0 +1,30 @@
+name: US survey count (test copy)
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked
+      - run: |
+          mkdir -p "$RUNNER_TEMP/cps"; cd "$RUNNER_TEMP/cps"
+          for y in 24 25 26; do curl -sSfL --retry 3 -A "microcosm-research/1.0" -O "https://www2.census.gov/programs-surveys/cps/datasets/20$y/march/asecpub${y}csv.zip"; sleep 1; done; ls -l
+      - run: |
+          c=$RUNNER_TEMP/cps; a=packages/microcosm-build/src/microcosm/build/us/large_family_children.json
+          uv run --no-sync python tools/count_us_large_family_children.py --archive $c/asecpub24csv.zip --archive $c/asecpub25csv.zip --archive $c/asecpub26csv.zip --out "$RUNNER_TEMP/counts.json"
+          cat "$RUNNER_TEMP/counts.json"
+          python3 -c "import json,sys; a,b=(json.load(open(f)) for f in sys.argv[1:]); print('the tool gives the packaged file' if a==b else 'DIFFERS'); sys.exit(a!=b)" "$RUNNER_TEMP/counts.json" "$a"
+      - if: always()
+        run: uv run --no-sync python -m pytest --noconftest -c /dev/null --rootdir=. -q packages/microcosm-build/tests/engine_free/us/test_large_family.py
+      - if: always()
+        run: uv run --no-sync python tools/generate_us_bundle_from_constants.py --check
