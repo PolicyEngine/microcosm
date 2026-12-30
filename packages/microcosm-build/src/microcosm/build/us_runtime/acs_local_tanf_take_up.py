@@ -139,10 +139,11 @@ def with_acs_local_tanf_take_up(
         state = by_state.get(code, np.array([], dtype=int))
         eligible = state[shares[state] > 0]
         outside = state[shares[state] == 0]
-        # PAP reporters tie. Income ranks only the remaining units.
+        # PAP reporters tie. Income ranks only the remaining units. Ties go by
+        # the unit's draw: the key itself sorts group quarters before homes.
         ranking = np.lexsort(
             (
-                keys[eligible],
+                draws[eligible],
                 np.where(pap[eligible], 0.0, income[eligible]),
                 ~pap[eligible],
             )

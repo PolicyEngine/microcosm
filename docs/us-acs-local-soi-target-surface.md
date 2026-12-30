@@ -940,7 +940,8 @@ adds two runs between ACA and SNAP. All steps share one context
   floored at zero. Any member's positive PAP puts a unit first. Other units
   follow in ascending order of adjusted wages plus net self-employment
   income per member. Only reviewed zero defaults fill income blanks.
-  SERIALNO and the lowest SPORDER break ties. Include the crossing unit only
+  A fixed random draw per unit, keyed on SERIALNO and the lowest SPORDER,
+  breaks ties, so reporters come in random order. Include the crossing unit only
   if it brings the total closer. A short state takes every eligible unit and
   records its deficit. For future eligibility expansions, other units draw
   at the official count divided by the full donor and ACS domain, capped at

@@ -68,7 +68,7 @@ def _pool():
     return Frame(tables, US_SCHEMA, {"household": weights})
 
 
-def _assign(frame, ca=4.5, reviewed=()):
+def _assign(frame, ca=4.5, reviewed=(), seed=13):
     calls = []
 
     def shares(mask, overrides):
@@ -80,7 +80,7 @@ def _assign(frame, ca=4.5, reviewed=()):
     result = with_acs_local_tanf_take_up(
         frame,
         state_targets=pd.DataFrame({"state_fips": [6, 36, 48], "target": [ca, 3, 5]}),
-        seed=13,
+        seed=seed,
         benefit_month_share=shares,
         reviewed_income_nulls=reviewed,
     )
@@ -124,12 +124,30 @@ def test_donors_month_shares_rank_shortfall_and_off_domain():
 
 
 @pytest.mark.parametrize(
-    ("ca", "expected"),
-    [(2.0, [False, False]), (2.1, [True, False]), (3.25, [True, False])],
+    ("ca", "large_first", "small_first"),
+    [
+        (2.0, [False, False], [False, True]),
+        (2.1, [True, False], [False, True]),
+        (3.25, [True, False], [True, True]),
+    ],
 )
-def test_pap_is_priority_only_and_draw_key_breaks_ties(ca, expected):
-    result, _ = _assign(_pool(), ca)
-    assert result.table("spm_unit")[FLAG].tolist()[2:6] == expected + [False, False]
+def test_pap_is_priority_only_and_the_draw_breaks_ties(ca, large_first, small_first):
+    """Units 3 (2 families) and 4 (0.5) report PAP. Their draws decide who is
+    first, never their serial numbers, which sort group quarters before homes."""
+    orders = set()
+    for seed in range(12):
+        result, _ = _assign(_pool(), ca, seed=seed)
+        large, small = (
+            stable_identity_uniform(
+                f"{ACS_2024_1YR_SPINE}:c:{order}", seed=seed, salt=FLAG
+            )
+            for order in (1, 2)
+        )
+        expected = large_first if large < small else small_first
+        flags = result.table("spm_unit")[FLAG].tolist()
+        assert flags[2:6] == expected + [False, False]
+        orders.add(large < small)
+    assert orders == {True, False}
 
 
 def test_per_member_income_and_reviewed_blanks():
