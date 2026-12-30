@@ -351,6 +351,11 @@ every concept that the district file's bound rows measure.
   SALT compile and nest, with those of wages, taxable income, the child tax
   credit and real estate taxes. The premium tax credit's stay deferred: the
   CMS ACA rows supersede its state rows, so they have no parent.
+- **Wage rows** keep their published amounts, counts and nesting factors.
+  At each level the model sums `irs_employment_income` after pre-tax
+  contributions and counts a return once if that sum is positive.
+  Both wage measures remain scored only in the local `state_cd` district
+  pass while tax-file copies can lose deferrals twice (microcosm#1191).
 - **What stayed in the compile** was declared under `compile_rules`: rows 1
   and 2 (capital gains, taxable interest: each row multiplied by one factor,
   `control / published national total`) and row 3 (state AGI bands, a

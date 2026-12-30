@@ -576,7 +576,7 @@ its reason and the issues, pull requests or documents that hold the question:
 | Measures | References | What the row and the household measure count |
 |---|---|---|
 | `net_capital_gains_returns` | microcosm#2136, [the capital gains concepts](us-soi-capital-gains-concepts.md) | The returns with a line-7 gain or loss. The state row is a share of the Table 1.4 control of gain returns (factor 0.4203), so a district row assumes its share of line-7 returns is its share of gain returns. The amount trains |
-| `wages_salaries_*` (amount and returns) | microcosm#1191 | The wages of Form 1040 line 1z (A00200, from W-2 box 1), which leave out traditional 401(k) and 403(b) elective deferrals, against the gross `employment_income`; the wage the engine taxes is `irs_employment_income`, net of `pre_tax_contributions`. The returns are those with a line-1z wage, the row the tax units with a positive gross wage |
+| `wages_salaries_*` (amount and returns) | microcosm#1191 | A00200 uses `irs_employment_income` after elective deferrals. N00200 counts returns with a positive sum. Both remain scored only because tax-file copies can lose the same deferral twice. |
 
 The Schedule C, partnership and S corporation, and rental and royalty
 amounts and returns left the register when microcosm#1230 bound their rows

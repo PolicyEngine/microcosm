@@ -10899,3 +10899,40 @@ def test_table_1_4_entity_legs_bind_their_own_leaves() -> None:
         "s_corp_income": "s_corp_income",
         "s_corp_losses": "s_corp_income",
     }
+
+
+def test_wage_targets_keep_reporting_keys_and_district_roles():
+    measures = {
+        "wages_salaries_amount": "sum",
+        "wages_salaries_returns": "indicator_sum",
+    }
+    facts = [
+        _dynamic_ledger_fact(
+            source_record_id=f"irs_soi.ty2024.table_1_4.all.{measure}",
+            source_name="irs_soi",
+            measure_id=measure,
+            value=100,
+            period_value=2024,
+            dimensions={"income_range": "all", "filing_status": "all"},
+            layout_record_set_id="irs_soi.ty2024.table_1_4",
+            groupby_dimension="us:statutes/26/62#adjusted_gross_income",
+            groupby_value_id="all",
+        )
+        for measure in measures
+    ]
+    registry = compile_us_fiscal_target_registry(
+        [
+            *packaged_reference_facts(),
+            *facts,
+            _cbo_income_source_projection_fact(2024, "wages_and_salaries", value=100),
+        ]
+    )
+    rows = {spec.name: spec.metadata for spec in registry.specs}
+    for measure, mode in measures.items():
+        row = rows[f"irs_soi.ty2024.table_1_4.all.{measure}"]
+        assert row["source_variable"] == "employment_income"
+        assert row["base_variable"] == "irs_employment_income"
+        assert row["measure_mode"] == mode
+        assert measure in fiscal_targets.US_FISCAL_TARGET_SCORED_ONLY_DISTRICT_MEASURES
+    cbo = "cbo.revenue_projection.ty2024.income_by_source.wages_and_salaries"
+    assert rows[f"{cbo}.projected_amount"]["base_variable"] == "irs_employment_income"

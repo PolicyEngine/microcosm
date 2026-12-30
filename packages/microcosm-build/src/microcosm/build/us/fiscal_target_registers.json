@@ -399,14 +399,14 @@
         },
         {
           "measure_id": "wages_salaries_amount",
-          "reason": "IRS column A00200 is the salaries and wages of Form 1040 line 1z, from W-2 box 1, which leaves out traditional 401(k) and 403(b) elective deferrals. The row binds the gross employment_income; the wage the engine taxes is irs_employment_income, employment_income less pre_tax_contributions (microcosm#1191).",
+          "reason": "IRS column A00200 uses Form 1040 line 1z wages after elective deferrals. The row now sums irs_employment_income. Keep scoring without training while tax-file copies can lose deferrals twice (microcosm#1191).",
           "references": [
             "microcosm#1191"
           ]
         },
         {
           "measure_id": "wages_salaries_returns",
-          "reason": "IRS column N00200 counts the returns with salaries and wages at Form 1040 line 1z, net of elective deferrals. The row counts tax units with a positive gross employment_income (microcosm#1191).",
+          "reason": "IRS column N00200 counts returns with Form 1040 line 1z wages. The row counts returns with positive irs_employment_income. Keep scoring without training because a second deduction on tax-file copies can reduce wages to zero (microcosm#1191).",
           "references": [
             "microcosm#1191"
           ]
@@ -1087,7 +1087,7 @@
         },
         {
           "soi_variable": "employment_income",
-          "variable": "employment_income"
+          "variable": "irs_employment_income"
         },
         {
           "soi_variable": "eitc",
@@ -1438,7 +1438,7 @@
           "source": "cbo",
           "measure_id": "projected_amount",
           "groupby_value_id": "wages_and_salaries",
-          "variable": "employment_income",
+          "variable": "irs_employment_income",
           "family": "cbo",
           "metadata": {
             "target_role": "cbo_wages_and_salaries"

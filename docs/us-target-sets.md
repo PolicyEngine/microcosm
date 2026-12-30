@@ -361,6 +361,13 @@ and the compile binds 4,290 district rows more. National `full` goes from
 `national_state`, local `state` and `totals` keep their counts and
 versions. `state_county` binds no district row.
 
+For IRS wage amounts and returns, `employment_income` names the reporting
+concept. It resolves to `irs_employment_income`, the wage after pre-tax
+contributions. A return counts once when its total is positive. CBO's
+wage projection uses the same wage across its existing population. BEA
+still measures gross pay with `employment_income_before_lsr`. The two
+district wage measures keep their scored-only role in local `state_cd`.
+
 Then the district file's AGI classes from $100,000 up joined (microcosm#1731;
 [US target nesting](us-target-nesting.md), "One call over the SOI levels"):
 three classes, returns and AGI, each district row a share of its state's
