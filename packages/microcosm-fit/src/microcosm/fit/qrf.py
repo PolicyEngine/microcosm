@@ -1342,8 +1342,9 @@ class _Forest:
         concurrently, without serializing the fitted forest to any worker.
 
         The forest is queried with the rows sorted by their feature values
-        (:meth:`_grid_predictions`), so rows that reach the same leaves are read
-        one after another, and each value is written back to its row's position.
+        (:meth:`_grid_predictions`), so rows with equal or close values, which
+        tend to reach the same leaves, are queried one after another; each value
+        is written back to its row's position.
 
         The parallel draw is **bit-identical** to a serial one: each row's value
         depends only on that row (the forest predict is pure per row), so
@@ -1435,11 +1436,13 @@ class _Forest:
 
         The rows are queried in lexicographic order of their feature values:
         the first fitted column is the first sort key, each later column breaks
-        ties, and equal rows keep their given order. Rows with close values
-        reach the same leaves, so the forest reads those leaves' stored values
-        for one row after another, while they are still in the CPU's cache.
-        Each chunk is gathered from ``features`` by position, so no sorted copy
-        of the whole table is made.
+        ties, and equal rows keep their given order. Rows that share their
+        leading values tend to reach the same leaves, so the forest reads those
+        leaves' stored values for one row after another, while they are still
+        in the CPU's cache. Each chunk is gathered from ``features`` by
+        position, so no sorted copy of the whole table is made. Rows that are
+        not a two-dimensional table with at least one column are not sorted, so
+        the library refuses them with its own message.
 
         ``consume(positions, predictions)`` receives each chunk's rows'
         positions in ``features`` and its ``len(positions) x len(grid)``
@@ -1472,8 +1475,10 @@ class _Forest:
         only_value = self._only_training_value()
         # ``np.lexsort`` sorts by its last key first, so the columns are passed
         # in reverse order; it is stable, so equal rows keep their order. A
-        # forest that is never queried needs no sort.
-        order = np.lexsort(features.T[::-1]) if only_value is None else np.arange(n)
+        # forest that is never queried needs no sort, and rows that are not a
+        # table with columns are left for the library to refuse.
+        sortable = only_value is None and features.ndim == 2 and features.shape[1]
+        order = np.lexsort(features.T[::-1]) if sortable else np.arange(n)
 
         def _predict_chunk(bound: tuple[int, int]) -> None:
             start, stop = bound
