@@ -43,6 +43,10 @@ the gates stood on. See [Optional diagnostics](#optional-diagnostics-microcosm13
 uv run --no-sync python tools/run_uk_cut.py local --label <label> --review-date <YYYY-MM-DD>
 ```
 
+`tools/modal_uk_cut.py --build local` runs this command in a Modal container,
+with the review between the two builds on a person's machine
+([The UK local-area build on Modal](national-build-runbook.md#the-uk-local-area-build-on-modal)).
+
 `local` fetches the local recipe's inputs (the three FRS years, the other
 survey files, the conditioned atomic-area supports and the Chronicle
 artifact), runs the national `all`'s start checks (a clean checkout on
