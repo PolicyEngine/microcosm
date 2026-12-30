@@ -85,6 +85,9 @@ from microcosm.build.us_runtime.acs_local_spm_units import (
 from microcosm.build.us_runtime.acs_local_status_inputs import (
     map_acs_local_status_inputs,
 )
+from microcosm.build.us_runtime.acs_local_student_flag import (
+    with_acs_local_student_flag,
+)
 from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
     ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY,
     transfer_acs_inputs_on_tax_scale,
@@ -810,6 +813,11 @@ def build_optional_acs_multispine(
         transferred_frame, coverage_receipt = with_acs_local_coverage_anchors(
             transferred_frame, base, seed=seed
         )
+    student_receipt = None
+    if student_rule:
+        transferred_frame, student_receipt = with_acs_local_student_flag(
+            transferred_frame, base, seed=seed
+        )
     se_health_receipt = None
     if se_health_premiums:
         # Local lane only (microcosm#1720): the donor's rule, unchanged, after
@@ -966,6 +974,7 @@ def build_optional_acs_multispine(
         provenance["wic_take_up"] = _json_ready(wic_take_up_receipt)
     for key, receipt in (
         (ACS_LOCAL_DEPENDENT_INCOME_KEY, dependent_income_receipt),
+        ("student_flag", student_receipt),
         ("acs_local_tips", tips_receipt),
         ("acs_local_overtime", overtime_receipt),
         ("acs_local_auto_loans", auto_loans_receipt),
