@@ -15777,3 +15777,39 @@ def test_packaged_refresh_commands_parse_together(tmp_path, monkeypatch):
     assert staging.hours_under15_policy == ACS_UNDER15_ZERO_POLICY
     assert refresh.staging_h5 == staging.out_h5
     assert refresh.donor_snap_take_up == Path("<us_snap_state_take_up.json>")
+
+
+def test_school_release_receipts():
+    from microcosm.build.us_runtime.acs_local_student_flag import AGES, WORK
+
+    check = _load_tool_module()._family_rules
+    off = {"student_rule": False, "own_children_from_relationship": False}
+    assert check({}) == {**off, "status": "not recorded"}
+    record = {**off, "units": None, "flag": None, "children": None}
+    assert check({"acs_family_rules": record}) == record
+    for switch in off:
+        with pytest.raises(SystemExit, match="acs_family_rules"):
+            check({"acs_family_rules": {**record, switch: True}})
+    counts = {"people": 0.0000, "records": 0}
+    cell = {"records": 100, "cell_records": 100, "share": 0.5000, "source": "cell"}
+    complete = {
+        "student_rule": True,
+        "own_children_from_relationship": True,
+        "units": {
+            "rule": "acs_schg_unmarried_v1",
+            "claimed": {},
+            "married_excluded": counts,
+            "unclaimed_19_23": {},
+        },
+        "flag": {
+            "channel": "asec",
+            "agreement": {"matches": 0, "records": 0},
+            "by_age": {a: {"before": 0, "after": 0, "records": 0} for a in AGES},
+            "cells": {a: dict.fromkeys(WORK, cell) for a in AGES},
+        },
+        "children": {"changed": 0, "transitions": []},
+    }
+    assert check({"acs_family_rules": complete}) == complete
+    del complete["flag"]["cells"][AGES[0]][WORK[-1]]
+    with pytest.raises(SystemExit, match="acs_family_rules"):
+        check({"acs_family_rules": complete})

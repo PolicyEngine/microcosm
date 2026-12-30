@@ -1461,3 +1461,29 @@ def test_school_own_children(tmp_path, members, expected):
         "changed": changed,
         "transitions": [{"old": 3, "new": expected[0], "records": changed}],
     }
+
+
+def test_school_comparison(tmp_path, capsys):
+    import json
+
+    from tools.compare_us_acs_student_rule import main
+
+    source = _school_home(tmp_path, [_PARENT, _COLLEGE])
+    main(
+        [
+            str(source.household_zip),
+            str(source.person_zip),
+            "--max-households",
+            "1",
+            "--output",
+            str(tmp_path / "counts"),
+        ]
+    )
+    report = json.loads((tmp_path / "counts.json").read_text())
+    assert report["tax units"]["before"]["weighted"] == 20.0000
+    assert report["06 tax units"]["after"]["weighted"] == 10.0000
+    assert report["06 dependents 19-23"] == report["dependents 20"]
+    assert report["dependents 20"]["after"]["weighted"] == 10.0000
+    assert report["units HEAD_OF_HOUSEHOLD, 1 dependents"]["after"]["records"] == 1
+    assert "06 tax units" in (tmp_path / "counts.txt").read_text()
+    assert not capsys.readouterr().out
