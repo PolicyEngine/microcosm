@@ -1,5 +1,6 @@
 """Local projection acceptance using the real builder with engine stand-ins."""
 
+import argparse
 import math
 import shutil
 from pathlib import Path
@@ -1171,3 +1172,75 @@ def test_projection_needs_unambiguous_series_and_positive_growth(
     _repin(inputs, receipt=True)
     field = "totals" if damage == "ambiguous" else "indices"
     _refused(inputs, capsys, "input_aggregates", f"Receipt {field} differs from")
+
+
+_COUNTY = {
+    "max_demographic_relative_error": 0.03,
+    "max_age_group_relative_error": 0.005,
+    "min_effective_sample_size_ratio": 0.9,
+    "max_state_share_change": 0.0023,
+    "max_state_share_relative_change": 0.02,
+    "max_county_share_change": 0.0005,
+    "max_total_relative_error": 0.0001,
+    "max_index_factor_relative_error": 0.0,
+    "max_weight_ratio_ceiling": 5.0,
+    "require_no_skipped_cells": True,
+}
+
+
+def _county_args(inputs):
+    argv = inputs["argv"]
+    return [*argv[: argv.index("--max-state-share-change")], "--limits", "county-files"]
+
+
+@pytest.mark.parametrize(
+    "sample",
+    [{"full_support": True, "raking": "fixed", "older_growth": 1.0}],
+    indirect=True,
+)
+def test_county_defaults(inputs):
+    assert runner.main(_county_args(inputs)) == 0
+    for path in (inputs["report"], inputs["evidence"]):
+        data = read_json(path)
+        assert data["limits"] == "county-files"
+        assert data["require_no_skipped_cells"] is True
+        assert data["tolerances"] == {
+            key: value
+            for key, value in _COUNTY.items()
+            if key != "require_no_skipped_cells"
+        }
+
+
+@pytest.mark.parametrize("name", [*_COUNTY, "unknown_limit"])
+def test_county_table_mismatch(inputs, monkeypatch, name, capsys):
+    if name in _COUNTY:
+        monkeypatch.delitem(runner._COUNTY_LIMITS, name)
+    else:
+        monkeypatch.setitem(runner._COUNTY_LIMITS, name, 1)
+    with pytest.raises(SystemExit):
+        runner._parser().parse_args(_county_args(inputs))
+    assert name in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("name,bound", _COUNTY.items())
+def test_county_overrides(inputs, name, bound, capsys):
+    parser = runner._parser()
+    argv = _county_args(inputs)
+    option = "--" + name.replace("_", "-")
+    if name == "require_no_skipped_cells":
+        # The CLI can only assert this flag. Exercise an explicit false
+        # through argparse's namespace as well.
+        assert parser.parse_args([*argv, option]).require_no_skipped_cells is True
+        loose = False
+    else:
+        floor = name == "min_effective_sample_size_ratio"
+        strict = bound + 0.01 if floor else bound / 2  # Exact zero is already strict.
+        loose = bound - 0.01 if floor else bound + 0.01
+        assert getattr(parser.parse_args([*argv, option, str(strict)]), name) == strict
+        argv.extend([option, str(loose)])
+    with pytest.raises(SystemExit):
+        parser.parse_args(argv, argparse.Namespace(**{name: loose}))
+    assert (
+        f"{option} {loose} is looser than the county-files limit {bound}."
+        in capsys.readouterr().err
+    )

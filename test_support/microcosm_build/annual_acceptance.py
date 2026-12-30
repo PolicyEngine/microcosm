@@ -22,6 +22,7 @@ def acceptance_inputs(
     monkeypatch,
     *,
     full_support=False,
+    older_growth=1.1,
     raking: str | None = None,
     person_dtypes: dict[str, str] | None = None,
 ) -> dict:
@@ -59,7 +60,7 @@ def acceptance_inputs(
     # The two are in different states and counties, so both share limits matter.
     population = pd.read_csv(ssa)
     older = (population.Year > 2024) & (population.Age >= 85)
-    population.loc[older, ["M Tot", "F Tot"]] *= 1.1
+    population.loc[older, ["M Tot", "F Tot"]] *= older_growth
     population.to_csv(ssa, index=False)
 
     with monkeypatch.context() as patch:

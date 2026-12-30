@@ -189,9 +189,12 @@ step.
    exists for that exact H5. The projection builder and assembler leave
    these files separate.
 4. **Measure and review acceptance.** Set the limits before reviewing a
-   run. Keep the same limits if a year is rerun with raking. Four numeric
-   limits are required. All numeric limits are inclusive, finite and
-   nonnegative, with no defaults. Use fractions for shares and errors.
+   run. Keep the same limits if a year is rerun with raking. Use
+   `--limits county-files` to set all ten criteria together. Explicit
+   limits may tighten them. Both outputs record the setting and effective
+   limits. Without this setting, four numeric limits are required and the
+   other criteria are optional as shown below. All numeric limits are
+   inclusive, finite and nonnegative. Use fractions for shares and errors.
    A zero target requires exactly zero.
 
    The example enables every optional check. Receipt replays run regardless
@@ -232,16 +235,7 @@ step.
      --household-measures 2027 \
        "$MEASURES/microcosm_us_2027_acs_local.household_measures.csv.gz" \
        "$MEASURES/microcosm_us_2027_acs_local.household_measures.json" \
-     --max-state-share-change "$MAX_STATE_SHARE_CHANGE" \
-     --max-state-share-relative-change "$MAX_STATE_SHARE_RELATIVE_CHANGE" \
-     --max-county-share-change "$MAX_COUNTY_SHARE_CHANGE" \
-     --max-demographic-relative-error "$MAX_DEMOGRAPHIC_RELATIVE_ERROR" \
-     --max-age-group-relative-error "$MAX_AGE_GROUP_RELATIVE_ERROR" \
-     --min-effective-sample-size-ratio "$MIN_EFFECTIVE_SAMPLE_SIZE_RATIO" \
-     --require-no-skipped-cells \
-     --max-weight-ratio-ceiling "$MAX_WEIGHT_RATIO_CEILING" \
-     --max-total-relative-error "$MAX_TOTAL_RELATIVE_ERROR" \
-     --max-index-factor-relative-error "$MAX_INDEX_FACTOR_RELATIVE_ERROR" \
+     --limits county-files \
      --out-evidence "$ACCEPTANCE_EVIDENCE" --out-report "$ACCEPTANCE_REPORT"
    ```
 

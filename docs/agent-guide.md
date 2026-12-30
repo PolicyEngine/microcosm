@@ -809,7 +809,7 @@ and writes local annual H5 files without running the base graph or publishing.
 See [the annual candidate guide](us-annual-static-aging.md). Its completion
 manifest is build evidence, not release certification.
 For the County Files, run `tools/us_annual_projection_acceptance.py` before
-assembly with the four required limits and any additional criteria selected
+assembly with `--limits county-files` and any tighter limits selected
 before the run. The [local annual guide](us-local-annual-projection.md)
 maps the County Files criteria to the runner's options. It measures the base
 year too and writes a report only after all enabled checks pass.

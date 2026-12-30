@@ -61,6 +61,18 @@ _OPTIONAL_LIMITS = {
         "absolute ceiling on both the builder's cap and observed household weight ratios"
     ),
 }
+_COUNTY_LIMITS = {
+    "max_demographic_relative_error": 0.03,
+    "max_age_group_relative_error": 0.005,
+    "min_effective_sample_size_ratio": 0.90,
+    "max_state_share_change": 0.0023,
+    "max_state_share_relative_change": 0.02,
+    "max_county_share_change": 0.0005,
+    "max_total_relative_error": 0.0001,
+    "max_index_factor_relative_error": 0.0,
+    "max_weight_ratio_ceiling": 5.0,
+    "require_no_skipped_cells": True,
+}
 _REPORT = "us_annual_projection_acceptance"
 
 
@@ -74,6 +86,38 @@ def _tolerance(value: str) -> float:
 class _Parser(argparse.ArgumentParser):
     def error(self, message):
         super().error(f"runner_error: {message}")
+
+    def parse_args(self, args=None, namespace=None):
+        parsed = super().parse_args(args, namespace)
+        coverage = "require_no_skipped_cells"
+        known = set(_REQUIRED_LIMITS) | set(_OPTIONAL_LIMITS) | {coverage}
+        if known != _COUNTY_LIMITS.keys():
+            self.error(
+                f"county-files limits mismatch: missing {sorted(known - _COUNTY_LIMITS.keys())}, "
+                f"unknown {sorted(_COUNTY_LIMITS.keys() - known)}"
+            )
+        if parsed.limits is None:
+            for name in _REQUIRED_LIMITS:
+                if getattr(parsed, name) is None:
+                    self.error(
+                        f"--{name.replace('_', '-')} is required without --limits"
+                    )
+            parsed.require_no_skipped_cells = bool(parsed.require_no_skipped_cells)
+            return parsed
+
+        for name, bound in _COUNTY_LIMITS.items():
+            value = getattr(parsed, name)
+            if value is None:
+                setattr(parsed, name, bound)
+                continue
+            floor = name.startswith("min_") or name == coverage
+            looser = value < bound if floor else value > bound
+            if looser:
+                self.error(
+                    f"--{name.replace('_', '-')} {value} is looser than "
+                    f"the county-files limit {bound}."
+                )
+        return parsed
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -98,15 +142,16 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--out-report", required=True, type=Path)
     parser.add_argument("--out-evidence", required=True, type=Path)
+    parser.add_argument("--limits", choices=["county-files"])
     parser.add_argument(
         "--require-no-skipped-cells",
         action="store_true",
+        default=None,
         help="require empty skipped_cells and zero_source_cells lists for every projection",
     )
     for name, help_text in (_REQUIRED_LIMITS | _OPTIONAL_LIMITS).items():
         parser.add_argument(
             "--" + name.replace("_", "-"),
-            required=name in _REQUIRED_LIMITS,
             type=_tolerance,
             help=help_text,
         )
@@ -664,6 +709,7 @@ def _report(evidence: dict, digest: str) -> dict:
         "runtime": evidence["runtime"],
         "household_measures": evidence["household_measures"],
         "require_no_skipped_cells": evidence["require_no_skipped_cells"],
+        **({"limits": evidence["limits"]} if "limits" in evidence else {}),
         "tolerances": evidence["tolerances"],
         "evidence_sha256": digest,
         "years": {
@@ -714,6 +760,8 @@ def _accept(args: argparse.Namespace) -> int:
             if getattr(args, name) is not None
         },
     }
+    if args.limits:
+        evidence["limits"] = args.limits
     try:
         _run(args, evidence)
     except Exception as error:
