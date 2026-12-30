@@ -24,6 +24,7 @@ from microcosm.build.us_runtime.voluntary_filing import (
     SIPP_2023_VOLUNTARY_FILING_DONOR_SHA256,
     SIPP_2023_VOLUNTARY_FILING_DONOR_SIZE_BYTES,
     SIPP_VOLUNTARY_FILING_SOURCE_COLUMNS,
+    _recipient_tax_unit_predictor_table_from_tables,
     impute_us_voluntary_filing,
     impute_us_voluntary_filing_from_tables,
 )
@@ -301,3 +302,65 @@ def test_voluntary_filing_result_contents_are_unchanged() -> None:
     _, result = _voluntary_filing_input_and_result()
 
     assert frame_contents_sha256(result) == _VOLUNTARY_FILING_RESULT_SHA256
+
+
+def test_head_and_spouse_wages_are_independent_of_person_order() -> None:
+    frame = _frame(6)
+    person = frame.table("person")
+    person = person.loc[person["person_tax_unit_id"].isin([102, 106])].copy()
+    units = frame.table("tax_unit").iloc[[1, 5]]
+    person["employment_income_before_lsr"] = [0, 12_000, 30_000, 10_000, 5_000]
+    person["age"] = [42, 17, 40, 39, 16]
+    person["A_LINENO"] = [2, 1, 3, 2, 1]
+    expected = pd.DataFrame(
+        {
+            "employment_income": [0.0, 40_000.0],
+            "reference_age": [42.0, 40.0],
+            "reference_is_female": [0.0, 0.0],
+            "reference_is_married": [0.0, 1.0],
+            "count_under_18": [1.0, 1.0],
+        },
+        index=[102, 106],
+    )
+    for rows in (person, person.iloc[::-1]):
+        actual = _recipient_tax_unit_predictor_table_from_tables(rows, units)
+        pd.testing.assert_frame_equal(actual, expected)
+
+
+def _with_dependent_wages(wages: float) -> Frame:
+    frame = _pooled()
+    tables = {entity: frame.table(entity).copy() for entity in frame.entities}
+    people = tables["person"]
+    dependent = people["tax_unit_role_input"].eq("DEPENDENT")
+    people.loc[dependent, "age"] = 17
+    people.loc[dependent, "employment_income_before_lsr"] = wages
+    return Frame(tables, US_SCHEMA, {"household": frame.weights_for("household")})
+
+
+@pytest.mark.parametrize("local", [False, True], ids=["national", "acs"])
+def test_dependent_wages_do_not_change_draws(local: bool) -> None:
+    # A wage-only split makes including a working dependent observable.
+    donor = _donor(120)
+    donor["employment_income"] = np.tile([0.0, 100_000.0], 60)
+    donor[_OUTPUT] = donor["employment_income"].gt(50_000)
+
+    def draw(frame: Frame) -> pd.Series:
+        if local:
+            result, _ = with_acs_local_voluntary_filing(
+                frame, sipp_donor=donor, seed=_SEED, n_estimators=_TREES
+            )
+            return result.table("tax_unit")[_OUTPUT]
+        return impute_us_voluntary_filing(frame, donor, seed=_SEED, n_estimators=_TREES)
+
+    baseline = _with_dependent_wages(0.0)
+    working = _with_dependent_wages(100_000.0)
+    pd.testing.assert_series_equal(draw(baseline), draw(working))
+
+
+def test_working_age_dependents_still_require_valid_wages() -> None:
+    with pytest.raises(ValueError, match="nonnegative"):
+        impute_us_voluntary_filing(_with_dependent_wages(-1), _donor(), seed=_SEED)
+    with pytest.raises(ValueError, match=r"aged 15\+ have a blank"):
+        with_acs_local_voluntary_filing(
+            _with_dependent_wages(np.nan), sipp_donor=_donor(), seed=_SEED
+        )

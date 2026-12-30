@@ -18,7 +18,9 @@ closed.  Unit earnings are the annualized sum of the seven SIPP monthly job-
 earnings recodes; age and sex come from the minimum-PNUM reference member;
 marriage is the reciprocal-pair fact; and under-18 count is household context
 computed before response filtering.  No parent pointer is used to invent a
-federal dependent attachment.
+federal dependent attachment. On both national and ACS recipients, annual
+wages include only the tax unit's HEAD and SPOUSE. Dependents still count
+toward household composition and their wages must pass validation.
 
 A weighted QRF is fit at source-tax-unit grain.  On an expanded support frame,
 the ASEC member of each ``tax_unit_source_id`` supplies predictors, the model
@@ -616,6 +618,8 @@ def _recipient_tax_unit_predictor_table_from_tables(
             "US voluntary-filing receiver requires exactly one HEAD per tax "
             f"unit; invalid unit(s) {bad[:5]}."
         )
+    # Match the SIPP singleton or reciprocal pair after validating every wage.
+    work.loc[~roles.isin(["HEAD", "SPOUSE"]), "employment_income"] = 0.0
     work["_head_rank"] = (~head).astype(np.int8)
     if "A_LINENO" in person:
         work["_line"] = pd.to_numeric(person["A_LINENO"], errors="coerce").fillna(
@@ -884,9 +888,7 @@ def impute_us_voluntary_filing_from_tables(
     weights = weights[order]
 
     receiver = _recipient_tax_unit_predictor_table_from_tables(person, tax_unit)
-    source_receiver, fanout_keys = _source_receiver_rows_from_table(
-        tax_unit, receiver
-    )
+    source_receiver, fanout_keys = _source_receiver_rows_from_table(tax_unit, receiver)
     global QRF
     if QRF is None:
         from importlib import import_module

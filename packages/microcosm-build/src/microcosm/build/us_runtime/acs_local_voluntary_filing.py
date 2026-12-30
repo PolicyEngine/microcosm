@@ -20,7 +20,7 @@ tax units and fills only missing cells:
   It reads the same file the staging already verifies for the SSI disability
   model; nothing is downloaded twice.
 - **Predictors** come from a view of the ACS tax units, built as the donor
-  builds its own: tax-unit wages (native ``WAGP``; the blank under 15 reads as
+  builds its own: head and spouse wages (native ``WAGP``; the blank under 15 reads as
   no wages), the head's age and sex (native ``AGEP``, ``SEX``), marriage
   (``filing_status_input`` is ``JOINT``, from the loader's tax units) and the
   household's persons under 18. ACS tax units have no support clones, so each
@@ -313,7 +313,7 @@ def with_acs_local_voluntary_filing(
         },
         "predictor_view": {
             "employment_income": (
-                f"tax-unit sum of native {_WAGES} (ACS WAGP); the blank under "
+                f"HEAD and SPOUSE sum of native {_WAGES} (ACS WAGP); the blank under "
                 f"{_WAGES_MINIMUM_AGE} reads as no wages"
             ),
             "reference_person": (
