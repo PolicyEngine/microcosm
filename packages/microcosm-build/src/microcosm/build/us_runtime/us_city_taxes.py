@@ -62,10 +62,11 @@ CITIES = {
         PLACES,
     ),
 }
+EARNINGS = "employment_income_before_lsr"
 WAGE_RULE = {
     "city": "Philadelphia",
     "entity": "person",
-    "input": "employment_income_before_lsr",
+    "input": EARNINGS,
     "output": "pa_philadelphia_wage_tax_taxable_wages",
     "source": "https://www.phila.gov/media/20200131115216/Philadelphia-Income-Tax-Regulations-compiled-2020-january.pdf",
 }
@@ -77,8 +78,9 @@ LIMITS = (
 )
 
 
-def codes(table, name, width):
-    raw = table.get(name, pd.Series(index=table.index, dtype=object))
+def codes(raw, index, name, width):
+    if raw is None:
+        raw = pd.Series(index=index, dtype=object)
     raw = raw.map(lambda x: x.decode() if isinstance(x, bytes) else x)
     values = pd.to_numeric(raw.replace(r"^\s*$", np.nan, regex=True))
     if not values.dropna().between(0, 10**width - 1).all():
@@ -99,10 +101,10 @@ def city_inputs(household, person):
     def broadcast(values):
         return links.map(pd.Series(values.to_numpy(), index=homes))
 
-    state = codes(household, "state_fips", 2)
-    county = codes(household, "county_fips", 5)
-    place = codes(household, "place_fips", 5)
-    block = codes(household, "block_geoid", 15)
+    state = codes(household.get("state_fips"), homes.index, "state_fips", 2)
+    county = codes(household.get("county_fips"), homes.index, "county_fips", 5)
+    place = codes(household.get("place_fips"), homes.index, "place_fips", 5)
+    block = codes(household.get("block_geoid"), homes.index, "block_geoid", 15)
     # The build writes "" for a block in no place. That is an answer.
     if "place_fips" in household:
         empty = household["place_fips"].map(lambda x: x in ("", b""))
@@ -116,7 +118,7 @@ def city_inputs(household, person):
         raise ValueError("Invalid household_weight")
     pw = broadcast(weights)
     wages = pd.to_numeric(
-        person.get(WAGE_RULE["input"], pd.Series(np.nan, index=person.index))
+        person.get(EARNINGS, pd.Series(np.nan, index=person.index))
     ).clip(lower=0)
     tables = {"household": household, "person": person}
     columns = {key: pd.DataFrame(index=value.index) for key, value in tables.items()}

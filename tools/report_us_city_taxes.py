@@ -112,7 +112,7 @@ def _report(store, year, batch):
         ],
     )
     extra_h, extra_p, audit = city_inputs(homes, people)
-    states = codes(homes, "state_fips", 2)
+    states = codes(homes.get("state_fips"), homes.index, "state_fips", 2)
     selected = homes.index[states.isin([c.fips for c in CITIES.values()])]
     group_ids = {g: _project(store, g, [f"{g}_id"])[f"{g}_id"] for g in GROUPS}
     totals = defaultdict(lambda: defaultdict(lambda: np.zeros(2)))
