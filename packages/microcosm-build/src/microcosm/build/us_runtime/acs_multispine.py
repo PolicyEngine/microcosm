@@ -186,6 +186,7 @@ def build_optional_acs_multispine(
     | None = None,
     work_disability_inputs: bool = False,
     status_inputs: bool = False,
+    family_links: bool = False,
     income_transfer: bool = False,
     se_health_premiums: bool = False,
     weeks_deferrals: bool = False,
@@ -418,10 +419,18 @@ def build_optional_acs_multispine(
                 "(microcosm#1712)."
             )
         require_acs_snap_asset_donor(base)
-    raw_acs, loader_metadata = build_acs_pums_unit_frame(
-        source,
-        chunksize=chunksize,
-    )
+    if family_links:
+        family_link_tables: dict[str, pd.DataFrame] = {}
+        raw_acs, loader_metadata = build_acs_pums_unit_frame(
+            source,
+            chunksize=chunksize,
+            family_links=True,
+            family_link_tables=family_link_tables,
+        )
+    else:
+        raw_acs, loader_metadata = build_acs_pums_unit_frame(
+            source, chunksize=chunksize
+        )
     loader_provenance = _json_ready_mapping(loader_metadata)
     if native_receipt_anchors:
         # Local lane only (microcosm#1022): refuse a source whose FS or PAP
@@ -453,7 +462,11 @@ def build_optional_acs_multispine(
         # It follows the group-quarters drop above, so its receipt counts the
         # staged rows too; a group-quarters record never holds a mover.
         raw_acs, spm_units = split_acs_adult_nonrelative_spm_units(raw_acs)
-    mapped = map_acs_native_inputs(raw_acs)
+    mapped = (
+        map_acs_native_inputs(raw_acs, family_links=True)
+        if family_links
+        else map_acs_native_inputs(raw_acs)
+    )
     del raw_acs
     native_provenance = _json_ready_mapping(mapped.native_inputs)
     mapped_frame = mapped.frame
@@ -808,6 +821,13 @@ def build_optional_acs_multispine(
         transferred_frame, coverage_receipt = with_acs_local_coverage_anchors(
             transferred_frame, base, seed=seed
         )
+    if family_links:
+        # Wait for all transfers so no fit sees an override. WIC reads the
+        # revised counts before pooling changes the ACS source identities.
+        transferred_frame = _with_linked_own_children(
+            transferred_frame, family_link_tables["members"]
+        )
+        del family_link_tables
     se_health_receipt = None
     if se_health_premiums:
         # Local lane only (microcosm#1720): the donor's rule, unchanged, after
@@ -1184,6 +1204,19 @@ def _thawed_metadata(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [_thawed_metadata(item) for item in value]
     return value
+
+
+def _with_linked_own_children(frame: Frame, members: pd.DataFrame) -> Frame:
+    """Replace only linked adults' draws, including zero for childless couples."""
+
+    person = frame.table("person")
+    column = "own_children_in_household"
+    if members.empty or column not in person:
+        # A reduced transfer plan may omit this target entirely.
+        return frame
+    counts = person["source_row_id"].map(members["own_children"])
+    corrected = person[column].where(counts.isna(), counts)
+    return frame.with_columns("person", own_children_in_household=corrected)
 
 
 def _without_person_column(frame: Frame, column: str) -> Frame:

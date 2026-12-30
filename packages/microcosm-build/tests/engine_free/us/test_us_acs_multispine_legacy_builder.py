@@ -3736,3 +3736,17 @@ def test_a_staging_step_holds_no_copy_of_columns_it_does_not_read(
         f"{step_name}: peak rose by {rise} bytes with {added_bytes} bytes of "
         "unread columns."
     )
+
+
+def test_family_links_staging_flag_and_summary() -> None:
+    builder = _load_builder_module()
+    args = ["--base-h5", "dense.h5", "--out-h5", "combined.h5"]
+    default = builder._parse_args(args)
+    enabled = builder._parse_args([*args, "--acs-family-links"])
+    result = builder.AcsMultispineResult(frame=_frame())
+    assert builder._family_links_summary(default, result) == {"enabled": False}
+    counts = {"couple": {"records": 1, "weighted": 10}}
+    linked = builder.AcsMultispineResult(
+        frame=result.frame, provenance={"loader": {"family_links": counts}}
+    )
+    assert builder._family_links_summary(enabled, linked) == {"enabled": True, **counts}

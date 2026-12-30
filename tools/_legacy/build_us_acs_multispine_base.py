@@ -362,6 +362,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--period", default=PERIOD, type=_positive_int)
     parser.add_argument("--chunksize", default=DEFAULT_CHUNKSIZE, type=_positive_int)
     parser.add_argument("--acs-share", default=0.5, type=_open_unit_interval)
+    parser.add_argument(
+        "--acs-family-links",
+        action="store_true",
+        help="Use ACS SFN and SFR to link related subfamilies and count own children.",
+    )
     parser.add_argument("--seed", default=0, type=_nonnegative_int)
     parser.add_argument(
         "--hours-under15-policy",
@@ -879,6 +884,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         source,
         chunksize=args.chunksize,
         acs_share=args.acs_share,
+        **({"family_links": True} if getattr(args, "acs_family_links", False) else {}),
         target_families=transfer_plan,
         hours_donor_factory=lambda donor: prepare_acs_local_hours_donor(
             donor, seed=args.seed, period=args.period
@@ -1305,6 +1311,10 @@ def _with_local_immigration(
         raise SystemExit(
             f"ACS local immigration stage failed ({ACS_LOCAL_IMMIGRATION_ISSUE}): {exc}"
         ) from exc
+    if "family_links" in result.provenance.get("loader", {}):
+        receipt["indicator_mapping"]["A_MARITL, A_SPOUSE"] = (
+            "MAR with RELSHIPP and SFN/SFR spouse pairing"
+        )
     gate = acs_local_immigration_signal_gate(frame, time_period=period)
     if not gate.passed:
         raise SystemExit(
@@ -3008,6 +3018,14 @@ def _acs_group_quarters_counts(frame: Frame) -> dict[str, int]:
     }
 
 
+def _family_links_summary(
+    args: argparse.Namespace, result: AcsMultispineResult
+) -> dict[str, object]:
+    if not args.acs_family_links:
+        return {"enabled": False}
+    return {"enabled": True, **result.provenance["loader"]["family_links"]}
+
+
 def _build_summary(
     *,
     args: argparse.Namespace,
@@ -3097,6 +3115,7 @@ def _build_summary(
             "location": base_location,
         },
         "engine_versions": _engine_versions(),
+        "acs_family_links": _family_links_summary(args, result),
         "acs_sources": _source_provenance(
             manifest,
             source,
