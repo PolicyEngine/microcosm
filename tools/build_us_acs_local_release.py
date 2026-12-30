@@ -225,6 +225,7 @@ from microcosm.build.stage_resource_use import (
     StageResourceFile,
     stage_resource_use_block,
 )
+from microcosm.build.us_runtime import heating_cost
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_aca_take_up import (
@@ -1967,7 +1968,9 @@ def _formula_owned_column_names(columns_by_entity) -> set[str]:
     adapter = PolicyEngineUSEngine()
     structural = set(adapter._structural_columns())
     present = {column for columns in columns_by_entity.values() for column in columns}
-    return set(adapter.formula_owned_outputs(present)) - structural
+    return (
+        set(adapter.formula_owned_outputs(present)) - structural - {heating_cost.FLAG}
+    )
 
 
 class DeclaredSourceInputNullError(UnregisteredNullError):
@@ -4934,6 +4937,8 @@ def _materialize_columns() -> dict[str, tuple[str, ...]]:
         # ACS take-up: SNAP and TANF, the SNAP and TANF receipts, the housing
         # fill and its transferred flag, and the units' source identity.
         *ACS_LOCAL_TAKE_UP_COLUMNS,
+        heating_cost.FLAG,
+        *heating_cost.OTHER,
         "receives_snap",
         "receives_tanf",
         *(
@@ -4973,6 +4978,9 @@ def _checked_staging_rung(frame, args, staging_summary: dict):
     take-up and sampling receipts.
     """
 
+    mode = getattr(args, "heating_cost", "off")
+    heating_cost.require_mode(staging_summary, mode)
+    heating_cost.validate(frame, mode)
     _local_check(
         "local.hours_materialize",
         EvidenceContext(frame=frame, artifacts={"staging_summary": staging_summary}),
@@ -5181,6 +5189,8 @@ def _finalize_columns() -> dict[str, tuple[str, ...]]:
     spm_unit = (
         spine_column("spm_unit"),
         *ACS_LOCAL_TAKE_UP_COLUMNS,
+        heating_cost.FLAG,
+        *heating_cost.OTHER,
         "receives_snap",
         "receives_tanf",
         *(
@@ -7750,6 +7760,7 @@ def do_materialize(
         json.dumps(
             {
                 "staging_h5": str(Path(args.staging_h5).resolve()),
+                **heating_cost.input_list(getattr(args, "heating_cost", "off")),
                 "feed": str(Path(args.feed).resolve()),
                 "feed_sha256": _sha256(county_surface.feed_path(args.feed)),
                 "staging_sha256": staging_sha,
@@ -7826,6 +7837,7 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
                 "--stage materialize first."
             )
         return {}
+    heating_cost.require_mode(identity, getattr(args, "heating_cost", "off"))
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
     # microcosm#1731: older code gave no scored-only roles, so its district
@@ -13797,6 +13809,7 @@ def do_finalize(args) -> None:
     frame = _load_calibrated_columns(
         args.out_h5, _finalize_columns(), _finalize_column_prefixes()
     )
+    heating_cost.validate(frame, getattr(args, "heating_cost", "off"))
     # Finalize's checks are the check run's. Each place runs its stage without
     # deciding it; finalize writes its summary and gate report, then stops
     # where an entry of these stages blocks (_decide_finalize_stages).
@@ -14200,6 +14213,7 @@ def do_finalize(args) -> None:
             enforced=checks_mode == "enforce",
         ),
         "input_coverage": {
+            **heating_cost.input_list(getattr(args, "heating_cost", "off")),
             # The donor's own coverage is enforced upstream: the staging
             # driver's donor-coverage gate hard-fails before transfer, so
             # reaching finalize means it held. That says nothing about a
@@ -15506,6 +15520,7 @@ def do_package(
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    heating_cost.add_option(parser)
     parser.add_argument(
         "--stage",
         choices=["materialize", "calibrate", "qa", "finalize", "package", "all"],
@@ -16053,6 +16068,8 @@ def _local_resource_plan(
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if args.heating_cost != "off":
+        heating_cost.reference()
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and the checkpoint directory keeps it,
     # with the stages this invocation finished, beside the other invocations'

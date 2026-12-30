@@ -114,7 +114,7 @@ from microcosm.build.resource_plan import (
 from microcosm.build.serialization_dtypes import CANONICAL_STRING_DTYPE
 from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
-from microcosm.build.us_runtime import acs_sources
+from microcosm.build.us_runtime import acs_sources, heating_cost
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
 from microcosm.build.us_runtime.acs_local_auto_loans import (
     load_acs_local_auto_loans_donor,
@@ -525,6 +525,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     host_resources.add_resource_arguments(parser)
+    heating_cost.add_option(parser)
     return parser.parse_args(argv)
 
 
@@ -734,6 +735,8 @@ def _engine_versions() -> dict[str, str | None]:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    if args.heating_cost != "off":
+        heating_cost.reference()
     # The run's resource plan (tracker task 1.8 · 4): its telemetry run's
     # first event carries it, and a file beside the summary keeps it once the
     # run has finished. A smoke run's --max-households cap goes in it, so the
@@ -797,6 +800,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     base_sha256 = _sha256(args.base_h5)
     donor_release = _donor_release_identity(args.donor_release_manifest, base_sha256)
     base = _load_base_frame(args.base_h5)
+    heating_cost.validate(base, args.heating_cost, finished=False)
     _require_benefit_participation_inputs(base)
     _require_donor_spm_independence_role(base)
     _require_immigration_donor(base, period=args.period)
@@ -853,6 +857,8 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     )
     if args.max_households is not None:
         source = replace(source, max_households=args.max_households)
+    if args.heating_cost != "off":
+        source = replace(source, heating_cost=args.heating_cost)
     drop_group_quarters_children = _drop_acs_group_quarters_children()
 
     # The legacy call is unchanged; block_v1 adds its options only when set.
@@ -923,6 +929,11 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         **location_options,
     )
     del obbba_input_donors
+    if args.heating_cost != "off":
+        result = replace(
+            result,
+            frame=heating_cost.with_heating_cost(result.frame, args.heating_cost),
+        )
     _require_puma_ladder_assignment(result)
     location_gate = None
     if block_location:
@@ -1100,6 +1111,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         "details": dict(hours_gate.details),
     }
     summary.update(receipt_anchors)
+    summary.update(heating_cost.identity(args.heating_cost))
     # microcosm#1720: the ACS rows' marital, military and occupation status,
     # mapped before the transfer, their self-employed premium inputs,
     # attributed after it, and their weeks unemployed and deferrals, drawn

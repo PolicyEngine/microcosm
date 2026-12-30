@@ -1,0 +1,171 @@
+import json
+from zipfile import ZipFile
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from microcosm.build.us_runtime import heating_cost as cost
+from test_support.microcosm_build.us_acs_local_obbba_inputs import acs_frame
+from tools.build_us_heating_cost_reference import build
+
+
+def homes(n):
+    return pd.DataFrame(
+        dict(state_fips=6, TEN=3, BLD=2, FS=1, HFL=1, ELEFP=1, GASFP=4, FULFP=3),
+        index=range(n),
+    )
+
+
+def test_bills():
+    h = homes(14)
+    h["HFL"] = [1, 1, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8, 9, 9]
+    h["GASFP"] = [4, 2, 2, 1, 3, 4] + [3] * 8
+    h.loc[[2, 6, 10, 13], "ELEFP"] = 3
+    h.loc[9, "FULFP"] = 2
+    survey = cost.survey(h)
+    assert survey.heating.tolist() == [1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 0, 0]
+    assert survey.heating_or_electricity.tolist() == survey.heating.tolist()[:-1] + [
+        True
+    ]
+
+
+def test_chunked_reference_and_unknown_limit(tmp_path):
+    path = tmp_path / "csv_hus.zip"
+    out = tmp_path / "shares.csv"
+    h = (
+        homes(202)
+        .rename(columns={"state_fips": "STATE"})
+        .assign(WGTP=1, NP=1, TYPEHUGQ=1)
+    )
+    h.loc[0, "HFL"] = np.nan
+    h.loc[1, ["WGTP", "HFL", "ELEFP"]] = [198, 9, 3]
+    h.loc[200, "NP"] = 0
+    h.loc[201, "TYPEHUGQ"] = 2
+
+    def archive():
+        with ZipFile(path, "w") as z:
+            for key, part in zip("ab", [h.iloc[:100], h.iloc[100:]], strict=True):
+                z.writestr(f"psam_hus{key}.csv", part.to_csv(index=False))
+
+    archive()
+    build(path, out, chunksize=51)
+    result = pd.read_csv(out)
+    assert result["count"].tolist() == [199] * 3
+    assert result.heating.tolist() == [0.5] * 3
+    assert result.heating_or_electricity.tolist() == [1] * 3
+    meta = json.loads(out.with_suffix(".json").read_text())
+    assert meta["unknown_and_occupied_by_state"]["6"] == {"size": 200, "sum": 1}
+    h.loc[1, "STATE"] = 12
+    archive()
+    with pytest.raises(ValueError, match="0.5%"):
+        build(path, out)
+
+
+def test_sparse_fallback_and_draw_order():
+    table = pd.DataFrame(
+        [[6, 3, 2, 1, 49, 0.0], [6, 3, 0, 1, 50, 1.0], [0, 3, 0, 1, 99, 0.0]],
+        columns=[*cost.KEYS, "count", "heating"],
+    ).set_index(cost.KEYS)
+    x = cost.survey(homes(100))
+    keys = np.arange(100) % 50
+    assert cost.draw(x, keys, table, "heating").all()
+    table.loc[(6, 3, 0, 1), "count"] = 49
+    assert not cost.draw(x, keys, table, "heating").any()
+    table.loc[(6, 3, 2, 1), ["count", "heating"]] = [50, 0.5]
+    values = cost.draw(x, keys, table, "heating")
+    assert 0 < values.sum() < 100
+    np.testing.assert_array_equal(values[:50], values[50:])
+    np.testing.assert_array_equal(
+        values, cost.draw(x, keys[::-1], table, "heating")[::-1]
+    )
+
+
+def test_settings_and_conflicts(monkeypatch, tmp_path):
+    frame = acs_frame()
+    monkeypatch.setattr(cost, "REFERENCE", tmp_path / "missing.csv")
+    assert cost.with_heating_cost(frame, "off") is frame
+    assert cost.identity("off") == {}
+    for mode in cost.MODES[1:]:
+        with pytest.raises(ValueError, match="build_us_heating_cost_reference.py"):
+            cost.with_heating_cost(frame, mode)
+        with pytest.raises(ValueError, match="Expected complete"):
+            cost.validate(frame, mode)
+        for old in ({}, cost.identity(cost.MODES[3 - cost.MODES.index(mode)])):
+            with pytest.raises(ValueError, match="checkpoint"):
+                cost.require_mode(old, mode)
+        for name in cost.OTHER:
+            bad = frame.with_columns("spm_unit", **{name: np.zeros(48)})
+            with pytest.raises(ValueError, match="Conflicting"):
+                cost.with_heating_cost(bad, mode)
+    with pytest.raises(ValueError, match="Unexpected"):
+        cost.validate(frame.with_columns("spm_unit", **{cost.FLAG: np.ones(48)}), "off")
+
+
+def test_spm_units_and_group_quarters(monkeypatch):
+    f = acs_frame()
+    h = f.table("household").assign(SERIALNO=lambda t: t.household_id.astype(str))
+    h = h.assign(**homes(48).drop(columns="state_fips"))
+    p = f.table("person").copy()
+    p.loc[1, "person_spm_unit_id"] = 49
+    f = f.replace_tables(
+        household=h, person=p, spm_unit=pd.DataFrame({"spm_unit_id": range(1, 50)})
+    )
+    monkeypatch.setattr(cost, "reference", lambda: None)
+    result = cost.with_heating_cost(f, "heating")
+    values = result.table("spm_unit")[cost.FLAG]
+    assert values.sum() == 47
+    assert values.iloc[0] and values.iloc[-1]
+    assert not values.iloc[[2, 8]].any()
+    cost.validate(result, "heating")
+
+
+def test_cps_tenure_receipt_and_group_quarters():
+    f = acs_frame()
+    h = f.table("household").assign(H_TENURE=np.resize([1, 1, 2, 3], 48), HRHTYPE=1)
+    h.loc[5, "HRHTYPE"] = 10
+    units = f.table("spm_unit").assign(
+        receives_snap=True, spm_unit_tenure_type="RENTER"
+    )
+    units.loc[1, "spm_unit_tenure_type"] = "OWNER_WITHOUT_MORTGAGE"
+    f = f.replace_tables(household=h, spm_unit=units)
+    x, _, gq = cost.household_features(f)
+    assert x.tenure.tolist() == [1, 2, 3, 4] + [1, 1, 3, 4] * 11
+    assert x.snap.eq(1).all()
+    assert gq.sum() == 1 and gq[5]
+
+
+def test_unknown_draw_and_state_limit(monkeypatch):
+    f = acs_frame(202)
+    h = f.table("household").assign(**homes(202))
+    h["SERIALNO"] = h.household_id.astype(str)
+    h.loc[0, "GASFP"] = np.nan
+    table = pd.DataFrame(
+        [[0, 3, 0, 1, 200, 0.0]],
+        columns=[*cost.KEYS, "count", "heating"],
+    ).set_index(cost.KEYS)
+    monkeypatch.setattr(cost, "reference", lambda: table)
+    frame = f.replace_tables(household=h)
+    assert (
+        cost.with_heating_cost(frame, "heating").table("spm_unit")[cost.FLAG].sum()
+        == 199
+    )
+    h = h.copy()
+    h.loc[0, "state_fips"] = 36
+    with pytest.raises(ValueError, match="0.5%"):
+        cost.with_heating_cost(f.replace_tables(household=h), "heating")
+
+
+def test_setting_is_bound_to_staging_and_export():
+    from tools import build_us_acs_local_release as local
+
+    assert cost.FLAG in local._materialize_columns()["spm_unit"]
+    assert cost.FLAG in local._finalize_columns()["spm_unit"]
+    assert cost.FLAG in cost.contract("off").forbidden
+    for mode in cost.MODES[1:]:
+        assert cost.contract(mode).required == (cost.FLAG,)
+        assert cost.input_list(mode) == {
+            "heating_cost": mode,
+            "utility_inputs": [cost.FLAG],
+        }
+        cost.require_mode(cost.input_list(mode), mode)

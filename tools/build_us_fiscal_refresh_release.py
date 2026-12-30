@@ -224,6 +224,7 @@ from microcosm.build.us_runtime import (
     fetch_sipp_2023_financial_asset_donor,
     fetch_sipp_2023_tip_donor,
     hard_target_package_aliases,
+    heating_cost,
     load_asec_2023_weeks_unemployed_source,
     load_cms_aca_oep_2024_unsubsidized_state_targets,
     load_congressional_district_vintage_crosswalk,
@@ -1420,6 +1421,7 @@ def _assert_pool_release_id_value(
 
 def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
+    heating_cost.add_option(parser)
     parser.add_argument(
         "--base-h5",
         type=Path,
@@ -4159,6 +4161,8 @@ def _read_target_frame_checkpoint(
         ):
             return None
         stored_identity = json.loads(str(h5.attrs["identity_json"]))
+        if "heating_cost" in identity:
+            heating_cost.require_mode(stored_identity, identity["heating_cost"])
         if stored_identity != dict(identity):
             return None
         stored_digest = str(h5.attrs.get("identity_sha256", ""))
@@ -7027,6 +7031,7 @@ def _assert_no_formula_owned_columns(frame: Frame) -> None:
     adapter = _formula_owned_gate_adapter()
     tables = {entity: frame.table(entity) for entity in frame.entities}
     formula_owned = adapter._engine_computed_columns(tables, period=PERIOD)
+    formula_owned.discard(heating_cost.FLAG)
     if formula_owned:
         raise ValueError(
             "Formula-owned PolicyEngine columns are present before export: "
@@ -22095,6 +22100,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     _ACTIVE_EMITTER = None
     _ACTIVE_PROGRESS = None
     args = _parse_args(argv)
+    if args.heating_cost != "off":
+        heating_cost.reference()
     # The build run's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and its record hands it to certification.
     build_resource_plan = _release_resource_plan(
@@ -22945,6 +22952,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "snap_take_up_inputs",
             message="Assigning SNAP take-up from reported receipt.",
         )
+    base_frame = heating_cost.with_heating_cost(base_frame, args.heating_cost)
     base_frame = with_us_snap_take_up_inputs(
         base_frame,
         seed=args.seed,
@@ -24014,6 +24022,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             else ssi_take_up_prior_basis.source_sha256
         ),
     )
+    target_frame_checkpoint_identity.update(heating_cost.identity(args.heating_cost))
     target_frame_materializer_identity_sha256 = _target_frame_checkpoint_digest(
         target_frame_checkpoint_identity
     )
@@ -25061,6 +25070,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # build.built_with_model_package. Column names only: no rows are read, and
     # the verdict joins the one batched pre-export raise below, so a refusal
     # names every other failing gate too and mints no H5.
+    heating_cost.validate(export_frame, args.heating_cost)
     stored_inputs_value = GateReturnValue()
     stored_inputs = _national_waiting_check(
         "national.stored_inputs",
@@ -25102,7 +25112,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         "export_dataset",
         message="Writing PolicyEngine-US H5.",
     )
-    release_engine = PolicyEngineUSEngine()
+    release_engine = PolicyEngineUSEngine(
+        contract=heating_cost.contract(args.heating_cost)
+    )
     # Route A PR-3: _build_manifests binds every gate-evidence file present in
     # the release directory as this run's verdict. With --out/--release-id
     # reuse, a superseded attempt's file (for example a reform-coverage smoke
@@ -25166,6 +25178,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         "us_national_release_input_coverage"
                     ),
                     "input_coverage": {
+                        **heating_cost.input_list(args.heating_cost),
                         "passed": input_coverage_gate.passed,
                         "failures": list(input_coverage_gate.failures),
                         "details": dict(input_coverage_gate.details),

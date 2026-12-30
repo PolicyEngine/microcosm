@@ -249,6 +249,7 @@ class AcsPumsSource:
     person_zip: Path
     vintage: int = ACS_2024_1YR_VINTAGE
     max_households: int | None = None
+    heating_cost: str = "off"
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "household_zip", Path(self.household_zip))
@@ -275,10 +276,12 @@ def load_acs_pums_tables(
 
     if chunksize <= 0:
         raise ValueError("chunksize must be positive.")
+    from microcosm.build.us_runtime.heating_cost import CODES
+
     household, household_members = _read_archive(
         source.household_zip,
         member_prefix="psam_hus",
-        required=_HOUSEHOLD_REQUIRED,
+        required=_HOUSEHOLD_REQUIRED + (CODES if source.heating_cost != "off" else ()),
         optional=(*_HOUSEHOLD_STATE_COLUMNS, *_HOUSEHOLD_OPTIONAL),
         chunksize=chunksize,
     )
@@ -751,7 +754,9 @@ def _attach_household_source_columns(
     household["puma"] = household["puma_geoid"].to_numpy()
     for column in _HOUSEHOLD_FRAME_COLUMNS:
         household[column] = source[column].to_numpy()
-    for column in _HOUSEHOLD_OPTIONAL:
+    from microcosm.build.us_runtime.heating_cost import CODES
+
+    for column in (*_HOUSEHOLD_OPTIONAL, *CODES):
         if column in source:
             household[column] = source[column].to_numpy()
     return frame.replace_tables(**tables)

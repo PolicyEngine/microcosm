@@ -1179,9 +1179,11 @@ class PolicyEngineUSEngine:
         migrated_conflicts = _migrated_input_conflicts(
             self._migrated_inputs(), present_columns
         )
-        formula_owned_present = (
-            self._engine_computed_columns(tables, period=period) - migrated_conflicts
-        ) | {
+        computed = self._engine_computed_columns(tables, period=period)
+        # The opt-in SNAP survey answer overrides the engine's utility formula.
+        if "has_heating_cooling_expense" in contract.required:
+            computed.discard("has_heating_cooling_expense")
+        formula_owned_present = (computed - migrated_conflicts) | {
             column
             for column in contract.formula_owned_excluded
             if stored(column) in present_columns

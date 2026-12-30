@@ -1326,3 +1326,17 @@ def test_load_acs_pums_tables_requires_native_mapping_columns(
         load_acs_pums_tables(
             AcsPumsSource(household_zip=household_zip, person_zip=person_zip)
         )
+
+
+def test_heating_codes_are_opt_in(tmp_path):
+    household = tmp_path / "csv_hus.zip"
+    people = tmp_path / "csv_pus.zip"
+    codes = dict(HFL=2, ELEFP=1, GASFP=3, FULFP=3, BLD=1)
+    _write_csv_zip(household, {"psam_husa.csv": [_household("HU1", FS=1, **codes)]})
+    _write_csv_zip(people, {"psam_pusa.csv": [_person("HU1", 1, 20)]})
+    off, _ = build_acs_pums_unit_frame(AcsPumsSource(household, people))
+    on, _ = build_acs_pums_unit_frame(
+        AcsPumsSource(household, people, heating_cost="heating")
+    )
+    assert not set(codes).intersection(off.table("household"))
+    assert on.table("household")[list(codes)].iloc[0].to_dict() == codes
