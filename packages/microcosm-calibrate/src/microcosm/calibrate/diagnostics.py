@@ -224,6 +224,12 @@ def _target_row(
     spec: object | None,
 ) -> dict[str, object]:
     """A diagnostics target row with both fit metrics and structured identity."""
+    metadata = dict(target.metadata)
+    if "source_fact_value" in metadata:
+        metadata["source_fact_value"] = _finite(metadata["source_fact_value"])
+    for key in ("agi_lower_bound", "agi_upper_bound"):
+        if f"source_{key}" in metadata and key in metadata:
+            metadata[f"target_{key}"] = metadata[key]
     row: dict[str, object] = {
         "name": diagnostic.name,
         "target_name": target.name,
@@ -232,7 +238,7 @@ def _target_row(
         "measure": _selector_payload(target.measure),
         "filter": _selector_payload(target.filter),
         "source": target.source,
-        "metadata": dict(target.metadata),
+        "metadata": metadata,
         "target": _finite(diagnostic.target),
         "compiled_target": _finite(compiled_target),
         "initial_estimate": _finite(diagnostic.initial_estimate),

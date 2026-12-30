@@ -10956,3 +10956,68 @@ def test_scorer_cache_tracks_loader_and_state_order(monkeypatch, tmp_path):
     assert forward != collection(False)
     files.reverse()
     assert forward == collection(False)
+
+
+def test_table_2_5_aged_diagnostics_preserve_facts_and_nominal_bounds():
+    from types import SimpleNamespace
+
+    from microcosm.calibrate.diagnostics import _target_row
+
+    facts = [
+        *packaged_reference_facts(),
+        _cbo_income_source_projection_fact(2023, "adjusted_gross_income", value=100),
+        _cbo_income_source_projection_fact(2024, "adjusted_gross_income", value=120),
+    ]
+    expected = {}
+    for measure, total, aged in (
+        ("eitc_total", "total_earned_income_credit_amount", 30),
+        ("eitc_returns", "total_earned_income_credit_returns", 25),
+    ):
+        facts.append(_soi_eitc_total_fact(2023, measure_id=total, value=100))
+        for group, value in (
+            ("one_qualifying_child", 25),
+            ("two_qualifying_children", 0),
+        ):
+            name = (
+                f"irs_soi.ty2023.table_2_5.eitc_by_agi_children.{group}."
+                f"25k_to_30k.{measure}"
+            )
+            facts.append(
+                _soi_eitc_child_fact(
+                    2023,
+                    source_record_id=name,
+                    measure_id=measure,
+                    value=value,
+                    child_group=group,
+                )
+            )
+            expected[name] = (value, aged if value else 0)
+
+    registry = compile_us_fiscal_target_registry(
+        facts, target_period=2024, age_targets=True, allow_unaged_dollar_targets=True
+    )
+    specs = {spec.name: spec for spec in registry.specs}
+    for name, (original, aged) in expected.items():
+        spec = specs[name]
+        diagnostic = SimpleNamespace(
+            name=f"{name}@2024",
+            target=spec.value,
+            initial_estimate=0,
+            final_estimate=spec.value,
+            relative_error=0,
+            within_tolerance=True,
+        )
+        row = _target_row(
+            diagnostic, spec.to_target(), compiled_target=spec.value, spec=spec
+        )
+        assert row["compiled_target"] == aged
+        metadata = row["metadata"]
+        assert metadata["source_fact_value"] == original
+        assert metadata["source_period"] == "2023"
+        assert metadata["aged_to"] == "2024"
+        assert metadata["aging_factor"] == (
+            "1.2" if name.endswith("eitc_total") else "1"
+        )
+        for prefix in ("source", "target"):
+            assert metadata[f"{prefix}_agi_lower_bound"] == "25000.0"
+            assert metadata[f"{prefix}_agi_upper_bound"] == "30000.0"

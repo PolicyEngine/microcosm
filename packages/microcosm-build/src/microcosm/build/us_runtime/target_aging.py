@@ -811,6 +811,15 @@ def _with_aging_metadata(
         "aging_factor": _format_float(aging_factor),
         "aging_factor_source": aging_factor_source,
     }
+    if ".table_2_5.eitc_by_agi_children." in spec.metadata.get(
+        "ledger_layout_record_set_id", ""
+    ):
+        # saved() drops the typed adjustment history after compilation.
+        original = spec.source_value if isinstance(spec, AdjustedTarget) else spec.value
+        record["source_fact_value"] = repr(float(original))
+        for side in ("lower", "upper"):
+            key = f"agi_{side}_bound"
+            record[f"source_{key}"] = spec.metadata[key]
     if source_period:
         record["source_period"] = source_period
     if projected:
