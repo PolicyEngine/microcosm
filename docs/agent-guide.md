@@ -807,6 +807,17 @@ The ACS local-area release can build its fresh staging H5 on Modal with
 Its materialize also reads the donor's `us_snap_state_take_up.json`
 (`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
 stage, so materialize runs locally.
+For local 2024 builds, pass `--measure-growth child-tax-credit` to every
+stage to use IRS SOI week 47 growth for CTC and ACTC dollars and claims.
+The default keeps CBO AGI growth for those dollars and leaves claims raw.
+The local input is `us/soi_measure_growth.json` in the `us_runtime.data`
+package. Declaring it there keeps the national country manifest and its
+fingerprint unchanged. The run identity records its SHA-256 and four ratios.
+The compiler divides state levels among districts first, then applies each
+2024/2023 ratio to the parent and all its children before the role draw.
+This preserves each district's share, including for held-out and scored-only
+rows. The national growth rate cannot capture differences between areas.
+
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;

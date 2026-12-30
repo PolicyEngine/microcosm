@@ -1,0 +1,39 @@
+{
+  "reason": "Use matched IRS SOI week 47 all-return totals because AGI growth does not track child credit dollars and the number of claims also changes.",
+  "source": "IRS SOI Table 1, All Individual Returns, column B. Money cells are in thousands of dollars and are multiplied by 1000 here.",
+  "chronicle_commit": "7945831ec86051868433fc016d4cf30300bdcce4",
+  "workbooks": {
+    "2023": {
+      "name": "24inweek47.xls",
+      "sha256": "ae5ba048953051a4d290950567b050e52dcddf5c058e3b5cda96afedc371a40c",
+      "package": "packages/irs_soi/filing_season_week47_2023"
+    },
+    "2024": {
+      "name": "25inweek47.xlsx",
+      "sha256": "5b8f05734ec3f4ad68c51ee8add91510ce209492c301786f17f50b22cc00adb3",
+      "package": "packages/irs_soi/filing_season_week47_2024_other_lines"
+    }
+  },
+  "measures": {
+    "ctc_amount": {
+      "line": "B86 Nonrefundable child tax credit and/or credit for other dependents, dollars",
+      "2023": 81715105000,
+      "2024": 80775519000
+    },
+    "ctc_claims": {
+      "line": "B85 Nonrefundable child tax credit and/or credit for other dependents, returns",
+      "2023": 37467560,
+      "2024": 37235545
+    },
+    "actc_amount": {
+      "line": "B114 Refundable child tax credit or additional child tax credit, dollars",
+      "2023": 32679797000,
+      "2024": 33487334000
+    },
+    "actc_claims": {
+      "line": "B113 Refundable child tax credit or additional child tax credit, returns",
+      "2023": 16815230,
+      "2024": 16637874
+    }
+  }
+}

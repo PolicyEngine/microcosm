@@ -415,6 +415,7 @@ from microcosm.build.us_runtime.input_run_pool import (
     SNAP_ELIGIBILITY_RUN,
     InputRunUnit,
 )
+from microcosm.build.us_runtime.measure_growth import load_measure_growth
 from microcosm.build.us_runtime.medicare_take_up import (
     US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
 )
@@ -975,6 +976,7 @@ def _compiled_fiscal_registry(
     facts=None,
     county_facts=None,
     population_ladder=None,
+    measure_growth=None,
 ):
     """The production compile path and its reviewed substitution records.
 
@@ -1028,6 +1030,7 @@ def _compiled_fiscal_registry(
         target_period=PERIOD,
         congressional_district_vintage_crosswalk=crosswalk,
         age_targets=True,
+        measure_growth=measure_growth,
         state_age_band_targets=True,
         district_age_band_targets=True,
         county_facts=county_facts,
@@ -1121,6 +1124,7 @@ def state_admin_surface(
     county_facts=None,
     population_ladder=None,
     geographies=(),
+    measure_growth=None,
 ) -> AdminSurface:
     """Select the admin surface from the production compile path.
 
@@ -1250,6 +1254,7 @@ def state_admin_surface(
             crosswalk=crosswalk,
             county_facts=None if county_facts is None else county_facts.rows,
             population_ladder=population_ladder,
+            **({"measure_growth": measure_growth} if measure_growth else {}),
         )
         district_surface = target_nesting.last_pass_receipt(
             receipts, target_nesting.DISTRICT_SOI
@@ -1267,6 +1272,8 @@ def state_admin_surface(
     population_specs = [spec for spec in selection.specs if _is_population_total(spec)]
     selected = [spec for spec in selection.specs if not _is_population_total(spec)]
     soi_receipt: dict = {"soi_mode": soi_mode}
+    if measure_growth:
+        soi_receipt["measure_growth"] = measure_growth.record()
     soi_specs = [spec for spec in selection.specs if spec.family == "irs_soi"]
     _state_level, district_level = target_nesting.us_pass_grains(
         target_nesting.DISTRICT_SOI
@@ -7269,6 +7276,7 @@ def do_materialize(
         geographies,
         county_column=getattr(args, "county_column", "county_fips"),
     )
+    growth = load_measure_growth() if getattr(args, "measure_growth", None) else None
     try:
         surface = state_admin_surface(
             args.feed,
@@ -7277,6 +7285,7 @@ def do_materialize(
             county_facts=county_facts,
             population_ladder=population_ladder,
             geographies=geographies,
+            **({"measure_growth": growth} if growth else {}),
         )
     except ValueError as error:
         if county_facts is None:
@@ -7531,6 +7540,11 @@ def do_materialize(
         surface, materialized, frame, populations, args
     )
     admin_roles = [county_surface.target_record(spec) for spec in compiled_specs]
+    if growth:
+        for role, spec in zip(admin_roles, compiled_specs, strict=True):
+            if spec.metadata.get("alignment_model_id") == "irs_soi_week47_growth":
+                for key in ("aging_factor", "aging_factor_source"):
+                    role[key] = spec.metadata[key]
     county_surface.attach_county_populations(admin_roles, populations, args)
 
     scored_only = None
@@ -7629,6 +7643,7 @@ def do_materialize(
                 "population_cells_dropped": pop_dropped,
                 "state_population": state_population,
                 "soi_mode": args.soi_mode,
+                **({"measure_growth": growth.record()} if growth else {}),
                 "cd_holdout": holdout_identity,
                 "cd_scored_only": scored_only,
                 **county_surface.run_metadata(args, county_holdout),
@@ -7683,6 +7698,13 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
                 "--stage materialize first."
             )
         return {}
+    expected_growth = (
+        load_measure_growth().record()
+        if getattr(args, "measure_growth", None)
+        else None
+    )
+    if identity.get("measure_growth") != expected_growth:
+        raise SystemExit("--measure-growth differs from the materialized checkpoint.")
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
     # microcosm#1731: older code gave no scored-only roles, so its district
@@ -14096,6 +14118,15 @@ def do_finalize(args) -> None:
         materialize_rss=materialize_rss,
     )
     limitations += state_cd_reviewed_limitations(materialize_rss)
+    if growth := identity.get("measure_growth"):
+        limitations.append(
+            {
+                "id": "soi_child_credit_growth",
+                "status": "reviewed_construction",
+                "reason": growth["method"],
+                "calibration_blocker": False,
+            }
+        )
     limitations.append(district_ess_collapse_limitation(gates[DISTRICT_ESS_GATE]))
     # The summary's blockers, in the gate report's names: each entry of
     # us/checks.json whose outcome blocks, and each check this code still
@@ -14750,6 +14781,8 @@ def do_package(
     refresh_recipe["release"] = county_surface.refresh_recipe(
         refresh_recipe["release"], materialize_rss
     )
+    if growth := identity.get("measure_growth"):
+        refresh_recipe["release"] += f" --measure-growth {growth['name']}"
     county_profile = (diagnostics.get("solver_settings") or {}).get(
         "county_solver_profile"
     )
@@ -14851,6 +14884,7 @@ def do_package(
         },
         "materialize": {
             "soi_mode": soi_mode,
+            **({"measure_growth": growth} if growth else {}),
             "soi_surface_counts": (materialize_rss.get("soi_surface") or {}).get(
                 "counts"
             ),
@@ -15147,6 +15181,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--geographies", default="state,cd", help="state, cd, county")
     county_surface.add_arguments(parser)
+    parser.add_argument(
+        "--measure-growth",
+        choices=("child-tax-credit",),
+        help="Use IRS week 47 2024/2023 growth for CTC and ACTC dollars and claims.",
+    )
     parser.add_argument(
         "--soi-mode",
         choices=SOI_MODES,

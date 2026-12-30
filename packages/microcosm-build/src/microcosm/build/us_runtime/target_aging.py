@@ -1,4 +1,4 @@
-"""Opt-in period aging for US dollar-amount calibration targets.
+"""Opt-in period aging for US calibration targets.
 
 Microcosm calibrates the US 2024 weights against SOI TY2022/TY2023 dollar
 levels applied at the 2024 build period *un-aged*. Because the calibration
@@ -8,19 +8,17 @@ income aggregates run systematically ~6-10% under current-year projections
 $2.15T vs FY2025 receipts ~$2.4T). The residual is a period-vintage artifact,
 not a support or weighting error.
 
-This module ages dollar-amount targets from their *source* period to the
-*build* period at compile time, using growth ratios computed from CBO
-revenue-projection facts already present in the Ledger consumer feed. It never
-hardcodes a numeric factor: every factor is a ratio of two source-published
-CBO ``projected_amount`` facts, and each aged (or deliberately un-aged) target
-records the fact lineage it used.
+At compile time this module computes growth ratios from CBO projections
+and observed SOI levels. No growth rate is hardcoded. Unchanged targets
+receive an identity factor of one when ordinary aging runs.
 
 The schema home for the *fact-vs-computed* boundary is
 PolicyEngine/ledger#71 (facts-only store; PolicyEngine-computed aged levels
 live in Microcosm as a named, versioned aging implementation that consumes
 growth-factor facts from Ledger). This module is that Microcosm-side
 implementation: :data:`AGING_MODEL_ID`/:data:`AGING_MODEL_VERSION` are the
-alignment declaration recorded on every aged target. Aging the values stays
+the alignment declaration for CBO aging. The optional IRS ratios carry
+their own model identifier and version. Aging the values stays
 opt-in, but the period contract itself is enforced:
 :func:`enforce_period_contract` makes silently consuming an observation
 dollar level at a period other than its fact period a hard error — the
@@ -28,6 +26,10 @@ microcosm#212 failure mode — unless the build explicitly waives it.
 
 Factor policy (priority order):
 
+0. **Optional IRS week 47 growth.** For the declared CTC and ACTC dollars
+   and claims only, use the matching 2024/2023 all-return ratio from
+   soi_measure_growth.json. Other periods are errors. This replaces the
+   default dollar or count treatment after nesting and before role selection.
 1. **Matching CBO series.** A target whose measured concept corresponds to a
    CBO income-by-source row (AGI, wages, net capital gain, qualified
    dividends, net business income) is aged by that series' own projection
@@ -45,8 +47,8 @@ Factor policy (priority order):
    observed.
 3. **CBO AGI default.** Any other dollar amount is aged by the CBO AGI
    ratio, direct or chained by the national SOI AGI series.
-4. **Counts stay raw.** Return/claim counts (``measure_mode ==
-   "indicator_sum"``) and population counts are never aged here; a growing
+4. **Other counts stay raw.** All remaining return/claim counts and
+   population counts stay at their original levels since a growing
    nominal aggregate does not imply a growing return count.
 5. **Declared stocks stay raw.** A target whose metadata declares
    ``period_alignment`` as one of :data:`DECLARED_UNAGED_PERIOD_ALIGNMENTS`
@@ -56,7 +58,7 @@ Factor policy (priority order):
    declaration is recorded as its ``aging_factor_source``. Only targets that
    declare it are affected, so the policy for every other target is unchanged.
 
-A target is only aged when both the build-year and the source-year projection
+A CBO projection is only applied when both the build-year and source-year
 facts of the chosen series are present in the feed. Otherwise it is left at
 its raw value with ``aging_factor_source="unavailable"`` so the un-aged state
 is explicit in diagnostics rather than silent.
@@ -72,6 +74,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from microcosm.build.target_adjustments import AGING, AdjustedTarget, Rescale, adjust
+from microcosm.build.us_runtime.measure_growth import MeasureGrowth
 from microcosm.calibrate import TargetRegistry, TargetSpec
 
 __all__ = [
@@ -273,23 +276,24 @@ def age_us_dollar_targets(
     facts: tuple[object, ...],
     *,
     target_period: int | str,
+    measure_growth: MeasureGrowth | None = None,
+    age_other_targets: bool = True,
 ) -> TargetRegistry:
-    """Age dollar-amount targets from source period to the build period.
+    """Age amounts and explicitly selected claims to the build period.
 
     Args:
         registry: The compiled target registry (already period-aligned
             within-surface by the SOI/EITC uprating passes).
-        facts: The materialized Ledger consumer facts. CBO revenue-projection
-            facts in this feed supply every growth ratio.
+        facts: The materialized Ledger consumer facts.
+        measure_growth: Optional IRS ratios for child credit amounts and claims.
+        age_other_targets: Apply the ordinary CBO policy to remaining targets.
         target_period: The build period the targets are compiled for.
 
     Returns:
-        A new registry. Ageable dollar targets whose source period differs
-        from the build period are scaled by a CBO projection ratio and carry
-        ``basis``/``source_period``/``aged_to``/``aging_factor``/
-        ``aging_factor_source`` diagnostics. Every other spec is returned
-        unchanged except for the same diagnostics recording that it was not
-        aged (counts, same-period dollars) or could not be (missing facts).
+        A new registry. Selected SOI targets take their week 47 ratio.
+        With ordinary aging enabled, remaining amounts use the CBO policy
+        and other counts stay raw. Each processed row records its factor
+        and source, including why a value stayed unchanged.
     """
 
     projections = _cbo_projection_series(facts)
@@ -297,6 +301,39 @@ def age_us_dollar_targets(
     build_period_key = _period_year(target_period)
     specs: list[TargetSpec] = []
     for spec in registry.specs:
+        measure = spec.metadata.get("source_measure_id")
+        if (
+            measure_growth is not None
+            and spec.family == "irs_soi"
+            and measure in measure_growth.factors
+        ):
+            source = spec.metadata.get("source_period")
+            control = rebased_period(spec)
+            if (
+                _period_year(source) != 2023
+                or build_period_key != 2024
+                or (control is not None and _period_year(control) != 2023)
+            ):
+                raise ValueError(
+                    f"{spec.name}: IRS week 47 growth requires 2023 to 2024, "
+                    f"got {source} to {target_period} (control {control})"
+                )
+            specs.append(
+                _with_aging_metadata(
+                    spec,
+                    basis="projection",
+                    source_period=str(source),
+                    aged_to=str(target_period),
+                    aging_factor=measure_growth.factors[measure],
+                    aging_factor_source=f"irs_soi.week47.2024_over_2023.{measure}",
+                    model_id="irs_soi_week47_growth",
+                    model_version="1.0.0",
+                )
+            )
+            continue
+        if not age_other_targets:
+            specs.append(spec)
+            continue
         specs.append(
             _age_spec(
                 spec,
@@ -457,8 +494,8 @@ def _age_spec(
     stamped = rebased_period(spec)
     if rebased(spec):
         if stamped is not None and _period_year(str(stamped)) is None:
-            # Applies to EVERY uprated row — counts and non-USD rows
-            # included: they never age, but a microcosm-authored stamp that
+            # Applies to every remaining uprated row, including counts
+            # and non-USD rows. A microcosm-authored stamp that
             # does not parse is a code bug and must not pass silently
             # (PR #488 round-2 finding 1).
             raise ValueError(
@@ -796,6 +833,8 @@ def _with_aging_metadata(
     aged_to: str,
     aging_factor: float,
     aging_factor_source: str,
+    model_id: str = AGING_MODEL_ID,
+    model_version: str = AGING_MODEL_VERSION,
 ) -> TargetSpec:
     """Age ``spec`` by ``aging_factor``, its last rescale (one, when not aged).
 
@@ -816,12 +855,12 @@ def _with_aging_metadata(
     if source_period:
         record["source_period"] = source_period
     if projected:
-        record["alignment_model_id"] = AGING_MODEL_ID
-        record["alignment_model_version"] = AGING_MODEL_VERSION
+        record["alignment_model_id"] = model_id
+        record["alignment_model_version"] = model_version
     return adjust(
         spec,
         Rescale(
-            rule=AGING_MODEL_ID,
+            rule=model_id,
             factor=aging_factor,
             control=aging_factor_source,
             to_period=aged_to if projected else None,

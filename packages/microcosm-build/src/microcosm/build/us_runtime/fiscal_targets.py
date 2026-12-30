@@ -89,6 +89,7 @@ from microcosm.build.us_runtime.fsa_student_loan_targets import (
     apply_fsa_student_loan_plan,
     plan_fsa_student_loan_targets,
 )
+from microcosm.build.us_runtime.measure_growth import MeasureGrowth
 from microcosm.build.us_runtime.source_vintage import (
     RestampShadowsNewerVintageError,
     SourceVintageCorrection,
@@ -600,6 +601,7 @@ def compile_us_fiscal_target_registry(
     target_period: int | str = 2024,
     congressional_district_vintage_crosswalk: object | None = None,
     age_targets: bool = False,
+    measure_growth: MeasureGrowth | None = None,
     allow_unaged_dollar_targets: bool = False,
     state_age_band_targets: bool = False,
     district_age_band_targets: bool = False,
@@ -614,12 +616,13 @@ def compile_us_fiscal_target_registry(
         facts: The Ledger consumer facts feed.
         target_period: The build period targets are compiled for.
         congressional_district_vintage_crosswalk: Optional CD vintage crosswalk.
+        measure_growth: Optional IRS growth for the four child credit measures.
         age_targets: Opt into compile-time period aging of dollar-amount
             targets whose source period differs from ``target_period``
             (PolicyEngine/microcosm#116, #212). When enabled, dollar amounts
             are scaled by CBO revenue-projection growth ratios drawn from the
             facts feed under the named ``cbo_growth_factor_aging`` model;
-            counts stay raw. See
+            counts stay raw unless selected by ``measure_growth``. See
             :mod:`microcosm.build.us_runtime.target_aging`.
         allow_unaged_dollar_targets: The period contract is always enforced
             (PolicyEngine/ledger#71): compiling an ageable observation dollar
@@ -795,8 +798,10 @@ def compile_us_fiscal_target_registry(
     # from it and the period contract checks it. Selection and the rebase
     # controls above still saw the stamp.
     registry = apply_source_vintage_corrections(registry, restamps)
-    if age_targets:
-        # Final nominal transform: age dollar amounts from their source period
+    if age_targets or measure_growth is not None:
+        # Final transform after nesting preserves district shares because
+        # every child and its state receive the same measure-specific ratio.
+        # Age dollar amounts from their source period
         # to the build period on the fully within-surface-aligned registry
         # (PolicyEngine/microcosm#116, #212; fact/computed boundary in
         # PolicyEngine/ledger#71).
@@ -804,6 +809,8 @@ def compile_us_fiscal_target_registry(
             registry,
             materialized_facts,
             target_period=target_period,
+            measure_growth=measure_growth,
+            age_other_targets=age_targets,
         )
     registry = enforce_period_contract(
         registry,
