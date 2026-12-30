@@ -15903,17 +15903,25 @@ def test_school_release_receipts():
 
 @pytest.mark.parametrize("student_rule", [False, True])
 @pytest.mark.parametrize("own_children", [False, True])
-def test_the_staging_command_names_the_family_rules(student_rule, own_children):
-    recipe = _load_tool_module().staging_refresh_recipe
+@pytest.mark.parametrize("family_links", [False, True])
+def test_the_staging_command_names_the_family_rules(
+    student_rule, own_children, family_links
+):
+    tool = _load_tool_module()
+    recipe = tool.staging_refresh_recipe
     rules = {
         "student_rule": student_rule,
         "own_children_from_relationship": own_children,
     }
-    command = recipe({"acs_family_rules": rules})
-    if not student_rule and not own_children:
+    links = {"enabled": family_links}
+    command = recipe({"acs_family_rules": rules, "acs_family_links": links})
+    if not (student_rule or own_children or family_links):
         assert command == recipe({})
+    assert tool._family_links({"acs_family_links": links}) == links
+    assert tool._family_links({}) == {"enabled": False, "status": "not recorded"}
     staging = _load_staging_builder_module()._legacy._parse_args(
         shlex.split(command)[3:]
     )
     assert staging.acs_student_rule is student_rule
     assert staging.acs_own_children is own_children
+    assert staging.acs_family_links is family_links

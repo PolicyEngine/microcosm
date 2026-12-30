@@ -787,6 +787,8 @@ def staging_refresh_recipe(staging_summary: dict) -> str:
         recipe += " --acs-student-rule"
     if rules.get("own_children_from_relationship"):
         recipe += " --acs-own-children"
+    if _family_links(staging_summary).get("enabled"):
+        recipe += " --acs-family-links"
     if staging_household_location(staging_summary) is None:
         return recipe
     return (
@@ -9302,6 +9304,7 @@ def do_calibrate(args) -> None:
         **scale_report,
         "engine_versions": _stage_versions("calibrate"),
         "acs_family_rules": family_rules,
+        "acs_family_links": _family_links(staging_summary),
         "run_identity_sha256": stamp,
         "solver_settings": settings,
         "weights_sha256": _weights_digest(result.weights),
@@ -13602,6 +13605,14 @@ def _require_summary_of_staging(staging_summary: dict, staging_sha256: str) -> N
             "Use the summary the staging builder wrote with this file, or re-run "
             "staging (tools/build_us_acs_multispine_base.py)."
         )
+
+
+def _family_links(staging_summary: dict) -> dict:
+    """The staging record of the related subfamilies that became own tax units."""
+    return staging_summary.get("acs_family_links") or {
+        "enabled": False,
+        "status": "not recorded",
+    }
 
 
 def _family_rules(staging_summary: dict) -> dict:

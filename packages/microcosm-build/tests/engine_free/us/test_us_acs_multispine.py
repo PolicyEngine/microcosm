@@ -2350,3 +2350,10 @@ def test_family_links_only_override_linked_adults_after_transfer(tmp_path) -> No
     expected.loc[acs & before["SPORDER"].isin([3, 4])] = 0
     expected.loc[acs & before["SPORDER"].isin([5, 6, 8])] = 1
     pd.testing.assert_series_equal(after[column], expected)
+    # The relationship rule writes the reference couple's count and nobody
+    # else's: three people here are that couple's own children.
+    both = build(
+        "both.zip", people, family_links=True, own_children_from_relationship=True
+    )
+    expected.loc[acs & before["SPORDER"].isin([1, 2])] = 3
+    pd.testing.assert_series_equal(both.frame.table("person")[column], expected)

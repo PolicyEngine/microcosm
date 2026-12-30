@@ -124,6 +124,26 @@ def test_two_subfamilies_keep_their_own_children(tmp_path):
     }
 
 
+@pytest.mark.parametrize(
+    ("links", "students", "units"),
+    [
+        (False, False, {(1, 4): "HEAD_OF_HOUSEHOLD", (2,): "SINGLE", (3,): "SINGLE"}),
+        (True, False, {(1,): "SINGLE", (2, 4): "HEAD_OF_HOUSEHOLD", (3,): "SINGLE"}),
+        (False, True, {(1, 3, 4): "HEAD_OF_HOUSEHOLD", (2,): "SINGLE"}),
+        (True, True, {(1, 3): "HEAD_OF_HOUSEHOLD", (2, 4): "HEAD_OF_HOUSEHOLD"}),
+    ],
+)
+def test_students_and_links_in_one_home(tmp_path, links, students, units):
+    """A son of 20 in college stays with his parent, the grandchild with hers."""
+    son = dict(_member(25, 20), SCHG=15, WAGP=0)
+    source = _archive(tmp_path, [REF, DAUGHTER, son, GRANDCHILD])
+    frame, metadata = build_acs_pums_unit_frame(
+        source, family_links=links, student_rule=students
+    )
+    assert _units(frame) == units
+    assert ("family_links" in metadata, "student_rule" in metadata) == (links, students)
+
+
 @pytest.mark.parametrize("relations", [(25, 32, 30), (29, 29, 28)])
 @pytest.mark.parametrize("child", [False, True])
 def test_married_relatives(tmp_path, relations, child):
