@@ -351,3 +351,51 @@ def test_a_graph_source_may_be_raw_bytes_and_keys_on_its_content(
     )
     assert changed.nodes["survey"].key != cold_key
     assert changed.nodes["survey"].receipt["payload_bytes"] == 11
+
+
+@pytest.mark.parametrize("dtype", ["string", "string[python]", "str", "object"])
+def test_csv_declared_text_survives_blanks_and_numeric_inference(tmp_path, dtype):
+    (tmp_path / "person.csv").write_text(
+        "person_id,person_household_id,code\n1,10,0012\n2,10,\n3,20,123456789012345678\n"
+    )
+    (tmp_path / "household.csv").write_text("household_id\n10\n20\n")
+    (tmp_path / "schema.json").write_text(
+        json.dumps({"group_entities": ["household"], "dtypes": {"code": dtype}})
+    )
+    (tmp_path / "weights.json").write_text(
+        json.dumps({"household": {"kind": "design", "values": [2, 3]}})
+    )
+    people = load_source("csv-tables", tmp_path).table("person")
+    assert people["code"].dropna().tolist() == ["0012", "123456789012345678"]
+    assert pd.isna(people["code"].iloc[1])
+    assert people["person_id"].dtype.kind == "i"
+
+
+@pytest.mark.parametrize("first_id", ["0010", "10"])
+def test_csv_weight_ids_align_as_declared_text(tmp_path, first_id):
+    (tmp_path / "person.csv").write_text(
+        "person_id,person_household_id\n1,0010\n2,0020\n"
+    )
+    (tmp_path / "household.csv").write_text("household_id\n0010\n0020\n")
+    (tmp_path / "weights.csv").write_text(f"household_id,w\n{first_id},2\n0020,3\n")
+    (tmp_path / "schema.json").write_text(
+        json.dumps(
+            {
+                "group_entities": ["household"],
+                "dtypes": {
+                    "person": {"person_household_id": "string"},
+                    "household": {"household_id": "string"},
+                    "weights": {"household_id": "string"},
+                },
+                "weights_table": "weights.csv",
+                "weights": {"household": {"kind": "design", "column": "w"}},
+            }
+        )
+    )
+    if first_id == "10":
+        with pytest.raises(ValueError, match="Weight table ids do not align"):
+            load_source("csv-tables", tmp_path)
+    else:
+        frame = load_source("csv-tables", tmp_path)
+        assert frame.table("household")["household_id"].tolist() == ["0010", "0020"]
+        np.testing.assert_array_equal(frame.weights_for("household").values, [2, 3])

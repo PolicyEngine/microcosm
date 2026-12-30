@@ -358,6 +358,26 @@ def _dtype_map(
     return result
 
 
+def _read_csv_table(path: Path, document: Mapping[str, Any], name: str) -> pd.DataFrame:
+    if "dtypes" not in document:
+        return pd.read_csv(path)
+    columns = pd.read_csv(path, nrows=0).columns
+    dtypes = _dtype_map(document, name, columns)
+    try:
+        # Numeric inference can irreversibly round or strip zeros from text IDs.
+        text = {
+            column: dtype
+            for column, dtype in dtypes.items()
+            if pd.api.types.is_string_dtype(pd.api.types.pandas_dtype(dtype))
+        }
+        table = pd.read_csv(path, dtype=text)
+        return table.astype(dtypes) if dtypes else table
+    except ImportError as error:
+        raise StoreUnavailable(
+            f"CSV table {name!r} needs an unavailable dtype dependency."
+        ) from error
+
+
 def _read_tables(
     source: Path,
     document: Mapping[str, Any],
@@ -365,16 +385,7 @@ def _read_tables(
 ) -> dict[str, pd.DataFrame]:
     tables: dict[str, pd.DataFrame] = {}
     for name, path in _table_files(source, document, schema).items():
-        table = pd.read_csv(path)
-        dtypes = _dtype_map(document, name, table.columns)
-        if dtypes:
-            try:
-                table = table.astype(dtypes)
-            except ImportError as error:
-                raise StoreUnavailable(
-                    f"CSV table {name!r} needs an unavailable dtype dependency."
-                ) from error
-        tables[name] = table
+        tables[name] = _read_csv_table(path, document, name)
     return tables
 
 
@@ -478,10 +489,7 @@ def _load_weights(
     ):
         raise ValueError("schema.json weights_table must be a safe filename.")
     specs = _weight_specs(document.get("weights"))
-    weight_table = pd.read_csv(source / raw_table)
-    dtypes = _dtype_map(document, "weights", weight_table.columns)
-    if dtypes:
-        weight_table = weight_table.astype(dtypes)
+    weight_table = _read_csv_table(source / raw_table, document, "weights")
     weights: dict[str, Weights] = {}
     for spec in specs:
         entity = spec.get("entity")
