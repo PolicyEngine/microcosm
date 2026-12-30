@@ -674,9 +674,11 @@ def test_part_receipt(part_projection):
 
 
 def test_rows_outside_their_whole():
-    """Only the last three count. A net loss without a part doesn't."""
-    part = pd.Series([0.0, 0.0, 50.0, -25.0, 120.0, -60.0, 30.0], dtype=np.float32)
-    whole = pd.Series([-5000.0, 10.0, 100.0, -50.0, 100.0, -50.0, -10.0])
+    """Only the last four count. A net loss without a part doesn't."""
+    part = pd.Series(
+        [0.0, 0.0, 50.0, -25.0, 120.0, -60.0, 30.0, 30.0], dtype=np.float32
+    )
+    whole = pd.Series([-5000.0, 10.0, 100.0, -50.0, 100.0, -50.0, -10.0, -100.0])
     assert [annual._outside_whole(part[[i]], whole[[i]]) for i in range(len(part))] == [
         0,
         0,
@@ -685,5 +687,6 @@ def test_rows_outside_their_whole():
         1,
         1,
         1,
+        1,
     ]
-    assert annual._outside_whole(part, whole) == 3
+    assert annual._outside_whole(part, whole) == 4
