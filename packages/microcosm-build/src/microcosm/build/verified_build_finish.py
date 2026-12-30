@@ -21,7 +21,11 @@ order, on one build folder, each through its ``main``:
 
 Each command uses the builder's own ``HF_TOKEN``. A step that fails stops
 the rest; the result names the failure and, for each step not done, the
-command that does it, with its arguments.
+command that does it, with its arguments. A command's ``main`` that raises,
+or a read of the staging repository or of ``releases.json`` that does, is a
+failed step: its traceback goes to standard error, and a ``SystemExit``
+counts as the exit code it carries. A failed read of ``releases.json`` after
+the upload leaves the build uploaded, with the failure named.
 
 The commands' modules are looked up when each step runs, so a test replaces
 a command's ``main`` on its module.
@@ -32,7 +36,9 @@ from __future__ import annotations
 import hashlib
 import json
 import shlex
-from collections.abc import Sequence
+import sys
+import traceback
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -100,6 +106,32 @@ def _read_report(path: Path) -> dict | None:
 
 def _command(name: str, argv: Sequence[str]) -> str:
     return shlex.join([name, *argv])
+
+
+def _raised(doing: str, error: Exception) -> str:
+    """Print ``error``'s traceback to standard error and name it."""
+
+    traceback.print_exception(error, file=sys.stderr)
+    return f"{doing} raised {type(error).__name__}: {error}"
+
+
+def _run(name: str, main: Callable[[list[str]], int], argv: list[str]) -> int | str:
+    """``main(argv)``'s exit code, or the code a ``SystemExit`` it raised
+    carries (0 for none, 1 for a message, as Python exits), or, when it
+    raised any other error, that error named (:func:`_raised`)."""
+
+    try:
+        return main(argv)
+    except SystemExit as stop:
+        if stop.code is None:
+            return 0
+        return stop.code if isinstance(stop.code, int) else 1
+    except Exception as error:
+        return _raised(name, error)
+
+
+def _failed(name: str, code: int | str) -> str:
+    return code if isinstance(code, str) else f"{name} exited {code}"
 
 
 def finish_verified_build(
@@ -175,11 +207,11 @@ def finish_verified_build(
 
     report_path = folder / _REPORT
     before = _sha256(report_path)
-    code = build_verification.main(verify_argv)
+    code = _run(_VERIFY, build_verification.main, verify_argv)
     after = _sha256(report_path)
     if code not in (0, 1):
         return stopped(
-            f"{_VERIFY} exited {code}",
+            _failed(_VERIFY, code),
             not_done=(_command(_VERIFY, verify_argv), stage_command, upload_command),
         )
     report = _read_report(report_path)
@@ -200,15 +232,24 @@ def finish_verified_build(
 
     staged_run_id: str | None = None
     if staging:
-        code = build_folder_staging.main(stage_argv)
+        code = _run(_STAGE, build_folder_staging.main, stage_argv)
         if code != 0:
             return stopped(
-                f"{_STAGE} exited {code}",
+                _failed(_STAGE, code),
                 verdict=verdict,
                 not_done=(stage_command, upload_command if uploads else None),
             )
-        run_id = build_folder_staging.default_staged_run_id(folder, artifact_root=root)
-        state = build_folder_staging.staged_report_state(folder, run_id=run_id)
+        try:
+            run_id = build_folder_staging.default_staged_run_id(
+                folder, artifact_root=root
+            )
+            state = build_folder_staging.staged_report_state(folder, run_id=run_id)
+        except Exception as error:
+            return stopped(
+                _raised("reading the staged bundle", error),
+                verdict=verdict,
+                not_done=(stage_command, upload_command if uploads else None),
+            )
         if state != "same_report":
             return stopped(
                 f"{_STAGE} exited 0, but staged/{run_id}/ in the staging "
@@ -225,16 +266,26 @@ def finish_verified_build(
             uploaded=False,
             made_current=False,
         )
-    code = release_publication.main(upload_argv)
+    code = _run(_UPLOAD, release_publication.main, upload_argv)
     if code != 0:
         return stopped(
-            f"{_UPLOAD} exited {code}",
+            _failed(_UPLOAD, code),
             verdict=verdict,
             staged_run_id=staged_run_id,
             not_done=(upload_command,),
         )
     _, release, build = build_folder_identity(folder)
-    made_current = release_publication._current_build(repository, release) == build
+    try:
+        made_current = release_publication._current_build(repository, release) == build
+    except Exception as error:
+        return FinishedBuild(
+            verdict=verdict,
+            staged_run_id=staged_run_id,
+            uploaded=True,
+            made_current=False,
+            failure="the build was uploaded, but "
+            + _raised("reading the release's current build", error),
+        )
     return FinishedBuild(
         verdict=verdict,
         staged_run_id=staged_run_id,

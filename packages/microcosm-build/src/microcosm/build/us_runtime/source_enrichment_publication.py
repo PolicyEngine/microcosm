@@ -21,11 +21,13 @@ candidate in ``<output-dir>/releases/<release>/``, with its H5 in
 5. verifies, stages and uploads the certified folder
    (:func:`~microcosm.build.verified_build_finish.finish_verified_build`),
    with its promotion group skipped: a source enrichment runs no promotion
-   part, so its upload never makes it current. It is promoted with
-   ``microcosm-promote-release-build --forced-reason``, as before.
+   part, so its upload never makes it current. A person promotes it, as
+   before, with ``microcosm-promote-release-build --forced-reason`` or
+   ``microcosm-publish-release-build --promote``.
 
 A check that blocks in ``enforce`` mode, or a certification that refuses the
-candidate, stops the tool after the part's results file is written.
+candidate (a ``ValueError``) or fails (any other error), stops the tool after
+the part's results file is written.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import zipfile
+import traceback
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -77,20 +79,6 @@ _PART_RESULTS_FILE = "check_results.json"
 class EnrichmentChecksError(ValueError):
     """The tool's ``--checks`` names a promotion mode other than ``skip``, or
     a form ``--checks`` does not take."""
-
-
-# What certification raises when it refuses a candidate or cannot run the
-# native loader qualification in this process: the errors
-# ``python -m microcosm.data.source_enrichment --certify`` reports (a missing
-# tested package is an ``ImportError``), and a damaged wheel.
-_CERTIFICATION_ERRORS = (
-    ValueError,
-    OSError,
-    ImportError,
-    KeyError,
-    TypeError,
-    zipfile.BadZipFile,
-)
 
 
 def source_enrichment_conditions(report: Mapping) -> dict[str, bool]:
@@ -251,7 +239,7 @@ def finish_enrichment(
         conditions=source_enrichment_conditions(candidate.report),
         mode=build_mode,
     )
-    refusal: str | None = None
+    stopped_by: str | None = None
     with run:
         try:
             run.run_stage(
@@ -266,8 +254,14 @@ def finish_enrichment(
                     artifact_root=artifact_root,
                     compatibility_wheels=wheel_paths,
                 )
-            except _CERTIFICATION_ERRORS as error:
-                refusal = f"certification refused the candidate: {error!s}"
+            except ValueError as error:
+                stopped_by = f"certification refused the candidate: {error}"
+            except Exception as error:
+                # The native loader qualification runs in this process: a
+                # missing tested package, a damaged wheel or an error in the
+                # loaders is a failure, not a refusal; its traceback helps.
+                traceback.print_exception(error, file=sys.stderr)
+                stopped_by = f"certification failed: {type(error).__name__}: {error}"
             else:
                 certified = source_enrichment.SourceEnrichmentContext.read(
                     certified_dir,
@@ -283,12 +277,12 @@ def finish_enrichment(
         except StageBlockedError:
             # An enforcing run wrote its finished file before it stopped.
             blocking = _blocking_entries(part_file)
-            refusal = refusal or (
+            stopped_by = stopped_by or (
                 f"part {SOURCE_ENRICHMENT_PART} blocks the build in "
                 f"{build_mode} mode: {', '.join(blocking) or 'see ' + str(part_file)}"
             )
-    if refusal is not None:
-        return _stopped(f"{refusal} (the part's results: {part_file})")
+    if stopped_by is not None:
+        return _stopped(f"{stopped_by} (the part's results: {part_file})")
 
     _record_check_parts(certified_dir, part_file)
     upload_arguments = ["--parent-h5", str(parent_h5)]
@@ -352,10 +346,11 @@ def tool_main(
 
     Prints the candidate's release, build, dataset and compatibility, with
     ``finished`` (:meth:`FinishedBuild.as_record`) when the tool went on.
-    Exits 0 when the candidate is left pending or the build was uploaded, 1
-    when the verification report kept it from upload, and 2 (``refusal``
-    leads the message) when the start check, the candidate or a later step
-    refused or failed.
+    Exits 0 when the candidate is left pending or the build was uploaded
+    (when only the read of ``releases.json`` after the upload failed, it says
+    so), 1 when the verification report kept it from upload, and 2
+    (``refusal`` leads the message) when the start check, the candidate or a
+    later step refused or failed.
     """
 
     try:
@@ -400,6 +395,10 @@ def tool_main(
     )
     record["finished"] = finished.as_record()
     print(json.dumps(record, indent=2))
+    if finished.failure is not None and finished.uploaded:
+        # Only a read after the upload failed.
+        print(finished.failure, file=sys.stderr)
+        return 0
     if finished.failure is not None:
         print(f"{refusal}: {finished.failure}", file=sys.stderr)
         for command in finished.not_done:

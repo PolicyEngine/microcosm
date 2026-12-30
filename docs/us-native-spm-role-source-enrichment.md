@@ -148,8 +148,11 @@ python tools/build_us_spm_role_enrichment.py \
   --compatibility-wheel /path/to/spm_calculator-EXACT.whl
 ```
 
-Giving the wheels uploads the build: give them only once publication is
-authorized (next section). Before it builds the candidate, the tool checks
+Run the tool in the qualification environment where those four wheels are
+installed (next section): certification runs the native loaders in the
+tool's own process and refuses a candidate whose installed packages differ
+from the wheels. Giving the wheels uploads the build: give them only once
+publication is authorized. Before it builds the candidate, the tool checks
 that the builder's own `HF_TOKEN` can write `policyengine/populace-us` and,
 unless `--no-staging` is given, the US staging repository, and stops, naming
 each repository it cannot write. Then it:
@@ -188,7 +191,9 @@ uploaded build's `check_results.json` and `verification_report.json` as it
 checks every verified build's: their one part is `source_enrichment`, and the
 build group passed. The upload lists the build in `releases.json` without
 making it current. A person makes it current, after the checks below, with
-`microcosm-promote-release-build --forced-reason "<why>"`.
+`microcosm-promote-release-build --forced-reason "<why>"`, which records the
+reason with the promotion; the `microcosm-publish-release-build --promote`
+command below does the same without a reason.
 
 The tool prints the candidate's release, build, dataset and compatibility, and
 under `finished` the report's verdict, the run ID the build was staged under,

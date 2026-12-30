@@ -240,10 +240,12 @@ step 2 is given the wheels.
    `candidate/certified/releases/microcosm-us-2024-receipt-donor/`, the
    qualification receipt entry runs in place of the SPM role evidence entry,
    and the build uploads to `policyengine/populace-us` and stages to the US
-   staging repository, as a national build does. Give the wheels only once
+   staging repository, as a national build does. Run the tool where the four
+   wheels are installed, as certification requires, and give them only once
    root has authorized publication. A person makes the uploaded build the
    donor release's current build with `microcosm-promote-release-build
-   --forced-reason "<why>"`.
+   --forced-reason "<why>"`, which records the reason, or with the
+   `--promote` command of step 6.
 
 3. **Validate** the pending candidate:
 
