@@ -15,6 +15,7 @@ import pytest
 from microcosm.build.us_runtime import educational_attainment as ea
 from microcosm.build.us_runtime.fiscal_targets import (
     US_EDUCATIONAL_ATTAINMENT_TARGET_ROLE,
+    USReleaseTargetOptions,
     compile_us_fiscal_target_registry,
     require_complete_us_s1501_attainment_cells,
 )
@@ -712,7 +713,24 @@ def test_the_tool_checks_the_cells_of_every_attainment_compile(builder):
         and getattr(node.func, "id", "") == "compile_us_fiscal_target_registry"
     ]
     keywords = {kw.arg: ast.unparse(kw.value) for kw in compile_call.keywords}
-    assert keywords["attainment_targets"] == "args.cps_educational_attainment"
+    # The compile and the receipt read one settings object, made from the flags.
+    assert keywords["attainment_targets"] == "target_options.attainment_targets"
+    (settings,) = [
+        ast.unparse(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]) == "target_options"
+    ]
+    assert settings == "USReleaseTargetOptions.from_args(args)"
+    for wanted in (False, True):
+        flags = SimpleNamespace(
+            age_targets=True,
+            allow_unaged_dollar_targets=False,
+            scf_education_debt=not wanted,
+            cps_educational_attainment=wanted,
+        )
+        options = USReleaseTargetOptions.from_args(flags)
+        assert options.attainment_targets is wanted
     (check,) = [
         node
         for node in ast.walk(tree)
@@ -732,7 +750,9 @@ def test_the_tool_checks_the_cells_of_every_attainment_compile(builder):
         and getattr(node.func, "id", "") == "us_fiscal_target_exclusion_receipt"
     ]
     receipt_keywords = {kw.arg: ast.unparse(kw.value) for kw in receipt_call.keywords}
-    assert receipt_keywords["attainment_targets"] == "args.cps_educational_attainment"
+    assert receipt_keywords["attainment_targets"] == (
+        "target_options.attainment_targets"
+    )
     # The parity contract reads neither opt-in family.
     assert builder.US_OPT_IN_TARGET_FAMILIES >= {
         ea.US_EDUCATIONAL_ATTAINMENT_TARGET_FAMILY
