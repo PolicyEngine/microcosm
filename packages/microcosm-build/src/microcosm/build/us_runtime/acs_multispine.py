@@ -1215,7 +1215,11 @@ def _with_linked_own_children(frame: Frame, members: pd.DataFrame) -> Frame:
         # A reduced transfer plan may omit this target entirely.
         return frame
     counts = person["source_row_id"].map(members["own_children"])
-    corrected = person[column].where(counts.isna(), counts)
+    # Mapping introduces floating-point blanks for everyone else. Cast only
+    # the linked adults' counts to the transfer's original dtype.
+    linked = counts.notna()
+    corrected = person[column].copy()
+    corrected.loc[linked] = counts.loc[linked].astype(corrected.dtype)
     return frame.with_columns("person", own_children_in_household=corrected)
 
 

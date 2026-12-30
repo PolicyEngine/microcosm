@@ -1341,6 +1341,9 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             # never passes it, so a Modal staging plan keeps the whole gate:
             # an allowance is a reviewed local decision for one patched donor.
             "--allow-default-donor-column",
+            # The runner never passes this flag, so Modal staging keeps
+            # the default relationship links.
+            "--acs-family-links",
         }
     ),
     argv_builder=_acs_multispine_staging_argv,

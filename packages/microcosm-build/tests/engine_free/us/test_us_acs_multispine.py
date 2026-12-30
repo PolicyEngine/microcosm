@@ -2273,6 +2273,7 @@ def test_family_links_only_override_linked_adults_after_transfer(tmp_path) -> No
         before["qualified_dividend_income"], after["qualified_dividend_income"]
     )
     expected = before[column].copy()
+    assert after[column].dtype == before[column].dtype
     acs = before[spine_column("person")].eq("acs_2024_1yr")
     assert after.loc[acs, ["parent_1_id", "parent_2_id"]].eq(0).all().all()
     assert (expected[acs] >= 3).all()
