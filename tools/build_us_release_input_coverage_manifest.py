@@ -117,6 +117,7 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = (
     "taxable_public_pension_income",
     "tax_exempt_public_pension_income",
     "taxable_federal_pension_income",
+    "tax_exempt_disability_benefits",
     # PolicyEngine/microcosm#1239: the NIIT passive pass-through probe's input.
     # The reform-coverage smoke is a diagnostic (microcosm#2088), so this gate
     # is the structural check of every probe's binding inputs.
@@ -264,6 +265,10 @@ POST_REFERENCE_COLUMN_NOTES = {
             ("worked_last_year", "Worked at any time last year", "WKSWORK > 0"),
         )
     },
+    "tax_exempt_disability_benefits": (
+        "ASEC disability income from codes 7 and 8, with a reported share "
+        "or survey-weighted draw for modeled amounts."
+    ),
     "taxable_federal_pension_income": (
         "Indiana and West Virginia use the taxable federal portion of public "
         "pensions (PolicyEngine/microcosm#2173). The build uses code 3 in "

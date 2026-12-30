@@ -1330,6 +1330,16 @@ columns:
     nullable: false
     domain: source_operator_wic_claim
     public_stability: internal
+- key: person.tax_exempt_disability_benefits
+  contract:
+    entity: person
+    dtype: float64
+    unit: usd
+    definition_period: year
+    vintage: vintage:target_2024
+    nullable: false
+    domain: source_operator_disability_benefits
+    public_stability: internal
 - key: person.tax_exempt_interest_income
   contract:
     entity: person

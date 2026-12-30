@@ -41,8 +41,11 @@ def test_stage_manifest_pins_two_slot_formula_and_one_output_qrf() -> None:
     assert spec.stage == "disability_benefits_input"
     assert spec.survey == "Census CPS ASEC"
     assert spec.grain == "person"
-    assert tuple(spec.outputs) == (_OUTPUT,)
-    assert tuple(spec.nonnegative_outputs) == (_OUTPUT,)
+    assert tuple(spec.outputs) == (_OUTPUT, "tax_exempt_disability_benefits")
+    assert tuple(spec.nonnegative_outputs) == (
+        _OUTPUT,
+        "tax_exempt_disability_benefits",
+    )
     assert [operation.kind for operation in spec.operations] == [
         "read_table",
         "derive_disability_benefits",
@@ -252,6 +255,8 @@ def test_puf_qrf_trains_on_every_asec_row_unless_capped_and_keeps_weights_aligne
             "person_support_channel": ["asec"] * asec_rows
             + ["puf_tax_detail"] * puf_rows,
             "person_weight": np.arange(1.0, rows + 1.0),
+            "person_source_id": np.arange(rows),
+            "tax_exempt_disability_benefits": np.zeros(rows),
             _OUTPUT: np.tile([0.0, 500.0], (rows + 1) // 2)[:rows],
             **{
                 f"disability_benefits_predictor_{predictor}": np.arange(
@@ -346,3 +351,134 @@ def test_signal_gate_rejects_either_dead_support_channel(dead_channel: str) -> N
 
     assert not gate.passed
     assert any(dead_channel in failure for failure in gate.failures)
+
+
+@pytest.mark.parametrize("slot", [1, 2])
+def test_exempt_slots(slot):
+    codes = np.arange(11)
+    person = pd.DataFrame(
+        {
+            f"DIS_SC{slot}": codes,
+            f"DIS_VAL{slot}": 13.2500,
+            f"DIS_SC{3 - slot}": 8,
+            f"DIS_VAL{3 - slot}": 2.5000,
+        }
+    )
+    result = _derive(person)
+    np.testing.assert_array_equal(result[_OUTPUT], 13.2500 * (codes != 1) + 2.5000)
+    np.testing.assert_array_equal(
+        result.tax_exempt_disability_benefits,
+        [2.5000] * 7 + [15.7500] * 2 + [2.5000] * 2,
+    )
+    person.loc[0, f"DIS_SC{slot}"] = 11
+    with pytest.raises(SourceRuntimeError, match="11"):
+        _derive(person)
+    person.loc[0, f"DIS_VAL{slot}"] = 0
+    assert _derive(person).loc[0, _OUTPUT] == 2.5000
+
+
+def test_exempt_copies(monkeypatch):
+    class Constant:
+        def __init__(self, **kwargs):
+            pass
+
+        def fit(self, training, predictors, outputs, **kwargs):
+            assert outputs == [_OUTPUT]
+            return self
+
+        def predict(self, test):
+            return pd.DataFrame({_OUTPUT: np.full(len(test), 40.0000)})
+
+    monkeypatch.setattr(module, "QRF", Constant)
+    n = 5000
+    frame = pd.DataFrame(
+        {
+            "person_source_id": np.arange(n + 3),
+            "person_support_channel": ["asec"] * 2 + ["puf_tax_detail"] * (n + 1),
+            "person_weight": 1.0,
+            _OUTPUT: [10, 10, 20] + [0.0] * n,
+            "tax_exempt_disability_benefits": [10, 0, 5] + [0.0] * n,
+            **{f"disability_benefits_predictor_{p}": 1 for p in _PREDICTORS},
+        }
+    )
+
+    def run(rows):
+        result = impute_us_disability_benefits_to_puf_support_from_manifest(
+            rows, us_disability_benefits_stage_spec().operations[2], None
+        ).sort_index()
+        np.testing.assert_array_equal(result[_OUTPUT].iloc[2:], 40.0000)
+        assert result.tax_exempt_disability_benefits.iloc[2] == 10.0000
+        return result.tax_exempt_disability_benefits.iloc[3:]
+
+    draws = run(frame)
+    assert set(draws) == {0.0000, 40.0000}
+    assert 0.47 < draws.mean() / 40 < 0.53
+    pd.testing.assert_series_equal(
+        draws.iloc[:-50], run(frame.iloc[:-50].sample(frac=1, random_state=4))
+    )
+    frame.loc[0, "person_weight"] = 3
+    more = run(frame)
+    assert (more >= draws).all()
+    assert 0.72 < more.mean() / 40 < 0.78
+
+
+def test_exempt_finished_and_donor():
+    donor = with_us_disability_benefits(_frame(), seed=0, time_period=2024)
+    old = donor.replace_tables(
+        person=donor.table("person").drop(columns=["tax_exempt_disability_benefits"])
+    )
+    with pytest.raises(ValueError, match="tax_exempt_disability_benefits"):
+        module.survey_disability_dollars(old)
+    old = old.replace_tables(
+        person=old.table("person").drop(
+            columns=["DIS_SC1", "DIS_SC2", "DIS_VAL1", "DIS_VAL2"]
+        )
+    )
+    with pytest.raises(ValueError, match="tax_exempt_disability_benefits"):
+        with_us_disability_benefits(
+            old, seed=0, time_period=2024, allow_existing_without_source=True
+        )
+    for bad in (-1, np.inf, np.nan, 11):
+        with pytest.raises(SourceRuntimeError):
+            module.validate_disability([10], [bad])
+
+
+def test_exempt_acs_transfer():
+    from microcosm.build.us_runtime.acs_transfer import transfer_acs_inputs
+    from microcosm.build.us_runtime.multispine_pool import (
+        pool_post_puf_transfer_target_families,
+    )
+
+    family = "source_operator_disability_benefits"
+    assert tuple(pool_post_puf_transfer_target_families()["person"][family]) == (
+        _OUTPUT,
+    )
+    donor = _frame().with_columns(
+        "person",
+        disability_benefits=np.full(100, 10.0000),
+        tax_exempt_disability_benefits=np.tile([0.0000, 10.0000], 50),
+    )
+    recipient = _frame().with_columns(
+        "person",
+        disability_benefits=np.repeat(np.arange(50, dtype=float), 2),
+        person_source_id=np.repeat(np.arange(50), 2),
+    )
+    result = transfer_acs_inputs(
+        recipient,
+        donor,
+        donor_channel=None,
+        target_families={"person": {family: (_OUTPUT,)}},
+    )
+    people = result.frame.table("person")
+    expected = np.where(
+        module.stable_identity_uniforms(
+            people.person_source_id, seed=0, salt="tax_exempt_disability_benefits"
+        )
+        < 0.5,
+        people[_OUTPUT],
+        0.0,
+    )
+    np.testing.assert_array_equal(people.tax_exempt_disability_benefits, expected)
+    assert result.disability_summary["survey"] == dict(
+        weighted_total=1000.0000, weighted_exempt=500.0000, s=0.5
+    )

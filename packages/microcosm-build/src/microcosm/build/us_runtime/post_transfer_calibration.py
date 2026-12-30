@@ -1804,6 +1804,20 @@ def apply_post_transfer_calibration(
     )
     calibrated = copy_for_pandas_writes(table)
     calibrated.loc[changed_rows, target] = result.values[changed_rows]
+    if target == "disability_benefits" and "tax_exempt_disability_benefits" in table:
+        from microcosm.build.us_runtime.disability_benefits import validate_disability
+
+        exempt = table["tax_exempt_disability_benefits"].to_numpy(
+            dtype=float, copy=True
+        )
+        validate_disability(original_numeric, exempt)
+        # preserve_recipient never creates carriers. Compute the fraction
+        # first so fully exempt amounts stay exactly equal to the new total.
+        exempt[changed_rows] = (
+            exempt[changed_rows] / original_numeric[changed_rows]
+        ) * result.values[changed_rows]
+        validate_disability(calibrated[target], exempt)
+        calibrated["tax_exempt_disability_benefits"] = exempt
     output = frame.replace_tables(**{entity: calibrated})
     receipt = {
         **result.receipt,

@@ -2232,7 +2232,8 @@ def _assert_invariants(
     # -1 optional-absence receipt).
     # The retirement step reads both business-income columns, so it also waits
     # for the transfer that fills the service column (+2 inputs).
-    expected_graph_counts = (2786, 103, 242, 43, 0, 215)
+    # Both producers write the exempt subset. The late one reads the survey subset.
+    expected_graph_counts = (2787, 105, 244, 43, 1, 215)
     if graph_counts != expected_graph_counts:
         raise RuntimeError(
             "US producer graph input/output/absence counts changed: "

@@ -407,7 +407,11 @@ def test_canonical_us_late_registry_has_exact_producer_surface() -> None:
         assert {
             (output.entity, output.column)
             for output in CANONICAL_US_LATE_PRODUCER_REGISTRY[group.name].outputs
-        } == {(group.entity, target) for target in group.targets}
+        } == {(group.entity, target) for target in group.targets} | (
+            {("person", "tax_exempt_disability_benefits")}
+            if "disability_benefits" in group.targets
+            else set()
+        )
 
 
 def test_stacked_spine_import_includes_both_education_credits() -> None:
@@ -496,7 +500,7 @@ def test_late_overlap_ownership_exhausts_every_permitted_dual_write() -> None:
     declared = set(US_LATE_OVERLAP_OWNERSHIP_TARGETS)
 
     assert len(primary) == 73
-    assert len(source_writes) == 38
+    assert len(source_writes) == 39  # derived disability subset, no new fit
     assert len(source_writes & transfer) == 32
     assert len(transfer) == 74
     assert len(recipient_owned) == 66

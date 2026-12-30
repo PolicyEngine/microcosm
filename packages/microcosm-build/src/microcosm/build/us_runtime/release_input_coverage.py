@@ -73,9 +73,6 @@ from microcosm.build.us_runtime.capital_gain_details import (
     US_CAPITAL_GAIN_DETAILS_OUTPUT_COLUMNS,
 )
 from microcosm.build.us_runtime.child_support import US_CHILD_SUPPORT_OUTPUT_COLUMNS
-from microcosm.build.us_runtime.disability_benefits import (
-    US_DISABILITY_BENEFITS_OUTPUT_COLUMNS,
-)
 from microcosm.build.us_runtime.domestic_production import (
     US_DOMESTIC_PRODUCTION_ALD_OUTPUT_COLUMNS,
 )
@@ -257,6 +254,7 @@ POST_REFERENCE_ECPS_REQUIRED_INPUTS = frozenset(
         # Indiana and West Virginia use the code 3 subset of taxable public
         # pensions (PolicyEngine/microcosm#2173).
         "taxable_federal_pension_income",
+        "tax_exempt_disability_benefits",
         # PolicyEngine/microcosm#1239: the NIIT passive pass-through probe's
         # input. The reform-coverage smoke is a diagnostic (microcosm#2088),
         # so this gate is the structural check of every probe's binding
@@ -278,7 +276,7 @@ RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS = frozenset(
         "alimony_income",
         "casualty_loss",
         *US_CHILD_SUPPORT_OUTPUT_COLUMNS,
-        *US_DISABILITY_BENEFITS_OUTPUT_COLUMNS,
+        "disability_benefits",
         *US_WORKERS_COMPENSATION_OUTPUT_COLUMNS,
         *US_WEEKS_UNEMPLOYED_OUTPUT_COLUMNS,
         *US_WIC_CLAIM_OUTPUT_COLUMNS,

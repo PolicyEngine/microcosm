@@ -290,7 +290,7 @@ def test_only_a_current_receipt_and_passing_gate_show_that_the_step_ran() -> Non
 
 def test_every_universe_input_is_classified_once() -> None:
     classified = (*income.ACS_LOCAL_DEPENDENT_INCOME_COLUMNS, *income._PRESERVED)
-    assert len(AMOUNTS) == 50
+    assert len(AMOUNTS) == 51  # exempt disability follows the same age rule
     assert len(FLAGS) == 8
     assert len(set(classified)) == len(classified)
     assert Counter(classified) == Counter((*AMOUNTS, *FLAGS))
@@ -496,3 +496,20 @@ def test_gate_rechecks_staging_and_ignores_non_acs_rows(row, column, bad) -> Non
     assert not gate(pooled, receipt | {"untouched_after_sha256": "f" * 64}).passed
     pooled.loc[row, column] = bad
     assert not gate(pooled, receipt).passed
+
+
+def test_exempt_disability_scales_once_and_clears_for_children():
+    draws = dict(
+        disability_benefits=40.0000,
+        tax_exempt_disability_benefits=40.0000,
+        taxable_private_pension_income=60.0000,
+    )
+    frame = _frame(
+        _person(14, **draws),
+        _person(retirement=25, **draws),
+        _person(retirement=0, **draws),
+    )
+    result, _ = income.with_acs_local_dependent_income(frame)
+    # RETP 25 / (40 disability + 60 pension) = 1/4.
+    for column in ("disability_benefits", "tax_exempt_disability_benefits"):
+        assert result.person[column].tolist() == [0.0000, 10.0000, 0.0000]

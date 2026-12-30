@@ -111,3 +111,16 @@ def test_shipped_snap_exclusion_probe_binds_with_positive_sign() -> None:
 
     effect = reformed.calculate("snap", 2024)[0] - baseline.calculate("snap", 2024)[0]
     assert effect > 1_000.0
+
+
+def test_exempt_uprating():
+    from policyengine_us import CountryTaxBenefitSystem
+
+    from microcosm.frame.adapters.policyengine_us import uprating_series
+
+    system = CountryTaxBenefitSystem()
+    exempt = "tax_exempt_disability_benefits"
+    assert system.variables[exempt].uprating == system.variables[_OUTPUT].uprating
+    totals, _, paths = uprating_series((_OUTPUT, exempt), (2024, 2025), system=system)
+    assert paths[exempt] == paths[_OUTPUT]
+    assert set(totals[paths[exempt]]) == {2024, 2025}

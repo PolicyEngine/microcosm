@@ -8,8 +8,9 @@ def test_us_catalog_has_complete_explicit_contracts() -> None:
     __import__("policyengine_us")
     catalog = build_catalogs()
     columns = catalog["columns"]
-    assert len(columns) == 187
-    assert len({row["key"] for row in columns}) == 187
+    # One derived disability subset adds one dollar column.
+    assert len(columns) == 188
+    assert len({row["key"] for row in columns}) == 188
     assert "metadata_waivers" not in catalog
     for row in columns:
         contract = row["contract"]
@@ -18,7 +19,7 @@ def test_us_catalog_has_complete_explicit_contracts() -> None:
         assert contract["public_stability"] == "internal"
         assert "unit_waiver" not in contract
     assert Counter(row["contract"]["unit"] for row in columns) == {
-        "usd": 85,
+        "usd": 86,
         "hours": 2,
         "weeks": 1,
         "years": 1,
@@ -48,7 +49,7 @@ def test_us_catalog_has_complete_explicit_contracts() -> None:
             "catalogs": catalog,
         }
     )
-    assert len(resolved.columns) == 187
+    assert len(resolved.columns) == 188
     by_key = {row["key"]: row["contract"] for row in columns}
     for column in resolved.columns:
         contract = by_key[column.key]

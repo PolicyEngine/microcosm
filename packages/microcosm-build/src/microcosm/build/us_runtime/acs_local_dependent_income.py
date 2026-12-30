@@ -44,6 +44,7 @@ ACS_LOCAL_DEPENDENT_INCOME_METHOD = "own_answers_children_keep_blanks_v2"
 _GATE_NAME = f"{ACS_LOCAL_DEPENDENT_INCOME_KEY}_signal"
 _PUBLIC = "taxable_public_pension_income"
 _FEDERAL = "taxable_federal_pension_income"
+_EXEMPT = "tax_exempt_disability_benefits"
 _RENT = "rental_income"
 _FALLBACKS = {
     "investment": "taxable_interest_income",
@@ -106,6 +107,7 @@ _ZERO_GROUPS = {
 ACS_LOCAL_DEPENDENT_INCOME_COLUMNS = (
     *(column for group in _ANSWER_GROUPS.values() for column in group),
     _FEDERAL,
+    _EXEMPT,
     *(column for group in _ZERO_GROUPS.values() for column in group),
 )
 
@@ -397,6 +399,25 @@ def with_acs_local_dependent_income(frame: Frame) -> tuple[Frame, dict[str, Any]
         fallback = np.zeros(len(dep), dtype=bool)
         if answer is not None:
             after, scale, fallback = _reconcile(name, columns, before, answer)
+            if name == "retirement" and _EXEMPT in source:
+                from microcosm.build.us_runtime.disability_benefits import (
+                    validate_disability,
+                )
+
+                exempt = _numbers(source, _EXEMPT, dep)
+                if "disability_benefits" in columns:
+                    position = columns.index("disability_benefits")
+                    validate_disability(before[:, position], exempt)
+                    total = after[:, position]
+                else:
+                    total = np.zeros(len(dep))
+                    validate_disability(total, exempt)
+                part = exempt * scale
+                validate_disability(total, part)
+                _write(person, _EXEMPT, dep, part)
+                by_column[_EXEMPT] = _movement(
+                    exempt[:, None], part[:, None], w, answer=part
+                )
             if name == "retirement" and _FEDERAL in source:
                 federal = np.nan_to_num(_numbers(source, _FEDERAL, dep))
                 public = after[:, columns.index(_PUBLIC)] if _PUBLIC in columns else 0.0

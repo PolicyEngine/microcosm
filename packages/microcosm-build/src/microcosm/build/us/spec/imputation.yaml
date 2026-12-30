@@ -501,6 +501,7 @@ transfer_execution:
         - taxable_sep_distributions
         - keogh_distributions
         - disability_benefits
+        - tax_exempt_disability_benefits
         - unemployment_compensation
         - workers_compensation
         - strike_benefits
@@ -8627,6 +8628,11 @@ producer_graph:
       temporary: true
       validation_only: true
     - column: disability_benefits
+      coverage_scope: asec_source
+      entity: person
+      temporary: false
+      validation_only: false
+    - column: tax_exempt_disability_benefits
       coverage_scope: asec_source
       entity: person
       temporary: false
@@ -24009,6 +24015,15 @@ producer_graph:
       required_scope: puf_clone
       tolerated_absence_receipts: []
     - alternatives:
+      - - column: tax_exempt_disability_benefits
+          entity: person
+          value_kind: finite_numeric
+      column: tax_exempt_disability_benefits
+      entity: person
+      producing_stage: source:with_us_disability_benefits
+      required_scope: asec_source
+      tolerated_absence_receipts: []
+    - alternatives:
       - - column: tax_exempt_interest_income
           entity: person
           value_kind: finite_numeric
@@ -24161,7 +24176,12 @@ producer_graph:
       producing_stage: primary_puf_qrf
       required_scope: whole_pool
       tolerated_absence_receipts: []
-    outputs: []
+    outputs:
+    - column: tax_exempt_disability_benefits
+      coverage_scope: whole_pool
+      entity: person
+      temporary: false
+      validation_only: false
     virtual_resources:
     - id: person.@late_transfer_model_config
       kind: execution_config

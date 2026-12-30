@@ -725,13 +725,14 @@ def test_pool_input_surface_normalizes_all_four_source_registries() -> None:
     surface = pool_input_surface()
     by_name = {entry.variable: entry for entry in surface}
 
-    assert len(surface) == len(by_name) == 153
+    assert len(surface) == len(by_name) == 154  # includes the derived disability subset
     assert [entry.variable for entry in surface] == sorted(by_name)
     assert Counter(
         provenance for entry in surface for provenance in entry.provenance
     ) == Counter(
         {
             "pool_transfer_target_families": 125,
+            "derived_disability_subset": 1,
             "POOL_DEFERRED_TRANSFER_INPUTS": 3,
             "PRIMARY_QRF_TARGET_ORDER": 65,
             # takes_up_part_d_lis_if_eligible is the 23rd.
@@ -1122,7 +1123,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
     }
     assert Counter(entry.provision for entry in projection) == Counter(
         {
-            "materialized_pool_input_surface": 127,
+            "materialized_pool_input_surface": 128,
             "seed_stage_program_contract": 23,
             "declared_deferred_null_input": 3,
             "assembled_native_engine_input": 7,
@@ -1130,7 +1131,7 @@ def test_remaining_stage_manifest_enumerates_every_simulation_projection_input()
             "frame_structural_engine_input": 10,
             "preserved_stacked_engine_input": 5,
             "derived_schedule_d_input": 1,
-            "declared_absent_engine_input": 1658,
+            "declared_absent_engine_input": 1657,
             "unprovisioned_source_input": 1,
         }
     )
@@ -2861,7 +2862,13 @@ def test_every_source_operator_output_has_a_pool_owner() -> None:
             for column in columns:
                 if column not in transferred | native | formula_owned | seeded:
                     unowned.append(f"{family}.{column}")
-    assert not unowned
+    # This source output gets its ACS values after the total's transfer.
+    assert unowned == ["disability_benefits.tax_exempt_disability_benefits"]
+    assert {
+        entry.variable
+        for entry in pool_input_surface()
+        if "derived_disability_subset" in entry.provenance
+    } == {"tax_exempt_disability_benefits"}
 
 
 def test_partner_flag_manifest_entry_uses_pre_clone_enriched_boundary() -> None:

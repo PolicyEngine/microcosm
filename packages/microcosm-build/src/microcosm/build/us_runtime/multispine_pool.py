@@ -382,11 +382,11 @@ is asserted.
 
 POOL_PROJECTION_INPUT_PROVISION_COUNTS: tuple[tuple[str, int], ...] = (
     ("assembled_native_engine_input", 7),
-    ("declared_absent_engine_input", 1658),
+    ("declared_absent_engine_input", 1657),
     ("declared_deferred_null_input", 3),
     ("derived_schedule_d_input", 1),
     ("frame_structural_engine_input", 10),
-    ("materialized_pool_input_surface", 127),
+    ("materialized_pool_input_surface", 128),
     ("pre_clone_source_and_acs_native_engine_input", 2),
     ("preserved_stacked_engine_input", 5),
     ("seed_stage_program_contract", 23),
@@ -399,7 +399,7 @@ tool re-derives every engine-pinned quantity this module carries.
 """
 
 POOL_REMAINING_STAGE_INPUT_MANIFEST_SHA256 = (
-    "0127c32cdbf836cc2ad05b656fe654335f047a5644d8c3d19ee24f041eb46372"
+    "853811012083b1edccb7668feb1c273bd947a157bf5672f5970bb1587a3f8e7b"
 )
 """Pinned content digest of all 2,905 post-transfer consumer/input rows."""
 
@@ -818,6 +818,8 @@ def pool_transfer_target_families() -> TargetFamilies:
         for entity, columns in _POOL_SOURCE_OUTPUT_FAMILIES[family].items():
             excluded = (
                 declared
+                # Derived from the final total, never a second fit.
+                | {"tax_exempt_disability_benefits"}
                 | set(_POOL_NATIVE_COMPLETE_OUTPUTS.get(entity, ()))
                 | set(_POOL_PRE_CLONE_NATIVE_COMPLETE_OUTPUTS.get(entity, ()))
                 | set(_FORMULA_OWNED_SOURCE_OUTPUTS.get(entity, ()))
@@ -975,7 +977,7 @@ def pool_input_surface(
 ) -> tuple[PoolInputSurfaceEntry, ...]:
     """Return the complete registry-derived pool input/imputation surface.
 
-    The surface is deliberately limited to transfer targets, explicit deferred
+    The surface includes transfer targets and their derived subsets, explicit deferred
     inputs, the production primary-QRF target order, and every checked-in
     take-up contract variable. Variables repeated across registries are merged
     by variable/entity and carry every provenance receipt. A variable assigned
@@ -1026,6 +1028,12 @@ def pool_input_surface(
                     provenance="pool_transfer_target_families",
                 )
 
+    register(
+        "tax_exempt_disability_benefits",
+        entity="person",
+        family="source_operator_disability_benefits",
+        provenance="derived_disability_subset",
+    )
     for variable, declaration in POOL_DEFERRED_TRANSFER_INPUTS.items():
         register(
             variable,

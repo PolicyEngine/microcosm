@@ -10264,6 +10264,20 @@ def _apply_stacked_post_transfer_calibrations(
             "context_binding": context_binding,
             "calibration": application.receipt,
         }
+        if (
+            spec.target == "disability_benefits"
+            and "tax_exempt_disability_benefits" in table
+        ):
+            from microcosm.build.us_runtime.disability_benefits import (
+                disability_dollars,
+            )
+
+            people = current.table("person")
+            weights = np.asarray(current.resolve_weights("person").values)
+            target_receipt["disability_summary"] = {
+                "survey": disability_dollars(people.loc[reference_mask], weights[reference_mask]),
+                "acs": disability_dollars(people.loc[recipient_mask], weights[recipient_mask]),
+            }
         if spec.special_constraint == "adult_care_qualifying_one_per_tax_unit":
             person = current.table("person")
             reconciled, reconciliation = acs_transfer_runtime.reconcile_acs_adult_care(

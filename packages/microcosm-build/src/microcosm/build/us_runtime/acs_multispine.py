@@ -480,8 +480,7 @@ def build_optional_acs_multispine(
             if donor_partner.isna().any() or (
                 not pd.api.types.is_bool_dtype(donor_partner.dtype)
                 and any(
-                    not isinstance(value, (bool, np.bool_))
-                    for value in donor_partner
+                    not isinstance(value, (bool, np.bool_)) for value in donor_partner
                 )
             ):
                 raise ValueError(
@@ -612,6 +611,11 @@ def build_optional_acs_multispine(
         # ACS OIP and an ACS-aligned RETP analog enter as opt-in predictor
         # extensions of this call alone (microcosm#1056 review), so the shared
         # transfer below keeps its predictors, draws and execution contract.
+        from microcosm.build.us_runtime.disability_benefits import (
+            normalize_acs_disability_donor,
+        )
+
+        base = normalize_acs_disability_donor(base)
         income_donor = require_acs_local_income_donor(base)
         acs_persons = mapped_frame.n("person")
         other_income = map_acs_local_other_income(mapped_frame)
@@ -973,9 +977,7 @@ def build_optional_acs_multispine(
     if status_inputs_receipt is not None:
         provenance["acs_local_status_inputs"] = status_inputs_receipt
     if coverage_receipt is not None:
-        provenance["acs_local_coverage_anchors"] = _json_ready_mapping(
-            coverage_receipt
-        )
+        provenance["acs_local_coverage_anchors"] = _json_ready_mapping(coverage_receipt)
     if se_health_receipt is not None:
         provenance["acs_local_se_health_premiums"] = _json_ready_mapping(
             se_health_receipt

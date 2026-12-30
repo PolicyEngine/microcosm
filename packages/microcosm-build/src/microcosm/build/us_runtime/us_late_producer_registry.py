@@ -2165,6 +2165,30 @@ def _build_registry(
                     f"US late transfer target {key} has no declared producer."
                 )
             outputs.append(ProducerOutput(group.entity, target, _WHOLE_POOL_SCOPE))
+            if (
+                target == "disability_benefits"
+                and (group.entity, "tax_exempt_disability_benefits")
+                not in excluded_late_outputs
+            ):
+                subset = "tax_exempt_disability_benefits"
+                inputs.append(
+                    ProducerInput(
+                        group.entity,
+                        subset,
+                        _ASEC_SOURCE_SCOPE,
+                        source_producer_name(source_owner[key]),
+                        alternatives=(
+                            (
+                                ProducerInputColumn(
+                                    group.entity,
+                                    subset,
+                                    _late_target_value_kind(target),
+                                ),
+                            ),
+                        ),
+                    )
+                )
+                outputs.append(ProducerOutput(group.entity, subset, _WHOLE_POOL_SCOPE))
         registry[group.name] = ProducerContract(
             name=group.name,
             kind="late_transfer",
@@ -2190,6 +2214,7 @@ CANONICAL_US_LATE_PRODUCER_SCHEDULE: ProducerSchedule = derive_producer_schedule
 _LEGACY_SCHEMA_16_EXCLUDED_LATE_OUTPUTS = frozenset(
     ("person", column)
     for column in (
+        "tax_exempt_disability_benefits",
         US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
         *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
     )

@@ -1108,3 +1108,23 @@ def test_dropping_other_income_from_merged_blocks_shares_the_other_columns() -> 
     dropped = without_acs_local_other_income(merged)
 
     assert frame_columns_in_other_memory(dropped, merged) == {}
+
+
+def test_exempt_local_income_follows_final_draw(monkeypatch, tmp_path):
+    base = _support_donor()
+    people = base.table("person")
+    # All survey dollars exempt and no tax-copy dollars exempt.
+    base = base.with_columns(
+        "person",
+        tax_exempt_disability_benefits=np.where(
+            people.person_support_channel.eq("asec"), people.disability_benefits, 0.0
+        ),
+    )
+    result = _multispine(monkeypatch, tmp_path, base, _raw_acs(children=2), [])
+    people = result.frame.table("person")
+    acs = people.loc[people[TAG].eq(ACS_2024_1YR_SPINE)]
+    assert acs.disability_benefits.gt(0).any()
+    assert acs.loc[acs.age < 15, "tax_exempt_disability_benefits"].eq(0).all()
+    np.testing.assert_array_equal(
+        acs.tax_exempt_disability_benefits, acs.disability_benefits
+    )

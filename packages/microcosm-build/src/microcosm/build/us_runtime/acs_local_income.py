@@ -602,6 +602,10 @@ def record_acs_local_income_transfer(
                     }
                 ),
             }
+            if column == "disability_benefits" and entries:
+                columns[column]["disability_summary"] = entries[0].get(
+                    "structural_receipt"
+                )
     return {
         "issue": ACS_LOCAL_INCOME_TRANSFER_ISSUE,
         "method": ACS_LOCAL_INCOME_TRANSFER_METHOD,

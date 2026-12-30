@@ -154,9 +154,9 @@ def test_constant_derived_domain_counts_are_complete(
             for node in producer_graph["nodes"]
             if node["kind"] == "late_transfer"
         )
-        == 0
+        == 1  # exempt disability follows the total outside the model
     )
-    assert sum(len(node["outputs"]) for node in producer_graph["nodes"]) == 103
+    assert sum(len(node["outputs"]) for node in producer_graph["nodes"]) == 105
     compiled_schedule = project_imputation_legacy_payloads(
         imputation,
         sources_document=sources,
@@ -257,8 +257,9 @@ def test_constant_derived_domain_counts_are_complete(
     for knob in ("k", "pi_hi", "seed"):
         assert selection["exact_k"][knob]["required"] is True
         assert selection["exact_k"][knob]["default"] is None
-    assert len(catalogs["columns"]) == 187
-    assert len(resolved_us_spec.columns) == 187
+    # The exempt disability subset is a separate person input.
+    assert len(catalogs["columns"]) == 188
+    assert len(resolved_us_spec.columns) == 188
     assert Counter(artifact.kind for artifact in resolved_us_spec.artifacts) == {
         "producer_node": 38,
         "virtual_output": 18,

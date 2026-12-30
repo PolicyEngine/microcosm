@@ -143,6 +143,7 @@ ACS_INCOME_UNIVERSE_AMOUNT_INPUTS: tuple[str, ...] = (
     "taxable_sep_distributions",
     "keogh_distributions",
     "disability_benefits",
+    "tax_exempt_disability_benefits",
     # All other income. Educational assistance is a CPS income item (ED_VAL).
     "unemployment_compensation",
     "workers_compensation",

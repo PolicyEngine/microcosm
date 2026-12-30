@@ -11,6 +11,12 @@ This port preserves positive annual dollars at person grain.  It does not fold
 Social Security disability or workers' compensation into this leaf, and it
 does not invent eligibility masks or rebalance the two source slots.  The QRF
 uses typed person weights under Microcosm's build-wide weighting contract.
+
+Census CPS ASEC tax model (Lin 2022, SEHSD-WP2022-18, Table 1, PDF p. 9)
+counts codes 2–5, 9 and 10. US-CBO/CPS-tax-filing-units, scripts/3a_compute_incomes.do
+lines 207–221 and 263, excludes 1, 7 and 8 from gross income. We already omit
+1 and mark 7 and 8 exempt. The payer code cannot identify who paid premiums,
+so this convention does not measure the taxable share.
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ from microcosm.build.source_runtime import (
     SourceRuntimeError,
     run_source_stage,
 )
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
     support_role_series,
@@ -85,10 +92,9 @@ DISABILITY_BENEFITS_ARCHIVED_PUF_IMPUTATION_URL = (
 )
 
 US_DISABILITY_BENEFITS_STAGE_NAME = "disability_benefits_input"
-US_DISABILITY_BENEFITS_OUTPUT_COLUMNS: tuple[str, ...] = ("disability_benefits",)
-US_DISABILITY_BENEFITS_NONCONSTANT_PERSON_COLUMNS = (
-    US_DISABILITY_BENEFITS_OUTPUT_COLUMNS
-)
+_EXEMPT = "tax_exempt_disability_benefits"
+US_DISABILITY_BENEFITS_OUTPUT_COLUMNS = ("disability_benefits", _EXEMPT)
+US_DISABILITY_BENEFITS_NONCONSTANT_PERSON_COLUMNS = ("disability_benefits",)
 US_DISABILITY_BENEFITS_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
     "DIS_VAL1",
     "DIS_SC1",
@@ -186,6 +192,16 @@ def _strict_numeric_source(
     return values
 
 
+def validate_disability(total, exempt) -> None:
+    total, exempt = (np.asarray(x, dtype=float) for x in (total, exempt))
+    if not (
+        np.isfinite(total) & np.isfinite(exempt) & (exempt >= 0) & (exempt <= total)
+    ).all():
+        raise SourceRuntimeError(
+            "Expected finite 0 <= tax_exempt_disability_benefits <= disability_benefits"
+        )
+
+
 def derive_us_disability_benefits_from_asec(
     person: pd.DataFrame,
     *,
@@ -218,10 +234,20 @@ def derive_us_disability_benefits_from_asec(
         second_code_source,
         nonnegative=False,
     )
+    for amount, code in ((first_amount, first_code), (second_amount, second_code)):
+        unknown = (amount > 0) & ~np.isin(code, np.arange(11))
+        if unknown.any():
+            raise SourceRuntimeError(
+                f"Unknown ASEC disability code {code[unknown][0]} with positive income"
+            )
     result = copy_for_pandas_writes(person)
     result[output_column] = first_amount * (
         first_code != workers_compensation_code
     ) + second_amount * (second_code != workers_compensation_code)
+    result[_EXEMPT] = first_amount * np.isin(
+        first_code, (7, 8)
+    ) + second_amount * np.isin(second_code, (7, 8))
+    validate_disability(result[output_column], result[_EXEMPT])
     return result
 
 
@@ -256,6 +282,83 @@ def derive_us_disability_benefits_from_manifest(
         workers_compensation_code=int(parameters["workers_compensation_code"]),
         output_column=parameters["output"],
     )
+
+
+def disability_dollars(person, weights):
+    """Weighted dollars and exempt fraction, with zero for an empty base."""
+    validate_disability(person[_OUTPUT], person[_EXEMPT])
+    weights = np.asarray(weights, dtype=float)
+    if not np.isfinite(weights).all() or (weights < 0).any():
+        raise SourceRuntimeError("Invalid disability person weights")
+    total, exempt = (
+        float((person[column].to_numpy(dtype=float) * weights).sum())
+        for column in US_DISABILITY_BENEFITS_OUTPUT_COLUMNS
+    )
+    validate_disability(total, exempt)
+    return dict(
+        weighted_total=total, weighted_exempt=exempt, s=exempt / total if total else 0.0
+    )
+
+
+def disability_draw(person, seed, s):
+    key = next(c for c in ("person_source_id", "PERIDNUM", "person_id") if c in person)
+    if person[key].isna().any():
+        raise SourceRuntimeError(f"Missing disability source identity in {key}")
+    return stable_identity_uniforms(person[key].to_numpy(), seed=seed, salt=_EXEMPT) < s
+
+
+def normalize_acs_disability_donor(donor: Frame) -> Frame:
+    person = donor.table("person")
+    if _OUTPUT in person and _EXEMPT not in person:
+        if any(c in person for c in ("DIS_SC1", "DIS_SC2")):
+            raise ValueError(f"Rebuild ACS donor with {_EXEMPT}")
+        # Like the pension donor, accept synthetic tables without source codes.
+        return donor.with_columns(
+            "person",
+            tax_exempt_disability_benefits=np.where(
+                person[_OUTPUT].isna(), np.nan, 0.0
+            ),
+        )
+    return donor
+
+
+def survey_disability_dollars(donor: Frame):
+    person = normalize_acs_disability_donor(donor).table("person")
+    mask = np.ones(len(person), dtype=bool)
+    if "person_support_channel" in person:
+        mask &= person.person_support_channel.eq("asec").to_numpy(dtype=bool)
+    if "person_support_clone_index" in person:
+        mask &= person.person_support_clone_index.eq(0).to_numpy(dtype=bool)
+    if not mask.any():
+        raise ValueError("Disability transfer needs survey observations")
+    return disability_dollars(
+        person.loc[mask], np.asarray(donor.resolve_weights("person").values)[mask]
+    )
+
+
+def assign_acs_disability(frame: Frame, donor: Frame, seed: int):
+    """Classify final interpolated amounts while preserving both ASEC roles."""
+    person = frame.table("person")
+    survey = survey_disability_dollars(donor)
+    mask = np.ones(len(person), dtype=bool)
+    if "person_support_channel" in person:
+        mask &= person.person_support_channel.eq("acs").to_numpy(dtype=bool)
+    total = person[_OUTPUT].to_numpy(dtype=float)
+    exempt = (
+        person[_EXEMPT].to_numpy(dtype=float, copy=True)
+        if _EXEMPT in person
+        else np.zeros(len(person))
+    )
+    exempt[mask] = np.where(
+        disability_draw(person.loc[mask], seed, survey["s"]), total[mask], 0.0
+    )
+    validate_disability(total, exempt)
+    result = frame.with_columns("person", **{_EXEMPT: exempt})
+    weights = np.asarray(result.resolve_weights("person").values)
+    return result, {
+        "survey": survey,
+        "acs": disability_dollars(result.table("person").loc[mask], weights[mask]),
+    }
 
 
 def impute_us_disability_benefits_to_puf_support_from_manifest(
@@ -397,6 +500,15 @@ def impute_us_disability_benefits_to_puf_support_from_manifest(
         )
     result = copy_for_pandas_writes(frame)
     result.loc[puf_mask, _OUTPUT] = predicted
+    survey = disability_dollars(frame.loc[asec_mask], numeric_weights)
+    copies = frame.loc[puf_mask]
+    reported = copies[_OUTPUT].to_numpy(dtype=float)
+    share = disability_draw(copies, seed, survey["s"]).astype(float)
+    np.divide(
+        copies[_EXEMPT].to_numpy(dtype=float), reported, out=share, where=reported > 0
+    )
+    result.loc[puf_mask, _EXEMPT] = predicted * share
+    validate_disability(result[_OUTPUT], result[_EXEMPT])
     return result
 
 
@@ -526,6 +638,9 @@ def with_us_disability_benefits(
     )
     if not source_available:
         if allow_existing_without_source and _surface_carries_signal(frame):
+            if _EXEMPT not in person:
+                raise ValueError(f"Rebuild the finished file with {_EXEMPT}")
+            validate_disability(person[_OUTPUT], person[_EXEMPT])
             return frame
         missing = [
             column
@@ -562,7 +677,11 @@ def with_us_disability_benefits(
         )
 
     return frame.with_columns(
-        "person", **{_OUTPUT: aligned[_OUTPUT].to_numpy(dtype=np.float64)}
+        "person",
+        **{
+            c: aligned[c].to_numpy(dtype=np.float64)
+            for c in US_DISABILITY_BENEFITS_OUTPUT_COLUMNS
+        },
     )
 
 
@@ -601,7 +720,18 @@ def us_disability_benefits_summary(frame: Frame) -> dict[str, object]:
                     (np.nan_to_num(values[mask]) * weights[mask]).sum()
                 ),
             }
+            if (
+                _EXEMPT in person
+                and not summary["nonfinite"]
+                and not summary["negative"]
+            ):
+                channels[name].update(
+                    disability_dollars(person.loc[mask], weights[mask])
+                )
         summary["channels"] = channels
+        summary["s"] = channels[_BASE_ASEC_SUPPORT_CHANNEL].get("s")
+    elif _EXEMPT in person and not summary["nonfinite"] and not summary["negative"]:
+        summary.update(disability_dollars(person, weights))
     return summary
 
 

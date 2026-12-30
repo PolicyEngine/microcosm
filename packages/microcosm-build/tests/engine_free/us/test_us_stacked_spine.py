@@ -10292,3 +10292,30 @@ def test_each_mark_of_the_filer_rule_moves_the_saved_work_identity(
             lambda: earlier["qrf"]["donor_level_pin"],
         )
     assert receipt(**arguments)["sha256"] != current["sha256"]
+
+
+def test_exempt_stacked_calibration_tracks_disability():
+    from microcosm.build.us_runtime.disability_benefits import assign_acs_disability
+
+    frame = _post_puf_transfer_fixture()
+    person = frame.table("person").copy()
+    native = person.person_support_clone_index.eq(0)
+    reference = person.person_support_channel.eq("asec") & native
+    recipient = person.person_support_channel.eq("acs") & native
+    person["disability_benefits"] = np.where(reference, 100.0000, 10.0000)
+    person["tax_exempt_disability_benefits"] = np.where(reference, 100.0000, 0.0)
+    frame = _with_person(frame, person)
+    assigned, summary = assign_acs_disability(frame, frame, 7)
+    assert summary["survey"]["s"] == 1
+    before = person.copy()
+    before.loc[recipient, "disability_benefits"] = np.nan
+    result, _ = stacked_spine_module._apply_stacked_post_transfer_calibrations(
+        _with_person(frame, before),
+        assigned,
+        target_families={"person": {"source_operator_disability_benefits": ("disability_benefits",)}},
+        stage="late_transfer",
+    )
+    people = result.table("person")
+    assert people.loc[recipient, "disability_benefits"].eq(100.0000).all()
+    acs = people.loc[people.person_support_channel.eq("acs")]
+    np.testing.assert_array_equal(acs.tax_exempt_disability_benefits, acs.disability_benefits)

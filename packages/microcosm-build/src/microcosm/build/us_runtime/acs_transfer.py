@@ -41,6 +41,7 @@ from microcosm.build.us_runtime.acs_pums import ACS_2024_1YR_VINTAGE
 from microcosm.build.us_runtime.capital_gain_distributions import (
     capital_gain_distribution_shares_asset_identity,
 )
+from microcosm.build.us_runtime.disability_benefits import assign_acs_disability
 from microcosm.build.us_runtime.immigration import (
     US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
     bound_transferred_us_entry_clock,
@@ -857,6 +858,7 @@ class AcsTransferResult:
     fit_records: tuple[FitWeightRecord, ...] = ()
     deferred_inputs: tuple[str, ...] = ()
     resolved_donor_channel: str | None = None
+    disability_summary: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -2056,6 +2058,15 @@ def transfer_acs_inputs(
     # Narrow transfer plans can request just the public parent. Keep the
     # companion in the same family, including its local predictor extensions.
     requested_names = {name for _, _, names in requested for name in names}
+    if "tax_exempt_disability_benefits" in requested_names:
+        raise ValueError(
+            "Transfer disability_benefits alone. Its exempt subset is derived."
+        )
+    # Late stacked fits project only clone 1. The full recipient still
+    # contains the original survey observations needed for the dollar ratio.
+    reference = (
+        recipient if "person_spine_source_id" in recipient.table("person") else donor
+    )
     if _PUBLIC_PENSION in requested_names or _FEDERAL_PENSION in requested_names:
         donor = normalize_acs_pension_donor(donor)
     if _PUBLIC_PENSION in requested_names and _FEDERAL_PENSION not in requested_names:
@@ -2210,6 +2221,9 @@ def transfer_acs_inputs(
             )
 
     if not active:
+        summary = None
+        if "disability_benefits" in all_targets:
+            recipient, summary = assign_acs_disability(recipient, reference, seed)
         if _FEDERAL_PENSION in all_targets:
             person = recipient.table(recipient.schema.person_entity)
             validate_federal_pension(
@@ -2222,6 +2236,7 @@ def transfer_acs_inputs(
                 boundary="ACS transfer result",
             ),
             imputed_inputs=structural_records,
+            disability_summary=summary,
             deferred_inputs=deferred_inputs,
             resolved_donor_channel=resolved_channel,
         )
@@ -2431,6 +2446,15 @@ def transfer_acs_inputs(
             _as_float_array(person[_FEDERAL_PENSION]),
         )
     frame = recipient.replace_tables(**output_tables)
+    summary = None
+    if "disability_benefits" in all_targets:
+        frame, summary = assign_acs_disability(frame, reference, seed)
+        provenance = [
+            replace(item, structural_receipt=summary)
+            if item.column == "disability_benefits"
+            else item
+            for item in provenance
+        ]
     frame = canonicalize_frame_string_dtypes(
         frame,
         boundary="ACS transfer result",
@@ -2439,6 +2463,7 @@ def transfer_acs_inputs(
     return AcsTransferResult(
         frame=frame,
         imputed_inputs=tuple(provenance),
+        disability_summary=summary,
         fit_records=tuple(fit_records),
         deferred_inputs=deferred_inputs,
         resolved_donor_channel=resolved_channel,

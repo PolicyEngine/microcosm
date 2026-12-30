@@ -13,6 +13,8 @@ import json
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
+from microcosm.build.source_manifest import expand_source_stage
+
 from .seeds import LEGACY_V1_PROTOCOL
 from .typed_closure import compile_producer_outputs
 
@@ -1148,7 +1150,11 @@ def _inflate_virtual_resource(
                 sources_document["stage_manifest"], "source stage manifest"
             )
             resolver = _mapping_like(ref["runtime_resolver"], "source runtime resolver")
-            stage_row = _mapping_like(stages[stage_id], f"source stage {stage_id}")
+            stage_row = expand_source_stage(
+                _mapping_like(stages[stage_id], f"source stage {stage_id}"),
+                manifest["country"],
+                manifest["version"],
+            )
             stage = {
                 "stage": stage_row["stage"],
                 "survey": stage_row["survey"],

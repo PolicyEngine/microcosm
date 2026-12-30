@@ -1402,6 +1402,7 @@ def _run_real_late_executor_fixture(
                 "unemployment_compensation",
                 "child_support_received",
                 "disability_benefits",
+                "tax_exempt_disability_benefits",
                 "workers_compensation",
             ],
         ] = 0.0
