@@ -19,13 +19,13 @@ microcosm-data = { workspace = true }
 microcosm-graph = { workspace = true }
 
 [project.optional-dependencies]
-us = ["microunit>=0.1.0"]
+us = ["microunit>=0.1.7"]
 # microcosm#1086 (option 2): policyengine installs policyengine-us, so it
 # carries the US side's own policyengine-core pin.
 policyengine = [
     "policyengine-us>=2.247.2,<3",
     "policyengine-core==3.49.44",
-    "microunit>=0.1.0",
+    "microunit>=0.1.7",
 ]
 uk = ["policyengine-uk>=2.180.0", "policyengine-core==3.34.10"]
 # The Axiom adapter's PyPI-resolvable dependencies. The engine itself
@@ -36,7 +36,7 @@ axiom = ["tables>=3"]
 [dependency-groups]
 dev = [
     "pytest>=8",
-    "microunit>=0.1.0",
+    "microunit>=0.1.7",
     # AxiomEntityTableDataset round-trip tests exercise the HDF5 format
     # without any engine installed.
     "tables>=3",

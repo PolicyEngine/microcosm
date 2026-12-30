@@ -53,7 +53,7 @@ us = [
     "policyengine-core==3.49.44",
     "microcosm-data>=0.1,<0.2",
     "h5py>=3",
-    "microunit>=0.1.0",
+    "microunit>=0.1.7",
     "tables>=3",
 ]
 # The UK extra adds the rules engine for local metric generation from a
