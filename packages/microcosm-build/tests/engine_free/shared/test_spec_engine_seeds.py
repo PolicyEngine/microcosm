@@ -645,9 +645,12 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Taking the log of the weight caps once per solve, and building the sparse
     # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
     # it again through its attested bytes; no draw or solve changes.
+    # Querying quantile-forest with the QRF's recipient rows sorted by their
+    # feature values, in microcosm.fit.qrf (microcosm#2453), moves it again
+    # through its attested bytes; no draw changes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "233671ea206545c8521f366cb64b256b090e3557b361b953c32439bf971de9ff"
+        == "1fafccbf687feb2c3d0c68bc1ecc94747f273d23868f1425faf1cadfd4778058"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256
