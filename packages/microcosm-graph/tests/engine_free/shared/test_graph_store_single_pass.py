@@ -957,15 +957,38 @@ def test_a_required_resume_reads_each_payload_file_once(tmp_path: Path) -> None:
         }, object_key
 
 
+_DAMAGED_PAYLOADS = {
+    # case: (step, kind of object, payload damaged)
+    "ordinary-step-column": ("doubled", "column", "values.npy"),
+    "ordinary-step-column-ids": ("doubled", "column", "ids/values.npy"),
+    "created-population-strata": ("survey", "frame", "strata/values.npy"),
+    "created-step-bytes": ("survey", "bytes", "payload.bin"),
+    "filtered-population-table": (
+        "kept",
+        "frame",
+        "tables/t00000/columns/c00000/values.npy",
+    ),
+    "reweighted-population-weights": ("pool", "frame", "weights/w00000.npy"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_DAMAGED_PAYLOADS))
 def test_a_required_resume_refuses_a_damaged_payload_before_any_kernel_runs(
-    tmp_path: Path,
+    tmp_path: Path, case: str
 ) -> None:
     """The preflight no longer reads payloads; the step's hit refuses it."""
 
+    step, kind, payload_name = _DAMAGED_PAYLOADS[case]
     store = ContentStore(tmp_path / "store")
     manifest = _run(tmp_path, store, Counter(), resume="auto")
-    artifact = manifest.nodes["doubled"].artifacts[("person", "doubled_age")]
-    payload = store.object_path(artifact) / "values.npy"
+    node_key = manifest.nodes[step].key
+    payload = min(
+        meta_path.parent / payload_name
+        for meta_path in store.objects.rglob("meta.json")
+        if (metadata := json.loads(meta_path.read_bytes()))["kind"] == kind
+        and metadata["node_key"] == node_key
+        and payload_name in metadata["payloads"]
+    )
     damaged = bytearray(payload.read_bytes())
     damaged[-1] ^= 1
     payload.write_bytes(damaged)

@@ -224,7 +224,8 @@ def _npy_layout(content: bytearray) -> tuple[np.dtype, tuple[int, ...], int]:
 
     Reads format versions 1.0 to 3.0 as ``np.load`` does, and refuses with
     ValueError a Fortran-ordered array, a header over ``np.load``'s length
-    limit, and data whose length is not exactly the header's.
+    limit, a ``descr`` numpy cannot read, and data whose length is not
+    exactly the header's.
     """
 
     if len(content) < len(_NPY_MAGIC) + 2 or content[: len(_NPY_MAGIC)] != _NPY_MAGIC:
@@ -257,7 +258,12 @@ def _npy_layout(content: bytearray) -> tuple[np.dtype, tuple[int, ...], int]:
         raise ValueError(f"The .npy header has an invalid shape {shape!r}.")
     if header["fortran_order"] is not False:
         raise ValueError("The .npy array is Fortran-ordered.")
-    dtype = np.lib.format.descr_to_dtype(header["descr"])
+    try:
+        dtype = np.lib.format.descr_to_dtype(header["descr"])
+    except (IndexError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            f"The .npy header has an invalid descr {header['descr']!r}."
+        ) from error
     if end + math.prod(shape) * dtype.itemsize != len(content):
         raise ValueError("The .npy data is not the length its header gives.")
     return dtype, shape, end
@@ -322,7 +328,7 @@ class _StagedPayloads:
             )
         }
 
-    def directories(self) -> list[Path]:
+    def checked_directories(self) -> list[Path]:
         """Check the folder holds only this writer's files, at their sizes.
 
         Returns the folder and every folder inside it, deepest first, so each
@@ -625,11 +631,14 @@ class _RecordedPayloads:
         if dtype.hasobject:
             raise StoreCorrupt(f"Stored array {label!r} is not a pickle-free ndarray.")
         count = math.prod(shape)
-        if count == 0 or dtype.itemsize == 0:
-            return np.empty(shape, dtype=dtype)
-        return np.frombuffer(content, dtype=dtype, count=count, offset=offset).reshape(
-            shape
-        )
+        try:
+            if count == 0 or dtype.itemsize == 0:
+                return np.empty(shape, dtype=dtype)
+            return np.frombuffer(
+                content, dtype=dtype, count=count, offset=offset
+            ).reshape(shape)
+        except ValueError as error:  # a shape numpy cannot hold
+            raise StoreCorrupt(f"Stored array {label!r} cannot be decoded.") from error
 
     def json(self, name: str, *, label: str) -> Any:
         return _json_from_bytes(self.read(name), label=label)
@@ -1208,7 +1217,7 @@ class ContentStore:
             reserved = {"format", "key", "kind", "payloads"}.intersection(details)
             if reserved:
                 raise ValueError(f"Store object details use reserved keys: {reserved}.")
-            directories = writer.directories()
+            directories = writer.checked_directories()
             metadata = {
                 "format": _STORE_FORMAT,
                 "key": key,
