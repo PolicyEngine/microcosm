@@ -17,7 +17,7 @@ no count of employees is typed here. The published shares are typed, each with i
 source.
 
 A build may also say who is self-employed as main work. The caller gives that state,
-``who`` or ``off``, and the tables are checked against it. With ``who`` somebody works
+``who``, ``income`` or ``off``, and the tables are checked against it. With ``who`` somebody works
 who has a Belgian job or that flag, and US profits say nothing about work. The marks,
 their kinds and the exact groups are in ``WHO_MARKS`` and ``_who_people``. The report
 repeats all three draws. The build's own streams must give the build's own people, and
@@ -57,6 +57,7 @@ from tools.build_be_transport_graph import (
     FIRST_JOB_CLASS,
     FIRST_JOB_FLAG,
     FIRST_JOB_STREAM,
+    GROSS_INCOME,
     JOB_BARRED,
     JOB_CLASS,
     JOB_FIRST_AGE,
@@ -77,10 +78,13 @@ from tools.build_be_transport_graph import (
     NONFARM,
     OTHER_FLAG,
     PAY,
+    PROFIT_CENTS,
     RECEIVES_PENSION,
     REGIONS,
+    SELF_INCOME,
     SELF_OFF,
     SELF_WHO,
+    SIDE_WORK_FLAG,
     UNEMPLOYMENT_FLAG,
     WOMEN_FIRST_AGE,
     WOMEN_GROUP,
@@ -630,7 +634,7 @@ def _published_counts(rates):
     return (np.reshape(column, shape) for column in zip(*counts, strict=True))
 
 
-def _people(person, run):
+def _people(person, run, *, income=False):
     """What the marks read of one run. Refuse a table that the step left unfinished."""
     count = len(person)
 
@@ -651,7 +655,17 @@ def _people(person, run):
     if (region < 0).any() or (sex < 0).any():
         raise ValueError(f"The {run} table holds an unknown region or sex.")
     age = numbers("age")
-    nonfarm, farm = numbers(NONFARM[1], signed=True), numbers(FARM[1], signed=True)
+    components = PROFIT_CENTS if income else (NONFARM[1], FARM[1])
+    nonfarm, farm = (numbers(column, signed=True) for column in components)
+    side = job & ((nonfarm != 0) | (farm != 0))
+    if income:
+        if not np.array_equal(side, _true(person, SIDE_WORK_FLAG, run)):
+            raise ValueError("Side work must follow the job and signed components.")
+        earned = pay + numbers(GROSS_INCOME)
+        works = job | _true(person, MAIN_WORK_FLAG, run)
+    else:
+        earned = pay + nonfarm + farm
+        works = job | (nonfarm != 0) | (farm != 0)
     first_ages = [first for _, _, first, _, _ in JOB_AGES]
     band = np.searchsorted(first_ages, age, side="right") - 1
     code = numbers(JOB_CLASS)
@@ -659,10 +673,10 @@ def _people(person, run):
     return SimpleNamespace(
         job=job,
         pay=pay,
-        works=job | (nonfarm != 0) | (farm != 0),
-        earned=pay + nonfarm + farm,
+        works=works,
+        earned=earned,
         loss=(nonfarm < 0) | (farm < 0),
-        side=job & ((nonfarm != 0) | (farm != 0)),
+        side=side,
         code=code,
         last_resort=np.isin(code, LAST_RESORT),
         region=region,
@@ -744,7 +758,7 @@ def _draw_inputs(people, person, household, home, run, *, before_build=False):
     people.main_cell = _draw_cells(person, main_work_assignment())
 
 
-def _who_people(people, person, household, home, run):
+def _who_people(people, person, household, home, run, *, income=False):
     """Read the finished draws and partner records for the full report only."""
     if not generator.SPLIT_MOTHERS:
         check_first_draw_jobs(person)
@@ -777,8 +791,7 @@ def _who_people(people, person, household, home, run):
         main=main,
         first=first,
         works=people.job | main,
-        # The rules get no self-employment, so pay is all that anybody earns.
-        earned=people.pay,
+        earned=people.earned if income else people.pay,
         couple=couple,
         mate=mate,
         recent=np.isin(years, MOTHER_YEARS)[home],
@@ -1927,7 +1940,7 @@ def jobs_report(
     step is off and can differ when it is on.
     Figures for small groups are withheld, unless the report is ``internal``.
 
-    ``state`` says whether the build says who is self-employed: ``who`` or ``off``. With
+    ``state`` says whether the build says who is self-employed: ``who``, ``income`` or ``off``. With
     ``who`` the person tables also hold ``who_columns()``, and ``rates`` the rows of
     the two other draws. Their receipts are ``first_receipt`` (be.jobs.choose_women's)
     and ``main_work_receipt`` (be.self.choose's). The report then holds no figure from
@@ -1957,11 +1970,16 @@ def jobs_report(
     if not person["person_id"].is_unique:
         raise ValueError("The person table holds somebody twice.")
     counts = tuple(_published_counts(rates))
-    people = {run: _people(table, run) for run, table in tables.items()}
+    people = {
+        run: _people(table, run, income=state == SELF_INCOME)
+        for run, table in tables.items()
+    }
     if who:
         home = _homes(person, household)
         for run, table in tables.items():
-            _who_people(people[run], table, household, home, run)
+            _who_people(
+                people[run], table, household, home, run, income=state == SELF_INCOME
+            )
     # What each run's pool wrote. The second job draw has other codes.
     codes = {run: one.original if who else one.code for run, one in people.items()}
     for run in people.keys() - {"main"}:
@@ -2087,7 +2105,7 @@ def jobs_report(
         else VERDICTS_NOTICE
         if who
         else WITHHELD_NOTICE,
-        **({"state": SELF_WHO} if who else {}),
+        **({"state": state} if who else {}),
         "marks": {
             name: {
                 **mark,
@@ -2131,6 +2149,13 @@ def jobs_report(
         for name, draw in (("A_first_draw", "first"), ("A_main_work", "main")):
             mark = report["marks"][name]
             mark["label"] = mark["label"].format(count=len(declared[draw].names))
+        if state == SELF_INCOME:
+            report["limits_of_the_count"] = [
+                *LIMITS,
+                WHO_LIMITS[1],
+                "Earned income is Belgian pay plus mapped gross income. A donor loss alone confers no work status.",
+            ]
+            return public_copy(report, WHO_PUBLIC)
         if not internal:
             return public_copy(report, WHO_PUBLIC)
     if not internal:
@@ -2180,9 +2205,9 @@ def main(argv=None):
         )
     parser.add_argument(
         "--state",
-        choices=(SELF_OFF, SELF_WHO),
+        choices=(SELF_OFF, SELF_WHO, SELF_INCOME),
         required=True,
-        help=f"{SELF_WHO} if the build says who is self-employed, else {SELF_OFF}. The "
+        help="The self-employment state of the build. The "
         "tables are checked against it",
     )
     parser.add_argument(

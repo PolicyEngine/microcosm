@@ -23,6 +23,7 @@ so it refuses, as does a missing or non-finite one.
 from __future__ import annotations
 
 from dataclasses import replace
+from math import fsum
 
 import numpy as np
 import pandas as pd
@@ -38,7 +39,7 @@ from microcosm.graph import (
 )
 
 from . import graph_inputs, population_kernels, quantile_kernels, target_kernels
-from .graph_inputs import require_params, string_param
+from .graph_inputs import canonical_document_param, require_params, string_param
 from .population_kernels import _whole_rows
 from .quantile_kernels import TRANSPORT_QUANTILE_MAP_V2
 
@@ -109,7 +110,9 @@ class TransportQuantileMapV3Kernel(KernelBase):
             self.ref,
             required=added
             | {"entity", "column", "bands", "interpolation", "bands_sha256"},
-            optional=frozenset({"component_column", "aggregate_entity"}),
+            optional=frozenset(
+                {"component_column", "aggregate_entity", "first_band_below"}
+            ),
         )
         _whole_rows(context, self.ref)
         entity = string_param(context, self.ref, "entity")
@@ -136,6 +139,9 @@ class TransportQuantileMapV3Kernel(KernelBase):
             flag,
             _amounts(table[fill_column], fill_column),
         )
+        if "first_band_below" in context.params:
+            self._check_first_band(context, entity, flag, prepared)
+            added |= {"first_band_below"}
         result = TRANSPORT_QUANTILE_MAP_V2.run(
             replace(
                 context,
@@ -164,6 +170,42 @@ class TransportQuantileMapV3Kernel(KernelBase):
                 },
             },
         )
+
+    def _check_first_band(self, context, entity, flag, prepared):
+        """Check the full weight below a key before assigning midpoint ranks."""
+        limit = context.params["first_band_below"]
+        if (
+            type(limit) not in (float, int)
+            or not np.isfinite(limit)
+            or limit <= 0
+            or "component_column" in context.params
+            or "aggregate_entity" in context.params
+        ):
+            raise ValueError(
+                "first_band_below needs a positive key and a single distribution."
+            )
+        document = canonical_document_param(context, self.ref, "bands")
+        surface = context.artifacts.get("surface")
+        if (
+            set(document) != {"bands"}
+            or surface is None
+            or surface.type != target_kernels.TARGET_SURFACE_TYPE
+        ):
+            raise ValueError(
+                "first_band_below needs one band list and a target surface."
+            )
+        bands = population_kernels._surface_bands(
+            document, target_kernels.decode_target_surface(surface.payload), unit=entity
+        )
+        weights = context.weights[entity].values
+        total = fsum(weights[flag])
+        if (
+            total
+            and fsum(weights[flag & (prepared < limit)]) / total > bands[0]["share"]
+        ):
+            raise ValueError(
+                "The weight below the key exceeds the first band's capacity."
+            )
 
 
 TRANSPORT_QUANTILE_MAP_V3 = TransportQuantileMapV3Kernel()

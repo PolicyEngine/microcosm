@@ -73,7 +73,7 @@ def work_rows():
 
 
 def income_rows():
-    """The 14 income rows, active. No state of the builder takes them yet."""
+    """The 14 income rows, active."""
     rows = [row for row in generated_rows() if not is_work_row(row)]
     return _activated(rows, generator.SELF_INCOME_NOTE)
 
@@ -137,6 +137,13 @@ def turn_self_employment_on(
     else:
         documents = turn_jobs_on(monkeypatch, tmp_path)
     return add_work_rows(documents)
+
+
+def turn_income_on(monkeypatch, tmp_path, **options):
+    """Serve both sets of active rows and the income bands in memory."""
+    documents = turn_self_employment_on(monkeypatch, tmp_path, **options)
+    documents[builder.SELF_BANDS_NAME] = generator.self_employment_bands_document()
+    return add_rows(documents, income_rows())
 
 
 #: What people in ``country`` said, over and over. Two in ten have a US profit.

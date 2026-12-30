@@ -95,9 +95,11 @@ from tools.generate_be_target_references import (
     PENSIONER_STATUS,
     PENSIONERS_CONTRACT,
     POLICY_YEAR,
+    SELF_BANDS_RESOURCE,
     SELF_INCOME_BANDS,
     SELF_INCOME_CONTRACT,
     SELF_INCOME_USE,
+    SELF_ZERO_TOP,
     SEXES,
     UNEMPLOYMENT_LABELS,
     UNEMPLOYMENT_TARGET,
@@ -125,6 +127,7 @@ from tools.generate_be_target_references import (
     pension_row_pairs,
     pensioners_name,
     selector_digest,
+    self_employment_bands_document,
     self_income_name,
     women_employees_name,
     women_groups,
@@ -178,6 +181,7 @@ RATES = "additional_tax_rates"
 REGIONS = ("BE1", "BE2", "BE3")
 NONFARM = ("person", "nonfarm_self_employment_income")
 FARM = ("person", "farm_self_employment_income")
+GROSS_INCOME = "belgium_self_employed_gross_professional_income"
 PENSION_AGE = "belgium_self_employed_has_reached_pension_age"
 RECEIPT = "belgium_self_employed_receives_retirement_or_survivor_pension"
 SECONDARY = "belgium_self_employed_is_secondary_activity"
@@ -314,6 +318,7 @@ PENSIONS_PENDING = (
 PENSION_AMOUNTS_PENDING = "Their amounts and tax are off."
 # The closure records a graph_node input's node, not its type.
 GRAPH_NODE_DTYPES = {
+    GROSS_INCOME: "float64",
     PENSION_AGE: "bool",
     RECEIPT: "bool",
     SECONDARY: "bool",
@@ -1079,7 +1084,6 @@ JOBS_PENDING = (
 
 # Who is self-employed as main work. The step draws them before calibration, after a
 # first job draw by household group for women of 25 to 49.
-# "who" is the only built state. "income" would map what they earn, and is refused.
 SELF_OFF, SELF_WHO, SELF_INCOME = "off", "who", "income"
 # Reference rows switch the two draws on together.
 # The generator names them, and its check_self_rows holds each to its own cell. The
@@ -1102,8 +1106,7 @@ MAIN_WORK_POOL, MAIN_WORK_STREAM = "main_work_class", "be:self:v0"
 MAIN_WORK_FLAG = "self_employed_main_work"
 MAIN_WORK_CLASS = "self_employed_main_work_class"
 MAIN_WORK_CLASSES, MAIN_WORK_BARRED, MAIN_WORK_FIRST_AGE = [1, 2, 3, 4], 5, 15
-# Each column of the step, and the only nodes that may read or rewrite it. No income
-# node is among them.
+# Readers while only the work draw is on.
 SELF_READERS = {
     COUNTS_AS_ADULT: set(),
     COUNTS_AS_CHILD: set(),
@@ -1120,15 +1123,44 @@ SELF_READERS = {
     MAIN_WORK_FLAG: {PENSION_POOL_NODE, UNEMPLOYMENT_POOL_NODE},
     MAIN_WORK_CLASS: set(),
 }
-# The rules' one input for self-employment income. Both files that read it are closed
-# together: from US profit while the step is off, and at zero while it says who.
-GROSS_INCOME = "belgium_self_employed_gross_professional_income"
+# Income order keys and the mapped amounts before decoding recorded zeros.
+SELF_BANDS_NAME = SELF_BANDS_RESOURCE.removesuffix(".json")
+INCOME_STREAM = "be:self:income_order:v0"
+INCOME_DRAW = "self_employment_income_draw"
+MAIN_COMPONENT = "self_employment_main_component"
+MAIN_ORDER, SIDE_ORDER = "self_employment_main_order", "self_employment_side_order"
+SIDE_WORK_FLAG = "self_employed_side_work"
+MAIN_MAP, SIDE_MAP = "self_employment_main_mapped", "self_employment_side_mapped"
+NET_INCOME = "self_employment_net_income"
+NET_CONTRIBUTION = "self_employment_contribution_on_net"
+INCOME_COLUMNS = (
+    INCOME_DRAW,
+    MAIN_COMPONENT,
+    MAIN_ORDER,
+    SIDE_ORDER,
+    SIDE_WORK_FLAG,
+    MAIN_MAP,
+    SIDE_MAP,
+    NET_INCOME,
+    NET_CONTRIBUTION,
+)
+PROFIT_CENTS = tuple(f"{name}_cents" for _, name in (NONFARM, FARM))
+# Every integer between zero and twice the offset is exact in float64.
+SIDE_OFFSET = 2**52
+MINIMUM_DRAW = 5e-324
+GROSS_NODE = "be.self.gross"
 GROSS_PATHS = (
     "be/regulations/social_security/self_employed/contributions.yaml",
     WORK_TAX_FILE,
 )
 GROSS_ENTRIES = {
     SELF_OFF: {"class": "encoded", "encoded_by": "concept_binding"},
+    SELF_INCOME: {
+        "class": "encoded",
+        "encoded_by": "graph_node",
+        "node": GROSS_NODE,
+        "reason": "The income map gives income after contributions. Add the contribution on that income once.",
+    },
     SELF_WHO: {
         "class": "defaulted",
         "value": 0.0,
@@ -1280,8 +1312,7 @@ def check_money_reads(graph, declaration, money_columns, state=SELF_OFF):
     be.jobs.flags runs before calibration and every other reader after it. So that
     one must be exactly its declared node, which writes no amount. The shared
     composition check exempts its kernel by name, so no other node may use it.
-    While Belgium's draw says who is self-employed (``state``), no other node reads
-    US profit after the normalizer.
+    Only the income order may read normalized profit while the draw is on.
     """
     suffix = declaration["cents_suffix"]
     readers = {
@@ -1294,6 +1325,8 @@ def check_money_reads(graph, declaration, money_columns, state=SELF_OFF):
             name: readers[name] - {NONFARM, FARM}
             for name in ("be.work.flags", "be.encode.work")
         }
+    if state == SELF_INCOME:
+        readers["be.self.order"] = {("person", name) for name in PROFIT_CENTS}
     barred = {
         (entity, column + end)
         for entity, column in BARRED_MONEY
@@ -1335,13 +1368,94 @@ def check_money_reads(graph, declaration, money_columns, state=SELF_OFF):
             raise ValueError(f"{row['id']} may read money only on {FAMILY_BENEFITS}.")
 
 
-def check_money_inputs(graph, bindings, closure, mapping, money, runs=None):
+def check_income_columns(graph, bindings, closure, mapping, state):
+    """Hold each mapped column to its writers and its immediate readers."""
+    rows = graph["nodes"]
+    tax = any(row["id"] == TOTAL_NODE for row in rows)
+    maps, gross = income_nodes(state, closure, tax)
+    expected = [*self_nodes(state), *maps, *gross]
+    protected = set(INCOME_COLUMNS)
+    if state == SELF_INCOME:
+        protected.add(GROSS_INCOME)
+    ids = [row["id"] for row in rows]
+    if state == SELF_INCOME and len(ids) != len(set(ids)):
+        raise ValueError("The graph repeats a node name.")
+
+    def writes(row):
+        return any(item["column"] in protected for item in row.get("outputs", ()))
+
+    if [row for row in rows if writes(row)] != [row for row in expected if writes(row)]:
+        raise ValueError("The income columns must have exactly their declared writers.")
+    readers = {name: set() for name in protected}
+    for row in expected:
+        for _, name in cells_read(row):
+            if name in protected:
+                readers[name].add(row["id"])
+    if state == SELF_INCOME:
+        readers[SIDE_WORK_FLAG].add("be.work.flags")
+        rules = {
+            row["id"]: row
+            for row in work_rule_nodes(bindings, closure, mapping)
+            if ("person", GROSS_INCOME) in cells_read(row)
+        }
+        if {row["id"]: row for row in rows if row["id"] in rules} != rules:
+            raise ValueError(
+                "The rules and corrections must read gross income exactly as declared."
+            )
+        readers[GROSS_INCOME] = {
+            *rules,
+            CLOSURE_EVIDENCE,
+            f"be.{COMPARISON_NODES['holdout_references']}",
+        }
+        for row in rows:
+            if row["id"] == CLOSURE_EVIDENCE and (
+                row["kernel"] != "transport.input_closure@1"
+                or row["inputs"] != closure_evidence_inputs(bindings, closure)
+                or row.get("outputs")
+            ):
+                raise ValueError(
+                    "The closure evidence must only read the declared inputs."
+                )
+            if row["id"] == f"be.{COMPARISON_NODES['holdout_references']}" and (
+                row["kernel"] != "takeup.compare@1"
+                or row.get("outputs")
+                or row.get("population") != FAMILY_BENEFITS
+            ):
+                raise ValueError(
+                    "The gross income holdout must only compare the declared inputs."
+                )
+        order = [row["id"] for row in maps] + [
+            "be.work.flags",
+            "be.encode.work",
+            *[row["id"] for row in gross],
+            COSTS_NODE,
+        ]
+        if [name for name in ids if name in order] != order:
+            raise ValueError("The income nodes are missing or out of order.")
+    for row in rows:
+        for entity, name in cells_read(row):
+            if name in protected and (
+                entity != "person" or row["id"] not in readers[name]
+            ):
+                raise ValueError(f"{row['id']} must not read {name}.")
+
+
+def check_money_inputs(
+    graph, bindings, closure, mapping, money, runs=None, *, state=None
+):
     """Refuse any other reader of the rules inputs that hold pay or profit.
 
     An encoder writes pay and profit again under the rules' own input names,
     which check_money_reads doesn't know. Only the rules that take them, the
     closure evidence and the comparisons may read those copies.
     """
+    if state is None:
+        state = (
+            SELF_INCOME
+            if any(entry.get("node") == GROSS_NODE for entry in closure["entries"])
+            else SELF_OFF
+        )
+    check_income_columns(graph, bindings, closure, mapping, state)
     cells = money_cells(validate_money_normalization(money))
     concepts = {
         (row["module"], row["engine_entity"], row["engine_input"]): row["concepts"]
@@ -2333,10 +2447,13 @@ def main_work_assignment():
 
 
 def self_nodes(state):
-    """The two nodes that say who is self-employed as main work, or none."""
+    """The main work draw and, with incomes, an independent rank draw."""
     if state == SELF_OFF:
         return []
-    return [
+    pool = [(MAIN_WORK_POOL, "int64", main_work_pool_expression())]
+    if state == SELF_INCOME:
+        pool.extend((name, "float64", 0.0) for name in (MAIN_MAP, SIDE_MAP))
+    nodes = [
         person_columns_node(
             "self.pool",
             (
@@ -2348,11 +2465,28 @@ def self_nodes(state):
                 JOB_FLAG,
                 FIRST_JOB_FLAG,
             ),
-            [(MAIN_WORK_POOL, "int64", main_work_pool_expression())],
+            pool,
             population="be.central",
         ),
         ordered_draw_node("self.choose", main_work_assignment()),
     ]
+    if state == SELF_INCOME:
+        nodes.append(
+            node(
+                "self.draw",
+                "takeup.draw@1",
+                population="be.central",
+                inputs=[slice_("person", ("take_up_seed",))],
+                outputs=[owned("person", INCOME_DRAW, "float64")],
+                params={
+                    "seed_column": "take_up_seed",
+                    "stream": INCOME_STREAM,
+                    "seed": 0,
+                    "output": INCOME_DRAW,
+                },
+            )
+        )
+    return nodes
 
 
 def check_first_draw_jobs(person, receipt=None):
@@ -2461,12 +2595,7 @@ def main_work_rows(references, selection):
 
 
 def self_employment_state(references, selection):
-    """What the selected rows switch on: nothing, or who is self-employed.
-
-    The rows are the switch, so there is no flag to forget. Rows that the package
-    doesn't hold are parked. The income classes would be a third state, which isn't
-    built, so they may not be active.
-    """
+    """The selected rows switch on work first, then income."""
     who = main_work_rows(references, selection)
     income = _step_rows(
         references,
@@ -2481,11 +2610,9 @@ def self_employment_state(references, selection):
         "self-employment income",
     )
     if income:
-        raise ValueError(
-            "The self-employment income rows are active, but the state "
-            f"{SELF_INCOME!r} isn't built: no node maps what self-employed people "
-            f"earn. Park the rows. Only {SELF_WHO!r} can be on."
-        )
+        if not who:
+            raise ValueError("The self-employment income rows need the main work draw.")
+        return SELF_INCOME
     return SELF_WHO if who else SELF_OFF
 
 
@@ -2510,15 +2637,21 @@ def set_gross_income(state, closure, mapping):
         entry.clear()
         entry.update(kept | GROSS_ENTRIES[state])
     for field, off, who in GROSS_TEXTS:
-        before, after = (who, off) if state == SELF_OFF else (off, who)
+        before, after = (off, who) if state == SELF_WHO else (who, off)
         closure[field] = closure[field].replace(before, after)
     if state != SELF_OFF:
         mapping["bindings"] = [
             row for row in mapping["bindings"] if row["engine_input"] != GROSS_INCOME
         ]
-        mapping["unmapped"] = dict(
-            sorted({**mapping["unmapped"], **GROSS_UNMAPPED}.items())
+        unmapped = (
+            GROSS_UNMAPPED
+            if state == SELF_WHO
+            else dict.fromkeys(
+                GROSS_UNMAPPED,
+                "The work draws use positive profit flags. Signed cents order the income maps. The rules read Belgian gross income.",
+            )
         )
+        mapping["unmapped"] = dict(sorted({**mapping["unmapped"], **unmapped}.items()))
     return closure, mapping
 
 
@@ -2534,6 +2667,8 @@ def check_self_employment_state(
     state = self_employment_state(references, selection)
     rows = graph["nodes"]
     ids = {row["id"] for row in rows}
+    income = state == SELF_INCOME
+    maps, gross = income_nodes(state, closure, TOTAL_NODE in ids)
 
     def refuse(what):
         raise ValueError(f"The self-employment step's state is {state!r}, but {what}.")
@@ -2547,16 +2682,23 @@ def check_self_employment_state(
     # With the step on, a graph without a job choice is refused here.
     jobs = state != SELF_OFF or "be.jobs.choose" in ids
     if found not in [
-        [*jobs_nodes(jobs, state, run), *self_nodes(state)]
+        [*jobs_nodes(jobs, state, run), *self_nodes(state), *maps, *gross]
         for run in ("main", *JOB_RUNS)
     ]:
         refuse(
             f"the job and self-employment nodes are {[row['id'] for row in found]}, "
             "or one of them isn't that state's own"
         )
+    readers = dict(SELF_READERS)
+    if income:
+        readers[MAIN_WORK_FLAG] = readers[MAIN_WORK_FLAG] | {
+            "be.self.order",
+            "be.self.map",
+            "be.work.flags",
+        }
     for row in rows:
         for _, column in cells_read(row):
-            if column in SELF_READERS and row["id"] not in SELF_READERS[column]:
+            if column in readers and row["id"] not in readers[column]:
                 refuse(f"{row['id']} reads {column}")
     for pool in rows:
         if pool["id"] in (PENSION_POOL_NODE, UNEMPLOYMENT_POOL_NODE) and (
@@ -2596,18 +2738,28 @@ def check_self_employment_state(
         for item in row.get("outputs", ())
         if item["column"] == GROSS_INCOME
     ]
-    if writers != ["be.encode.work"]:
+    if writers != [GROSS_NODE if income else "be.encode.work"]:
         refuse(f"{GROSS_INCOME} comes from {writers}")
+    check_income_columns(graph, bindings, closure, mapping, state)
+    if income:
+        check_pension_reads(graph, state, closure)
     if state == SELF_OFF:
         return
     # No other node may take US profit, map an income or draw an order of incomes.
     suffix = read(MONEY)["cents_suffix"]
     profits = {name + end for _, name in (NONFARM, FARM) for end in ("", suffix)}
     maps, draws = ("be.earnings.map", "be.pensions.map"), ("be.pensions.draw",)
+    if income:
+        maps += ("be.self.map", "be.self.side_map")
+        draws += ("be.self.draw",)
     for row in rows:
         name, kernel = row["id"], row["kernel"]
         held = sorted(profits.intersection(column for _, column in cells_read(row)))
-        if held and name not in (MONEY_NORMALIZER, JOB_FLAGS_NODE):
+        if (
+            held
+            and name not in (MONEY_NORMALIZER, JOB_FLAGS_NODE)
+            and not (income and name == "be.self.order")
+        ):
             refuse(f"{name} reads {held}")
         if kernel.startswith("transport.quantile_map@") and name not in maps:
             refuse(f"{name} maps another income")
@@ -2713,7 +2865,7 @@ def check_job_rows(references):
             )
 
 
-def check_jobs_nodes(graph, jobs, receipts, state=SELF_OFF):
+def check_jobs_nodes(graph, jobs, receipts, state=SELF_OFF, closure=None):
     """The graph holds the three job nodes when the step is on, else none.
 
     ``state`` adds the first draw's three nodes and the two of main self-employment.
@@ -2727,7 +2879,9 @@ def check_jobs_nodes(graph, jobs, receipts, state=SELF_OFF):
         if row["id"].startswith(("be.jobs.", "be.self."))
         or any(item["column"] in columns for item in row.get("outputs", ()))
     ]
-    expected = [*jobs_nodes(jobs, state), *self_nodes(state)]
+    tax = any(row["id"] == TOTAL_NODE for row in graph["nodes"])
+    maps, gross = income_nodes(state, closure, tax)
+    expected = [*jobs_nodes(jobs, state), *self_nodes(state), *maps, *gross]
     if found != expected:
         raise ValueError(
             f"The nodes named be.jobs. or be.self., or writing the job step's columns, "
@@ -3393,7 +3547,9 @@ def pension_nodes(receipt, amounts, parked=None, main_work=False):
     ]
 
 
-def check_pension_nodes(graph, receipt, amounts, parked=None, main_work=False):
+def check_pension_nodes(
+    graph, receipt, amounts, parked=None, main_work=False, *, state=SELF_OFF
+):
     """The graph holds exactly the step's own nodes when it is on, else none."""
     expected = pension_nodes(receipt, amounts, parked, main_work)
     written = {
@@ -3416,7 +3572,7 @@ def check_pension_nodes(graph, receipt, amounts, parked=None, main_work=False):
     # Three more columns come from the work nodes, and only while tax is on.
     for column, writer in (
         (PENSIONER_AGE, "be.work.flags"),
-        (HAS_PROFIT, "be.work.flags"),
+        (HAS_PROFIT, GROSS_NODE if state == SELF_INCOME else "be.work.flags"),
         (PENSIONER_RATE, "be.work.rates"),
     ):
         writers = [
@@ -3432,11 +3588,20 @@ def check_pension_nodes(graph, receipt, amounts, parked=None, main_work=False):
             )
 
 
-def check_pension_reads(graph):
+def check_pension_reads(graph, state=SELF_OFF, closure=None):
     """Refuse any reader of a pension column that PENSION_READERS doesn't name."""
+    contribution = contribution_on_net_node(closure) if state == SELF_INCOME else None
+    if contribution and [
+        row for row in graph["nodes"] if row["id"] == contribution["id"]
+    ] != [contribution]:
+        raise ValueError(
+            "Only the pinned be.self.contribution may read the pension selectors."
+        )
     for row in graph["nodes"]:
         for entity, column in cells_read(row):
             if entity != "person" or column not in PENSION_READERS:
+                continue
+            if column in (RECEIPT, SECONDARY) and row == contribution:
                 continue
             if row["id"] not in PENSION_READERS[column]:
                 raise ValueError(
@@ -4073,15 +4238,162 @@ def person_columns_node(id_, columns, outputs, *, population=FAMILY_BENEFITS):
     )
 
 
-def inactive_flags_node(year, receipt, tax):
-    """be.work.flags while the rules get no self-employment from anybody.
+def income_order_node():
+    """Use signed cents for side work and for main workers with positive sums."""
+    main, job, draw = (
+        ["column", name] for name in (MAIN_WORK_FLAG, JOB_FLAG, INCOME_DRAW)
+    )
+    first, second = (["column", name] for name in PROFIT_CENTS)
+    total = ["subtract", first, ["subtract", 0, second]]
+    side = [
+        "and",
+        job,
+        ["or", *(["eq", ["eq", part, 0], False] for part in (first, second))],
+    ]
+    # Check each operand as well as the sum so int64 overflow cannot pass.
+    invalid = [
+        "or",
+        ["and", main, ["or", job, ["le", ["column", "age"], FIRST_ADULT_AGE - 1]]],
+        *(["gt", part, SIDE_OFFSET] for part in (first, second, total)),
+        *(["gt", -SIDE_OFFSET, part] for part in (first, second)),
+        ["le", total, -SIDE_OFFSET],
+    ]
+    positive = ["gt", total, 0]
+    random = ["where", ["eq", draw, 0], MINIMUM_DRAW, draw]
+    shifted = ["subtract", total, -SIDE_OFFSET]
+    return person_columns_node(
+        "self.order",
+        (MAIN_WORK_FLAG, JOB_FLAG, "age", INCOME_DRAW, *PROFIT_CENTS),
+        [
+            (MAIN_COMPONENT, "int64", ["where", main, ["where", positive, 1, 2], 0]),
+            (
+                MAIN_ORDER,
+                "float64",
+                ["where", main, ["where", positive, total, random], 0.0],
+            ),
+            (SIDE_WORK_FLAG, "bool", side),
+            (
+                SIDE_ORDER,
+                "float64",
+                ["where", invalid, stop_where(invalid), ["where", side, shifted, 0.0]],
+            ),
+        ],
+    )
 
-    It writes what work_flags_node writes for someone whose two US profits are zero,
-    and reads neither profit. The contribution rule has no tariff for people without
-    an activity. Its flag for a second activity also leads to no contribution, so the
-    flag is true here for everybody but pensioners past pension age, whose own tariff
-    asks nothing either. It doesn't say that someone has a second activity.
-    """
+
+def income_map_node(activity):
+    """Rank each main component separately and all side workers together."""
+    main = activity == "main"
+    column, flag, key = (
+        (MAIN_MAP, MAIN_WORK_FLAG, MAIN_ORDER)
+        if main
+        else (SIDE_MAP, SIDE_WORK_FLAG, SIDE_ORDER)
+    )
+    path = ("activities", activity)
+    return node(
+        "self.map" if main else "self.side_map",
+        "transport.quantile_map@3",
+        population=FAMILY_BENEFITS,
+        inputs=[
+            slice_("person", [column, flag, key, *([MAIN_COMPONENT] if main else [])])
+        ],
+        outputs=[{**owned("person", column, "float64"), "rewrite": True}],
+        params={
+            "entity": "person",
+            "column": column,
+            "flag_column": flag,
+            "fill_column": key,
+            "bands": select(SELF_BANDS_NAME, "json", *path, "map_bands"),
+            "bands_sha256": select(SELF_BANDS_NAME, "sha256"),
+            "interpolation": select(SELF_BANDS_NAME, "json", *path, "tail"),
+            **(
+                {"component_column": MAIN_COMPONENT}
+                if main
+                else {"first_band_below": SIDE_OFFSET}
+            ),
+        },
+        artifact_inputs=[edge("surface", "facts.precal")],
+    )
+
+
+def net_income_node():
+    """Decode the zero band on both disjoint maps."""
+    main, side = ["column", MAIN_MAP], ["column", SIDE_MAP]
+    amount = ["where", ["gt", main, 0], main, side]
+    return person_columns_node(
+        "self.net",
+        (MAIN_MAP, SIDE_MAP),
+        [
+            (
+                NET_INCOME,
+                "float64",
+                ["where", ["le", amount, float(SELF_ZERO_TOP)], 0.0, amount],
+            )
+        ],
+    )
+
+
+def contribution_on_net_node(closure):
+    """Charge the pinned rule on mapped net income with no further deduction."""
+    if closure is None:
+        closure = read(CLOSURE)
+    inputs = person_inputs(closure, SELF_EMPLOYED_PATH) - {COSTS, GROSS_INCOME}
+    return node(
+        "self.contribution",
+        "simulate.counterfactual@1",
+        population=FAMILY_BENEFITS,
+        sources=[RULESPEC],
+        inputs=[slice_("person", sorted(inputs | {NET_INCOME}))],
+        outputs=[owned("person", NET_CONTRIBUTION, "float64")],
+        params={
+            **bound(CONTRIBUTION_RULE),
+            "variables": [SELF_EMPLOYED],
+            "input_overrides": [
+                {
+                    "entity": "person",
+                    "column": GROSS_INCOME,
+                    "source_entity": "person",
+                    "source_column": NET_INCOME,
+                },
+                *zeros(COSTS),
+            ],
+            "output_coefficients": person_terms({NET_CONTRIBUTION: SELF_EMPLOYED}),
+        },
+    )
+
+
+def gross_income_node(tax):
+    """Add back the contribution once and refuse any charge on a side loss."""
+    net, charge, key = (
+        ["column", name] for name in (NET_INCOME, NET_CONTRIBUTION, SIDE_ORDER)
+    )
+    loss = ["and", ["gt", key, 0], ["gt", SIDE_OFFSET, key]]
+    invalid = ["and", loss, ["eq", ["and", ["eq", net, 0], ["eq", charge, 0]], False]]
+    gross = ["subtract", net, ["subtract", 0.0, charge]]
+    outputs = [
+        (GROSS_INCOME, "float64", ["where", invalid, stop_where(invalid), gross])
+    ]
+    if tax:
+        outputs.append((HAS_PROFIT, "bool", ["gt", ["column", GROSS_INCOME], 0]))
+    return person_columns_node(
+        "self.gross", (NET_INCOME, NET_CONTRIBUTION, SIDE_ORDER), outputs
+    )
+
+
+def income_nodes(state, closure, tax):
+    """The maps before work flags and the gross calculation after encoding."""
+    if state != SELF_INCOME:
+        return [], []
+    return [
+        income_order_node(),
+        income_map_node("main"),
+        income_map_node("side"),
+        net_income_node(),
+    ], [contribution_on_net_node(closure), gross_income_node(tax)]
+
+
+def inactive_flags_node(year, receipt, tax, *, income=False, pensions=False):
+    """Use the inactive tariff unless an activity or pension selects another."""
     reached, pay = ["column", PENSION_AGE], ["column", PAY[1]]
     receipts = {
         "all_past_pension_age": reached,
@@ -4089,16 +4401,36 @@ def inactive_flags_node(year, receipt, tax):
         "boundary": ["column", RECEIVES_PENSION],
     }
     pensioner = ["and", reached, ["column", RECEIPT]]
+    secondary, credit = True, False
+    reads = ["age", PAY[1], *([RECEIVES_PENSION] if receipt == "boundary" else [])]
+    if income:
+        main, side = ["column", MAIN_WORK_FLAG], ["column", SIDE_WORK_FLAG]
+        reads += [MAIN_WORK_FLAG, SIDE_WORK_FLAG]
+        if pensions and receipt != "boundary":
+            reads.append(RECEIVES_PENSION)
+        secondary = ["or", side, ["eq", main, False]]
+        credit = [
+            "and",
+            main,
+            ["ge", ["column", "age"], FIRST_ADULT_AGE],
+            ["eq", reached, False],
+            *(
+                [["eq", ["column", RECEIVES_PENSION], False]]
+                if pensions or receipt == "boundary"
+                else []
+            ),
+        ]
     outputs = [
         (PENSION_AGE, "bool", ["ge", ["column", "age"], pension_age_threshold(year)]),
         (RECEIPT, "bool", receipts[receipt]),
-        (SECONDARY, "bool", ["where", pensioner, False, True]),
+        (SECONDARY, "bool", ["where", pensioner, False, secondary]),
         ("people_with_pay", "int64", ["where", ["gt", pay, 0], 1, 0]),
-        (CREDIT_CONDITIONS, "bool", False),
+        (CREDIT_CONDITIONS, "bool", credit),
     ]
     if tax:
-        outputs += [(PENSIONER_AGE, "bool", reached), (HAS_PROFIT, "bool", False)]
-    reads = ["age", PAY[1], *([RECEIVES_PENSION] if receipt == "boundary" else [])]
+        outputs.append((PENSIONER_AGE, "bool", reached))
+        if not income:
+            outputs.append((HAS_PROFIT, "bool", False))
     return person_columns_node("work.flags", reads, outputs)
 
 
@@ -4124,11 +4456,12 @@ def work_flags_node(
     step gives a pension. The donor puts profits on some children, and Belgium
     requires self-employed people to be adults.
 
-    While Belgium's own draw says who is self-employed (``state``), the rules get no
-    self-employment, and inactive_flags_node takes the place of all this.
+    With the draw on, only the activity flags can select the main tariff.
     """
     if state != SELF_OFF:
-        return inactive_flags_node(year, receipt, tax)
+        return inactive_flags_node(
+            year, receipt, tax, income=state == SELF_INCOME, pensions=pensions
+        )
     reached = ["column", PENSION_AGE]
     pay = ["column", PAY[1]]
     # The kernel subtracts but doesn't add.
@@ -5560,6 +5893,31 @@ def check_rule_dates(bindings):
         )
 
 
+def describe_mapped_income(bindings, holdouts):
+    """Describe the switched-on suppliers in the generated copies."""
+    notes = {
+        CONTRIBUTION_RULE: (
+            "The work draw sets main activity. Employees with either signed component "
+            "nonzero have side activity. The pensioner tariff takes precedence. "
+            "The gross amount adds the contribution on mapped net income once."
+        ),
+        CREDIT_RULE: (
+            "The article 289ter credit requires main activity, adulthood, age below "
+            "pension age and no pension. The calculation omits other income and "
+            "the special cases for public workers and helping spouses."
+        ),
+    }
+    for binding in bindings["bindings"]:
+        if binding["id"] in notes:
+            binding["notes"] = notes[binding["id"]]
+    for row in holdouts["target_references"]:
+        if row["measure"] == GROSS_INCOME:
+            row["notes"] = (
+                "Held out of calibration. The Planning Bureau's net mixed income includes "
+                "returns on capital. The comparison uses mapped Belgian gross income."
+            )
+
+
 def documents():
     year = policy_year()
     assignment = read(ASSIGNMENT)
@@ -5593,6 +5951,13 @@ def documents():
     state = self_employment_state(precal, selection)
     # Parked rows too: turning them on must not be the first time that anyone looks.
     check_self_rows(precal)
+    if (
+        state == SELF_INCOME
+        and read(SELF_BANDS_NAME) != self_employment_bands_document()
+    ):
+        raise ValueError(
+            "The self-employment bands differ from the reviewed edges and tails."
+        )
     if state != SELF_OFF and not jobs:
         raise ValueError(
             "The self-employment step needs the job step: it first draws who has a "
@@ -5630,6 +5995,11 @@ def documents():
             "checks.json": checks,
             f"{holdouts}.json": compared[holdouts],
         }
+    if state == SELF_INCOME:
+        holdouts = "holdout_references"
+        describe_mapped_income(bindings, compared[holdouts])
+        merged[f"{RULES_BINDINGS}.json"] = bindings
+        merged[f"{holdouts}.json"] = compared[holdouts]
     pensions = pension_nodes(receipt, amounts, parked, state != SELF_OFF)
     work = []
     if not released:
@@ -5644,6 +6014,9 @@ def documents():
         )
         after = [row for row in pensions if row["population"] == FAMILY_BENEFITS]
         rules = work_rule_nodes(bindings, closure, mapping, runs)
+        maps, gross = income_nodes(state, closure, amounts)
+        # The encoder supplies the contribution rule's remaining inputs.
+        rules[1:1] = gross
         if amounts:
             # The share sits between the two runs of the pensioner file.
             *after, share, total = after
@@ -5651,6 +6024,7 @@ def documents():
             rules = [*rules[:second], share, *rules[second:], total]
         work = [
             *after,
+            *maps,
             work_flags_node(
                 year,
                 "boundary" if receipt else "all_past_pension_age",
@@ -5771,7 +6145,14 @@ def documents():
             if receipt
             else PENSION_WAIT,
             *([UNEMPLOYMENT_PENDING] if unemployment else []),
-            *([] if state == SELF_OFF else [MAIN_WORK_PENDING]),
+            *([MAIN_WORK_PENDING] if state == SELF_WHO else []),
+            *(
+                [
+                    "The income maps use the Belgian work draw and calibrated weights. The export leaves self-employment out."
+                ]
+                if state == SELF_INCOME
+                else []
+            ),
         ],
     }
     battery = next(row for row in graph["nodes"] if row["id"] == "be.gates.terminal")
@@ -5781,9 +6162,9 @@ def documents():
     validate_money(graph, money, read(AGING), year)
     check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))
     check_correction_nodes(graph, released, bindings, closure)
-    check_jobs_nodes(graph, jobs, receipts, state)
-    check_pension_nodes(graph, receipt, amounts, parked, state != SELF_OFF)
-    check_pension_reads(graph)
+    check_jobs_nodes(graph, jobs, receipts, state, closure)
+    check_pension_nodes(graph, receipt, amounts, parked, state != SELF_OFF, state=state)
+    check_pension_reads(graph, state, closure)
     check_unemployment_nodes(graph, unemployment, state)
     check_comparison_ancestry(graph, compared)
     check_calibration_reads(
@@ -5794,7 +6175,7 @@ def documents():
     validate_closure(graph, bindings, closure, mapping)
     validate_family_benefits(graph, bindings, closure, receipts, year)
     validate_other_bindings(graph, bindings, closure, runs)
-    check_money_inputs(graph, bindings, closure, mapping, money, runs)
+    check_money_inputs(graph, bindings, closure, mapping, money, runs, state=state)
     check_rule_dates(bindings)
     check_self_employment_state(graph, bindings, closure, mapping, precal, selection)
     return {

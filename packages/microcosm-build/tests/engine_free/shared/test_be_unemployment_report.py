@@ -738,7 +738,7 @@ def test_the_command_writes_one_new_file(tmp_path, capsys):
     path, out = tmp_path / "people.parquet", tmp_path / "report.json"
     person.to_parquet(path)
     off = ["--state", "off"]
-    for wrong in ([], ["--state", "income"]):
+    for wrong in ([], ["--state", "unknown"]):
         with pytest.raises(SystemExit):
             report.main([str(path), "--out", str(out), *wrong])
     with pytest.raises(ValueError, match="The state is 'who', but the person table"):
