@@ -31,6 +31,7 @@ from microcosm.build.us_runtime.joint_retirement import (
     RETIREMENT_COLUMNS,
     draw_joint_retirement_vectors,
 )
+from microcosm.build.us_runtime.puf_wages import RETURN_WAGE, restore_puf_wages
 from microcosm.build.us_runtime.scf_retirement import load_scf_retirement_donor
 from microcosm.build.us_runtime.support_provenance import (
     BASE_ASEC_SUPPORT_CHANNEL,
@@ -662,6 +663,7 @@ def _person_retirement_predictors(frame: Frame) -> pd.DataFrame:
     dependent_count = dependent.groupby(person["person_tax_unit_id"]).transform("sum")
     predictors["tax_unit_count_dependents"] = dependent_count.to_numpy(dtype=np.float64)
     predictors["employment_income"] = _numeric(
+        RETURN_WAGE,
         "employment_income_before_lsr",
         "WSAL_VAL",
     )
@@ -785,7 +787,10 @@ def with_us_retirement_contribution_inputs(
             person.attrs[key] = output.attrs[key]
         else:
             person.attrs.pop(key, None)
-    return frame.replace_tables(person=person)
+    result = frame.replace_tables(person=person)
+    if RETURN_WAGE in person:
+        result, _ = restore_puf_wages(result, time_period)
+    return result
 
 
 def retirement_participation(

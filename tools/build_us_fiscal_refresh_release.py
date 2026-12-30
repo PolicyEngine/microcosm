@@ -584,6 +584,7 @@ from microcosm.build.us_runtime.post_export_requests import (
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     assert_puf_capital_gains_tail_survives_selection,
 )
+from microcosm.build.us_runtime.puf_wages import RETURN_WAGE
 from microcosm.build.us_runtime.qrf_tail_exclusions import (
     US_QRF_TAIL_EXCLUSION_REGISTER_PATH,
     us_qrf_tail_reviewed_exclusions,
@@ -4409,6 +4410,21 @@ def _download_base_h5() -> Path:
     from microcosm.data import download
 
     return Path(download("us", 2024))
+
+
+def _finish_puf_wage_refresh(frame: Frame, artifact_root: Path | None) -> Frame:
+    """Keep the saved predictor in the base only and require a fresh receipt."""
+    person = frame.table("person")
+    if RETURN_WAGE not in person:
+        return frame
+    receipt = person.attrs.pop("puf_wage_add_back", None)
+    if receipt is None:
+        raise ValueError("Missing PUF wage receipt after retirement refresh.")
+    if artifact_root is not None:
+        (artifact_root / "puf_wage_add_back.json").write_text(
+            json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n"
+        )
+    return frame.replace_tables(person=person.drop(columns=RETURN_WAGE))
 
 
 def _load_frame(path: Path, *, expected_sha256: str | None = None) -> Frame:
@@ -22879,6 +22895,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             time_period=PERIOD,
             scf_full_extract=args.scf_full_extract,
         )
+    base_frame = _finish_puf_wage_refresh(
+        base_frame, artifact_root if dry_run is None else None
+    )
     _national_check(
         "national.retirement_contributions",
         base_frame,

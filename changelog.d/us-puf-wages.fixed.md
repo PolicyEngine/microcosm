@@ -1,0 +1,1 @@
+US base builds can opt into restoring traditional 401(k) and 403(b) deferrals to copied filers’ gross pay so taxable wages keep the return amount. Survey wages and the default build are unchanged (#1191).

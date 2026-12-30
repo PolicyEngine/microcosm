@@ -305,6 +305,7 @@ from microcosm.build.us_runtime.puf_support import (
     US_PERSON_REFERENCE_ID_COLUMNS,
     with_us_survey_rental_on_line_26,
 )
+from microcosm.build.us_runtime.puf_wages import restore_puf_wages
 from microcosm.build.us_runtime.support_half_levels import us_support_half_levels_gate
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
 from microcosm.build.us_runtime.unit_placement import split_by_weights
@@ -862,6 +863,10 @@ def _validate_block_v1_args(
 def _validate_common_args(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> argparse.Namespace:
+    wage_setting = os.environ.get("MICROCOSM_US_PUF_WAGE_ADD_BACK", "0")
+    if wage_setting not in ("0", "1"):
+        parser.error("MICROCOSM_US_PUF_WAGE_ADD_BACK must be 0 or 1")
+    args.puf_wage_add_back = wage_setting == "1"
     if args.asec_max_households is not None and args.asec_max_households < 1:
         # The ASEC pool keeps the first N households of each source, so 0
         # would keep none and a negative value would drop them from the end.
@@ -2282,6 +2287,8 @@ def _stage_run_config(args: argparse.Namespace) -> dict[str, object]:
         "thread_environment": thread_environment,
         "without_block_ladder": bool(args.without_block_ladder),
     }
+    if getattr(args, "puf_wage_add_back", False):
+        config["puf_wage_add_back"] = True
     if _checks_mode(args) != "enforce":
         # Recorded only off the default, so a run config locked before
         # --checks existed still resumes at enforce, and a resume must use
@@ -2574,9 +2581,12 @@ def _write_policyengine_dataset(
     args: argparse.Namespace,
     frame: Frame,
     output_h5: Path,
-) -> None:
-    """Write the export, canonicalizing only test-harness timestamp metadata."""
+) -> dict[str, object] | None:
+    """Keep the donor-level checks on return wages in both execution paths."""
 
+    receipt = None
+    if getattr(args, "puf_wage_add_back", False):
+        frame, receipt = restore_puf_wages(frame, args.target_year)
     deterministic = bool(getattr(args, "equivalence_deterministic_h5_metadata", False))
     with _without_pytables_leaf_timestamps(deterministic):
         PolicyEngineUSEngine().write_dataset(
@@ -2584,6 +2594,7 @@ def _write_policyengine_dataset(
             output_h5,
             period=args.target_year,
         )
+    return receipt
 
 
 def _with_asec_labor_force_status_source(
@@ -3280,7 +3291,7 @@ def _run_all_steps(
     # The check run decides its last stages, and writes its results, before
     # the export: a build its checks stop writes no base.
     _finish_check_run()
-    _write_policyengine_dataset(args, imputed, output_h5)
+    wage_receipt = _write_policyengine_dataset(args, imputed, output_h5)
     if household_location is not None:
         import h5py
 
@@ -3315,6 +3326,7 @@ def _run_all_steps(
         frame_columns=_frame_column_inventory(imputed),
     )
     summary = {
+        **({"puf_wage_add_back": wage_receipt} if wage_receipt else {}),
         "base_source": base_source,
         "base_h5": (str(args.base_h5.resolve()) if args.base_h5 is not None else None),
         "base_sha256": _sha256(args.base_h5) if args.base_h5 is not None else None,
@@ -4939,7 +4951,7 @@ def _export_staged_result(
     out_dir.mkdir(parents=True, exist_ok=True)
     output_h5 = out_dir / _dataset_filename(args.target_year)
     summary_path = out_dir / _summary_filename(args.target_year)
-    _write_policyengine_dataset(args, frame, output_h5)
+    wage_receipt = _write_policyengine_dataset(args, frame, output_h5)
     household_location: dict[str, object] | None = None
     if _is_block_v1(args):
         household_location = stage_metadata[HOUSEHOLD_LOCATION_STAGE_NAME][
@@ -5040,6 +5052,7 @@ def _export_staged_result(
         )
 
     summary: dict[str, object] = {
+        **({"puf_wage_add_back": wage_receipt} if wage_receipt else {}),
         "base_source": source["base_source"],
         "base_h5": (
             source["base_source"].get("path")
