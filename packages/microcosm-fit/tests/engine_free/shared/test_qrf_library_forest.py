@@ -11,9 +11,11 @@ the draws pass ``interpolation="linear"``, the definition 1.4 used by default.
 These tests pin that the fit builds the library's own class and that a pickled
 ``_Forest`` loads as it; that each tree stores exactly its bootstrap draws,
 without padding; that every grid prediction behind a draw asks for linear
-interpolation, which here gives other values than the library's default; and
-that a missing predictor value among the rows a forest is grown on is still
-refused, as quantile-forest 1.4.2 refused it, although 1.5 would fit with it.
+interpolation, which here gives other values than the library's default; that
+the draw passes the library the rows sorted by their feature values, which
+changes no draw and no located quantile; and that a missing predictor value
+among the rows a forest is grown on is still refused, as quantile-forest 1.4.2
+refused it, although 1.5 would fit with it.
 """
 
 from __future__ import annotations
@@ -43,7 +45,11 @@ def _donors() -> tuple[np.ndarray, np.ndarray]:
     return predictors, target
 
 
-def _fitted_forest(predictors: np.ndarray | None = None) -> qrf._Forest:
+def _fitted_forest(
+    predictors: np.ndarray | None = None,
+    *,
+    max_samples_leaf: int | None = None,
+) -> qrf._Forest:
     donor_predictors, target = _donors()
     if predictors is None:
         predictors = donor_predictors
@@ -54,7 +60,7 @@ def _fitted_forest(predictors: np.ndarray | None = None) -> qrf._Forest:
         None,
         seed=SEED,
         n_estimators=N_ESTIMATORS,
-        max_samples_leaf=None,
+        max_samples_leaf=max_samples_leaf,
         rng=np.random.default_rng(SEED),
     )
 
@@ -147,6 +153,74 @@ def test_the_draw_predicts_the_grid_with_linear_interpolation(
     assert drawn.tobytes() == expected.tobytes()
     library_default = np.asarray(library_predict(features, quantiles=grid))
     assert library_default.tobytes() != linear.tobytes()
+
+
+def test_the_draw_queries_the_library_in_sorted_row_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The library receives the rows sorted by the fitted columns, in turn.
+
+    The first fitted column is the first sort key and each later one breaks
+    ties, so rows that reach the same leaves are read one after another. The
+    coarse recipients tie often, and tied rows keep their given order.
+    """
+    forest = _fitted_forest()
+    library_predict = forest.model.predict
+    received_rows: list[np.ndarray] = []
+
+    def recording_predict(features, *args, **kwargs):
+        received_rows.append(np.array(features, dtype=np.float64, copy=True))
+        return library_predict(features, *args, **kwargs)
+
+    monkeypatch.setattr(forest.model, "predict", recording_predict)
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    recipients = _recipients()
+    features = recipients.to_numpy()
+    sorted_rows = features[np.lexsort(features.T[::-1])]
+
+    forest.draw(recipients, _quantiles(len(recipients)))
+
+    assert len(received_rows) > 1
+    assert sorted_rows.tobytes() != features.tobytes()
+    assert np.concatenate(received_rows).tobytes() == sorted_rows.tobytes()
+
+
+@pytest.mark.parametrize("workers", ["1", "3"])
+@pytest.mark.parametrize("max_samples_leaf", [None, 1])
+def test_sorted_queries_keep_every_draw_and_position(
+    max_samples_leaf: int | None,
+    workers: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each row's draw and located quantile are read from its own grid row.
+
+    The expected values read the library's grid predicted for the rows in the
+    caller's order, so querying the rows sorted changes no byte. A leaf cap of
+    1 takes quantile-forest's NumPy path; no cap takes its compiled one, which
+    every larger cap takes too.
+    """
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", workers)
+    forest = _fitted_forest(max_samples_leaf=max_samples_leaf)
+    recipients = _recipients()
+    shuffle = np.random.default_rng(SEED + 3).permutation(len(recipients))
+    shuffled = recipients.iloc[shuffle]
+    quantiles = _quantiles(len(shuffled))
+    placement = np.random.default_rng(SEED + 4).random(len(shuffled))
+    grid = np.asarray(
+        forest.model.predict(
+            shuffled.to_numpy(),
+            quantiles=list(qrf._QUANTILE_GRID),
+            interpolation="linear",
+        )
+    )
+
+    drawn = forest.draw(shuffled, quantiles)
+    located = forest.quantile_positions(shuffled, drawn, placement)
+
+    expected_draws = qrf._interp_rows(quantiles, qrf._QUANTILE_GRID, grid)
+    assert drawn.tobytes() == expected_draws.tobytes()
+    expected_located = qrf._locate_rows(drawn, placement, qrf._QUANTILE_GRID, grid)
+    assert located.tobytes() == expected_located.tobytes()
 
 
 def test_a_missing_predictor_value_is_refused_before_the_forest_grows() -> None:
