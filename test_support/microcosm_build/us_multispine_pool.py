@@ -251,7 +251,7 @@ def _prior_year_source_frame() -> Frame:
             "age": [30.0, 31.0, 40.0, 41.0],
             "is_female": [False, False, True, True],
             "has_esi": [True, True, False, False],
-            "tax_unit_role_input": ["PRIMARY"] * 4,
+            "tax_unit_role_input": ["HEAD"] * 4,
             "employment_income_before_lsr": [100.0, 200.0, 300.0, 400.0],
             "self_employment_income_before_lsr": [-20.0, 30.0, 40.0, -50.0],
             "SS_VAL": [0.0, 0.0, 10.0, 10.0],

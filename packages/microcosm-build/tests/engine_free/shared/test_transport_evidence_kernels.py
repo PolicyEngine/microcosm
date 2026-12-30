@@ -278,6 +278,9 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#2105: us_runtime.puf_support reads tax-unit roles with
         # us_runtime.unit_placement.
         "microcosm.build.us_runtime.unit_placement",
+        # microcosm#2105: five survey steps of us_runtime write their person
+        # draws with us_runtime.puf_person_draws.
+        "microcosm.build.us_runtime.puf_person_draws",
         # microcosm#2245: the us_runtime package imports the disability-months
         # stage.
         "microcosm.build.us_runtime.ssdi_medicare_months",

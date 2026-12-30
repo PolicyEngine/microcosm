@@ -225,6 +225,7 @@ _SPINE_BLIND_OPERATOR_MODULES = (
     "other_health_insurance.py",
     "post_transfer_calibration.py",
     "prior_year_income.py",
+    "puf_person_draws.py",
     "qbi_inputs.py",
     "retirement_contributions.py",
     "retirement_distributions.py",
@@ -4345,8 +4346,10 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # record names the pool's receipts use, came.
         # 97 adds the SCF retirement reader, the joint donor draw and
         # education_tuition.py, which places both education credits.
-        assert len(runtime_graph) == 97, (
-            f"{tool.name} must reach the pinned 97-module runtime graph; "
+        # 98 adds puf_person_draws.py, which writes the person draws of five
+        # survey steps on copied heads and spouses only (#2105).
+        assert len(runtime_graph) == 98, (
+            f"{tool.name} must reach the pinned 98-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (

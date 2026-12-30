@@ -326,6 +326,7 @@ _DIRECT_KERNEL_MODULES = (
     "microcosm.build.us_runtime.prior_year_income",
     "microcosm.build.us_runtime.puf_aggregate_records",
     "microcosm.build.us_runtime.puf_capital_gains_tail",
+    "microcosm.build.us_runtime.puf_person_draws",
     "microcosm.build.us_runtime.puf_qrf_chain",
     "microcosm.build.us_runtime.puf_source_agi",
     "microcosm.build.us_runtime.puf_support",
