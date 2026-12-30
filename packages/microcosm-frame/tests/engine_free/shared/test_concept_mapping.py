@@ -868,16 +868,31 @@ class TestDecodeGuards:
         np.testing.assert_array_equal(self._decode_rent([a, b, 0.0]), [0.0, a + b, 0.0])
 
     @pytest.mark.parametrize(
-        "costs",
-        [
-            [np.nan, 5.0, np.nan],
-            [None, 5.0, None],
-            pd.array([pd.NA, 5.0, pd.NA], dtype="Float64"),
-        ],
+        "column", ["pre_subsidy_rent", "home_mortgage_interest", "real_estate_taxes"]
     )
-    def test_blank_costs_keep_current_behaviour_pending_1701(self, costs) -> None:
-        """Pin current behaviour temporarily. #1701 leaves the final blank policy open."""
-        np.testing.assert_array_equal(self._decode_rent(costs), [0.0, 5.0, 0.0])
+    @pytest.mark.parametrize("other", [5.0, np.nan], ids=["partial", "all_blank"])
+    @pytest.mark.parametrize(
+        "blank,dtype", [(np.nan, float), (None, object), (pd.NA, "Float64")]
+    )
+    def test_blank_household_costs_are_refused(
+        self, column, other, blank, dtype
+    ) -> None:
+        from microcosm.frame.adapters.policyengine_us_concepts import (
+            POLICYENGINE_US_CONCEPT_MAPPING,
+        )
+
+        tables = {
+            "person": pd.DataFrame(
+                {
+                    "person_id": [1, 2],
+                    "person_household_id": [1, 1],
+                    column: pd.Series([blank, other], dtype=dtype),
+                }
+            ),
+            "household": pd.DataFrame({"household_id": [1]}),
+        }
+        with pytest.raises(ValueError, match=column):
+            POLICYENGINE_US_CONCEPT_MAPPING.decode(tables)
 
     def test_a_whole_number_concept_refuses_fractions(self) -> None:
         mapping = _mapping([_binding()])

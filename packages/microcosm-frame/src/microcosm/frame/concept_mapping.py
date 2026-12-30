@@ -2735,14 +2735,15 @@ def _invert(
             )
         ):
             raise ValueError(f"Column {first.engine_input!r} contains complex costs.")
-        if source.isin([np.inf, -np.inf]).any():
+        amounts = source.to_numpy(dtype=np.float64, na_value=np.nan)
+        if np.isinf(amounts).any():
             raise ValueError(f"Column {first.engine_input!r} contains infinite costs.")
-        sums = (
-            pd.Series(source.to_numpy(dtype=np.float64))
-            .groupby(person[_PERSON_HOUSEHOLD_ID].to_numpy())
-            .sum()
-        )
-        return sums.reindex(household[_HOUSEHOLD_ID].to_numpy()).fillna(0.0).to_numpy()
+        if np.isnan(amounts).any():
+            raise ValueError(f"Column {first.engine_input!r} contains missing costs.")
+        sums = pd.Series(amounts).groupby(person[_PERSON_HOUSEHOLD_ID].to_numpy()).sum()
+        return sums.reindex(
+            household[_HOUSEHOLD_ID].to_numpy(), fill_value=0.0
+        ).to_numpy()
     if isinstance(transform, RelationshipRole):
         flagged = person.loc[
             source.to_numpy(dtype=bool), [_PERSON_HOUSEHOLD_ID, _PERSON_ID]
