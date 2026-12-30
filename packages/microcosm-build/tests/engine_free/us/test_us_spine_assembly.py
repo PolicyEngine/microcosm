@@ -599,3 +599,73 @@ def test_three_spine_output_is_invariant_across_all_input_permutations() -> None
         assert result.mass_log == baseline.mass_log
 
     assert len(seen_orders) == 6
+
+
+@pytest.mark.parametrize("dtype", ["int64", "uint64", "Int64", "UInt64"])
+def test_padded_integer_codes_round_trip_through_hdf(dtype, tmp_path):
+    asec = _asec_frame()
+    asec = asec.replace_tables(
+        household=asec.table("household").assign(
+            code=pd.Series([2**53, 1], dtype=dtype)
+        )
+    )
+    acs = _acs_frame()
+    acs = acs.replace_tables(
+        household=acs.table("household").assign(other=pd.Series([pd.NA], dtype="Int64"))
+    )
+    assembled = assemble_spines(
+        {"asec": asec, "acs": acs},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    codes = assembled.table("household")[["code", "other", "state_fips"]]
+    assert codes["state_fips"].dtype == np.int64
+    assert codes["other"].dtype == np.float64
+    assert codes["other"].isna().all()
+    assert_series_equal(codes["code"], pd.Series([2**53, 1, np.nan], name="code"))
+    path = tmp_path / "codes.h5"
+    codes.to_hdf(path, key="codes", format="table")
+    assert_frame_equal(pd.read_hdf(path, key="codes"), codes)
+
+
+@pytest.mark.parametrize("value", [-(2**53) - 1, 2**53 + 1, 2**64 - 1])
+def test_padded_integer_codes_reject_precision_loss(value):
+    acs = _acs_frame()
+    acs = acs.replace_tables(person=acs.table("person").assign(raw_code=[value]))
+    with pytest.raises(ValueError, match=r"raw_code.*2\*\*53"):
+        assemble_spines(
+            {"asec": _asec_frame(), "acs": acs},
+            household_mass_shares={"asec": 0.5, "acs": 0.5},
+        )
+
+
+def _family_spine() -> Frame:
+    frame = _acs_frame()
+    tables = {entity: frame.table(entity) for entity in frame.entities}
+    tables["person"] = pd.concat([tables["person"]] * 3, ignore_index=True).assign(
+        person_id=[1, 2, 3],
+        age=[41, 40, 8],
+        parent_1_id=[0, 0, 1],
+        parent_2_id=[0, 0, 2],
+    )
+    return Frame(
+        tables,
+        US_SCHEMA,
+        {"household": frame.weights_for("household")},
+        pd.Series(["acs_2024_1yr"] * 3),
+    )
+
+
+def test_padded_parent_ids_remain_exact_in_large_puf_clones():
+    family = _family_spine()
+    family = family.replace_tables(
+        person=family.table("person").assign(
+            person_id=[1, 2, PUF_SUPPORT_MAX_CLONE_SAFE_SOURCE_ID]
+        )
+    )
+    assembled = assemble_spines(
+        {"asec": family, "acs": _acs_frame()},
+        household_mass_shares={"asec": 0.5, "acs": 0.5},
+    )
+    people = clone_us_frame_for_puf_support(assembled).table("person")
+    assert people["parent_1_id"].dtype == np.int64
+    assert people["parent_1_id"].tolist() == [0, 0, 1, 0, 0, 0, 10**16 + 1, 0]

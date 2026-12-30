@@ -3484,6 +3484,12 @@ def _clone_preassembled_entity_table(
             id_multiplier=id_multiplier,
         )
     for column in reference_columns:
+        # A padded float native column would round large detail IDs on concat.
+        native[column] = _remap_person_reference_ids(
+            native[column].to_numpy(),
+            clone_index=0,
+            id_multiplier=id_multiplier,
+        )
         detail[column] = _remap_person_reference_ids(
             detail[column].to_numpy(),
             clone_index=PUF_TAX_DETAIL_CLONE_INDEX,

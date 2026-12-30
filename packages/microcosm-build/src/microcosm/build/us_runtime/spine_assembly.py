@@ -62,7 +62,9 @@ def assemble_spines(
 
     Source frames must already use the same US schema and column dtypes for
     every column they share.  Source-specific columns are carried with missing
-    values on other sources.  Measured values in the inputs are copied without
+    values on other sources. Padded integer columns use float64 with NaN for
+    table-format HDF. Values outside the exact integer range are rejected.
+    Measured values in the inputs are copied without
     modification; only structural IDs can be remapped to avoid collisions.
 
     Args:
@@ -344,6 +346,12 @@ def _column_dtypes(
             table = frames[channel].table(entity)
             for column in table:
                 dtypes.setdefault(column, table[column].dtype)
+        for column, dtype in dtypes.items():
+            if pd.api.types.is_integer_dtype(dtype) and any(
+                column not in frames[channel].table(entity)
+                for channel in ordered_channels
+            ):
+                dtypes[column] = np.dtype(np.float64)
         spine_source_id, source_id, support_channel, clone_index = (
             _support_metadata_columns(entity)
         )
@@ -449,6 +457,19 @@ def _align_table(
                 dtype=dtypes[column],
                 index=aligned.index,
             )
+        elif dtypes[column] == np.dtype(np.float64) and pd.api.types.is_integer_dtype(
+            aligned[column].dtype
+        ):
+            # Check after remapping, since a person offset can cross the bound.
+            values = aligned[column].dropna()
+            if not values.empty and (
+                int(values.min()) < -(2**53) or int(values.max()) > 2**53
+            ):
+                raise ValueError(
+                    f"Cannot pad {column!r} as float64 with NaN for missing "
+                    "spines: values beyond +/-2**53 may lose precision."
+                )
+            aligned[column] = aligned[column].astype(np.float64)
     return aligned.loc[:, columns]
 
 

@@ -387,6 +387,9 @@ POOL_STAGE_CHECKPOINT_SCHEMA_VERSION = 1
 # ledger; changing string values or the canonical logical dtype policy does.
 POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION = 13
 
+# Bind both checkpoint paths to the padded integer and clone reference types.
+_SPINE_INTEGER_CONTRACT = "float64_nan_exact_int64_clone_references"
+
 _PRIMARY_QRF_N_ESTIMATORS = 100
 _ACS_TRANSFER_N_ESTIMATORS = 100
 _PRIMARY_QRF_INPUT_BINDING_FILENAME = "pool-input-binding.json"
@@ -1845,6 +1848,7 @@ def _pool_checkpoint_base_identity(
             for role, pin in sorted(verified_inputs.items())
         },
         "pool_code": {
+            "spine_integer_contract": _SPINE_INTEGER_CONTRACT,
             "acs_bedroom_contract": acs_bedroom_contract_identity(),
             "operator_order": list(POOL_OPERATOR_ORDER),
             "household_mass_shares": dict(POOL_HOUSEHOLD_MASS_SHARES),
@@ -2098,6 +2102,7 @@ def _stacked_checkpoint_base_identity(
         "geography_assignment": geography,
         "stacked_authority": stacked_spine_authority_receipt(),
         "pool_code": {
+            "spine_integer_contract": _SPINE_INTEGER_CONTRACT,
             "acs_bedroom_contract": acs_bedroom_contract_identity(),
             "operator_order": list(_stacked_operator_order_for_contract(geography)),
             "pre_clone_source_operator_order": list(

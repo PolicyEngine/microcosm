@@ -4077,3 +4077,12 @@ def test_post_operator_checkpoint_without_parent_ids_is_stale(
         )
         == []
     )
+
+
+def test_pool_checkpoint_binds_spine_integer_contract(pool_tool, tmp_path, monkeypatch):
+    def digest():
+        return _checkpoint_fixture_store(pool_tool, tmp_path).base_identity_sha256
+
+    current = digest()
+    monkeypatch.setattr(pool_tool, "_SPINE_INTEGER_CONTRACT", "object_padding")
+    assert digest() != current
