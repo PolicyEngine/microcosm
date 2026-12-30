@@ -335,8 +335,16 @@ step.
    absolute and relative differences without identifying individual households.
    Relative differences divide by the absolute multi-year value. Matching
    zeros give zero. A nonzero difference against zero gives an unbounded
-   relative difference, written as `null`. **Differences have no pass/fail
-   limit.** The full simulation still runs without sidecars. The report and
+   relative difference, written as `null`.
+
+   For each measure the evidence also counts households whose absolute
+   difference exceeds one dollar and gives their share of total household
+   weight. Across all batches it sums published minus multi-year values
+   and the absolute differences, using the year's own household weights.
+   Each weighted sum is also divided by the weighted multi-year national
+   total for that measure. Both shares are `null` when that total is zero.
+   **None of these differences has a pass/fail limit.**
+   The full simulation still runs without sidecars. The report and
    evidence summarize the comparison in `household_measures.status` as
    `not_run` or `passed`. If a required pair is missing or a comparison
    fails, the evidence says `failed` and the runner writes no report.

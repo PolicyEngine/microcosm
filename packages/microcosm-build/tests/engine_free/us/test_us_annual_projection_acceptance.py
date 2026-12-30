@@ -1273,3 +1273,48 @@ def test_no_record_ids(inputs, sidecars, capsys, damage):
         evidence += inputs["report"].read_text()
     output = capsys.readouterr()
     assert "90000000" not in evidence + output.err + output.out
+
+
+@pytest.mark.parametrize("size", [3, 1, 2, 5])
+def test_weighted_differences(inputs, tmp_path, size):
+    tables, year = measures.read_h5_tables(inputs["root"] / f"{LOCAL_DATASET_KEY}.h5")
+    households = tables["household"]
+    households["household_weight"] = [1.0, 2.0, 3.0, 4.0, 5.0]
+    reference = np.array([10.0, 20.0, 0.0, 10.0, 10.0])
+
+    def calculate(batch, year):
+        values = _calculate(batch, year)
+        ids = batch["household"]["household_id"].to_numpy()
+        values["employment_income"] = reference[ids - 1]
+        return values
+
+    table = measures.assemble_household_measures(
+        households["household_id"].to_numpy(), year, calculate(tables, year)
+    )
+    table["earnings"] += [2, 0, 3, 1, -4]
+    path = tmp_path / "published.csv.gz"
+    measures.write_sidecar(table.iloc[::-1], path)
+    evidence = {}
+    runtime_impl._score_batches(tables, year, calculate, size, path, evidence)
+    assert evidence["batches"] == math.ceil(5 / size)
+    comparison = evidence["household_measures"]
+    assert comparison["differences_gated"] is False
+    records = comparison["measures"]
+    # Reference = 10 + 40 + 0 + 40 + 50. Weighted differences are
+    # 2, 0, 9, 4, -20. The fourth contributes to sums only.
+    assert records["earnings"] == {
+        "max_absolute_difference": {"value": 4.0000},
+        "max_relative_difference": {"value": None},
+        "households_over_one_dollar": 3,
+        "weight_over_one_dollar": 9,
+        "weighted_share_over_one_dollar": 9 / 15,
+        "weighted_reference_total": 140.0000,
+        "weighted_difference": -5.0000,
+        "weighted_absolute_difference": 35.0000,
+        "weighted_difference_share": -5 / 140,
+        "weighted_absolute_difference_share": 35 / 140,
+    }
+    benefits = records["household_benefits"]
+    assert benefits["weighted_reference_total"] == 0
+    assert benefits["weighted_difference_share"] is None
+    assert benefits["weighted_absolute_difference_share"] is None

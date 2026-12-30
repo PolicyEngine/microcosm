@@ -79,9 +79,9 @@ def _annual_batch(
 
 
 def _compare_measures(
-    sidecar: pd.DataFrame, calculated: pd.DataFrame, maxima: dict
+    sidecar: pd.DataFrame, calculated: pd.DataFrame, weights: np.ndarray, records: dict
 ) -> None:
-    """Update the two independent maxima per measure, retaining the first tie."""
+    """Accumulate annual totals and independent maxima in household order."""
     ids = calculated[measures.HOUSEHOLD_ID]
     shipped = sidecar.reindex(ids)
     if shipped.isna().any().any():
@@ -89,7 +89,8 @@ def _compare_measures(
     for name in (*measures.MEASURES, *measures.COMPONENT_VARIABLES):
         reference = calculated[name].to_numpy()
         with np.errstate(divide="ignore", over="ignore"):
-            absolute = np.abs(shipped[name].to_numpy() - reference)
+            difference = shipped[name].to_numpy() - reference
+            absolute = np.abs(difference)
             # Matching zeros differ by zero. A miss against zero is unbounded.
             relative = np.divide(
                 absolute,
@@ -97,7 +98,22 @@ def _compare_measures(
                 out=np.zeros_like(absolute),
                 where=absolute != 0,
             )
-        record = maxima.setdefault(name, {})
+        record = records.setdefault(
+            name,
+            {
+                "households_over_one_dollar": 0,
+                "weight_over_one_dollar": 0.0,
+                "weighted_difference": 0.0,
+                "weighted_absolute_difference": 0.0,
+                "weighted_reference_total": 0.0,
+            },
+        )
+        over = absolute > 1
+        record["households_over_one_dollar"] += int(over.sum())
+        record["weight_over_one_dollar"] += float(weights[over].sum())
+        record["weighted_difference"] += float((weights * difference).sum())
+        record["weighted_absolute_difference"] += float((weights * absolute).sum())
+        record["weighted_reference_total"] += float((weights * reference).sum())
         for field, errors in (
             ("max_absolute_difference", absolute),
             ("max_relative_difference", relative),
@@ -237,7 +253,8 @@ def _score_batches(tables, year, calculate, batch_households, sidecar_path, evid
             calculated = measures.assemble_household_measures(
                 batch["household"][measures.HOUSEHOLD_ID].to_numpy(), year, values
             )
-            _compare_measures(sidecar, calculated, comparison["measures"])
+            weights = batch["household"]["household_weight"].to_numpy(dtype=float)
+            _compare_measures(sidecar, calculated, weights, comparison["measures"])
         evidence["batches"] += 1
         print(
             f"{year} batch {evidence['batches']}/{total} in {elapsed:.1f} s",
@@ -247,4 +264,14 @@ def _score_batches(tables, year, calculate, batch_households, sidecar_path, evid
     if any(count != n for count in evidence["finite_households"].values()):
         raise ValueError("The engine did not score every household")
     if sidecar is not None:
+        total_weight = float(tables["household"]["household_weight"].sum())
+        for record in comparison["measures"].values():
+            record["weighted_share_over_one_dollar"] = (
+                record["weight_over_one_dollar"] / total_weight
+            )
+            reference = record["weighted_reference_total"]
+            for field in ("weighted_difference", "weighted_absolute_difference"):
+                record[f"{field}_share"] = (
+                    record[field] / reference if reference else None
+                )
         comparison["status"] = "recorded"
