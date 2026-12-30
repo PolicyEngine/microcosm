@@ -30,16 +30,23 @@ from quantile_forest import RandomForestQuantileRegressor
 from microcosm.fit import qrf
 
 PREDICTORS = ("first", "second", "third")
+#: More columns than the draw's sort key, so that a fifth column tells a key of
+#: the first four columns from a key of every column.
+SIX_PREDICTORS = ("first", "second", "third", "fourth", "fifth", "sixth")
+#: The draw sorts the rows it queries by this many leading fitted columns.
+SORT_KEY_COLUMNS = 4
 DONOR_ROWS = 600
 N_ESTIMATORS = 6
 SEED = 13
 
 
-def _donors() -> tuple[np.ndarray, np.ndarray]:
+def _donors(
+    columns: tuple[str, ...] = PREDICTORS,
+) -> tuple[np.ndarray, np.ndarray]:
     """Coarse predictors, so leaves hold several donor rows, and a target."""
 
     generator = np.random.default_rng(SEED)
-    predictors = generator.integers(0, 8, size=(DONOR_ROWS, len(PREDICTORS)))
+    predictors = generator.integers(0, 8, size=(DONOR_ROWS, len(columns)))
     predictors = predictors.astype(np.float64)
     target = np.exp(generator.normal(2.5, 0.6, DONOR_ROWS)) + predictors[:, 0]
     return predictors, target
@@ -49,14 +56,15 @@ def _fitted_forest(
     predictors: np.ndarray | None = None,
     *,
     max_samples_leaf: int | None = None,
+    columns: tuple[str, ...] = PREDICTORS,
 ) -> qrf._Forest:
-    donor_predictors, target = _donors()
+    donor_predictors, target = _donors(columns)
     if predictors is None:
         predictors = donor_predictors
     return qrf._fit_forest(
         predictors,
         target,
-        PREDICTORS,
+        columns,
         None,
         seed=SEED,
         n_estimators=N_ESTIMATORS,
@@ -65,10 +73,10 @@ def _fitted_forest(
     )
 
 
-def _recipients() -> pd.DataFrame:
+def _recipients(columns: tuple[str, ...] = PREDICTORS) -> pd.DataFrame:
     generator = np.random.default_rng(SEED + 1)
-    values = generator.integers(0, 8, size=(200, len(PREDICTORS)))
-    return pd.DataFrame(values.astype(np.float64), columns=list(PREDICTORS))
+    values = generator.integers(0, 8, size=(200, len(columns)))
+    return pd.DataFrame(values.astype(np.float64), columns=list(columns))
 
 
 def _quantiles(rows: int) -> np.ndarray:
@@ -155,16 +163,22 @@ def test_the_draw_predicts_the_grid_with_linear_interpolation(
     assert library_default.tobytes() != linear.tobytes()
 
 
+@pytest.mark.parametrize(
+    "columns", [PREDICTORS, SIX_PREDICTORS], ids=["3-columns", "6-columns"]
+)
 def test_the_draw_queries_the_library_in_sorted_row_order(
-    monkeypatch: pytest.MonkeyPatch,
+    columns: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The library receives the rows sorted by the fitted columns, in turn.
+    """The library receives the rows sorted by the first four fitted columns.
 
-    The first fitted column is the first sort key and each later one breaks
+    The first fitted column is the first sort key and the next three break
     ties, so rows that share their leading values are queried one after
-    another. The coarse recipients tie often, so every column takes part.
+    another; rows equal in all four keep the caller's order. With six columns,
+    rows that tie in the first four differ in a later one, so the received
+    order tells the four-column key from a key of every column. With three
+    columns, every column is a key.
     """
-    forest = _fitted_forest()
+    forest = _fitted_forest(columns=columns)
     library_predict = forest.model.predict
     received_rows: list[np.ndarray] = []
 
@@ -174,14 +188,18 @@ def test_the_draw_queries_the_library_in_sorted_row_order(
 
     monkeypatch.setattr(forest.model, "predict", recording_predict)
     monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
-    recipients = _recipients()
+    recipients = _recipients(columns)
     features = recipients.to_numpy()
-    sorted_rows = features[np.lexsort(features.T[::-1])]
+    key = features[:, :SORT_KEY_COLUMNS]
+    sorted_rows = features[np.lexsort(key.T[::-1])]
+    sorted_by_every_column = features[np.lexsort(features.T[::-1])]
 
     forest.draw(recipients, _quantiles(len(recipients)))
 
     assert len(received_rows) > 1
     assert sorted_rows.tobytes() != features.tobytes()
+    if len(columns) > SORT_KEY_COLUMNS:
+        assert sorted_rows.tobytes() != sorted_by_every_column.tobytes()
     assert np.concatenate(received_rows).tobytes() == sorted_rows.tobytes()
 
 
