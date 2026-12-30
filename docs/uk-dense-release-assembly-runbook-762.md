@@ -64,7 +64,7 @@ command resumes a stopped run:
 | `local-signoff-verify` | only after build 2: [Verify build 2](#verify-build-2), into `local-signoff-verify/` | its result is `ok` and names build 2 |
 | `local-candidate-preflight` | [§3](#3-pre-flight-the-finished-run) on the final build (build 2 after a sign-off, else build 1) | it passed on the same folder and results |
 | `local-assembly` | [§4](#4-assemble-the-release-directory), into `releases/microcosm-uk-2024-25-dense/`, its summary saved as `local-assembly.json` | the folder and the summary of the final build |
-| `verify`, `stage`, `upload` | [§5](#5-verify-stage-and-upload) | the folder lists its verification report; the staged bundle holds it; `releases.json` lists the build |
+| `verify`, `stage`, `upload` | [§5](#5-verify-stage-and-upload) | the folder lists the verification report this run's verification wrote, for the `--checks` modes and part files the run gives; the staged bundle holds it; `releases.json` lists the build and the upload step finished with an accepted code |
 
 Build 1's review date, graph store and Logbook predecessor are recorded in
 `state.json` when it starts. `--review-date` defaults to the day of the first
@@ -139,7 +139,7 @@ repeat. `--retry-spine` does the same for the spine.
 `--checks` sets the verification's check modes (the build mode is always
 `enforce`; `--checks promotion=skip` uploads the build without making it
 current), and `--no-staging` skips the `stage` step. The `verify`, `stage`
-and `upload` steps are the national build's (step 10 of
+and `upload` steps are the national build's (steps 10 to 12 of
 [Building a UK national build](national-build-runbook.md#building-a-uk-national-build)): `state.json` records
 the checks modes, each part file's SHA-256 and the report's, and a rerun
 reuses the release folder's verification report only while it is the
@@ -784,8 +784,9 @@ Orrery inputs, `graph.schema.json`, `graph.execution.json` and each
 collector with ([UK graph inputs](orrery-publication.md)), validates the
 directory with
 `microcosm.data.contract.validate_release_dir`, and only then renames it into
-`releases/microcosm-uk-2024-25-dense/`. Re-assembling requires removing the
-previous directory first. The JSON summary names the release folder, the
+`releases/microcosm-uk-2024-25-dense/`. It refuses an upstream file whose
+name doesn't carry the file's SHA-256, as the national assembler does.
+Re-assembling requires removing the previous directory first. The JSON summary names the release folder, the
 build and the dataset; it prints no publication commands, since `local`
 verifies, stages and uploads the folder (§5).
 
@@ -857,8 +858,11 @@ existing approvals have not been widened or renewed.
   passes no `--make-current`. It refuses at once when `HF_HUB_OFFLINE` or
   `TRANSFORMERS_OFFLINE` is set, and the emitter refuses a change to the
   current build while a `latest*.json` pointer file is in the repository
-  (`POINTER_FILES_PRESENT`). Running `local` again after an upload changes
-  nothing: the step reads `releases.json`.
+  (`POINTER_FILES_PRESENT`). Running `local` again after an upload that
+  finished changes nothing: the step reads `releases.json` and its own
+  record in `state.json`. An upload that exits with an accepted code while
+  `releases.json` doesn't list the build is recorded as failed, so the next
+  run uploads again.
 
 A build whose verification report keeps it from becoming current stays
 uploaded and not current (exit 5). To make it current anyway, promote it with
