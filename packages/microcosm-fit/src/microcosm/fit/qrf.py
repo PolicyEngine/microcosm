@@ -1341,10 +1341,10 @@ class _Forest:
         bottleneck when ``max_samples_leaf`` keeps full leaf populations — truly
         concurrently, without serializing the fitted forest to any worker.
 
-        The forest is queried with the rows sorted by their feature values
-        (:meth:`_grid_predictions`), so rows that share their leading values,
-        which tend to reach the same leaves, are queried one after another; each
-        value is written back to its row's position.
+        The forest is queried with the rows sorted by their first fitted columns
+        (:meth:`_grid_predictions`), so rows that share those values, which tend
+        to reach the same leaves, are queried one after another; each value is
+        written back to its row's position.
 
         The parallel draw is **bit-identical** to a serial one: each row's value
         depends only on that row (the forest predict is pure per row), so
@@ -1434,12 +1434,13 @@ class _Forest:
     ) -> None:
         """Predict the quantile grid per row in bounded, parallel chunks.
 
-        The rows are queried in lexicographic order of their feature values:
-        the first fitted column is the first sort key, each later column breaks
-        ties, and equal rows keep their given order. Rows that share their
-        leading values tend to reach the same leaves, so the forest reads those
-        leaves' stored values for one row after another, while they are still
-        in the CPU's cache. Each chunk is gathered from ``features`` by
+        The rows are queried in lexicographic order of their first
+        :data:`_SORT_KEY_COLUMNS` fitted columns: the first column is the first
+        sort key, the next ones break ties, and rows equal in all of them keep
+        their given order. Rows that share these values tend to reach the same
+        leaves, so the forest reads those leaves' stored values for one row
+        after another, while they are still in the CPU's cache. Each chunk is
+        gathered from ``features`` by
         position, so no sorted copy of the whole table is made. Rows that are
         not a two-dimensional table with at least one column are not sorted, so
         the library refuses them with its own message.
@@ -1473,12 +1474,17 @@ class _Forest:
         bounds = [(start, min(start + chunk, n)) for start in range(0, n, chunk)]
 
         only_value = self._only_training_value()
-        # ``np.lexsort`` sorts by its last key first, so the columns are passed
-        # in reverse order; it is stable, so equal rows keep their order. A
-        # forest that is never queried needs no sort, and rows that are not a
-        # table with columns are left for the library to refuse.
+        # ``np.lexsort`` sorts by its last key first, so the key columns are
+        # passed in reverse order; it is stable, so rows equal in every key
+        # keep their order. A forest that is never queried needs no sort, and
+        # rows that are not a table with columns are left for the library to
+        # refuse.
         sortable = only_value is None and features.ndim == 2 and features.shape[1] > 0
-        order = np.lexsort(features.T[::-1]) if sortable else np.arange(n)
+        order = (
+            np.lexsort(features[:, :_SORT_KEY_COLUMNS].T[::-1])
+            if sortable
+            else np.arange(n)
+        )
 
         def _predict_chunk(bound: tuple[int, int]) -> None:
             start, stop = bound
@@ -1541,6 +1547,15 @@ _QUANTILE_GRID = np.concatenate(
 #: for the parallel draw, so a chunk's prediction matrix stays bounded no matter
 #: how few workers split how many rows.
 _PREDICT_CHUNK_ROWS = 10_000
+
+#: How many leading fitted columns the draw sorts its query rows by. The sort
+#: runs on one thread before the draw's threads start, and ``np.lexsort`` makes
+#: one pass over every row per key column, so each further key column adds
+#: elapsed time that the draw's threads cannot share. At the US base build's
+#: size (421,119 rows, 32 trees), a key of every column made a draw with 55
+#: columns take longer in elapsed time than no sort, while the first 4 columns
+#: made it faster with 7, 30 and 55 columns (microcosm#2453).
+_SORT_KEY_COLUMNS = 4
 
 #: Environment override for the parallel draw's worker count. A build tool sets
 #: it to leave cores for concurrent work or to pin timing; unset defaults to
