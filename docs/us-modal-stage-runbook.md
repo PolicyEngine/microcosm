@@ -845,9 +845,15 @@ same state directory. The attempt ledger enforces this, best effort (see
 
 For `us-acs-local-release`, run package at the commit calibrate ran at.
 Calibrate records the code that wrote the calibrated H5 in
-`consumer_export.json`: it reads the commit when the stage starts, reads it
-again just before it writes the H5, and refuses to write if the commit or
-the tree's dirty state changed in between. The build's ID names the
+`consumer_export.json`. It uses the commit read when the invocation started,
+before any stage ran. Just before it writes the H5 it reads the commit again,
+and refuses to write if the commit or the tree's dirty state differs from the
+first read. Two reads can't see a checkout that moved and moved back, or
+edits in a tree that was dirty all along. `weights_solved_by`, in the same
+file, names the code that solved the weights. It's another commit than the
+writer's when `--resume` only exports finished weights. A solve that isn't
+finished goes on only at the commit and in the dirty state it began with
+(microcosm#1581). The build's ID names the
 packaging code, so package refuses to give a build an ID that names any
 other commit (microcosm#1263). A commit landing between the two stages means
 re-running calibrate, qa and finalize at the new commit, or packaging at the
