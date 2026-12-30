@@ -813,6 +813,8 @@ def test_a_token_that_cannot_write_stops_before_the_candidate(
         KeyError("person"),
         TypeError("bad argument"),
         zipfile.BadZipFile("File is not a zip file"),
+        IndexError("single positional indexer is out-of-bounds"),
+        OSError("No space left on device"),
     ],
     ids=lambda error: type(error).__name__,
 )
@@ -821,7 +823,8 @@ def test_a_certification_error_stops_the_tool_with_its_results_written(
 ):
     """Certification runs the loader qualification in the tool's process, so
     a missing package or a damaged wheel fails there; the tool names the
-    failure, exits 2 and has written the part's results."""
+    failure, a refusal (``ValueError``) as one, exits 2 and has written the
+    part's results."""
 
     from test_support.microcosm_build.finish_commands import install_fake_commands
 
@@ -837,9 +840,14 @@ def test_a_certification_error_stops_the_tool_with_its_results_written(
     assert code == 2
     output = capsys.readouterr()
     finished = json.loads(output.out)["finished"]
-    assert finished["failure"].startswith("certification refused the candidate")
+    expected = (
+        "certification refused the candidate"
+        if isinstance(error, ValueError)
+        else f"certification failed: {type(error).__name__}"
+    )
+    assert finished["failure"].startswith(expected)
     assert finished["uploaded"] is False
-    assert "certification refused the candidate" in output.err
+    assert expected in output.err
     assert fakes.calls == []
     (part,) = json.loads((inputs.output / "check_results.json").read_text())["parts"]
     assert part["finished"] is True
@@ -852,3 +860,30 @@ def test_a_certification_error_stops_the_tool_with_its_results_written(
     assert "passed" not in {
         outcome["status"] for outcome in stages.get("source_enrichment.certified", [])
     }
+
+
+def test_an_uploaded_build_whose_current_build_cannot_be_read_exits_0(
+    inputs, tool, tmp_path, monkeypatch, capsys
+):
+    """The upload is done; only the read of ``releases.json`` after it
+    failed, so the tool names that and exits as for an uploaded build."""
+
+    from test_support.microcosm_build.finish_commands import (
+        CURRENT_BUILD,
+        install_fake_commands,
+    )
+
+    install_fake_commands(
+        monkeypatch, errors={CURRENT_BUILD: OSError("the Hub did not answer")}
+    )
+
+    code = builder.main(_tool_arguments(inputs, *_wheel_arguments(_wheels(tmp_path))))
+
+    assert code == 0
+    output = capsys.readouterr()
+    finished = json.loads(output.out)["finished"]
+    assert finished["uploaded"] is True
+    assert finished["made_current"] is False
+    assert "the Hub did not answer" in finished["failure"]
+    assert "the Hub did not answer" in output.err
+    assert "refused" not in output.err

@@ -27,6 +27,9 @@ from microcosm.build.release_publication import WriteAccessCheck
 VERIFY = "verify"
 STAGE = "stage"
 UPLOAD = "upload"
+# The two reads of the Hub the sequence makes, for ``errors``.
+STAGED_STATE = "staged_state"
+CURRENT_BUILD = "current_build"
 
 
 @dataclass
@@ -42,6 +45,8 @@ class FakeCommands:
     upload_exit: int = 0
     current_build: str | None = None
     write_access: list[WriteAccessCheck] = field(default_factory=list)
+    # What a command or read raises, by its name, after it is recorded.
+    errors: dict[str, BaseException] = field(default_factory=dict)
     calls: list[tuple[str, list[str]]] = field(default_factory=list)
     write_access_calls: list[tuple[tuple[str, ...], bool, bool]] = field(
         default_factory=list
@@ -55,11 +60,16 @@ class FakeCommands:
         (found,) = [argv for called, argv in self.calls if called == name]
         return found
 
+    def _raise_for(self, name: str) -> None:
+        if name in self.errors:
+            raise self.errors[name]
+
     # -- the commands -----------------------------------------------------
 
     def verify(self, argv):
         argv = [str(argument) for argument in argv]
         self.calls.append((VERIFY, argv))
+        self._raise_for(VERIFY)
         folder = Path(argv[0])
         if self.writes_report:
             self._reports += 1
@@ -80,11 +90,21 @@ class FakeCommands:
 
     def stage(self, argv):
         self.calls.append((STAGE, [str(argument) for argument in argv]))
+        self._raise_for(STAGE)
         return self.stage_exit
 
     def upload(self, argv):
         self.calls.append((UPLOAD, [str(argument) for argument in argv]))
+        self._raise_for(UPLOAD)
         return self.upload_exit
+
+    def staged_state_of(self, folder, *, run_id, repository=None):
+        self._raise_for(STAGED_STATE)
+        return self.staged_state
+
+    def current_build_of(self, repository, release):
+        self._raise_for(CURRENT_BUILD)
+        return self.current_build
 
     def checks(self, releases, *, staging, upload):
         self.write_access_calls.append((tuple(releases), staging, upload))
@@ -99,9 +119,7 @@ def install_fake_commands(monkeypatch: pytest.MonkeyPatch, **answers) -> FakeCom
     monkeypatch.setattr(build_verification, "main", fakes.verify)
     monkeypatch.setattr(build_folder_staging, "main", fakes.stage)
     monkeypatch.setattr(
-        build_folder_staging,
-        "staged_report_state",
-        lambda folder, *, run_id, repository=None: fakes.staged_state,
+        build_folder_staging, "staged_report_state", fakes.staged_state_of
     )
     monkeypatch.setattr(
         build_folder_staging,
@@ -109,11 +127,7 @@ def install_fake_commands(monkeypatch: pytest.MonkeyPatch, **answers) -> FakeCom
         lambda folder, *, artifact_root=None: "a-build-vfake",
     )
     monkeypatch.setattr(release_publication, "main", fakes.upload)
-    monkeypatch.setattr(
-        release_publication,
-        "_current_build",
-        lambda repository, release: fakes.current_build,
-    )
+    monkeypatch.setattr(release_publication, "_current_build", fakes.current_build_of)
     monkeypatch.setattr(
         release_publication, "release_write_access_checks", fakes.checks
     )

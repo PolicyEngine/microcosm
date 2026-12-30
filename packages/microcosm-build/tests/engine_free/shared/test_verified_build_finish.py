@@ -14,7 +14,9 @@ import pytest
 
 from microcosm.build.verified_build_finish import FinishedBuild, finish_verified_build
 from test_support.microcosm_build.finish_commands import (
+    CURRENT_BUILD,
     STAGE,
+    STAGED_STATE,
     UPLOAD,
     VERIFY,
     install_fake_commands,
@@ -199,3 +201,82 @@ def test_a_failed_upload_is_named(folder, monkeypatch):
     assert not finished.made_current
     assert "exited 1" in finished.failure
     assert any("microcosm-publish-release-build" in line for line in finished.not_done)
+
+
+@pytest.mark.parametrize(
+    ("step", "error", "failure", "called", "not_done"),
+    [
+        (
+            VERIFY,
+            RuntimeError("git fetch failed"),
+            "microcosm-verify-release-build raised RuntimeError: git fetch failed",
+            [VERIFY],
+            3,
+        ),
+        (
+            STAGE,
+            RuntimeError("the emitter did not start"),
+            "microcosm-stage-release-build raised RuntimeError: "
+            "the emitter did not start",
+            [VERIFY, STAGE],
+            2,
+        ),
+        (
+            STAGED_STATE,
+            OSError("the Hub did not answer"),
+            "reading the staged bundle raised OSError: the Hub did not answer",
+            [VERIFY, STAGE],
+            2,
+        ),
+        (
+            UPLOAD,
+            RuntimeError("the emitter did not start"),
+            "microcosm-publish-release-build raised RuntimeError: "
+            "the emitter did not start",
+            [VERIFY, STAGE, UPLOAD],
+            1,
+        ),
+        (
+            UPLOAD,
+            SystemExit(2),
+            "microcosm-publish-release-build exited 2",
+            [VERIFY, STAGE, UPLOAD],
+            1,
+        ),
+    ],
+    ids=["verify", "stage", "staged-bundle-read", "upload", "upload-exit"],
+)
+def test_a_step_that_raises_is_a_failed_step(
+    folder, monkeypatch, step, error, failure, called, not_done
+):
+    """A command's ``main`` that raises, or a read of the Hub that does,
+    stops the sequence as a failed step that names the error and the
+    commands left undone."""
+
+    fakes = install_fake_commands(monkeypatch, errors={step: error})
+
+    finished = _finish(folder)
+
+    assert fakes.names() == called
+    assert finished.failure == failure
+    assert not finished.uploaded
+    assert len(finished.not_done) == not_done
+
+
+def test_a_current_build_that_cannot_be_read_after_the_upload_is_named(
+    folder, monkeypatch
+):
+    fakes = install_fake_commands(
+        monkeypatch, errors={CURRENT_BUILD: OSError("the Hub did not answer")}
+    )
+
+    finished = _finish(folder)
+
+    assert fakes.names() == [VERIFY, STAGE, UPLOAD]
+    assert finished.uploaded
+    assert not finished.made_current
+    assert finished.failure == (
+        "the build was uploaded, but reading the release's current build "
+        "raised OSError: the Hub did not answer"
+    )
+    assert finished.not_done == ()

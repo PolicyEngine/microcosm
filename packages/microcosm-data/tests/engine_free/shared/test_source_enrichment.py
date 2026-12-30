@@ -724,6 +724,83 @@ def test_a_build_folder_candidate_refuses(build_folder_candidate, change, refusa
         _validate((changed, parent, root))
 
 
+def _changing_a_preserved_value(release, root):
+    h5 = root / US_RELEASE_DATASET_FILES[US_NATIONAL_RELEASE_ID]
+    with h5py.File(h5, "r+") as handle:
+        table = handle["person/table"]
+        row = table[0]
+        row["person_weight"] += 1
+        table[0] = row
+    return release
+
+
+def _relabelling_the_diagnostics(release, root):
+    _write(
+        release / "calibration_diagnostics.json", {"schema_version": 6, "targets": []}
+    )
+    _refresh(release, "calibration_diagnostics.json")
+    return release
+
+
+# The checks checks.json runs as part source_enrichment, in file order.
+_SOURCE_ENRICHMENT_CHECKS = (
+    enrichment.check_release_layout,
+    enrichment.check_parent_pins,
+    enrichment.check_added_columns,
+    enrichment.check_preservation,
+    enrichment.check_receipt_qualification,
+    enrichment.check_spm_role_evidence,
+    enrichment.check_compatibility_status,
+    enrichment.check_producer_identity,
+)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        _tag_form_parent,
+        _in_the_receipt_donor_release,
+        _with_the_tagged_dataset_name,
+        _with_an_artifact_revision,
+        _declaring_the_build_manifest,
+        _naming_another_build_in_the_build_manifest,
+        _with_a_retired_build_id,
+        _as_the_parent_build,
+        _copying_a_built_with_claim,
+        _changing_a_preserved_value,
+        _relabelling_the_diagnostics,
+    ],
+    ids=lambda change: "unchanged" if change is None else change.__name__.strip("_"),
+)
+def test_the_checks_report_exactly_the_validators_failures(
+    build_folder_candidate, change
+):
+    """Moving the validator's checks into entries changes no result: on the
+    same candidate, the eight checks together report the validator's
+    failures, each once."""
+
+    release, parent, root = build_folder_candidate
+    if change is not None:
+        release = change(release, root)
+
+    try:
+        _validate((release, parent, root))
+    except ReleaseContractError as error:
+        validator_failures = error.failures
+    else:
+        validator_failures = []
+    context = enrichment.SourceEnrichmentContext.read(
+        release, parent_h5=parent, artifact_root=root
+    )
+    check_failures = [
+        failure for check in _SOURCE_ENRICHMENT_CHECKS for failure in check(context)
+    ]
+
+    assert sorted(check_failures) == sorted(validator_failures)
+    assert (change is None) == (validator_failures == [])
+
+
 def test_certification_records_a_build_folders_built_with_packages_at_its_top_level(
     build_folder_candidate, tmp_path, monkeypatch
 ):
