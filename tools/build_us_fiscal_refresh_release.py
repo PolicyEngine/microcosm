@@ -157,10 +157,8 @@ from microcosm.build.stage_cost_model import (
 from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.staging_storage import confirm_and_report_final_commit
 from microcosm.build.staging_v2 import (
-    EMITTER_MAX_FILE_BYTES,
     MAX_MESSAGE_CHARACTERS,
     EventStatus,
-    StagingContentPolicy,
     StagingRunBundleWriterV2,
     disabled_staging_delivery,
 )
@@ -642,6 +640,10 @@ from microcosm.build.us_runtime.ssi_take_up import (
     US_SSI_TAKE_UP_ENFORCED_BAND_KEYS,
     US_SSI_TAKE_UP_OUTPUT_COLUMNS,
     SSITakeUpPriorBasis,
+)
+from microcosm.build.us_runtime.staging_result_files import (
+    US_STAGING_CONTENT_POLICY,
+    US_STAGING_RESULT_FILES,
 )
 from microcosm.build.us_runtime.target_compilation_pool import (
     REFORM_UNIT_BATCHES,
@@ -17603,109 +17605,6 @@ _STAGING_EVENT_STATUSES: Mapping[str, EventStatus] = {
     "running": "started",
     "failed": "failed",
 }
-#: The size limit of a US result file reviewed to hold rows of aggregates
-#: (lists of objects, one per state, age band, program, reform or target),
-#: as version 2 allows a file of no rows.
-_US_AGGREGATE_ROWS_BYTES = 5 * 1024 * 1024
-
-
-class _StagedResultFile:
-    """How a US staging run carries one result file: its version 2 fields.
-
-    ``aggregate_rows_bytes`` is set for a file reviewed to hold rows of
-    aggregates, and is then its size limit; a file without it may hold no
-    lists of objects and keeps version 2's 5 MiB limit. (A plain class, for
-    the reason :class:`_RecordedCalibrationResult` gives.)
-    """
-
-    __slots__ = ("aggregate_rows_bytes", "artifact_kind", "classification")
-
-    def __init__(
-        self,
-        artifact_kind: str,
-        classification: str = "aggregate",
-        aggregate_rows_bytes: int | None = None,
-    ) -> None:
-        self.artifact_kind = artifact_kind
-        self.classification = classification
-        self.aggregate_rows_bytes = aggregate_rows_bytes
-
-
-_AGGREGATE_ROWS = _US_AGGREGATE_ROWS_BYTES
-#: The result files a US staging run carries, by logical name (microcosm#1135).
-#: Each was checked against version 2's content rules on real US runs: none
-#: holds a sensitive or row-level field, an individual record or a row
-#: collection, and those that hold rows hold aggregates. A file attached under
-#: any other name stays out of the run, with a warning, as does one the
-#: content checks refuse.
-US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
-    "build_manifest": _StagedResultFile(
-        "build_metadata", "non_row_level", _AGGREGATE_ROWS
-    ),
-    "build_record": _StagedResultFile(
-        "build_metadata", "non_row_level", _AGGREGATE_ROWS
-    ),
-    # Per-target rows, which the dashboard's calibration view reads: 33.4 MB
-    # for the national build in October 2026, up to the emitter's own limit.
-    "calibration_diagnostics": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=EMITTER_MAX_FILE_BYTES
-    ),
-    "demographics": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "esi_premiums": _StagedResultFile("validation_summary"),
-    "input_coverage": _StagedResultFile("validation_summary"),
-    "input_mass_parity": _StagedResultFile("validation_summary"),
-    "qrf_tail_concentration": _StagedResultFile("validation_summary"),
-    "reform_coverage_smoke": _StagedResultFile(
-        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "reform_validation": _StagedResultFile(
-        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "release_manifest": _StagedResultFile(
-        "build_metadata", "non_row_level", _AGGREGATE_ROWS
-    ),
-    US_STORED_INPUTS_EVIDENCE_KEY: _StagedResultFile("validation_summary"),
-    "us_aca_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_medicaid_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_medicare_irmaa_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_population_structure_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_snap_caseload_composition_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_snap_state_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_source_coverage": _StagedResultFile(
-        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_ssi_social_security_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_ssi_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_take_up_participation": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-}
-#: Version 2's content checks with the US files reviewed to hold rows.
-US_STAGING_CONTENT_POLICY = StagingContentPolicy(
-    aggregate_tables={
-        name: result_file.aggregate_rows_bytes
-        for name, result_file in US_STAGING_RESULT_FILES.items()
-        if result_file.aggregate_rows_bytes is not None
-    }
-)
 
 
 def _close_run(error: BaseException, bundle: StagingRunBundleWriterV2) -> None:

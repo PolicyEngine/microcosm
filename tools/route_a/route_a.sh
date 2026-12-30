@@ -5,7 +5,8 @@
 # and upload (tracker task 3.1 · 6).
 #
 # Builds the base and two release builds on it: the dense build, with every
-# household, which is the run's household file and is never certified, then
+# household, which is the run's household file and the local-area build's
+# donor, then
 # the sparse build of SPARSE_HOUSEHOLDS households on the same base and
 # compiled targets (the release tool's L0 and refit arm). The run probes the
 # sparse build with --probe, certifies it into the national release (the
@@ -16,7 +17,11 @@
 # the build folder with that report (microcosm-stage-release-build; not with
 # ROUTE_A_STAGING=0), and upload hands a build whose report's build group
 # passed, as a release candidate's, to microcosm-publish-release-build, which
-# makes it the release's current build when the report allows. Before each
+# makes it the release's current build when the report allows. With
+# LOCAL_AREA=1, the default, the run then certifies, verifies, stages and
+# uploads the dense build without making it current, and builds, verifies,
+# stages and uploads the US local-area release from it (local_area.sh,
+# tracker task 3.1 · 9). Before each
 # release starts, its gates are dry-run (ROUTE_A_DRY_RUN=1, the default, when
 # the build mode is enforce), so a certain failure stops the run in minutes,
 # not hours. ROUTE_A_CHECKS gives the build mode (enforce,
@@ -41,7 +46,11 @@
 #              again. Exits 0 when the build became the release's current
 #              build, 5 when it was uploaded and not made current, 3 when it
 #              was not uploaded (its build group failed, or its checks were
-#              skipped) and 4 when the release-gate preflights were blocked.
+#              skipped), 4 when the release-gate preflights were blocked (3
+#              when its report does not allow the upload either) and 6 when
+#              the local-area build stopped for a reviewed-fill ruling. A run
+#              that built the local-area build exits with the worse of the
+#              two builds' outcomes, in the order 3, 4, 5, 0.
 # --resolve    fetches refs, hashes inputs, and checks commit pins; no stages.
 # --rebuild    sets the accepted builds aside (they stay on disk) and builds
 #              both releases again on the accepted base, under new build IDs.
@@ -76,6 +85,11 @@ SUP=$SCRIPT_DIR/supervise.py
 STAGE_MEMORY=$SCRIPT_DIR/stage_memory.py
 SAMPLER=$SCRIPT_DIR/sample_series.py
 TOKEN_WRAPPER=$SCRIPT_DIR/with_hf_token.sh
+# The dense build's stages and the US local-area build after the national
+# builds (tracker task 3.1 · 9): functions and constants only. The lint
+# test checks it as a file of its own.
+# shellcheck source=/dev/null
+. "$SCRIPT_DIR/local_area.sh"
 GIB=1073741824
 
 MODE=run
@@ -299,8 +313,9 @@ case "$ROUTE_A_DRY_RUN" in 0|1) ;; *) echo "ROUTE_A_DRY_RUN must be 0 or 1" >&2;
 # every run that builds makes a sparse build of SPARSE_HOUSEHOLDS households
 # on the same base and compiled target frame, with the release tool's L0 and
 # refit arm (--l0-target-records), and certifies that build. The dense build
-# is the run's household file: it is neither probed nor certified, and
-# nothing publishes it.
+# is the run's household file: it is never probed, and with LOCAL_AREA=1 the
+# stages of local_area.sh certify, verify, stage and upload it, never made
+# current, as the local-area build's donor (tracker task 3.1 · 9).
 # SPARSE_MAX_WEIGHT_RATIO and SPARSE_TARGET_LOSS_MULTIPLIERS, when set, take
 # the place of the dense release's --max-weight-ratio and
 # --target-loss-multiplier options (the tool's cap is 5 without either): a
@@ -410,6 +425,8 @@ if [ -n "$SPARSE_TARGET_LOSS_MULTIPLIERS" ]; then
   SPARSE_CHECKED=$(check_sparse_target_loss_multipliers "" "$SPARSE_TARGET_LOSS_MULTIPLIERS") || exit 64
   SPARSE_TARGET_LOSS_MULTIPLIERS=$(printf '%s\n' "$SPARSE_CHECKED" | sed -n 1p)
 fi
+# The US local-area build's settings (local_area.sh; tracker task 3.1 · 9).
+read_local_area_settings
 # uv sync takes the newest installed CPython unless told otherwise, and the
 # lock's torch wheels stop at cp314; a fresh worktree on 3.15 fails to sync.
 : "${UV_SYNC_PYTHON:=3.14}"
@@ -550,6 +567,7 @@ BUILT_FAILED_GATES_RC=3
 input_rows() {
   [ -n "${BASE_FROM_RUN:-}" ] || base_input_rows
   release_input_rows
+  local_area_input_rows
 }
 
 base_input_rows() {
@@ -745,7 +763,7 @@ check_registry_pins() {  # $1 = commit, $2 = file, $3 = registry, $4 = entry cla
        COMMIT_BLOCKERS+=("the check of $registry in $file at $full failed (exit $rc): ${problems//"$nl"/ | }") ;;
   esac
 }
-check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/COMMIT_NOTES
+check_commit() {  # $1 = build ref, $2 = preflight ref, $3 = local-area ref; fills COMMIT_BLOCKERS/COMMIT_NOTES
   local ref=$1 pref=$2 full branches tok missing=
   COMMIT_BLOCKERS=(); COMMIT_NOTES=()
   full=$(git -C "$MAIN" rev-parse --verify --quiet "$ref^{commit}") || {
@@ -782,6 +800,8 @@ check_commit() {  # $1 = build ref, $2 = preflight ref; fills COMMIT_BLOCKERS/CO
       COMMIT_NOTES+=("build commit $full is not on origin/main (REQUIRE_ON_MAIN=0: PR-tree receipt run)")
     fi
   fi
+  # LOCAL_COMMIT, where the local-area build continues (local_area.sh).
+  [ -z "${3:-}" ] || check_local_commit "$full" "$3"
   if git -C "$MAIN" show "$full:$FEED_PIN_REL" 2>/dev/null | grep -q "\"facts_sha256\": \"$FEED_SHA\""; then
     COMMIT_NOTES+=("us/chronicle_feed.json at $full pins facts_sha256 $FEED_SHA")
   else
@@ -1287,12 +1307,12 @@ EOF
 }
 
 # What staged/<run ID $1>/ in the release's staging repository holds,
-# compared with the verified $REL_DIR: absent, same_report (this folder's
-# report) or other_report (this build with another report). The staging
-# command reads the same staged manifest, with the same token, and refuses
-# to stage under a run that holds other_report.
-staged_state() {  # $1 = run ID
-  "$TOKEN_WRAPPER" "$AGENT_SECRET" "$PY" - "$REL_DIR" "$1" <<'EOF'
+# compared with the verified release folder $2 (by default $REL_DIR): absent,
+# same_report (this folder's report) or other_report (this build with
+# another report). The staging command reads the same staged manifest, with
+# the same token, and refuses to stage under a run that holds other_report.
+staged_state() {  # $1 = run ID, [$2 = the release folder]
+  "$TOKEN_WRAPPER" "$AGENT_SECRET" "$PY" - "${2:-$REL_DIR}" "$1" <<'EOF'
 import sys
 
 from microcosm.build.build_folder_staging import staged_report_state
@@ -1444,7 +1464,7 @@ if [ "$MODE" = resolve ]; then
   [ "$FETCH_OK" = 1 ] || { echo "git fetch origin failed" >&2; exit 1; }
   log "resolve: build ref $REF ($(git -C "$MAIN" rev-parse --short=12 "$REF" 2>/dev/null)), preflight ref $PREF"
   verify_inputs
-  check_commit "$REF" "$PREF"
+  check_commit "$REF" "$PREF" "${LOCAL_COMMIT:-$REF}"
   report_resolution "$REF"
   report_reference
   log "free disk $(( $(free_bytes) / GIB )) GiB; chain: $(grep -E '^[0-9-]{10} [0-9:]{8} ' "$CHAIN_LOG" | tail -1)"
@@ -1480,6 +1500,11 @@ fi
 [ -n "$COMMIT" ] || fail "COMMIT is unset in route_a.env: choose a pushed commit carrying #959 (and the new-lineage preflight PR)"
 C=$(git -C "$MAIN" rev-parse --verify --quiet "$COMMIT^{commit}") || fail "COMMIT $COMMIT not found after git fetch origin"
 PC=$(git -C "$MAIN" rev-parse --verify --quiet "${PREFLIGHT_COMMIT:-$C}^{commit}") || fail "PREFLIGHT_COMMIT $PREFLIGHT_COMMIT not found"
+# LOCAL_COMMIT is read only by a run that builds the local-area build.
+LC=$C
+if local_area_builds; then
+  LC=$(git -C "$MAIN" rev-parse --verify --quiet "${LOCAL_COMMIT:-$C}^{commit}") || fail "LOCAL_COMMIT $LOCAL_COMMIT not found after git fetch origin"
+fi
 refuse_bad_release_args
 # A run that builds on its RUN_ROOT's own accepted base checks the base's mode
 # first; one on BASE_FROM_RUN was checked as the settings were read.
@@ -1512,7 +1537,7 @@ if [ "$CERTIFY_ONLY" = 1 ]; then
 else
   verify_inputs
 fi
-check_commit "$C" "$PC"
+check_commit "$C" "$PC" "$LC"
 report_resolution "$C"
 [ ${#INPUT_PROBLEMS[@]} = 0 ] || fail "input problems (see above)"
 [ ${#COMMIT_BLOCKERS[@]} = 0 ] || fail "commit blockers (see above)"
@@ -1585,6 +1610,7 @@ for console_script in microcosm-check-release-write-access microcosm-verify-rele
   [ -x "$W/.venv/bin/$console_script" ] || fail "no $console_script in $W/.venv"
 done
 log "build worktree $W (policyengine-us $PEUS); preflight worktree $PW"
+prepare_local_area_worktree
 # The pool planner plans every pooled stage this run will start, now, before
 # the first stage: the run is refused here when the planner refuses one
 # (stage_memory.py, tracker task 2.6 · 4). A stage an earlier run kept, or an
@@ -1644,6 +1670,12 @@ if [ "$MODE" = run ] && [ "$ROUTE_A_BUILD_CHECKS" != skip ] \
       && [ -f "$SPARSE_ACCEPTED_OUT/build_record.json" ]; then
     RUN_BUILD_RECORD=(--build-record "$SPARSE_ACCEPTED_OUT/build_record.json")
   fi
+fi
+# The dense build's certification (local_area.sh), at the batch size the
+# release args give, which both builds record.
+if [ "$MODE" = run ] && [ "${LOCAL_AREA:-0}" = 1 ] && [ "$ROUTE_A_BUILD_CHECKS" != skip ] \
+    && stage_will_start dense-certify 0; then
+  RUN_STAGES+=(dense-certify)
 fi
 RUN_PLANS=$("$PY" "$STAGE_MEMORY" --build-worktree "$W" check ${RUN_STAGES[@]+"${RUN_STAGES[@]}"} \
   --release-args="$RELEASE_EXTRA_ARGS" ${RUN_BUILD_RECORD[@]+"${RUN_BUILD_RECORD[@]}"} 2>&1) \
@@ -1716,7 +1748,7 @@ AUTH="Route A for microcosm epic #956 acceleration A, staged 2026-09-23 by an Op
 # planner plans them, at most the memory budget; 0 for any other stage.
 # Certification is planned at the batch size its build recorded.
 stage_memory_bytes() {  # $1 stage
-  if [ "$1" = certify ]; then
+  if [ "$1" = certify ] || [ "$1" = dense-certify ]; then
     "$PY" "$STAGE_MEMORY" --build-worktree "$W" admission "$1" --release-args="$RELEASE_EXTRA_ARGS" \
       --build-record "$REL_OUT/build_record.json"
   else
@@ -2284,7 +2316,8 @@ fi
 # on RID, REL_OUT and REL_DIR name the sparse build, which the probe,
 # certification, the preflights, verification, staging, the upload and
 # the hand-offs read; the dense build is
-# the run's household file, named beside it and never certified. ---
+# the run's household file, named beside it, which local_area.sh's stages
+# certify after the national hand-off. ---
 DENSE_RID=$RID
 DENSE_REL_OUT=$REL_OUT
 DENSE_REL_CKPT=$REL_CKPT
@@ -2464,7 +2497,7 @@ BUILD_FAILED_GATES=0
 if [ "$DENSE_BUILD_FAILED_GATES" = 1 ]; then
   log "dense build $DENSE_RID at $DENSE_REL_OUT failed its release gates (exit $DENSE_REL_RC); it is the run's household file, kept and not certified"
 else
-  log "dense build $DENSE_RID at $DENSE_REL_OUT: the run's household file, not certified"
+  log "dense build $DENSE_RID at $DENSE_REL_OUT: the run's household file; the local-area stages certify it after the national hand-off when LOCAL_AREA=1"
 fi
 REL_RELEASE=microcosm-us-2024-national
 REL_DIR=$REL_OUT/releases/$REL_RELEASE
@@ -2615,14 +2648,15 @@ fi
 # build when the report's promotion group passed. A build whose preflights
 # were blocked is verified and staged, not uploaded. ---
 REPORT=$REL_DIR/verification_report.json
-# What this run gives verification and the folder's report: the checks
-# modes, each part file's SHA-256 and the report's
-# (build_verification.verification_record). Given a recorded verification
-# as $1, it prints instead why that verification no longer stands for this
-# run's, or nothing when it does.
-verification_record_now() {  # [$1 = the recorded verification]
-  "$PY" - "$REL_DIR" "promotion=$ROUTE_A_PROMOTION_CHECKS" "${1:-}" \
-    ${VERIFY_PARTS[@]+"${VERIFY_PARTS[@]}"} <<'EOF'
+# What a run gives the verification of release folder $1, and the report
+# the folder holds: the checks modes $2, each part file's ($4 on) SHA-256
+# and the report's (build_verification.verification_record). Given a
+# recorded verification as $3, it prints instead why that verification no
+# longer stands for this run's, or nothing when it does. The verify stages
+# of the sparse, dense and local-area builds all keep their verification by
+# it (local_area.sh).
+verification_record_now() {  # $1 = the release folder, $2 = the checks, $3 = the recorded verification or "", $4... = the part files
+  "$PY" - "$@" <<'EOF'
 import json
 import sys
 
@@ -2644,10 +2678,26 @@ except (OSError, ValueError):
 print(verification_record_change(recorded, current) or "")
 EOF
 }
-report_sha256() {  # the report's SHA-256, or "none"
+report_sha256() {  # $1 = the report; its SHA-256, or "none"
   "$PY" -c 'import hashlib, os, sys
 path = sys.argv[1]
-print(hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.isfile(path) else "none")' "$REPORT"
+print(hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.isfile(path) else "none")' "$1"
+}
+# A verify stage $1 accepted in this run must have written a new report into
+# release folder $2, whose report's SHA-256 before it ran was $3: verification
+# exits 1 when its report failed, and the token wrapper exits 1 too when it
+# cannot read the token, writing none, while a folder verified again holds the
+# earlier report until the new one is written. Otherwise the stage is set
+# aside and the run stops, so a rerun verifies again.
+verify_wrote_a_new_report() {  # $1 = the stage, $2 = the release folder, $3 = the report's SHA-256 before
+  local after aside
+  after=$(report_sha256 "$2/verification_report.json") || fail "$1: cannot read $2/verification_report.json"
+  if [ "$after" != none ] && [ "$after" != "$3" ]; then
+    return 0
+  fi
+  aside=$RUN/$1-sup.failed-$(date +%s)
+  mv "$RUN/$1-sup" "$aside" || fail "$1 wrote no new verification report into $2, and $RUN/$1-sup could not be set aside"
+  fail "$1 exited $(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\).*/\1/p' "$aside/ACCEPTED"), but wrote no new verification report into $2, so it is not accepted (a failed token lookup exits 1 as well); log $aside/run.log"
 }
 # The verify stage records what it gave verification once the report is
 # written. A resumed run keeps an accepted verification only while the
@@ -2660,7 +2710,8 @@ print(hashlib.sha256(open(path, "rb").read()).hexdigest() if os.path.isfile(path
 VERIFY_RECORD=$RUN/verify-sup/GIVEN.json
 verify_command
 if stage_done verify; then
-  VERIFY_CHANGE=$(verification_record_now "$VERIFY_RECORD") \
+  VERIFY_CHANGE=$(verification_record_now "$REL_DIR" "promotion=$ROUTE_A_PROMOTION_CHECKS" \
+    "$VERIFY_RECORD" ${VERIFY_PARTS[@]+"${VERIFY_PARTS[@]}"}) \
     || fail "verify: cannot compare the accepted verification with this run's: $VERIFY_CHANGE"
   if [ -n "$VERIFY_CHANGE" ]; then
     BUILD=$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["build"])' "$REL_DIR/release_manifest.json") \
@@ -2682,16 +2733,12 @@ if stage_done verify; then
   fi
 fi
 if ! stage_done verify; then
-  REPORT_BEFORE=$(report_sha256) || fail "verify: cannot read $REPORT"
+  REPORT_BEFORE=$(report_sha256 "$REPORT") || fail "verify: cannot read $REPORT"
   write_config verify 22 7200 14400 "$W" "$BUILD_ENV" -- "${VERIFY_ARGV[@]}"
   run_stage verify "0 1"
-  REPORT_AFTER=$(report_sha256) || fail "verify: cannot read $REPORT"
-  if [ "$REPORT_AFTER" = none ] || [ "$REPORT_AFTER" = "$REPORT_BEFORE" ]; then
-    VERIFY_SET_ASIDE=$RUN/verify-sup.failed-$(date +%s)
-    mv "$RUN/verify-sup" "$VERIFY_SET_ASIDE"
-    fail "verify exited $(sed -n 's/^returncode=\(-\{0,1\}[0-9]*\).*/\1/p' "$VERIFY_SET_ASIDE/ACCEPTED"), but wrote no new verification report into $REL_DIR, so it is not accepted (a failed token lookup exits 1 as well); log $VERIFY_SET_ASIDE/run.log"
-  fi
-  verification_record_now > "$VERIFY_RECORD" \
+  verify_wrote_a_new_report verify "$REL_DIR" "$REPORT_BEFORE"
+  verification_record_now "$REL_DIR" "promotion=$ROUTE_A_PROMOTION_CHECKS" "" \
+    ${VERIFY_PARTS[@]+"${VERIFY_PARTS[@]}"} > "$VERIFY_RECORD" \
     || fail "verify: cannot record what verification was given in $VERIFY_RECORD"
 fi
 [ -f "$REPORT" ] || fail "verify accepted but $REPORT is missing"
@@ -2766,12 +2813,13 @@ fi
   "$PFB" "$PFR" "${BASE_FROM_RUN:-}" "$REPORT" "$STAGED_RUN_ID" "$UPLOADED" "$MADE_CURRENT" \
   "$US_RELEASE_REPO" "${REFERENCE_BUILD:-}" "$STAGED_TEXT" "$RUN" "$SPARSE_BUILT_HOUSEHOLDS" \
   "$SPARSE_KEPT_HOUSEHOLDS" "$DENSE_RID" "$DENSE_REL_OUT" "$DENSE_BUILD_FAILED_GATES" "$DENSE_DRY_RUN" \
+  "$BUILD_VERDICT" "$RELEASE_CANDIDATE" \
   <<'EOF' || fail "cannot write the hand-off record $OUTF"
 import hashlib, json, os, re, shlex, sys
 (out, state, commit, pcommit, peus, base_h5, base_sha, rid, rel_dir, art, pfb, pfr,
  base_from_run, report_path, staged_run_id, uploaded, made_current, repository,
  reference_build, staged_text, run, households, kept, dense_rid, dense_out,
- dense_failed, dense_dry) = sys.argv[1:]
+ dense_failed, dense_dry, build_verdict, release_candidate) = sys.argv[1:]
 manifest = json.load(open(os.path.join(rel_dir, "release_manifest.json")))
 build = manifest.get("build")
 release = os.path.basename(rel_dir)
@@ -2808,8 +2856,8 @@ done = {
     "staged_run_id": staged_run_id or None,
     "uploaded": uploaded,
     "made_current": made_current,
-    # The run's household file: never probed, certified, verified, staged or
-    # uploaded.
+    # The run's household file: never probed. The local_area.sh stages
+    # certify, verify, stage and upload it, and add their results here.
     "dense_build": {
         "release_id": dense_rid,
         "build_dir": dense_out,
@@ -2823,6 +2871,15 @@ if state == "blocked":
         "The release-gate preflights need the new-lineage mode, so the build "
         f"was verified, {staged_text}, and not uploaded."
     )
+    if build_verdict != "passed" or release_candidate != "1":
+        # The run exits 3, as one that was not uploaded does (tracker task
+        # 3.1 · 9's target 2): the build is fixed first.
+        done["next"] += (
+            " Its report does not allow the upload either: the report's build "
+            "group failed, or the build is no release candidate, and its "
+            "blocking entries name the failures. Fix them first, then build "
+            f"again under a fresh RUN_ROOT with BASE_FROM_RUN={run}."
+        )
 elif not uploaded:
     done["next"] = (
         "The report's build group failed, or the build is no release "
@@ -2882,16 +2939,34 @@ else:
         )
 json.dump(done, open(out, "w"), indent=1)
 EOF
-if [ "$STATE" = blocked ]; then
+
+# --- 9a. The dense build and the US local-area build (tracker task 3.1 · 9;
+# local_area.sh), once the national builds' hand-off is written, so a run
+# that stops in them keeps it: the dense build is certified, verified with
+# its promotion group skipped, staged and uploaded without being made
+# current; once it is uploaded, the local-area build reads it as its donor
+# and ends in its own verify, stage-bundle and upload stages. Each group's
+# results are added to the hand-off as it ends. ---
+run_dense_and_local_area_stages "$OUTF"
+# The national outcome, then the local-area build's: the run exits with the
+# worse of them, in the order 3, 4, 5, 0 (local_area.sh).
+if [ "$STATE" = blocked ] && { [ "$BUILD_VERDICT" != passed ] || [ "$RELEASE_CANDIDATE" != 1 ]; }; then
+  # Its report does not allow the upload either, which the build must fix
+  # first, so the run exits 3, as before 3.1 · 6 (target 2 of 3.1 · 9).
+  log "ROUTE A BLOCKED, NOT UPLOADED: build $RID verified ($VERDICT, build group $BUILD_VERDICT, release candidate $RELEASE_CANDIDATE), $STAGED_TEXT; its report does not allow the upload, and the release-gate preflight needs the new-lineage mode; see $OUTF"
+  NATIONAL_EXIT=3
+elif [ "$STATE" = blocked ]; then
   log "ROUTE A BLOCKED: build $RID verified ($VERDICT), $STAGED_TEXT; the release-gate preflight needs the new-lineage mode; not uploaded"
-  exit 4
-fi
-if [ "$UPLOADED" != 1 ]; then
+  NATIONAL_EXIT=4
+elif [ "$UPLOADED" != 1 ]; then
   log "ROUTE A DONE, NOT UPLOADED: sparse build $RID ($SPARSE_SIZE) from the dense build $DENSE_RID verified ($VERDICT, build group $BUILD_VERDICT), $STAGED_TEXT; see $OUTF"
-  exit 3
-fi
-if [ "$MADE_CURRENT" != 1 ]; then
+  NATIONAL_EXIT=3
+elif [ "$MADE_CURRENT" != 1 ]; then
   log "ROUTE A DONE, NOT CURRENT: build $RID uploaded to $US_RELEASE_REPO and not made current; see next in $OUTF"
-  exit 5
+  NATIONAL_EXIT=5
+else
+  log "ROUTE A DONE: sparse build $RID ($SPARSE_SIZE) from the dense build $DENSE_RID verified, $STAGED_TEXT, and uploaded; it is the current build of $REL_RELEASE"
+  NATIONAL_EXIT=0
 fi
-log "ROUTE A DONE: sparse build $RID ($SPARSE_SIZE) from the dense build $DENSE_RID verified, $STAGED_TEXT, and uploaded; it is the current build of $REL_RELEASE"
+log_local_area_outcome
+exit "$(worse_exit_code "$NATIONAL_EXIT" "$LOCAL_EXIT")"

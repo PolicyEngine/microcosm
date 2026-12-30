@@ -108,11 +108,15 @@ package; each is separately resumable):
                 refresh recipe), both manifests naming the release and the
                 build (``populace-us-2024-buildo-acs-local-<sha>-<timestamp>``),
                 the dataset ``microcosm_us_2024_acs_local.h5``, no revision
-                on any artifact, + sha256sums. Publication stays a separate
-                reviewed step: the printed ``microcosm-publish-release-build``
-                command publishes the build through the emitter without
-                making it current, and the promotion command makes it the
-                release's current build; this tool never uploads.
+                on any artifact, + sha256sums. Unless ``--no-staging``, it
+                then stages its run's files, with the build's calibration
+                diagnostics, under its telemetry run's ID in the release's
+                staging repository (tracker task 3.1 · 9). This tool never
+                uploads: Route A's ``local-verify``, ``local-stage-bundle``
+                and ``local-upload`` stages verify, stage and upload the
+                build, or a person runs ``microcosm-verify-release-build``,
+                ``microcosm-stage-release-build`` and
+                ``microcosm-publish-release-build`` on it.
 
 Telemetry: after parsing its arguments the tool starts the emitter
 (``microcosm.build.program_telemetry``, pipeline ``us_acs_local_release``),
@@ -165,6 +169,7 @@ import dataclasses
 import functools
 import gc
 import hashlib
+import importlib.metadata
 import itertools
 import json
 import math
@@ -224,6 +229,11 @@ from microcosm.build.stage_cost_model import (
 from microcosm.build.stage_resource_use import (
     StageResourceFile,
     stage_resource_use_block,
+)
+from microcosm.build.staging_storage import confirm_and_report_final_commit
+from microcosm.build.staging_v2 import (
+    StagingRunBundleWriterV2,
+    disabled_staging_delivery,
 )
 from microcosm.build.us_runtime import target_loss_weights as loss_weighting
 from microcosm.build.us_runtime.acs_inputs import acs_self_employment_identity_gate
@@ -442,6 +452,10 @@ from microcosm.build.us_runtime.snap_fill_asset_propensity import (
 from microcosm.build.us_runtime.ssi_disability_criteria import (
     SIPP_2023_SSI_DISABILITY_DONOR_SHA256,
 )
+from microcosm.build.us_runtime.staging_result_files import (
+    US_STAGING_CONTENT_POLICY,
+    US_STAGING_RESULT_FILES,
+)
 from microcosm.build.us_runtime.take_up_engine_view import take_up_engine_view
 from microcosm.calibrate import StoredTargetRows
 from microcosm.calibrate.target_rows import household_values
@@ -460,6 +474,7 @@ from microcosm.data.contract import (
     ReleaseContractError,
     us_engine_scopes_spm_universe,
 )
+from microcosm.data.registry import spec_for_release
 from microcosm.data.us_engine_variables import (
     ACA_PRICE_RESPONSE_INPUTS,
     SOI_FILER_INPUTS,
@@ -15132,7 +15147,7 @@ def do_package(
     # The release contract runs here, its data checks included (the check
     # results in gate_summary.json, the stored inputs and the SPM measurement),
     # and the build manifest records that it did, so upload runs the upload
-    # checks only. A refusal leaves no package result and no publish commands;
+    # checks only. A refusal leaves no package result;
     # the release directory stays, without the record, so upload refuses it
     # too, and it must be removed before the stage runs again into this --out.
     try:
@@ -15176,15 +15191,191 @@ def do_package(
         },
         "is_default": False,
         "files": sorted(path.name for path in release_dir.iterdir()),
-        # Publishing lists the build, current only when its verification
-        # report allows it; promoting, after review, makes it current.
-        **publication_commands(
-            release_dir, repo_id=HF_REPO_ID, artifact_root=artifact_root
-        ),
     }
     (args.out / "package_result.json").write_text(json.dumps(result, indent=2))
     print(json.dumps(result, indent=2))
+    # The package names no command (tracker task 3.1 · 9): Route A verifies,
+    # stages and uploads the build in its next stages.
+    log(
+        f"packaged {build_id} into {release_dir}. Route A's local-verify, "
+        "local-stage-bundle and local-upload stages verify, stage and upload "
+        "it; by hand, microcosm-verify-release-build, "
+        "microcosm-stage-release-build and microcosm-publish-release-build do "
+        "(docs/us-modal-stage-runbook.md gives the commands)."
+    )
     return result
+
+
+#: The operation of the package step's staging run.
+PACKAGE_STAGING_OPERATION = "us_acs_local_release_package"
+
+
+class PackageStagingRun:
+    """The package step's staging run (tracker task 3.1 · 9).
+
+    The run carries the package step's telemetry run ID, which Route A sets
+    (``MICROCOSM_TELEMETRY_RUN_ID``), so the bundle Route A's
+    ``local-stage-bundle`` stages under ``staged/<run ID>/`` pairs with the
+    run's files under ``runs/<run ID>/`` on the staging pages. Its files are
+    written below ``<--out>/staging/`` and committed, through the step's
+    telemetry emitter and with the builder's own credential, to the US
+    local-area release's staging repository (``staged_bundle_repo`` in the
+    dataset registry), under the US content policy the national tool stages
+    with (``microcosm.build.us_runtime.staging_result_files``). It carries
+    the build's calibration diagnostics, so the collector builds the build's
+    calibration tree from it, as from a national build's run.
+
+    As in a national build, the run names its build as its candidate, so it
+    is written once the package step has made the build: a package step that
+    raises first stages a failed run that names the telemetry run's
+    candidate instead. An error while staging only warns.
+    """
+
+    def __init__(self, args: argparse.Namespace, telemetry) -> None:
+        self.out = Path(args.out)
+        self.telemetry = telemetry
+        self.repo_id = spec_for_release(US_LOCAL_RELEASE_ID).staged_bundle_repo
+        if not self.repo_id:
+            raise SystemExit(
+                f"{US_LOCAL_RELEASE_ID} names no staging repository in the "
+                "dataset registry; pass --no-staging to stage nothing."
+            )
+        self.pipeline_version = importlib.metadata.version("microcosm-build")
+        self.bundle: StagingRunBundleWriterV2 | None = None
+
+    @classmethod
+    def open(cls, args: argparse.Namespace, telemetry) -> PackageStagingRun | None:
+        """The run, ready to stage; ``None`` with ``--no-staging``."""
+        if args.no_staging:
+            log("--no-staging: the package step's run files are not staged.")
+            return None
+        return cls(args, telemetry)
+
+    def _writer(self, candidate_id: str) -> StagingRunBundleWriterV2:
+        run = self.telemetry.run
+        bundle = StagingRunBundleWriterV2(
+            run_id=run.run_id,
+            country_code="US",
+            operation_id=PACKAGE_STAGING_OPERATION,
+            pipeline_id=TELEMETRY_PIPELINE,
+            pipeline_version=self.pipeline_version,
+            candidate_id=candidate_id,
+            release_id=US_LOCAL_RELEASE_ID,
+            local_dir=self.out / "staging",
+            delivery_mode="local_and_remote",
+            repo_id=self.repo_id,
+            # The step's emitter commits the run files with its own credential.
+            emitter_client=self.telemetry.client,
+            content_policy=US_STAGING_CONTENT_POLICY,
+        )
+        # Package refuses a sampled run (_require_full_rung).
+        bundle.set_sample({"mode": "full"})
+        self.bundle = bundle
+        return bundle
+
+    @staticmethod
+    def _staged(action: str, call: Callable[[], object]) -> bool:
+        try:
+            call()
+        except Exception as error:
+            print(
+                f"warning: the staging run could not {action} "
+                f"({type(error).__name__}: {error}); the package step goes on.",
+                file=sys.stderr,
+            )
+            return False
+        return True
+
+    def finish(self, package: Mapping[str, object]) -> None:
+        """Stage the run of a package step that returned ``package``.
+
+        The run carries the build's calibration diagnostics, when its release
+        folder holds them. A build the release contract refused (``--checks
+        report`` or ``skip``) closes the run as blocked; any other as
+        completed. The package result, when the step wrote one, records the
+        run's ID and its delivery.
+        """
+        holder: dict[str, StagingRunBundleWriterV2] = {}
+
+        def open_run() -> None:
+            holder["bundle"] = self._writer(str(package["build"]))
+
+        if not self._staged("open", open_run):
+            record_package_staging(
+                self.out,
+                {
+                    "run_id": None,
+                    "delivery": disabled_staging_delivery("the run could not open"),
+                },
+            )
+            return
+        bundle = holder["bundle"]
+        diagnostics = Path(str(package["release_dir"])) / "calibration_diagnostics.json"
+        if diagnostics.is_file():
+            result_file = US_STAGING_RESULT_FILES["calibration_diagnostics"]
+            self._staged(
+                "carry the calibration diagnostics",
+                lambda: bundle.add_artifact(
+                    "calibration_diagnostics",
+                    diagnostics,
+                    artifact_kind=result_file.artifact_kind,
+                    classification=result_file.classification,
+                ),
+            )
+        refused = package.get("release_contract_failures")
+        if refused:
+            self._staged(
+                "record the release contract's refusal",
+                lambda: bundle.block(
+                    phase="release_contract",
+                    blocking_gate_ids=[],
+                    blocking_failure_count=len(refused),
+                ),
+            )
+        else:
+            self._staged(
+                "record the package step's completion",
+                lambda: bundle.complete(message="The build was packaged."),
+            )
+        if bundle.status == "running":
+            self._staged(
+                "record that it could not close",
+                lambda: bundle.fail(
+                    RuntimeError("the staging run could not close"),
+                    error_code="STAGING_CLOSE_FAILED",
+                ),
+            )
+        confirm_and_report_final_commit(bundle, self.telemetry)
+        record_package_staging(
+            self.out, {"run_id": bundle.run_id, "delivery": bundle.delivery_summary}
+        )
+
+    def fail(self, error: BaseException) -> None:
+        """Stage a failed run: the package step raised ``error``."""
+        run = self.telemetry.run
+        holder: dict[str, StagingRunBundleWriterV2] = {}
+
+        def open_run() -> None:
+            holder["bundle"] = self._writer(run.candidate_id or run.run_id)
+
+        if not self._staged("open", open_run):
+            return
+        bundle = holder["bundle"]
+        self._staged(
+            "record the package step's failure",
+            lambda: bundle.fail(error, error_code="PACKAGE_FAILED"),
+        )
+        confirm_and_report_final_commit(bundle, self.telemetry, error=error)
+
+
+def record_package_staging(out: Path, staging: Mapping[str, object]) -> None:
+    """Add the package step's staging run to its package result, if written."""
+    result_path = Path(out) / "package_result.json"
+    if not result_path.is_file():
+        return
+    result = json.loads(result_path.read_text())
+    result["staging"] = dict(staging)
+    result_path.write_text(json.dumps(result, indent=2))
 
 
 # ---------------------------------------------------------------------------
@@ -15478,6 +15669,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=(
             "Release root for --stage package (releases/microcosm-us-2024-local/ "
             "and the dataset land here)."
+        ),
+    )
+    parser.add_argument(
+        "--no-staging",
+        action="store_true",
+        help=(
+            "Stage nothing: --stage package then writes its run's staging "
+            "files nowhere. Without it, package stages them under its "
+            "telemetry run's ID in the US local-area release's staging "
+            "repository, through its emitter, with the builder's own "
+            "Hugging Face credential."
         ),
     )
     parser.add_argument(
@@ -15815,10 +16017,29 @@ def main(argv: list[str] | None = None) -> int:
                 invocation.add(["finalize"])
             if "package" in args.stages:
                 _start_local_stage(telemetry, args, "package")
-                # The manifests it writes hold its own plan with the others';
-                # the plans file takes the stage once it returns, so a package
-                # run refused before writing anything takes nothing.
-                do_package(args, resource_plans=invocation.entries_after(["package"]))
+                staging = PackageStagingRun.open(args, telemetry)
+                try:
+                    # The manifests it writes hold its own plan with the
+                    # others'; the plans file takes the stage once it returns,
+                    # so a package run refused before writing anything takes
+                    # nothing.
+                    package = do_package(
+                        args, resource_plans=invocation.entries_after(["package"])
+                    )
+                except BaseException as error:
+                    if staging is not None:
+                        staging.fail(error)
+                    raise
+                if staging is None:
+                    record_package_staging(
+                        args.out,
+                        {
+                            "run_id": None,
+                            "delivery": disabled_staging_delivery("--no-staging"),
+                        },
+                    )
+                else:
+                    staging.finish(package)
                 invocation.add(["package"])
         finally:
             sampler.stop()

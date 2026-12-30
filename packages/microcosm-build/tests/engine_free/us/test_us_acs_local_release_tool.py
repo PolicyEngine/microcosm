@@ -10393,13 +10393,12 @@ def test_the_package_stage_writes_a_build_of_the_local_area_release(
 
 
 @requires_pytables
-def test_the_package_stage_prints_the_emitter_publication_commands(
-    tmp_path, monkeypatch
-):
-    """microcosm#1570: the package stage gives the commands that publish the
-    build through the emitter into policyengine/populace-us and then make it
-    the release's current build, in its result and in both manifests'
-    refresh recipe, in place of tools/publish_release.sh."""
+def test_the_package_stage_writes_no_publication_commands(tmp_path, monkeypatch):
+    """Tracker task 3.1 · 9: Route A's local-verify, local-stage-bundle and
+    local-upload stages verify, stage and upload a package, or a person runs
+    those commands by hand, so the package result names no command. Both
+    manifests' refresh recipe keeps the commands that publish a refreshed
+    build through the emitter into policyengine/populace-us (microcosm#1570)."""
 
     module = _load_tool_module()
     args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
@@ -10407,11 +10406,8 @@ def test_the_package_stage_prints_the_emitter_publication_commands(
     result = module.do_package(args)
 
     release_dir = Path(result["release_dir"])
-    commands = publication_commands(
-        release_dir, repo_id="policyengine/populace-us", artifact_root=args.out
-    )
-    assert result["publish_command"] == commands["publish_command"]
-    assert result["promote_command"] == commands["promote_command"]
+    assert "publish_command" not in result
+    assert "promote_command" not in result
     assert json.loads((args.out / "package_result.json").read_text()) == result
     recipe_commands = publication_commands(
         "<run>/release/releases/microcosm-us-2024-local",
@@ -10432,6 +10428,135 @@ def test_the_package_stage_prints_the_emitter_publication_commands(
     )
     assert "publish_release" not in recorded
     assert "--no-latest" not in recorded
+
+
+@requires_pytables
+def test_the_site_fields_stay_in_the_build_manifest(tmp_path, monkeypatch):
+    """The public site's local-area row reads the build's household count, its
+    number of targets and the fraction of them within 10 per cent from
+    build_manifest.json (tracker task 2.4 · 1); the package stage keeps all
+    three, from the calibration summary."""
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    summary_path = args.checkpoint_dir / "calibration_summary.json"
+    summary = json.loads(summary_path.read_text())
+    summary.update(households=345_942, n_targets=4_321, fraction_within_10pct=0.93)
+    summary_path.write_text(json.dumps(summary))
+
+    result = module.do_package(args)
+
+    build_manifest = json.loads(
+        (Path(result["release_dir"]) / "build_manifest.json").read_text()
+    )
+    assert build_manifest["dataset"]["households"] == 345_942
+    assert build_manifest["calibration"]["n_targets"] == 4_321
+    assert build_manifest["calibration"]["fraction_within_10pct"] == 0.93
+
+
+#: The telemetry run Route A gives the package step (tracker task 3.1 · 9):
+#: us-acs-local-release-<build commit's first 12 characters>-<UTC time>.
+_LOCAL_RUN_ID = "us-acs-local-release-cccccccccccc-20261228T120000Z"
+
+
+def _staged_files(client, run_id: str = _LOCAL_RUN_ID) -> dict[str, bytes]:
+    """The files the fake emitter committed for ``run_id``, by repository path."""
+    return {
+        path: content
+        for (_repository, path), content in client.hub_files.items()
+        if path.startswith(f"runs/{run_id}/")
+    }
+
+
+@requires_pytables
+@pytest.mark.parametrize("staging", [True, False], ids=["staging", "no-staging"])
+def test_package_stages_its_run_under_the_telemetry_run_id(
+    tmp_path, monkeypatch, fake_telemetry_emitters, staging
+):
+    """Tracker task 3.1 · 9: the package step stages its run's files under its
+    telemetry run's ID (``MICROCOSM_TELEMETRY_RUN_ID``, which Route A sets),
+    in pipeline us_acs_local_release, for the US local-area release, through
+    its telemetry emitter into the release's staging repository, and records
+    the run ID in package_result.json; Route A's local-stage-bundle then
+    stages the build's bundle under the same ID. With --no-staging it stages
+    nothing."""
+    from microcosm.data.registry import spec_for_release
+
+    module = _load_tool_module()
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    args.stages = ["package"]
+    args.no_staging = not staging
+    monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    monkeypatch.setenv("MICROCOSM_TELEMETRY_RUN_ID", _LOCAL_RUN_ID)
+
+    assert module.main([]) == 0
+
+    [emitter] = fake_telemetry_emitters
+    assert emitter.run.run_id == _LOCAL_RUN_ID
+    result = json.loads((args.out / "package_result.json").read_text())
+    requests = emitter.client.run_file_requests
+    if not staging:
+        assert requests == []
+        assert result["staging"]["run_id"] is None
+        return
+    repository = spec_for_release("microcosm-us-2024-local").staged_bundle_repo
+    assert requests
+    assert {(request.repository, request.run_id) for request in requests} == {
+        (repository, _LOCAL_RUN_ID)
+    }
+    manifest = json.loads(
+        _staged_files(emitter.client)[f"runs/{_LOCAL_RUN_ID}/run_manifest.json"]
+    )
+    assert manifest["pipeline"]["id"] == "us_acs_local_release"
+    assert manifest["release_id"] == "microcosm-us-2024-local"
+    assert manifest["candidate_id"] == result["build"]
+    assert manifest["status"] == "completed"
+    assert result["staging"]["run_id"] == _LOCAL_RUN_ID
+
+
+def test_package_attaches_its_calibration_diagnostics(tmp_path):
+    """Tracker task 3.1 · 9: the package step's staging run carries the
+    build's calibration diagnostics under the US content policy, so the run
+    declares them and the collector builds the build's calibration tree from
+    it, as from a national run."""
+    from microcosm.build.telemetry_emitter import TelemetryRun
+    from test_support.microcosm_build.telemetry import FakeTelemetryEmitter
+
+    module = _load_tool_module()
+    emitter = FakeTelemetryEmitter(
+        TelemetryRun(_LOCAL_RUN_ID, "US", "us_acs_local_release")
+    )
+    out = tmp_path / "release"
+    release_dir = out / "releases" / "microcosm-us-2024-local"
+    release_dir.mkdir(parents=True)
+    diagnostics = {
+        "targets": [
+            {"name": f"target_{index}", "target": 1.0, "final_estimate": 1.01}
+            for index in range(3)
+        ]
+    }
+    (release_dir / "calibration_diagnostics.json").write_text(json.dumps(diagnostics))
+    args = SimpleNamespace(no_staging=False, out=out)
+
+    staging = module.PackageStagingRun.open(args, emitter)
+    staging.finish(
+        {
+            "release_dir": str(release_dir),
+            "build": "populace-us-2024-buildo-acs-local-abc-20261228T120000Z",
+        }
+    )
+
+    staged = _staged_files(emitter.client)
+    manifest = json.loads(staged[f"runs/{_LOCAL_RUN_ID}/run_manifest.json"])
+    assert [artifact["logical_name"] for artifact in manifest["artifacts"]] == [
+        "calibration_diagnostics"
+    ]
+    assert (
+        json.loads(
+            staged[f"runs/{_LOCAL_RUN_ID}/artifacts/calibration_diagnostics.json"]
+        )
+        == diagnostics
+    )
 
 
 @requires_pytables

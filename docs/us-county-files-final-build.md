@@ -10,6 +10,15 @@ no `--allow-default-donor-column`, and a published donor manifest.
 The final run starts once the national build is certified and published.
 Before that, the same commands run files-only as a rehearsal (section 5).
 
+Route A runs this build itself after its national builds, unless
+`LOCAL_AREA=0`, with the run's own dense build, uploaded and never made
+current, as its donor: step 1, step 2's reviewed-fill check (not its county
+AGI support check, whose minimum-support moves materialize makes itself) and
+step 3 as its `local-` stages, then
+verification, staging and upload of the release ("The US local-area build"
+in [the driver's README](../tools/route_a/README.md#the-us-local-area-build)).
+This runbook is the same build by hand, on a national build a person picks.
+
 ## 1. Host and checkout
 
 - Memory: 128 GiB. Peaks on the 5 December build, on the national built at
@@ -105,6 +114,14 @@ calibrate, never while it runs. It is in for the published national
 - the reviewed-fill register re-reviewed on 2.180.7 (microcosm#1985),
   with `reviewed_against` at the installed engine. Finalize refuses without
   it.
+
+In a Route A run the reviewed-fill check runs before materialize, at
+`LOCAL_COMMIT`. A fill the register has no ruling for stops the run with
+exit 6, naming the check's report: add the ruling to
+`packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_reviewed_fill_consumers.yaml`,
+merge it, and rerun the driver on the same `RUN_ROOT` with `LOCAL_COMMIT`
+set to that pushed commit. The run keeps every finished stage and runs the
+check, and the steps from materialize on, at that commit.
 
 ### The donor's limitations
 
@@ -307,7 +324,7 @@ clean && r2 --stage materialize --feed "$FEED" --feed-sha256 "$FEED_SHA256" \
 clean && r2 --stage calibrate
 r2 --stage qa
 r2 --stage finalize
-clean && r2 --stage package --out "$RUN/release"
+clean && r2 --stage package --out "$RUN/release" --no-staging
 ```
 
 - Materialize refuses a staging made on another engine in its first
@@ -376,10 +393,12 @@ clean && r2 --stage package --out "$RUN/release"
   and two of Washington's among them. With the cap the same draw holds 15
   blocks and 889 rows. `county_holdout` in `run_identity.json` records the cap
   and the blocks it returned to training.
-- If the register or the donor's lineage entry is not in the checkout yet,
-  commit it after materialize and before calibrate (section 3). The `clean`
-  check before calibrate then holds, and calibrate refuses a donor without
-  its entry before it solves.
+- If the reviewed-fill register is not in the checkout yet, commit it after
+  materialize and before calibrate (section 3). The `clean` check before
+  calibrate then holds. Calibrate checks no donor against a list of reviewed
+  donors, since none exists (microcosm#2420): materialize measures the
+  donor's five limitations, and finalize writes the release's register from
+  them ("The donor's limitations" in section 3).
 - QA's engine pass over each chunk also feeds two SNAP reports
   (microcosm#1712), and package ships them in the release:
   `us_snap_caseload_composition_holdout.json`, the national's held-out
@@ -388,6 +407,13 @@ clean && r2 --stage package --out "$RUN/release"
   benefits, target against fitted, beside the composition's figures for each
   state. Both are informational and never graded; `spine_qa.json` records the
   sha256 of each.
+- Package stages its run's files to the staging repository unless it is
+  given `--no-staging`, as here: by hand, the machine's Hugging Face
+  credential is not the builder's. Route A's `local-package` stage runs it
+  under the builder's token and stages them (`tools/route_a/README.md`, "The
+  US local-area build"). `package_result.json` names no publication command;
+  the commands that verify, stage and upload the build are in [the Modal
+  runbook](us-modal-stage-runbook.md).
 - One stage per process, so a stop resumes at its stage.
 - `r2` and `clean` are shell functions, so the block runs the same in bash
   and zsh, the macOS default shell.

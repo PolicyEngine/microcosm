@@ -3788,12 +3788,20 @@ def test_certification_certifies_the_sparse_build(tmp_path: Path) -> None:
     assert hand_off["release_id"] == _BUILD_ID
     assert hand_off["build"] == _BUILD_ID
     assert hand_off["release_dir"].endswith("/releases/microcosm-us-2024-national")
+    # With LOCAL_AREA=0 the dense build's stages do not run (tracker task
+    # 3.1 · 9), so they record no result.
     assert hand_off["dense_build"] == {
         "release_id": _DENSE_RID,
         "build_dir": str(dense_out),
         "build_record": f"{dense_out}/build_record.json",
         "release_gates_failed": True,
         "release_dry_run": "returncode=2 2026-12-27 10:00:00",
+        "verdict": None,
+        "report": None,
+        "staged_run_id": None,
+        "uploaded": False,
+        "made_current": False,
+        "not_run": "LOCAL_AREA=0",
     }
     assert "57240 households asked for, 57198 kept" in done.stdout
 
@@ -5082,6 +5090,10 @@ def _release_stages(
         "AGENT_SECRET": str(secret),
         "BUILD_ENV": '{"PYTHONUNBUFFERED": "1"}',
         "PF_ENV": '{"HF_HUB_OFFLINE": "1", "PYTHONUNBUFFERED": "1"}',
+        # The dense build's stages and the local-area build after the
+        # national ones have tests of their own (test_route_a_local_area.py,
+        # tracker task 3.1 · 9).
+        "LOCAL_AREA": "0",
     }
     if base_from_run is not None:
         settings["BASE_FROM_RUN"] = base_from_run
@@ -5095,6 +5107,7 @@ def _release_stages(
     )
     script += f"export ROUTE_A_FAKE_FIXTURE={shlex.quote(str(fixture))}\n"
     script += helpers + acceptance
+    script += f". {shlex.quote(str(ROUTE_A_TOOLS / 'local_area.sh'))}\n"
     script += (
         "NOSECRETS=(/usr/bin/env -u HF_TOKEN HF_HUB_OFFLINE=1)\n"
         'PF_COMMON=(--base-h5 "$BASE_H5")\n'

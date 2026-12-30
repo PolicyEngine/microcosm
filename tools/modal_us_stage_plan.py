@@ -858,7 +858,11 @@ def _acs_local_release_argv(
         str(state / ACS_LOCAL_RELEASE_ARTIFACT),
     ]
     if plan.stage in {"package", "all"}:
-        argv += ["--out", str(state / "out")]
+        # A Modal run's package step stages nothing (tracker task 3.1 · 9):
+        # the container holds no Hugging Face credential, and the build is
+        # verified, staged and uploaded from a build machine
+        # (docs/us-modal-stage-runbook.md).
+        argv += ["--out", str(state / "out"), "--no-staging"]
     return argv
 
 
@@ -974,6 +978,8 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
             # The mode of the tool's checks. The runner never passes it, so
             # every step of a Modal run stops where its checks block.
             "--checks",
+            # The runner passes it to package and all.
+            "--no-staging",
         }
     ),
     argv_builder=_acs_local_release_argv,
