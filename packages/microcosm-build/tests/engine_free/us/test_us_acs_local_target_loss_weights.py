@@ -663,3 +663,38 @@ def test_a_weighted_solve_does_not_claim_the_reviewed_concentration() -> None:
     assert weighted["status"] == "recorded_concentration"
     assert "us_acs_local.v1" in weighted["reason"]
     assert "usda_snap" in weighted["reason"]
+
+
+def test_place_pairs_share_six_county_group_budgets():
+    specs = [
+        _ledger(
+            f"{group}.{band}.{unit}",
+            "ny_place_shares",
+            10.0,
+            unit,
+            "36",
+            ledger_geography_level="county",
+            cross_grain_parent=f"ny.{band}.{unit}",
+            cross_grain_members=members,
+        )
+        for band in (200_000, 500_000, 1_000_000)
+        for unit in ("count", "usd")
+        for group, members in (("city", "36005,36047"), ("rest", "36001,36003"))
+    ]
+    mapping = lw.us_acs_local_county_loss_row_mapping(specs)
+    keys = [mapping.concept_budget_key(spec) for spec in specs]
+    assert keys[::2] == keys[1::2]
+    assert len(set(keys)) == 6
+    assert np.all(lw.target_loss_weights(specs, row_mapping=mapping) > 0)
+
+
+def test_place_shares_refuse_equal_family_budget():
+    with pytest.raises(ValueError, match="ny_place_shares"):
+        lw.target_loss_weights_from_rows(
+            [10.0],
+            [lw.COUNT_BASIS],
+            ["city"],
+            ["ny_place_shares"],
+            rule=lw.acs_local_target_weight_rule("level_family_equal_sqrt_count"),
+            levels=["county"],
+        )

@@ -222,6 +222,13 @@ def target_loss_weights_from_rows(
             f"{n_rows} values, {len(bases)} bases, "
             f"{len(concept_budget_keys)} concept keys, {len(families)} families."
         )
+    if rule.name == "level_family_equal":
+        from microcosm.build.us_runtime.ny_place_shares import NY_PLACE_SHARES_FAMILY
+
+        if NY_PLACE_SHARES_FAMILY in families:
+            raise ValueError(
+                "level_family_equal_sqrt_count is unmeasured for ny_place_shares."
+            )
     rows = TargetLossRows(
         values=values,
         levels=levels,
@@ -712,6 +719,21 @@ def us_acs_local_county_loss_row_mapping(specs: Sequence[Any]) -> TargetLossRowM
             return (basis(spec), spec.entity, spec.period, spec.family, spec.name)
         if not _is_county_row(spec):
             return base.concept_budget_key(spec)
+        if "county_fips" not in spec.metadata:
+            from microcosm.build.us_runtime.target_nesting import cell_members
+
+            states = {code // 1000 for code in cell_members(spec.metadata)}
+            if len(states) != 1:
+                raise ValueError(f"{spec.name} must group counties of one state.")
+            return (
+                basis(spec),
+                spec.entity,
+                spec.period,
+                spec.family,
+                "county_group",
+                f"{states.pop():02d}",
+                spec.metadata[PARENT_KEY],
+            )
         code = spec.metadata["county_fips"]
         concept = spec.metadata.get(PARENT_KEY, "resident_population")
         return (
