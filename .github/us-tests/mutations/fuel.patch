@@ -1,0 +1,11 @@
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/heating_cost.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/heating_cost.py
+@@ -75,7 +75,7 @@
+         (x.HFL.isin([1, 2]) & gas)
+         | ((x.HFL == 2) & (x.GASFP == 3) & (x.FULFP == 3))
+         | (x.HFL.isin([3, 7]) & electric)
+-        | (x.HFL.isin([4, 5, 6, 8]) & (x.FULFP == 3))
++        | (x.HFL.isin([4, 5, 6]) & (x.FULFP == 3))
+     )
+     result = cells(homes.state_fips, x.TEN.fillna(0), x.BLD, x.FS.fillna(0))
+     result["unknown"] = x.isna().any(axis=1)

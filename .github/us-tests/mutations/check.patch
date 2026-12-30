@@ -1,0 +1,10 @@
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -4979,7 +4979,6 @@
+     """
+ 
+     mode = getattr(args, "heating_cost", "off")
+-    heating_cost.require_mode(staging_summary, mode)
+     heating_cost.validate(frame, mode)
+     _local_check(
+         "local.hours_materialize",
