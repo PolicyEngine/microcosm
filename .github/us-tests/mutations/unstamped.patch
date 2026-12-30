@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: a checkpoint without the solver's name is refused
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -8765,7 +8765,7 @@
+         try:
+             solved_by = json.loads(str(saved["weights_solved_by"]))
+         except (KeyError, ValueError):
+-            solved_by = None
++            solved_by = code
+         if (
+             not isinstance(solved_by, dict)
+             or not solved_by.get("commit")
