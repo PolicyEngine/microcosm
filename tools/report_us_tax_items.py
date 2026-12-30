@@ -233,13 +233,15 @@ def _batch(frame, simulation):
     return result
 
 
-def simulation_for_year(frame, year):
+def simulation_for_year(frame, year, *, check_formula_inputs=True):
     if year == release.PERIOD:
         return release._input_batch_engine(frame)
     from policyengine_us import Microsimulation
 
     # The release helpers default both dataset and calculate calls to 2024.
-    dataset = release._dataset_from_frame(frame)
+    dataset = release._dataset_from_frame(
+        frame, assert_no_formula_owned_columns=check_formula_inputs
+    )
     dataset.time_period = str(year)
     engine = Microsimulation(dataset=release.us_dataset_through(dataset, year))
 
