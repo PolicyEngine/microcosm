@@ -6,7 +6,8 @@
     "concept_families": {
       "source_field": "source_measure_id",
       "families": [
-        "irs_soi"
+        "irs_soi",
+        "ny_place_shares"
       ],
       "merge_prefixes": [
         "eitc"

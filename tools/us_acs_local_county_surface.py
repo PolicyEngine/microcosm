@@ -1125,8 +1125,17 @@ def pro_rata_baseline(records, rows):
 def score_county_holdout(
     records, matrix, *, design_weights, final_weights, cap, receipt=None
 ):
-    return target_holdouts.score_holdout(
-        records,
+    groups = {
+        record["name"]: record[MEMBERS_KEY]
+        for record in records
+        if record.get(MEMBERS_KEY) and "county_fips" not in record
+    }
+    scoring_records = [
+        dict(record, county_fips=None) if record["name"] in groups else record
+        for record in records
+    ]
+    report = target_holdouts.score_holdout(
+        scoring_records,
         matrix,
         us_holdout_scoring(COUNTY_HOLDOUT),
         design_weights=design_weights,
@@ -1134,6 +1143,11 @@ def score_county_holdout(
         cap=cap,
         receipt=receipt,
     )
+    for target in report.get("targets", ()):
+        if target["name"] in groups:
+            del target["county_fips"]
+            target[MEMBERS_KEY] = groups[target["name"]]
+    return report
 
 
 def reliability_grade(ess, error):

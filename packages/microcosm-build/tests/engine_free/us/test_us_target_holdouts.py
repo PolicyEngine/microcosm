@@ -711,3 +711,59 @@ def test_the_us_file_is_read_strictly(tmp_path, monkeypatch) -> None:
     path.write_text(changed, encoding="utf-8")
     with pytest.raises(ValueError, match="must be version 1"):
         read()
+
+
+def test_ny_groups_follow_county_draw_and_score_members(tool):
+    county = tool.county_surface
+    records = []
+    for measure in ("return_count", "adjusted_gross_income"):
+        records.append({"name": measure, "value": 10, "role": "train"})
+        common = {
+            "geography_level": "county",
+            "state_fips": "36",
+            "source_measure_id": measure,
+            "cross_grain_parent": measure,
+            "county_population": 2,
+            "state_population": 5,
+            "value": 4,
+        }
+        records.extend(
+            [
+                dict(
+                    common,
+                    name=f"county_{measure}",
+                    family="irs_soi",
+                    county_fips="36001",
+                ),
+                dict(
+                    common,
+                    name=f"city_{measure}",
+                    family="ny_place_shares",
+                    cross_grain_members="36005,36047,36061,36081,36085",
+                ),
+            ]
+        )
+    held = set()
+    for seed in range(32):
+        receipt = county.assign_target_roles(records, fraction=0.5, salt=str(seed))
+        assert receipt["eligible_units"] == 2
+        assert receipt["held_units"] <= 1
+        for single, group in ((records[1], records[2]), (records[4], records[5])):
+            assert single["holdout_unit"] == group["holdout_unit"]
+            assert single["role"] == group["role"]
+            if group["role"] == "holdout":
+                held.add(group["source_measure_id"])
+        if receipt["held_units"]:
+            report = county.score_county_holdout(
+                records,
+                sparse.csr_array(np.ones((6, 1))),
+                design_weights=np.array([3.0]),
+                final_weights=np.array([4.0]),
+                cap=1.0,
+            )
+            single, group = report["targets"]
+            assert single["county_fips"] == "36001"
+            assert group["cross_grain_members"] == records[2]["cross_grain_members"]
+            assert "county_fips" not in group
+            assert group["pro_rata"] == group["calibrated"] == 4
+    assert held == {"return_count", "adjusted_gross_income"}
