@@ -374,9 +374,7 @@ def _post_draw_calibration_policy() -> dict[str, object]:
                 "stage": "late_transfer",
                 "carrier_mode": "match_reference",
                 "negative_leg": "byte_exact",
-                "special_constraint": (
-                    "weeks_requires_positive_unemployment_compensation"
-                ),
+                "special_constraint": "weeks_prefer_compensation",
             },
             {
                 "entity": "person",

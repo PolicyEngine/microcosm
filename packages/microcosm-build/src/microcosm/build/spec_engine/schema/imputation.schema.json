@@ -1460,7 +1460,7 @@
         "enum": [
          "none",
          "adult_care_qualifying_one_per_tax_unit",
-         "weeks_requires_positive_unemployment_compensation"
+         "weeks_prefer_compensation"
         ]
        }
       }

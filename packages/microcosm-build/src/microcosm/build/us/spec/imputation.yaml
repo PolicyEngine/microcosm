@@ -174,7 +174,7 @@ models:
         stage: late_transfer
         carrier_mode: match_reference
         negative_leg: byte_exact
-        special_constraint: weeks_requires_positive_unemployment_compensation
+        special_constraint: weeks_prefer_compensation
       - entity: person
         family: source_operator_workers_compensation
         target: workers_compensation
@@ -189,7 +189,7 @@ models:
         carrier_mode: match_reference
         negative_leg: byte_exact
         special_constraint: none
-      sha256: ff609afd95d8a1443a5c32b08dc9d444c439d802a77972158c355afc56955332
+      sha256: 70094c19ad32ef72fbc7e503593214bb7411fb59ed822630bec049fe48fc799d
 chaining:
   order: declared
   splits: declared_only

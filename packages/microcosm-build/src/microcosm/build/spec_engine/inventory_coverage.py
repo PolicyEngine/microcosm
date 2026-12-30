@@ -416,9 +416,9 @@ EXPECTED_LEGACY_RELEASE_REGEX = EXPECTED_RELEASE_REGEX.replace(
 EXPECTED_HASHES = {
     "acs_group_predictors": "a927bb7ecf3e84f54c93583ab79318654514ac546aefafba67da5285615fbd60",
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
-    "authority": '043e7e68f477c133e7c48daa7e4cc7330461c037373c2e4452fdd27abe6ddb71',
+    "authority": '8e8eddeb2fd55b2f9dafe521205d3cb6a36daee8ed2c9bc6cb033052d5c45ee4',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": '6e251c8e461cd5da2cb2574fa31dd967e5726300354d80b8d907ab6c7669d9b5',
+    "full_checkpoint": '2f1fec137c9bfd3562b8774ed4fd04693c9fe7f784d1e3e56a9a415ae4c0b68a',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
     "graph_nodes": 'ccdb78a10491a4b030201a013e55162713e35f98dbe2e99e963f47149031a6e9',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",

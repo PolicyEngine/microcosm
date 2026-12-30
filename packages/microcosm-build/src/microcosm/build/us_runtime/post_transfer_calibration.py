@@ -132,7 +132,7 @@ class PostTransferCalibrationSpec:
     special_constraint: Literal[
         "none",
         "adult_care_qualifying_one_per_tax_unit",
-        "weeks_requires_positive_unemployment_compensation",
+        "weeks_prefer_compensation",
     ] = "none"
 
     def __post_init__(self) -> None:
@@ -156,7 +156,7 @@ class PostTransferCalibrationSpec:
         if self.special_constraint not in {
             "none",
             "adult_care_qualifying_one_per_tax_unit",
-            "weeks_requires_positive_unemployment_compensation",
+            "weeks_prefer_compensation",
         }:
             raise ValueError(
                 "Unknown post-transfer calibration special constraint "
@@ -177,7 +177,7 @@ def _spec(
     special_constraint: Literal[
         "none",
         "adult_care_qualifying_one_per_tax_unit",
-        "weeks_requires_positive_unemployment_compensation",
+        "weeks_prefer_compensation",
     ] = "none",
 ) -> PostTransferCalibrationSpec:
     return PostTransferCalibrationSpec(
@@ -240,7 +240,7 @@ _ORDERED_SPECS = (
         "weeks_unemployed",
         "late_transfer",
         "match_reference",
-        "weeks_requires_positive_unemployment_compensation",
+        "weeks_prefer_compensation",
     ),
     _spec(
         "person",
@@ -735,6 +735,7 @@ def calibrate_post_transfer_values(
     mutable_rows: object,
     allowed_carrier_rows: object | None = None,
     addition_candidate_rows: object | None = None,
+    compensation_rows: object | None = None,
 ) -> PostTransferCalibrationResult:
     """Calibrate one positive transfer leg without reading provenance columns."""
 
@@ -849,6 +850,17 @@ def calibrate_post_transfer_values(
             ids,
             np.flatnonzero(allowed_positive),
         )
+        preferred = None
+        if (
+            spec.special_constraint == "weeks_prefer_compensation"
+            and compensation_rows is not None
+        ):
+            preferred = _aligned_bool_mask(
+                compensation_rows, size=size, label="compensation_rows"
+            )
+            allowed_positive_order = allowed_positive_order[
+                np.argsort(~preferred[allowed_positive_order], kind="stable")
+            ]
         allowed_positive_schedule = _prefix_schedule(
             allowed_positive_order,
             numeric_weights,
@@ -865,6 +877,10 @@ def calibrate_post_transfer_values(
             ids,
             np.flatnonzero(zero_candidates),
         )
+        if preferred is not None:
+            addition_candidate_order = addition_candidate_order[
+                np.argsort(~preferred[addition_candidate_order], kind="stable")
+            ]
         addition_candidate_schedule = _prefix_schedule(
             addition_candidate_order,
             numeric_weights,
@@ -1754,6 +1770,16 @@ def apply_post_transfer_calibration(
         )
     id_column = frame.schema.entity_id_column(entity)
     resolved_weights = frame.resolve_weights(entity)
+    compensation_rows = None
+    if (
+        spec.special_constraint == "weeks_prefer_compensation"
+        and "unemployment_compensation" in table
+    ):
+        compensation_rows = (
+            pd.to_numeric(table["unemployment_compensation"])
+            .gt(0)
+            .to_numpy(dtype=bool, na_value=False)
+        )
     result = calibrate_post_transfer_values(
         table[target].to_numpy(copy=True),
         resolved_weights.values,
@@ -1764,6 +1790,7 @@ def apply_post_transfer_calibration(
         mutable_rows=mutable_rows,
         allowed_carrier_rows=allowed_carrier_rows,
         addition_candidate_rows=addition_candidate_rows,
+        compensation_rows=compensation_rows,
     )
     mutable_mask = _aligned_bool_mask(
         mutable_rows,

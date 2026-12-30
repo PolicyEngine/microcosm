@@ -10292,3 +10292,34 @@ def test_each_mark_of_the_filer_rule_moves_the_saved_work_identity(
             lambda: earlier["qrf"]["donor_level_pin"],
         )
     assert receipt(**arguments)["sha256"] != current["sha256"]
+
+
+@pytest.mark.parametrize("high_ids", [False, True])
+def test_weeks_late_calibration_does_not_require_unemployment_carriers(high_ids):
+    frame = _source_frame(
+        household_ids=list(range(1, 201)), weights=[1.0] * 200, stratum="test"
+    )
+    person = frame.table("person").copy()
+    person[support_channel_column("person")] = ["asec"] * 100 + ["acs"] * 100
+    person[support_clone_index_column("person")] = 0
+    person["weeks_unemployed"] = [22.0] * 24 + [0.0] * 176
+    person["unemployment_compensation"] = 0.0
+    paid = person.index[-3:] if high_ids else person.index[100:103]
+    person.loc[paid, "unemployment_compensation"] = 500.0
+    before = person.copy()
+    before.loc[person.index[100:], "weeks_unemployed"] = np.nan
+    result, _ = stacked_spine_module._apply_stacked_post_transfer_calibrations(
+        frame.replace_tables(person=before),
+        frame.replace_tables(person=person),
+        target_families={
+            "person": {"source_operator_weeks_unemployed": ("weeks_unemployed",)}
+        },
+        stage="late_transfer",
+    )
+    weeks = result.table("person")["weeks_unemployed"]
+    pd.testing.assert_series_equal(
+        weeks.iloc[:100], person["weeks_unemployed"].iloc[:100]
+    )
+    assert weeks.iloc[100:].gt(0).sum() == 24
+    assert weeks.iloc[100:].sum() == 528
+    assert weeks.loc[paid].gt(0).all()
