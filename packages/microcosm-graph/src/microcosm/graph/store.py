@@ -42,6 +42,7 @@ from microcosm.frame import (
 )
 from microcosm.frame.bundle import _freeze_metadata_value
 
+from . import text_buffers
 from .errors import (
     GraphRuntimeError,
     StoreCorruptError,
@@ -334,14 +335,21 @@ def _string_dtype(spec: Mapping[str, Any]) -> pd.StringDtype:
             ) from nested
 
 
-def _encode_offsets(chunks: list[bytes]) -> tuple[np.ndarray, np.ndarray]:
-    offsets = np.empty(len(chunks) + 1, dtype=np.int64)
+def _encode_object_values(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The ``object-scalars-v1`` offsets and bytes, one value at a time.
+
+    For an object column that holds anything but ``str`` values; a column of
+    strings alone takes ``text_buffers.tagged_string_buffers``, which gives
+    the same arrays. Raises what ``_encode_object_scalar`` raises.
+    """
+
+    offsets = np.empty(len(values) + 1, dtype=np.int64)
     offsets[0] = 0
     payload = bytearray()
-    for index, chunk in enumerate(chunks):
-        payload.extend(chunk)
+    for index, value in enumerate(values):
+        payload.extend(_encode_object_scalar(value))
         offsets[index + 1] = len(payload)
-    return offsets, np.frombuffer(bytes(payload), dtype=np.uint8).copy()
+    return offsets, np.frombuffer(payload, dtype=np.uint8)
 
 
 def _encode_object_scalar(value: object) -> bytes:
@@ -459,16 +467,7 @@ def _write_series(root: Path, series: pd.Series) -> dict[str, object]:
         _write_array(root / "mask.npy", mask)
         return {**spec, "encoding": _ENCODING_NULLABLE_INTEGER}
     if isinstance(dtype, pd.StringDtype):
-        mask = series.isna().to_numpy(dtype=np.bool_, copy=False)
-        chunks: list[bytes] = []
-        for missing, value in zip(mask, series.astype(object), strict=True):
-            if missing:
-                chunks.append(b"")
-            elif isinstance(value, str):
-                chunks.append(value.encode("utf-8"))
-            else:  # pragma: no cover - pandas StringDtype guarantees strings
-                raise TypeError("StringDtype yielded a non-string value.")
-        offsets, payload = _encode_offsets(chunks)
+        offsets, payload, mask = text_buffers.string_buffers(series)
         _write_array(root / "values.npy", payload)
         _write_array(root / "offsets.npy", offsets)
         _write_array(root / "mask.npy", mask)
@@ -479,8 +478,10 @@ def _write_series(root: Path, series: pd.Series) -> dict[str, object]:
             "string_na_marker": "pd_na" if dtype.na_value is pd.NA else "nan",
         }
     if pd.api.types.is_object_dtype(dtype):
-        chunks = [_encode_object_scalar(value) for value in series.to_numpy(object)]
-        offsets, payload = _encode_offsets(chunks)
+        encoded = text_buffers.tagged_string_buffers(series)
+        if encoded is None:
+            encoded = _encode_object_values(series.to_numpy(dtype=object, copy=False))
+        offsets, payload = encoded
         _write_array(root / "values.npy", payload)
         _write_array(root / "offsets.npy", offsets)
         return {**spec, "encoding": _ENCODING_OBJECT}
@@ -538,32 +539,17 @@ def _read_series(root: Path, spec: Mapping[str, Any], *, label: str) -> pd.Serie
             _validate_offsets(offsets, len(payload), label=label)
             if len(offsets) != length + 1:
                 raise StoreCorrupt(f"Stored UTF-8 offsets {label!r} have bad length.")
-            raw = payload.tobytes()
-            objects = np.empty(length, dtype=object)
-            for index, (start, stop) in enumerate(
-                zip(offsets[:-1], offsets[1:], strict=True)
-            ):
-                if mask[index]:
-                    if start != stop:
-                        raise StoreCorrupt(
-                            f"Stored UTF-8 null {label}[{index}] carries hidden bytes."
-                        )
-                    objects[index] = pd.NA
-                else:
-                    try:
-                        objects[index] = raw[int(start) : int(stop)].decode("utf-8")
-                    except UnicodeDecodeError as error:
-                        raise StoreCorrupt(
-                            f"Stored UTF-8 value {label}[{index}] is invalid."
-                        ) from error
-            series = pd.Series(objects, dtype=_string_dtype(spec))
+            dtype = _string_dtype(spec)
+            try:
+                series = text_buffers.strings_from_buffers(
+                    offsets, payload, mask, dtype
+                )
+            except ValueError as error:
+                raise StoreCorrupt(
+                    f"Stored UTF-8 series {label!r} is invalid: {error}."
+                ) from error
         elif encoding == _ENCODING_OBJECT:
-            payload = _load_array(root / "values.npy", label=f"{label}.values")
-            offsets = _load_array(root / "offsets.npy", label=f"{label}.offsets")
-            if payload.ndim != 1 or payload.dtype != np.dtype(np.uint8):
-                raise StoreCorrupt(f"Stored object payload {label!r} is not bytes.")
-            objects = _decode_object_chunks(offsets, payload, label=label)
-            series = pd.Series(objects, dtype=object)
+            series = _read_object_series(root, label=label)
         else:
             raise StoreUnavailable(
                 f"Stored series {label!r} needs unavailable encoding {encoding!r}."
@@ -584,6 +570,35 @@ def _read_series(root: Path, spec: Mapping[str, Any], *, label: str) -> pd.Serie
             f"not {pandas_dtype}/{length}."
         )
     return series
+
+
+def _load_object_arrays(root: Path, *, label: str) -> tuple[np.ndarray, np.ndarray]:
+    payload = _load_array(root / "values.npy", label=f"{label}.values")
+    offsets = _load_array(root / "offsets.npy", label=f"{label}.offsets")
+    if payload.ndim != 1 or payload.dtype != np.dtype(np.uint8):
+        raise StoreCorrupt(f"Stored object payload {label!r} is not bytes.")
+    _validate_offsets(offsets, len(payload), label=label, require_nonempty=True)
+    return offsets, payload
+
+
+def _read_object_series(root: Path, *, label: str) -> pd.Series:
+    """Read an ``object-scalars-v1`` series, without the per-value loop if able.
+
+    A column of strings alone is read from its arrays at once. Any other, and
+    a column whose bytes aren't valid UTF-8, goes through
+    ``_decode_object_chunks``, which names the value at fault.
+    """
+
+    offsets, payload = _load_object_arrays(root, label=label)
+    if text_buffers._holds_only_strings(offsets, payload, "object"):
+        series = text_buffers.strings_from_tagged_buffers(offsets, payload, "object")
+        if series is not None:
+            return series
+        # The conversion rewrote both arrays in place; read the stored ones
+        # again for the per-value loop, which reports the invalid value.
+        offsets, payload = _load_object_arrays(root, label=label)
+    objects = _decode_object_chunks(offsets, payload, label=label)
+    return pd.Series(objects, dtype=object)
 
 
 def _load_mask(path: Path, *, length: int, label: str) -> np.ndarray:

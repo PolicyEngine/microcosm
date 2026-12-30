@@ -28,6 +28,7 @@ from microcosm.frame import (
 from microcosm.frame.read_only import read_only_strata, read_only_table
 
 from . import keys as graph_keys
+from . import text_buffers
 from .artifact_edges import scope_payload, typed_contracts, value_from_descriptor
 from .availability import (
     EXECUTION_SCHEMA,
@@ -510,6 +511,12 @@ def _object_stream(series: pd.Series) -> bytes | None:
     return block[keep].tobytes()
 
 
+#: What ``_update_series`` adds before a text column's buffers, and before a
+#: column it adds one value at a time, so the two never read alike.
+_TEXT_BUFFERS_MARKER = b"\x01"
+_PER_VALUE_MARKER = b"\x00"
+
+
 def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
     digest.update(str(series.dtype).encode("utf-8"))
     digest.update(b"\0")
@@ -519,9 +526,19 @@ def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
     if isinstance(data, np.ndarray) and isinstance(mask, np.ndarray):
         _update_array(digest, data)
         _update_array(digest, mask)
+    elif (buffers := text_buffers.column_text_buffers(series)) is not None:
+        # A text column adds its length, then its offsets, bytes and (for a
+        # StringDtype) null mask. Each array's size follows from the length
+        # and the last offset, so the column can be read back from what is
+        # hashed.
+        digest.update(_TEXT_BUFFERS_MARKER)
+        digest.update(len(series).to_bytes(8, "little"))
+        for buffer in buffers:
+            digest.update(np.ascontiguousarray(buffer).tobytes())
     else:
         stream = _object_stream(series)
         if stream is None:
+            digest.update(_PER_VALUE_MARKER)
             _update_array(digest, series.to_numpy(dtype=object, copy=False))
         else:
             # The header the object projection would have written: its dtype is

@@ -37,7 +37,8 @@ from .decl import (
 )
 from .expansion import declared_expand_cells
 from .kernel import KernelResult
-from .store import _encode_object_scalar
+from .store import _encode_object_values
+from .text_buffers import column_text_buffers
 from .weight_update import weight_update_receipt
 
 __all__ = [
@@ -2771,22 +2772,24 @@ def _empty_column(length: int, token: str, owned_mask: np.ndarray) -> pd.Series:
     return pd.Series(np.zeros(length, dtype=dtype))
 
 
-def _object_storage_values(values: np.ndarray) -> bytes:
-    """Encode an object array as length-prefixed, type-tagged content bytes.
+def _object_storage_values(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The ContentStore's ``object-scalars-v1`` offsets and bytes of an array.
 
     An object array holds PyObject pointers, so ``tobytes()`` on one
     serializes addresses: equal content re-materialized in a second array
     hashes differently, and a comparison across a store round trip or a
-    rebuilt frame can never agree.  Each leaf therefore contributes an 8-byte
-    little-endian body length followed by the ContentStore's own object-scalar
-    body, mirroring the ``StringDtype`` framing above.  Reusing that encoder is
-    what keeps a column equal to its own persisted-and-reloaded self: it is the
-    store's definition of an object leaf's bytes, and its tags keep ``1``,
-    ``1.0``, ``True``, ``"1"`` and ``b"1"`` distinct.  (The executor's
-    kernel-context digest keeps a separate leaf vocabulary in
-    ``executor._update_scalar``, with a ``repr()`` fallback; storage hashing
-    deliberately does not share it.)  Every body
-    carries a tag, so a body is never empty and a zero length stays reserved.
+    rebuilt frame can never agree.  Each leaf therefore contributes the
+    ContentStore's own object-scalar body, and ``offsets[i + 1]`` is where
+    leaf ``i``'s body ends.  Reusing that encoder is what keeps a column equal
+    to its own persisted-and-reloaded self: it is the store's definition of an
+    object leaf's bytes, and its tags keep ``1``, ``1.0``, ``True``, ``"1"``
+    and ``b"1"`` distinct.  (The executor's kernel-context digest keeps a
+    separate leaf vocabulary in ``executor._update_scalar``, with a
+    ``repr()`` fallback; storage hashing deliberately does not share it.)
+    Every body carries a tag, so a body is never empty.  A column of strings
+    alone gets the same arrays from ``text_buffers.tagged_string_buffers``
+    without a loop per value, so equal stored bytes mean equal parts however
+    they were built.
 
     What it deliberately does not keep distinct is a NumPy integer or float
     scalar from its Python counterpart: the encoder normalizes ``np.int32(1)``
@@ -2799,25 +2802,29 @@ def _object_storage_values(values: np.ndarray) -> bytes:
     it as an integer would drop the unit and collide with a plain int.
     """
 
-    payload = bytearray()
-    for value in values:
-        try:
-            body = _encode_object_scalar(value)
-        except (TypeError, UnicodeEncodeError) as error:
-            # Both ways that encoder declines a leaf: TypeError for a type
-            # outside its vocabulary, UnicodeEncodeError for a str that is not
-            # encodable (a lone surrogate).  Fail closed rather than repr() an
-            # unvetted leaf: a repr is neither guaranteed injective nor
-            # guaranteed stable across reconstructions, and calling it can
-            # itself raise.
-            raise PopulationError(f"storage-object-leaf: {error}") from error
-        payload.extend(len(body).to_bytes(8, "little"))
-        payload.extend(body)
-    return bytes(payload)
+    try:
+        return _encode_object_values(values)
+    except (TypeError, UnicodeEncodeError) as error:
+        # Both ways that encoder declines a leaf: TypeError for a type
+        # outside its vocabulary, UnicodeEncodeError for a str that is not
+        # encodable (a lone surrogate).  Fail closed rather than repr() an
+        # unvetted leaf: a repr is neither guaranteed injective nor
+        # guaranteed stable across reconstructions, and calling it can
+        # itself raise.
+        raise PopulationError(f"storage-object-leaf: {error}") from error
 
 
-def _storage_parts(series: pd.Series, selected: np.ndarray) -> tuple[bytes, bytes]:
-    nulls = series.isna().to_numpy(dtype=np.bool_, copy=False)[selected]
+def _storage_parts(series: pd.Series, selected: np.ndarray) -> tuple[bytes, ...]:
+    """The bytes ``storage_equal`` compares for the ``selected`` rows.
+
+    A masked column gives its values and its mask as they lie in memory.  A
+    text column gives the offsets, bytes and null mask of
+    ``text_buffers.column_text_buffers``.  Any other object column gives the
+    same three: the store's ``object-scalars-v1`` offsets and bytes, built one
+    value at a time, and its null mask.  Any other column gives its values and
+    its null mask.
+    """
+
     array = series.array
     data = getattr(array, "_data", None)
     mask = getattr(array, "_mask", None)
@@ -2825,25 +2832,17 @@ def _storage_parts(series: pd.Series, selected: np.ndarray) -> tuple[bytes, byte
         values = np.ascontiguousarray(data[selected]).tobytes()
         bitmap = np.ascontiguousarray(mask[selected]).tobytes()
         return values, bitmap
-    if isinstance(series.dtype, pd.StringDtype):
-        payload = bytearray()
-        for value, is_null in zip(
-            series.to_numpy(dtype=object, copy=False)[selected], nulls, strict=True
-        ):
-            if is_null:
-                payload.extend((0).to_bytes(8, "little"))
-            else:
-                encoded = str(value).encode("utf-8")
-                payload.extend((len(encoded) + 1).to_bytes(8, "little"))
-                payload.extend(encoded)
-        return bytes(payload), np.ascontiguousarray(nulls).tobytes()
-    values = series.to_numpy(copy=False)[selected]
+    chosen = series if selected.all() else series[selected]
+    buffers = column_text_buffers(chosen)
+    if isinstance(chosen.dtype, pd.StringDtype):
+        offsets, payload, nulls = buffers
+        return offsets.tobytes(), payload.tobytes(), nulls.tobytes()
+    nulls = np.ascontiguousarray(chosen.isna().to_numpy(dtype=np.bool_, copy=False))
+    if buffers is not None:  # an object column of strings alone
+        offsets, payload = buffers
+        return offsets.tobytes(), payload.tobytes(), nulls.tobytes()
+    values = chosen.to_numpy(copy=False)
     if values.dtype == object:
-        return (
-            _object_storage_values(values),
-            np.ascontiguousarray(nulls).tobytes(),
-        )
-    return (
-        np.ascontiguousarray(values).tobytes(),
-        np.ascontiguousarray(nulls).tobytes(),
-    )
+        offsets, payload = _object_storage_values(values)
+        return offsets.tobytes(), payload.tobytes(), nulls.tobytes()
+    return np.ascontiguousarray(values).tobytes(), nulls.tobytes()
