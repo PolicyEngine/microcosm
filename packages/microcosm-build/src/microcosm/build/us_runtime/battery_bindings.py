@@ -801,7 +801,13 @@ _SHARED_FRAME_SIGNALS: Mapping[str, tuple[str, str, str, tuple[str, ...]]] = (
                 "support_half_levels",
                 "us_support_half_levels_gate",
                 "support_half_levels",
-                ("columns", "optional_columns", "max_ratio", "min_tax_file_rows"),
+                (
+                    "columns",
+                    "optional_columns",
+                    "max_ratio",
+                    "min_tax_file_rows",
+                    "low_side",
+                ),
             ),
             "dependent_drawn_income": (
                 "dependent_drawn_income",

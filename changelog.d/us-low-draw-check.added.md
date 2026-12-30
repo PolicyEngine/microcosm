@@ -1,0 +1,1 @@
+US base builds, and national builds for the amounts they draw again, now stop when a drawn dollar amount on the tax-file copies' heads and spouses is less than a fifth, per head, of what the survey records hold, where the survey has enough holders to judge by. The report gives each ratio with the number of copies that hold an amount.

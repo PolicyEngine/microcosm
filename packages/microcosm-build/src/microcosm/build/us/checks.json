@@ -1247,9 +1247,31 @@
           "other_health_insurance_premiums"
         ],
         "max_ratio": 5,
-        "min_tax_file_rows": 250
+        "min_tax_file_rows": 250,
+        "low_side": {
+          "columns": [
+            "traditional_401k_contributions_desired",
+            "roth_401k_contributions_desired",
+            "roth_ira_contributions_desired",
+            "spm_unit_pre_subsidy_childcare_expenses",
+            "spm_unit_energy_subsidy",
+            "child_support_received",
+            "child_support_expense",
+            "disability_benefits",
+            "workers_compensation",
+            "self_employment_income_last_year",
+            "taxable_401k_distributions",
+            "taxable_403b_distributions",
+            "keogh_distributions",
+            "taxable_sep_distributions"
+          ],
+          "min_ratio": 0.2,
+          "min_survey_total": 1000000000,
+          "min_survey_share": 0.001,
+          "min_survey_rows": 100
+        }
       },
-      "notes": "Check survey-trained predictions after support cloning. The prior-year fit drops the formula-owned wage column, and only the national build writes other_health_insurance_premiums. The base carries health_insurance_premiums_without_medicare_part_b from the ASEC; the national build predicts it on the copies. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn."
+      "notes": "Check survey-trained predictions after support cloning. The prior-year fit drops the formula-owned wage column, and only the national build writes other_health_insurance_premiums. The base carries health_insurance_premiums_without_medicare_part_b from the ASEC; the national build predicts it on the copies. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn. low_side refuses a draw that comes out near zero: it compares dollars per head among heads and spouses, or per unit for a unit's amount, where the survey half has enough holders to judge by. It covers the dollar amounts the base draws from the survey, also where the draw replaces a tax-file amount. It leaves out what the base may lack (optional_columns), and the weeks and flags, which aren't dollars."
     },
     {
       "id": "us_base_dependent_drawn_income",
@@ -2734,9 +2756,22 @@
           "employment_income_last_year"
         ],
         "max_ratio": 5,
-        "min_tax_file_rows": 250
+        "min_tax_file_rows": 250,
+        "low_side": {
+          "columns": [
+            "traditional_401k_contributions_desired",
+            "roth_401k_contributions_desired",
+            "roth_ira_contributions_desired",
+            "spm_unit_pre_subsidy_childcare_expenses",
+            "spm_unit_energy_subsidy"
+          ],
+          "min_ratio": 0.2,
+          "min_survey_total": 1000000000,
+          "min_survey_share": 0.001,
+          "min_survey_rows": 100
+        }
       },
-      "notes": "Check survey-trained predictions once the premium inputs are available. The prior-year fit drops the formula-owned wage column. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn."
+      "notes": "Check survey-trained predictions once the premium inputs are available. The prior-year fit drops the formula-owned wage column. The minimum is 250 rows because chance alone can put a thin column over the limit: keogh_distributions has 16 survey holders in populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z, and its limit on the copies is only about $0.05bn. low_side has the base entry's limits. It covers the amounts that this build draws again after the base: traditional_401k_contributions_desired, roth_401k_contributions_desired, roth_ira_contributions_desired, spm_unit_pre_subsidy_childcare_expenses and spm_unit_energy_subsidy. The base entry judges the nine other amounts that the base draws, and this build carries those on. The two premiums, which only this build draws, have no low side. A build fed by the stacked pool draws nothing again and no base entry has judged its pool, so there only these five have a low side."
     },
     {
       "id": "us_national_dependent_drawn_income",

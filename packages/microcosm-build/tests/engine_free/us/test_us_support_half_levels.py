@@ -1,5 +1,6 @@
 """Made-up support halves through the real check, with both entries' numbers."""
 
+import ast
 import json
 from importlib.resources import files
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.us_runtime.battery_bindings import us_declared_thresholds
 from microcosm.build.us_runtime.support_half_levels import us_support_half_levels_gate
 from microcosm.build.us_runtime.support_provenance import (
@@ -16,7 +18,18 @@ from microcosm.build.us_runtime.support_provenance import (
     support_channel_column,
     support_clone_index_column,
 )
+from microcosm.build.us_runtime.unit_placement import TAX_UNIT_ROLE_COLUMN
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from test_support.microcosm_build.us_national_gate_battery import (
+    NATIONAL_PART,
+    open_national_check_run,
+)
+from test_support.microcosm_build.us_release_base_input import (
+    RELEASE_TOOL,
+    STAGES,
+    release_stage_calls,
+)
+from test_support.microcosm_build.us_tool_checks import load_us_gate_tool
 
 PREDICTED = "child_support_received"
 ENERGY = "spm_unit_energy_subsidy"
@@ -24,6 +37,21 @@ BASE = "us_base_support_half_levels"
 NATIONAL = "us_national_support_half_levels"
 #: The fewest copies with an amount on which either entry judges a column.
 FLOOR = 250
+#: The fewest survey rows with an amount on which either low side judges one.
+ENOUGH = 100
+#: A redrawn stage writes these two as well, but on the copies tax records
+#: supply them, so no survey-trained model can draw them near zero there.
+FROM_TAX_RECORDS = {
+    "traditional_ira_contributions_desired",
+    "self_employed_pension_contributions_desired",
+}
+#: What the national build draws again from the survey after the base.
+REDRAWN = tuple(
+    column
+    for _, columns, _ in STAGES.values()
+    for column in columns
+    if column not in FROM_TAX_RECORDS
+)
 
 
 def _frame(
@@ -39,6 +67,7 @@ def _frame(
     tables["person"] = pd.DataFrame(
         {
             "person_id": np.arange(1, len(membership) + 1),
+            TAX_UNIT_ROLE_COLUMN: "HEAD",
             **{
                 US_SCHEMA.membership_column(g): membership
                 for g in US_SCHEMA.group_entities
@@ -66,6 +95,9 @@ def _gate(frame, *columns, entry=NATIONAL):
     columns = columns or (PREDICTED,)
     parameters = us_declared_thresholds(entry)
     assert set(columns) <= set(parameters["columns"])
+    low_side = parameters["low_side"]
+    low = [column for column in columns if column in low_side["columns"]]
+    parameters["low_side"] = {**low_side, "columns": low}
     return us_support_half_levels_gate(frame, **{**parameters, "columns": columns})
 
 
@@ -271,6 +303,152 @@ def test_complete_entry_reports_all_columns_and_collects_failures(entry):
     assert all(not result.details["columns"][name]["judged"] for name in absent)
 
 
+def _low(result, column=PREDICTED):
+    """Whether the low side judged the column, and its ratio."""
+    report = result.details["low_side"]
+    return column not in report["not_judged"], report["ratios"][column]
+
+
+@pytest.mark.parametrize(
+    ("entry", "entity", "column"),
+    [
+        (BASE, "person", PREDICTED),
+        (BASE, "spm_unit", ENERGY),
+        (NATIONAL, "spm_unit", ENERGY),
+    ],
+)
+def test_a_draw_of_zero_is_refused_and_reports_no_dollars(entry, entity, column):
+    frame = _frame([10] * ENOUGH, [0] * ENOUGH, entity=entity, column=column)
+    result = _gate(frame, column, entry=entry)
+    assert not result.passed
+    (message,) = result.failures
+    assert message.startswith(f"{column}: the tax-file half holds 0 times")
+    assert result.details["low_side"] == {
+        "min_ratio": 0.2,
+        "ratios": {column: 0},
+        "copies_with_an_amount": {column: 0},
+        "not_judged": [],
+    }
+
+
+def _national_frame(**copies):
+    """Every column at 10 on both halves, but for the named ones on the copies."""
+    frame = _frame([10] * ENOUGH, [10] * ENOUGH)
+    tables = {entity: frame.table(entity).copy() for entity in US_SCHEMA.entities}
+    for role in (support_clone_index_column, support_channel_column):
+        tables["spm_unit"][role("spm_unit")] = tables["person"][role("person")]
+    for column in us_declared_thresholds(NATIONAL)["columns"]:
+        entity = "spm_unit" if column.startswith("spm_unit_") else "person"
+        level = copies.get(column, 10)
+        tables[entity][column] = [10] * ENOUGH + [level] * ENOUGH
+    weights = Weights(np.ones(2 * ENOUGH), WeightKind.DESIGN)
+    return Frame(tables, US_SCHEMA, {"household": weights})
+
+
+@pytest.fixture(scope="module")
+def release():
+    return load_us_gate_tool(NATIONAL_PART)
+
+
+@pytest.mark.parametrize("column", REDRAWN)
+def test_a_near_zero_redraw_stops_the_national_build(tmp_path, release, column):
+    stage = "national.support_half_levels"
+    frame = _national_frame(**{column: 0.1})
+    with open_national_check_run(release, tmp_path, at_stage=stage):
+        result = release._national_waiting_check(
+            stage, EvidenceContext(frame=frame), degraded=False
+        )
+    # A failure that blocks here joins those that the build reports at its end.
+    assert result.blocks
+    (message,) = result.verdict.failures
+    assert message.startswith(f"{column}: the tax-file half holds 0.01 times")
+
+
+def test_the_national_build_judges_no_low_side_of_what_it_carries_on():
+    carried = set(us_declared_thresholds(BASE)["low_side"]["columns"]) - set(REDRAWN)
+    assert len(carried) == 9
+    frame = _national_frame(**dict.fromkeys(carried, 0.1))
+    base, national = (
+        us_support_half_levels_gate(frame, **us_declared_thresholds(entry))
+        for entry in (BASE, NATIONAL)
+    )
+    assert {line.split(":")[0] for line in base.failures} == carried
+    assert national.passed
+    report = national.details["low_side"]
+    assert set(report["ratios"]) == set(REDRAWN)
+    assert report["not_judged"] == []
+
+
+@pytest.mark.parametrize("ratio, passed", [(0.199, False), (0.2, True), (0.201, True)])
+def test_strict_lower_limit(ratio, passed):
+    frame = _frame([1_000] * ENOUGH, [1_000 * ratio] * ENOUGH)
+    result = _gate(frame, entry=BASE)
+    assert result.passed is passed
+    assert _low(result) == (True, pytest.approx(ratio))
+
+
+@pytest.mark.parametrize("rows, judged", [(ENOUGH - 1, False), (ENOUGH, True)])
+def test_the_low_side_needs_enough_survey_rows(rows, judged):
+    result = _gate(_frame([10] * rows, [0] * 2 * ENOUGH), entry=BASE)
+    assert result.passed is not judged
+    assert _low(result) == (judged, 0)
+
+
+@pytest.mark.parametrize(
+    ("amount", "nonholders", "judged"),
+    [
+        (1, 1e6, False),  # neither a thousandth of the people nor $1bn
+        (1, 99_900, True),  # a thousandth of the people
+        (1e7, 1e6, True),  # $1bn
+    ],
+)
+def test_the_low_side_needs_enough_people_or_dollars(amount, nonholders, judged):
+    weights = [1] * ENOUGH + [nonholders] + [1] * ENOUGH
+    frame = _frame([amount] * ENOUGH + [0], [0] * ENOUGH, weights=weights)
+    result = _gate(frame, entry=BASE)
+    assert result.passed is not judged
+    assert _low(result) == (judged, 0)
+
+
+@pytest.mark.parametrize(
+    ("filers", "survey_dependents", "copied_dependents", "expected"),
+    [
+        (0, 0, 10, 0),  # a copied dependent's amount can't hide a draw of zero
+        (10, 990, 0, 1),  # a survey dependent's can't make a sound draw look low
+    ],
+)
+def test_a_dependents_amount_does_not_count(
+    filers, survey_dependents, copied_dependents, expected
+):
+    survey = [10] * ENOUGH + [survey_dependents] * ENOUGH
+    copies = [filers] * ENOUGH + [copied_dependents] * ENOUGH
+    roles = ["HEAD", "SPOUSE"] * (ENOUGH // 2) + ["DEPENDENT"] * ENOUGH
+    frame = _frame(survey, copies).with_columns(
+        "person", **{TAX_UNIT_ROLE_COLUMN: roles * 2}
+    )
+    result = _gate(frame, entry=BASE)
+    assert result.passed is (expected == 1)
+    assert _low(result) == (True, expected)
+    # Nor does the count of copies beside the ratio take in a dependent.
+    rows = result.details["low_side"]["copies_with_an_amount"]
+    assert rows == {PREDICTED: ENOUGH if filers else 0}
+
+
+def test_the_count_beside_the_ratio_shows_that_few_copies_hold_the_dollars():
+    few = [500, -500] + [0] * (ENOUGH - 2)
+    result = _gate(_frame([10] * ENOUGH, few), entry=BASE)
+    assert result.passed
+    assert _low(result) == (True, 1)
+    assert result.details["low_side"]["copies_with_an_amount"] == {PREDICTED: 2}
+
+
+def test_a_column_the_low_side_cannot_measure_is_named_as_not_judged():
+    result = _gate(_frame([10] * ENOUGH, []), entry=BASE)
+    assert result.passed
+    assert _low(result) == (False, None)
+    assert result.details["low_side"]["copies_with_an_amount"] == {PREDICTED: None}
+
+
 def test_missing_required_column_fails_and_only_base_allows_absent_premiums():
     frame = _frame([1], [1] * FLOOR)
     missing = _gate(frame, ENERGY)
@@ -345,10 +523,7 @@ def test_both_entries_cover_every_survey_to_support_prediction():
     # output even on one of these stages requires review.
     other_outputs = {
         "prior_year_income": {"previous_year_income_available"},  # linkage flag
-        "retirement_contributions": {
-            "traditional_ira_contributions_desired",
-            "self_employed_pension_contributions_desired",
-        },
+        "retirement_contributions": FROM_TAX_RECORDS,
         "retirement_distributions": {  # direct ASEC copy and tax-file amount
             "tax_exempt_ira_distributions",
             "taxable_ira_distributions",
@@ -383,3 +558,63 @@ def test_both_entries_cover_every_survey_to_support_prediction():
         assert set(parameters["columns"]) == predicted
         assert parameters["max_ratio"] == 5
         assert parameters["min_tax_file_rows"] == FLOOR
+    # The low side judges every dollar amount that the base itself predicts.
+    base = us_declared_thresholds(BASE)
+    not_dollars = {
+        "weeks_unemployed",
+        "receives_housing_assistance",
+        "takes_up_housing_assistance_if_eligible",
+    }
+    assert set(base["low_side"]["columns"]) == (
+        predicted - not_dollars - set(base["optional_columns"])
+    )
+
+
+def test_the_national_low_side_comes_after_every_redraw_on_every_path():
+    """It judges what the build draws again before it, at the base's limits.
+
+    ``test_us_release_base_input_invariant.py`` pins which stages the build
+    runs again. The three of ``STAGES`` are those that draw dollars again:
+    retirement distributions keep the base's draw, and weeks aren't dollars.
+    """
+    base, national = (
+        dict(us_declared_thresholds(entry)["low_side"]) for entry in (BASE, NATIONAL)
+    )
+    (main,) = [
+        node
+        for node in ast.parse(RELEASE_TOOL.read_text()).body
+        if isinstance(node, ast.FunctionDef) and node.name == "_main"
+    ]
+    # A statement of the body itself, under no condition: a build that a pool
+    # feeds reaches it too, though it skips the redraws.
+    (place,) = [
+        statement
+        for statement in main.body
+        if isinstance(statement, ast.Assign)
+        and isinstance(statement.value, ast.Call)
+        and "'national.support_half_levels'" in map(ast.unparse, statement.value.args)
+    ]
+    assert "EvidenceContext(frame=base_frame)" in map(ast.unparse, place.value.args)
+    before = {call.name for call in release_stage_calls() if call.lineno < place.lineno}
+    assert set(national.pop("columns")) == {
+        column
+        for _, columns, function in STAGES.values()
+        if function.__name__ in before
+        for column in columns
+        if column not in FROM_TAX_RECORDS
+    }
+    del base["columns"]
+    assert national == base
+
+
+def test_the_national_note_agrees_with_the_low_side():
+    checks = json.loads(files("microcosm.build.us").joinpath("checks.json").read_text())
+    (note,) = [c["notes"] for c in checks["checks"] if c["id"] == NATIONAL]
+    base, national = (
+        set(us_declared_thresholds(entry)["low_side"]["columns"])
+        for entry in (BASE, NATIONAL)
+    )
+    _, _, low_side = note.partition("low_side has the base entry's limits.")
+    assert {column for column in base if column in low_side} == national
+    assert (len(national), len(base - national)) == (5, 9)
+    assert "nine other amounts" in low_side and "only these five" in low_side
