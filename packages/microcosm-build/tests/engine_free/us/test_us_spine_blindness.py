@@ -532,6 +532,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # construction (us/local_target_construction.json, microcosm#1728);
         # reads no frame and treats no population.
         "local_target_construction.py",
+        # The growth of the child credit rows between two IRS tables; reads no
+        # frame and treats no population.
+        "measure_growth.py",
         # Names the reviewed registers of the fiscal target compile
         # (us/fiscal_target_registers.json, microcosm#1728); reads no frame.
         "fiscal_target_registers.py",
