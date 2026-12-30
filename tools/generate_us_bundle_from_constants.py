@@ -163,6 +163,8 @@ LEGACY_RESOURCE_PATHS = (
     # The reviewed receipts of the national export input-mass check, keyed to
     # the current build it compares with (microcosm#2088).
     "input_mass_reviewed_exclusions.json",
+    # Children in large families by wages, counted from the CPS (microcosm#880).
+    "large_family_children.json",
     "legacy_schema16_late_producer_schedule.json",
     # The ACS local release's declared target construction (microcosm#1728).
     "local_target_construction.json",

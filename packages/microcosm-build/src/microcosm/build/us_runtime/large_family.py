@@ -149,7 +149,13 @@ def household_counts(frame):
 
 
 def build_summary(frame, registry, weights):
-    totals = household_counts(frame).T @ frame.weights_for("household").values
+    """One line for the finished build. It never stops one: with the rows
+    fitted, the same faults stop the build when their columns are made."""
+    try:
+        counts = household_counts(frame)
+    except (KeyError, ValueError) as exc:
+        return f"Children in SPM units with 4+ children: not counted ({exc})"
+    totals = counts.T @ frame.weights_for("household").values
     survey, _ = reviewed_counts()
     share = totals[BANDS].sum() / totals.children if totals.children else 0
     loss = sum(

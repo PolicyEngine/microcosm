@@ -191,6 +191,40 @@ def test_households_and_tax_copies():
         )
 
 
+@pytest.mark.parametrize("fault", ["wage", "family", "column"])
+def test_summary_never_stops_a_build(fault):
+    person = pd.DataFrame(
+        {
+            "person_household_id": 1,
+            "person_spm_unit_id": [1.0, 1.0],
+            "age": [40, 5],
+            "employment_income_before_lsr": [10.0, 0.0],
+        }
+    )
+    if fault == "wage":
+        person.loc[0, "employment_income_before_lsr"] = np.nan
+    elif fault == "family":
+        person.loc[0, "person_spm_unit_id"] = np.nan
+    else:
+        person = person.drop(columns="employment_income_before_lsr")
+    tables = {"person": person, "household": pd.DataFrame({"household_id": [1]})}
+    frame = SimpleNamespace(table=tables.__getitem__)
+    registry = _compile()
+    line = lf.build_summary(frame, registry, fiscal_target_loss_weights(registry))
+    assert "not counted" in line
+    with pytest.raises((KeyError, ValueError)):
+        lf.household_counts(frame)
+
+
+def test_reviewed_support_is_complete():
+    surveys = lf.reviewed_counts()[0]["surveys"]
+    for survey in surveys.values():
+        assert all(
+            r >= 4 * f > 0
+            for r, f in zip(survey["records"], survey["families"], strict=True)
+        )
+
+
 def test_comparison_discloses_both_directions():
     from microcosm.build.us_runtime.stored_builds import national_limits
 
