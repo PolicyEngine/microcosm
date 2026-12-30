@@ -4332,8 +4332,9 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # module that compared the pool's verdicts with the shared checks'
         # went, and pool_checks.py, which gives the stages' results the
         # record names the pool's receipts use, came.
-        assert len(runtime_graph) == 94, (
-            f"{tool.name} must reach the pinned 94-module runtime graph; "
+        # 95 adds measure_growth.py, which target_aging.py reads.
+        assert len(runtime_graph) == 95, (
+            f"{tool.name} must reach the pinned 95-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (
