@@ -1,0 +1,5 @@
+packages/microcosm-build/tests/engine_free/shared/test_runtime_table_copies.py
+packages/microcosm-build/tests/engine_free/shared/test_transport_evidence_kernels.py
+packages/microcosm-build/tests/engine_free/us/test_us_acs_local_rental.py
+packages/microcosm-build/tests/engine_free/us/test_us_spine_blindness.py
+packages/microcosm-build/tests/engine_free/us/test_us_survey_rental_line_26.py
