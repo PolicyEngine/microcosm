@@ -261,6 +261,40 @@ def test_a_categorical_column_is_not_mistaken_for_its_codes() -> None:
     )
 
 
+def test_a_categorical_digest_does_not_depend_on_pandas_display_options() -> None:
+    """A categorical dtype's ``repr`` is display text; the digest is not.
+
+    pandas wraps that text at ``display.width`` and leaves out categories past
+    ``display.max_seq_items``. A kernel that sets either while it runs has
+    written nothing into its input.
+    """
+
+    labels = [f"local_authority_{index:03d}" for index in range(8)]
+    person = _person(
+        {"value": pd.Series(pd.Categorical(labels[::-1], categories=labels))}
+    )
+    strata = pd.Series(
+        pd.Categorical(labels, categories=labels), index=person.index, name="stratum"
+    )
+    before = _digest(person, strata)
+    text_before = repr(strata.dtype)
+    with pd.option_context("display.width", 200, "display.max_seq_items", 3):
+        assert repr(strata.dtype) != text_before, "the options change the repr"
+        during = _digest(person, strata)
+    assert during == before
+
+
+def test_categoricals_that_differ_in_an_unused_category_digest_differently() -> None:
+    """Every category enters, including those the dtype's ``repr`` leaves out."""
+
+    categories = [f"c{index}" for index in range(150)]
+    renamed = [*categories[:120], "renamed", *categories[121:]]
+    first = pd.Series(pd.Categorical(["c0", "c1"], categories=categories))
+    second = pd.Series(pd.Categorical(["c0", "c1"], categories=renamed))
+    assert repr(first.dtype) == repr(second.dtype), "the repr leaves c120 out"
+    assert _column_digest(first) != _column_digest(second)
+
+
 # ----------------------------------------------------------------------
 # Names and positions
 # ----------------------------------------------------------------------
