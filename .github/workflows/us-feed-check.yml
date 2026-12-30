@@ -1,0 +1,57 @@
+name: US feed check (test copy)
+
+# Test-only branches named us-feed-check-*: compile the state and district
+# targets from January's facts file and compare them. Never merged.
+on:
+  push:
+    branches: ["us-feed-check-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BASE: "90d06b28f100ce9520b7e88ba525f0d50a2c9e68"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          path: base
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: mv base "$RUNNER_TEMP/base" && uv sync --all-packages --locked && uv sync --project "$RUNNER_TEMP/base" --all-packages --locked
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-chronicle_feed
+          path: ${{ runner.temp }}/feed
+          run-id: "51790894915"
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-chronicle_county_facts
+          path: ${{ runner.temp }}/county
+          run-id: "51790894915"
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          f=$RUNNER_TEMP/feed/consumer_facts.jsonl; o=$PWD/out; mkdir -p "$o"; c=$PWD/.github/us-feed-check
+          echo "3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e  $f" | sha256sum -c -
+          k=$(find "$RUNNER_TEMP/county" -name '*.jsonl'); [ "$(echo "$k" | wc -l)" = 1 ]
+          (cd "$RUNNER_TEMP/base" && uv run --no-sync python "$c/specs.py" "$f" "$k" "$o/base.jsonl")
+          uv run --no-sync python "$c/specs.py" "$f" "$k" "$o/this.jsonl"
+          uv run --no-sync python "$c/compare.py" "$o/base.jsonl" "$o/this.jsonl" | tee "$o/result.txt"
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: us-feed-check
+          path: out/result.txt
+          retention-days: 7
