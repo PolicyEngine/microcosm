@@ -1580,10 +1580,76 @@ def acs_local_aca_take_up_targets(
     return {"target_tables": tables}
 
 
+def _require_donor_snap_origin(
+    path: Path, payload: dict, staged_donor: tuple[Path, dict] | None
+) -> None:
+    """Bind certification's complete SNAP report to the H5 R1 read.
+
+    The national manifest omits this diagnostic. Certification writes
+    take_up.snap_state verbatim from the same record that pins the H5.
+    Keep that record beside a copied report or use the national layout.
+    """
+    import re
+
+    import build_us_fiscal_refresh_release as national
+
+    summary, base = staged_donor or ("staging summary", None)
+    expected = base.get("sha256") if isinstance(base, dict) else None
+    if not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{64}", expected):
+        raise SystemExit(
+            f"{summary}: expected base.sha256 for {path}, found {expected!r}. "
+            "Rerun staging and materialize."
+        )
+    root = (
+        path.parent.parent.parent
+        if path.parent.parent.name == "releases"
+        else path.parent
+    )
+    source = root / national.US_BUILD_RECORD_FILENAME
+    try:
+        record = json.loads(source.read_text())
+        if not isinstance(record, dict):
+            raise ValueError(f"expected an object, found {type(record).__name__}")
+        if record.get("kind") != national.US_BUILD_RECORD_KIND:
+            raise ValueError(f"found kind {record.get('kind')!r}")
+        digest = national._us_build_record_digest(record)
+        if record.get("record_sha256") != digest:
+            raise ValueError(
+                f"expected record_sha256 {digest}, found {record.get('record_sha256')!r}"
+            )
+        build = record.get("build")
+        if not isinstance(build, str) or not build.strip():
+            raise ValueError(f"expected a build ID, found {build!r}")
+        release = base.get("donor_release")
+        if release is not None:
+            staged = _donor_build_id(release) if isinstance(release, dict) else None
+            if staged != build:
+                raise ValueError(
+                    f"expected build {staged!r} from {summary}, found {build!r}"
+                )
+        actual = record["files"]["dataset"]["sha256"]
+        if actual != expected:
+            raise ValueError(
+                f"expected {summary} base.sha256 {expected}, found {actual!r}"
+            )
+        snap = record["take_up"]["snap_state"]
+        if national._canonical_json(snap) != national._canonical_json(payload):
+            raise ValueError(
+                f"expected take_up.snap_state of build {build}, found a different report"
+            )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise SystemExit(
+            f"{path}: expected matching national build record {source} with "
+            "files.dataset.sha256 and take_up.snap_state, found invalid evidence "
+            f"({exc}). Restore the donor's report and record and rerun materialize."
+        ) from exc
+
+
 def acs_local_snap_take_up_targets(
     feed: str | Path,
     *,
     donor_snap_take_up: str | Path | None,
+    staged_donor: tuple[Path, dict] | None = None,
     compiled: tuple | None = None,
 ) -> dict[str, object]:
     """What the ACS SNAP take-up stage reads (microcosm#1712 part B).
@@ -1614,7 +1680,7 @@ def acs_local_snap_take_up_targets(
             f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): the ACS rows' SNAP take-up "
             "divides its draws by the fill factors the donor release "
             "measured, from the fill_propensity record of its "
-            "us_snap_state_take_up.json."
+            "us_snap_state_take_up.json. No path supplied. Rerun materialize."
         )
     registry, _substitutions = (
         _compiled_fiscal_registry(feed) if compiled is None else compiled
@@ -1635,11 +1701,12 @@ def acs_local_snap_take_up_targets(
         )
     path = Path(donor_snap_take_up)
     try:
-        payload = json.loads(path.read_text())
+        report = path.read_bytes()
+        payload = json.loads(report)
     except (OSError, ValueError) as exc:
         raise SystemExit(
             f"Cannot read the donor's SNAP take-up file {path} "
-            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): expected JSON, found {exc}. Rerun materialize."
         ) from exc
     record = payload.get("fill_propensity") if isinstance(payload, dict) else None
     if record is None:
@@ -1648,21 +1715,22 @@ def acs_local_snap_take_up_targets(
             f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): it is not a donor release's "
             "us_snap_state_take_up.json, or the donor was built before its SNAP "
             "stage ordered the fill by household liquid assets. The ACS rows' "
-            "SNAP take-up needs the factors that donor measured."
+            "SNAP take-up needs the factors that donor measured. Rerun materialize."
         )
     try:
         propensity = snap_fill_asset_propensity_from_record(record)
     except ValueError as exc:
         raise SystemExit(
             f"{path}'s fill_propensity record cannot be read "
-            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}"
+            f"({ACS_LOCAL_SNAP_TAKE_UP_ISSUE}): {exc}. Rerun materialize."
         ) from exc
+    _require_donor_snap_origin(path, payload, staged_donor)
     return {
         "state_targets": table,
         "fill_propensity": propensity,
         "fill_propensity_source": {
             "name": path.name,
-            "sha256": _sha256(path),
+            "sha256": hashlib.sha256(report).hexdigest(),
             "entry": "fill_propensity",
         },
     }
@@ -7388,6 +7456,7 @@ def do_materialize(
         args.feed,
         compiled=compiled,
         donor_snap_take_up=getattr(args, "donor_snap_take_up", None),
+        staged_donor=(summary_path, staging_summary.get("base")),
     )
     del compiled
     log("hashing staging inputs for the run identity …")

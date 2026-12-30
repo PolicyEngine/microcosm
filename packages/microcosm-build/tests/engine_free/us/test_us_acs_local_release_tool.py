@@ -5036,9 +5036,23 @@ def test_snap_take_up_targets_read_the_fns_households_and_the_donors_factors(
     )
     record = json.loads(json.dumps(written.record(), allow_nan=False))
     path = _donor_snap_take_up(tmp_path / "us_snap_state_take_up.json", record)
+    import build_us_fiscal_refresh_release as national
+
+    national._write_us_build_record(
+        tmp_path,
+        {
+            "kind": national.US_BUILD_RECORD_KIND,
+            "build": "toy",
+            "files": {"dataset": {"sha256": "a" * 64}},
+            "take_up": {"snap_state": json.loads(path.read_text())},
+        },
+    )
 
     targets = module.acs_local_snap_take_up_targets(
-        "facts.jsonl", compiled=compiled, donor_snap_take_up=path
+        "facts.jsonl",
+        compiled=compiled,
+        donor_snap_take_up=path,
+        staged_donor=(tmp_path / "staging.summary.json", {"sha256": "a" * 64}),
     )
 
     table = targets["state_targets"]
@@ -6036,7 +6050,7 @@ def test_materialize_reads_the_snap_counts_from_the_same_compile(
 
     read = []
 
-    def snap_targets(feed, *, compiled, donor_snap_take_up):
+    def snap_targets(feed, *, compiled, donor_snap_take_up, staged_donor):
         read.append((compiled, donor_snap_take_up))
         raise SystemExit("no SNAP counts")
 
