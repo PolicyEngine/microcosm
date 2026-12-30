@@ -301,15 +301,11 @@ def test_all_zero_and_preserved_columns_with_nonzero_draws() -> None:
     draws = _person(**dict.fromkeys(AMOUNTS, 75.0), **dict.fromkeys(FLAGS, True))
     frame = _frame(draws, draws | {"age": 14})
     done, receipt = income.with_acs_local_dependent_income(frame)
+    # OIP is zero, so none of the seven other-income draws can survive.
     keep = {
         "employment_income_before_lsr",
         "self_employment_income_before_lsr",
         "self_employment_income_last_year",
-        "unemployment_compensation",
-        "workers_compensation",
-        "strike_benefits",
-        "veterans_benefits",
-        "child_support_received",
         "educational_assistance",
     }
     for column in AMOUNTS:
@@ -496,3 +492,106 @@ def test_gate_rechecks_staging_and_ignores_non_acs_rows(row, column, bad) -> Non
     assert not gate(pooled, receipt | {"untouched_after_sha256": "f" * 64}).passed
     pooled.loc[row, column] = bad
     assert not gate(pooled, receipt).passed
+
+
+def test_joint_other_income_cap_and_weeks() -> None:
+    frame = _frame(
+        _person(15, OIP=1000, child_support_received=1000, miscellaneous_income=1000),
+        _person(unemployment_compensation=700, weeks_unemployed=8),
+        _person(
+            OIP=1000,
+            workers_compensation=300,
+            veterans_benefits=500,
+            strike_benefits=1200,
+        ),
+        _person(OIP=1000, child_support_received=300, alimony_income=500),
+        _person(OIP=800, ADJINC=1_250_000, unemployment_compensation=1500),
+        _person(unemployment_compensation=500, weeks_unemployed=np.nan),
+        _person(role="HEAD", unemployment_compensation=300, weeks_unemployed=6),
+        _person(role="SPOUSE", strike_benefits=600),
+        _person(14, OIP=np.nan, strike_benefits=np.nan),
+    )
+    done, receipt = income.with_acs_local_dependent_income(frame)
+    p = done.person
+    assert p.loc[0, ["child_support_received", "miscellaneous_income"]].tolist() == [
+        500,
+        500,
+    ]
+    assert p.loc[1, "unemployment_compensation"] == p.loc[1, "weeks_unemployed"] == 0
+    parts = ["workers_compensation", "veterans_benefits", "strike_benefits"]
+    assert p.loc[2, parts].tolist() == [150, 250, 600]
+    assert p.loc[3, ["child_support_received", "alimony_income"]].tolist() == [300, 500]
+    assert p.loc[4, "unemployment_compensation"] == 1000
+    assert p.loc[5, "unemployment_compensation"] == 0
+    assert np.isnan(p.loc[5, "weeks_unemployed"])
+    pd.testing.assert_frame_equal(p.iloc[6:], frame.person.iloc[6:], check_exact=True)
+    uc = receipt["columns"]["unemployment_compensation"]
+    assert uc["before"]["positive"]["people"] == 3
+    assert uc["before"]["positive"]["dollars"] == 2700
+    assert uc["after"]["positive"]["people"] == 1
+    assert uc["after"]["positive"]["dollars"] == 1000
+
+
+def test_every_other_income_mix_keeps_shares_and_repeats_exactly() -> None:
+    columns = [
+        "unemployment_compensation",
+        "workers_compensation",
+        "veterans_benefits",
+        "child_support_received",
+        "alimony_income",
+        "strike_benefits",
+        "miscellaneous_income",
+    ]
+    rng = np.random.default_rng(2105)
+    masks = np.arange(128 * 16)[:, None] & (1 << np.arange(7))
+    draws = rng.uniform(1, 5000, masks.shape) * (masks != 0)
+    answers = rng.integers(0, 15000, len(draws))
+    frame = _frame(
+        *(
+            _person(OIP=a, **dict(zip(columns, row, strict=True)))
+            for a, row in zip(answers, draws, strict=True)
+        )
+    )
+    done, receipt = income.with_acs_local_dependent_income(frame)
+    actual = done.person[columns].to_numpy()
+    assert (actual.sum(axis=1) <= answers).all()
+    totals = draws.sum(axis=1)
+    over = totals > answers
+    np.testing.assert_array_equal(actual[~over], draws[~over])
+    np.testing.assert_allclose(
+        actual[over], draws[over] * answers[over, None] / totals[over, None], rtol=1e-14
+    )
+    for i, column in enumerate(columns):
+        for stage, amounts in (("before", draws), ("after", actual)):
+            stats = receipt["columns"][column][stage]["positive"]
+            assert stats["people"] == np.count_nonzero(amounts[:, i])
+            assert stats["dollars"] == pytest.approx(amounts[:, i].sum())
+    again, _ = income.with_acs_local_dependent_income(done)
+    pd.testing.assert_frame_equal(again.person, done.person, check_exact=True)
+
+
+def test_other_income_gate_checks_joint_limit_and_method_on_partial_plan() -> None:
+    frame = _frame(
+        _person(
+            role="HEAD",
+            taxable_interest_income=1,
+            taxable_private_pension_income=2,
+            alimony_income=3,
+        ),
+        _person(OIP=1000, child_support_received=1000, alimony_income=1000),
+    )
+    partial = frame.replace_tables(person=frame.person.drop(columns="strike_benefits"))
+    done, receipt = income.with_acs_local_dependent_income(partial)
+    assert receipt["skipped_columns"] == ["strike_benefits"]
+    assert "strike_benefits" not in done.person
+    assert done.person.loc[1, "child_support_received"] == 500
+    gate = income.acs_local_dependent_income_signal_gate
+    rows = np.ones(2, dtype=bool)
+    assert gate(done, acs_rows=rows, receipt=receipt).passed
+    old = receipt | {"method": "own_answers_children_keep_blanks_v2"}
+    assert not gate(done, acs_rows=rows, receipt=old).passed
+    assert income.acs_local_dependent_income_record_failures(_summary(old))
+    broken = done.with_columns("person", child_support_received=[0, 501])
+    result = gate(broken, acs_rows=rows, receipt=receipt)
+    assert not result.passed
+    assert result.details["other"]["mismatches"] == 1

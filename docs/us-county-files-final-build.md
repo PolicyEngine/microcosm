@@ -240,8 +240,12 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   `receives_snap` in its first minutes, and the summary carries the call's
   receipt (`acs_local_snap_asset_predictors`). This needs no flag either.
 - After the tax and asset draws, R1 sets ACS dependents' investment and
-  retirement totals from age 15 to their own answers. It caps alimony and
-  miscellaneous income at adjusted other income, removes business income
+  retirement totals from age 15 to their own answers. Unemployment benefits,
+  workers' compensation, veterans' benefits, child support, alimony, strike
+  benefits and miscellaneous income share one ceiling (OIP × ADJINC / 1,000,000).
+  R1 scales them down proportionally only above that ceiling. If unemployment
+  benefits fall to zero, existing weeks unemployed go to zero and the later
+  weeks draw applies the same rule. R1 removes business income
   already counted in self-employment and sets capital gains and other
   unasked tax items to zero. The step uses no random numbers. Later steps
   that read these amounts can also change: the car-loan draw and the SSI

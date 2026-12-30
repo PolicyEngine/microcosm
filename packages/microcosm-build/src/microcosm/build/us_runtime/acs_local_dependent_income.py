@@ -1,7 +1,8 @@
 """Use each ACS dependent's own income answers after the last local tax draw.
 
 INTP and RETP give totals. The draws supply only the split among tax items.
-OIP also includes benefits and child support, so it gives only an upper bound.
+Adjusted OIP caps all seven other-income draws together. Scale them in
+proportion only when their sum exceeds the answer.
 The staging builder supplies the ACS mask to the gate after pooling.
 """
 
@@ -22,6 +23,7 @@ from microcosm.build.us_runtime.acs_income_universe import (
 )
 from microcosm.build.us_runtime.acs_local_income import (
     ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS,
+    ACS_LOCAL_OTHER_INCOME_DONOR_COMPONENTS,
     ACS_LOCAL_OTHER_INCOME_SOURCE,
     ACS_LOCAL_RETIREMENT_SOURCE,
 )
@@ -40,7 +42,7 @@ from microcosm.frame import (
 ACS_LOCAL_DEPENDENT_INCOME_KEY = "acs_local_dependent_income"
 #: The rule a receipt was written under. The first version turned a child's blank
 #: answers into zeros, which moved the child to another group in the weeks draw.
-ACS_LOCAL_DEPENDENT_INCOME_METHOD = "own_answers_children_keep_blanks_v2"
+ACS_LOCAL_DEPENDENT_INCOME_METHOD = "own_answers_joint_other_income_v3"
 _GATE_NAME = f"{ACS_LOCAL_DEPENDENT_INCOME_KEY}_signal"
 _PUBLIC = "taxable_public_pension_income"
 _FEDERAL = "taxable_federal_pension_income"
@@ -60,7 +62,7 @@ _ANSWER_GROUPS = {
         "estate_income",
     ),
     "retirement": ACS_LOCAL_ALIGNED_RETIREMENT_DONOR_COMPONENTS,
-    "other": ("alimony_income", "miscellaneous_income"),
+    "other": ACS_LOCAL_OTHER_INCOME_DONOR_COMPONENTS,
 }
 _COVERED_BY_SEMP = (
     "partnership_income",
@@ -90,11 +92,6 @@ _PRESERVED = (
     "employment_income_before_lsr",
     "self_employment_income_before_lsr",
     "self_employment_income_last_year",
-    "unemployment_compensation",
-    "workers_compensation",
-    "strike_benefits",
-    "veterans_benefits",
-    "child_support_received",
     "educational_assistance",
 )
 _ZERO_GROUPS = {
@@ -281,8 +278,16 @@ def _reconcile(
     # Leave an already scaled split bit-for-bit intact on a second pass.
     scale = (total > 0).astype(np.float64)
     rescale = (total > 0) & ~np.isclose(total, target, rtol=1e-14, atol=0)
+    if name == "other":
+        rescale = total > target
     scale[rescale] = target[rescale] / total[rescale]
     positive *= scale[:, None]
+    if name == "other":
+        # Rounding the products can put the sum just above the cap. Lower
+        # the common factor until the stored split passes an exact recheck.
+        while (over := positive.sum(axis=1) > target).any():
+            scale[over] = np.nextafter(scale[over], 0)
+            positive[over] = np.maximum(draws[over], 0) * scale[over, None]
     fallback = (total == 0) & (target > 0)
     if fallback.any():
         # A reduced plan may omit the conventional fallback column.
@@ -397,6 +402,13 @@ def with_acs_local_dependent_income(frame: Frame) -> tuple[Frame, dict[str, Any]
         fallback = np.zeros(len(dep), dtype=bool)
         if answer is not None:
             after, scale, fallback = _reconcile(name, columns, before, answer)
+            # The later weeks draw enforces its zero rule only on blank cells.
+            uc = "unemployment_compensation"
+            if name == "other" and uc in columns and "weeks_unemployed" in person:
+                i = columns.index(uc)
+                weeks = _numbers(source, "weeks_unemployed", dep)
+                clear = (before[:, i] > 0) & (after[:, i] == 0) & (weeks > 0)
+                _write(person, "weeks_unemployed", dep[clear], 0.0)
             if name == "retirement" and _FEDERAL in source:
                 federal = np.nan_to_num(_numbers(source, _FEDERAL, dep))
                 public = after[:, columns.index(_PUBLIC)] if _PUBLIC in columns else 0.0
@@ -435,8 +447,8 @@ def with_acs_local_dependent_income(frame: Frame) -> tuple[Frame, dict[str, Any]
             "ADJINC",
         ],
         "rule": (
-            "Split INTP and RETP in proportion to positive draws. Cap alimony "
-            "and miscellaneous income at OIP * ADJINC / 1,000,000. Count "
+            "Split INTP and RETP in proportion to positive draws. Scale all "
+            "other income together down to OIP * ADJINC / 1,000,000 if over. Count "
             "federal pension only within public pension."
         ),
         "acs_persons": len(source),
@@ -536,7 +548,7 @@ def acs_local_dependent_income_signal_gate(
             draw = _numbers(person, column, filers)
             holders |= np.isfinite(draw) & (draw != 0)
         if name == "other":
-            bad |= total - np.maximum(answer, 0) > 0.005
+            bad |= total > np.maximum(answer, 0)
         else:
             bad |= np.abs(total - answer) > 0.005
         details[name] = {
