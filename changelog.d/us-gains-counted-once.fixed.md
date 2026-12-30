@@ -9,3 +9,4 @@ level that its `PUF_GAINS_LEVEL` names. The tail stage's record names the settin
 and adds up gains by half of the file, and the tail manifest moves to schema
 version 3 where the step runs.
 Short-term gains can now use room left under the cutoff by long-term gains.
+The record shows how far the holder share can exceed its target when the last return is kept.

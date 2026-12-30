@@ -903,3 +903,39 @@ def test_column_limit_and_absent_holders_explain_shortfalls():
     assert legs["positive"]["missing_amount"] == 20
     assert legs["negative"]["missing_reasons"] == ["no_holders"]
     assert legs["negative"]["missing_share"] == 1
+
+
+def test_holder_share_includes_the_crossing_return():
+    rule = tail.puf_ordinary_gains_identity()
+    assert (
+        rule["holders"]
+        == "keep_through_the_return_reaching_the_reference_share_by_sign"
+    )
+    ids = np.arange(1, 4)
+    draws = keyed_tie_uniforms(ids, seed=rule["seed"], salt=rule["carrier_salt"])
+    ids = ids[np.argsort(draws)]
+    weights = np.array([2.0, 3.0, 1.0])
+    for order in (np.arange(3), np.array([2, 0, 1])):
+        bound, record = {}, {}
+        removed = puf._thin_puf_rental_carriers(
+            np.ones(3),
+            weights[order],
+            ids[order],
+            np.array([1.0, 0.0]),
+            np.ones(2),
+            output=SHORT,
+            diagnostics=record,
+            salt=rule["carrier_salt"],
+            excess_share_bound=bound,
+        )
+        np.testing.assert_array_equal(ids[order][removed], ids[2:])
+        assert record["puf_carriers_after"]["positive"] == 5
+        assert bound == {"positive": 3 / 6, "negative": 0.0}
+
+    frame, manifest = _transferred("too many holders", ON)
+    record = manifest["ordinary_copies"]["receipts"][SHORT]
+    returns = _returns(frame)
+    copies = returns.loc[returns["half"].eq(1)]
+    share = copies.loc[copies[SHORT].gt(0), "weight"].sum() / copies["weight"].sum()
+    excess = share - record["donor_rates"]["positive"]
+    assert 0 < excess <= record["excess_share_bound"]["positive"]

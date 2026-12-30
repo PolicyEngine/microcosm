@@ -269,7 +269,7 @@ def puf_ordinary_gains_identity() -> dict[str, object]:
         "unit": "tax_unit",
         "people": "head_and_spouse",
         "weights": "household_design_weight_after_the_transfer",
-        "holders": "at_most_the_reference_share_by_sign",
+        "holders": "keep_through_the_return_reaching_the_reference_share_by_sign",
         "seed": _RENTAL_SEED,
         "carrier_salt": _ORDINARY_GAINS_CARRIER_SALT,
         "long_term_holders_kept_first": list(_LONG_TERM_GAIN_PARTS),
@@ -1331,6 +1331,7 @@ def _level_ordinary_copies(
     for column in sorted(
         _GAINS_VECTOR_COLUMNS, key=lambda name: name not in _LONG_TERM_GAIN_PARTS
     ):
+        excess_share_bound: dict[str, float] = {}
         removed = _thin_puf_rental_carriers(
             before[column],
             weights,
@@ -1339,6 +1340,7 @@ def _level_ordinary_copies(
             rest_weights,
             output=column,
             diagnostics=receipts[column],
+            excess_share_bound=excess_share_bound,
             salt=_ORDINARY_GAINS_CARRIER_SALT,
             keep_first=(
                 holds_part
@@ -1346,6 +1348,7 @@ def _level_ordinary_copies(
                 else None
             ),
         )
+        receipts[column]["excess_share_bound"] = excess_share_bound
         amounts[column] = np.where(removed, 0.0, before[column])
         if column in _LONG_TERM_GAIN_PARTS:
             holds_part |= amounts[column] > 0.0

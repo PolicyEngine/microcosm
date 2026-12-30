@@ -6033,6 +6033,7 @@ def _thin_puf_rental_carriers(
     diagnostics: dict[str, object],
     salt: str | None = None,
     keep_first: np.ndarray | None = None,
+    excess_share_bound: dict[str, float] | None = None,
 ) -> np.ndarray:
     """Mark excess returns in the output's keyed order, whatever they drew.
 
@@ -6048,7 +6049,10 @@ def _thin_puf_rental_carriers(
     rates = {leg: weight / donor_total for leg, weight in donor.items()}
     removed = np.zeros(len(values), dtype=bool)
     for leg, sign in (("positive", 1), ("negative", -1)):
-        target = donor[leg] * float(weights.sum()) / donor_total
+        total = float(weights.sum())
+        target = donor[leg] * total / donor_total
+        if excess_share_bound is not None:
+            excess_share_bound[leg] = 0.0
         if before[leg] <= target:
             continue
         carriers = np.flatnonzero(sign * values > 0)
@@ -6064,6 +6068,8 @@ def _thin_puf_rental_carriers(
         # Include the return that crosses the target. A missing donor leg
         # goes to zero in the subsequent pin.
         stop = np.searchsorted(np.cumsum(weights[ordered]), target, side="left")
+        if excess_share_bound is not None and stop < len(ordered) and total > 0:
+            excess_share_bound[leg] = float(weights[ordered[stop]]) / total
         removed[ordered[stop + 1 :]] = True
     diagnostics.update(
         donor_rates=rates,
