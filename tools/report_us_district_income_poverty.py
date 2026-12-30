@@ -9,7 +9,8 @@ across districts and within states (microcosm#1673). The comparison is
 the calibration loss, with no threshold.
 
 It runs on any US H5 whose households carry ``congressional_district_geoid``,
-published or local, and needs policyengine-us. The districts have to be the
+published or local, and needs policyengine-us. ACS households need their
+``TYPEHUGQ`` too, which marks group quarters. The districts have to be the
 119th Congress's: two plans share nearly all district numbers, so a file of
 another plan would be compared with the wrong places. A file that names another
 plan is refused. The state and district files through December 2026 name none in
@@ -81,7 +82,8 @@ def batch_rows(simulation: Any, batch: Mapping[str, pd.DataFrame], year: int):
     poor nor not poor. Neither does a person in the ACS's group quarters, which
     are outside the SPM universe of that survey. The ASEC's group quarters are
     inside the CPS's (``us_runtime.spm_universe_source``), so their people
-    count, though the record is no household for the median.
+    count, though the record is no household for the median. The batch comes
+    from a household table that passed :func:`require_housing_kinds`.
     """
     from microcosm.build.us_runtime.asec_household_type import (
         ASEC_GROUP_QUARTERS_KINDS,
@@ -249,8 +251,22 @@ def group_quarters_columns(household: pd.DataFrame) -> dict[str, str]:
 def _ladder_district_plan(text: str) -> str | None:
     """The district plan among a ladder's vintages; ``None`` without that layer.
 
-    Raises ``ValueError`` for a text that names a layer twice, or is damaged.
+    A ladder's record gives each of its layers one vintage. Raises
+    ``ValueError`` for anything else: a layer named twice, a name that no
+    ladder has (a damaged ``congressional_district`` would otherwise read as a
+    ladder without districts), a vintage that is no text, or damaged JSON.
     """
+    from microcosm.build.us_runtime.geography_ladder import (
+        US_BLOCK_LADDER_DERIVED_LAYERS,
+    )
+    from microcosm.build.us_runtime.puma_ladder import US_PUMA_LADDER_DERIVED_LAYERS
+
+    known = {
+        "block",
+        "puma",
+        *US_BLOCK_LADDER_DERIVED_LAYERS,
+        *US_PUMA_LADDER_DERIVED_LAYERS,
+    }
 
     def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         layers = dict(pairs)
@@ -258,13 +274,18 @@ def _ladder_district_plan(text: str) -> str | None:
             raise ValueError("a layer is named twice")
         return layers
 
-    layers = json.loads(text, object_pairs_hook=once)
-    if not isinstance(layers, dict):
+    def refuse(constant: str) -> None:
+        raise ValueError(f"{constant} is no JSON")
+
+    layers = json.loads(text, object_pairs_hook=once, parse_constant=refuse)
+    if not isinstance(layers, dict) or not layers:
         raise ValueError("no list of layers")
-    plan = layers.get("congressional_district")
-    if "congressional_district" in layers and not (isinstance(plan, str) and plan):
-        raise ValueError("its district layer names no plan")
-    return plan
+    if unknown := sorted(set(layers) - known):
+        raise ValueError(f"no ladder has a layer {unknown[0]!r}")
+    for layer, vintage in layers.items():
+        if not isinstance(vintage, str) or not vintage or vintage != vintage.strip():
+            raise ValueError(f"its layer {layer} names no vintage")
+    return layers.get("congressional_district")
 
 
 def district_plan(path: Path, stated: str | None) -> dict[str, str]:

@@ -313,6 +313,16 @@ def test_a_constant_or_missing_side_has_no_correlation(value) -> None:
     result = district_comparison(last, acs)["measures"][POVERTY]
     assert result["pearson"] == pytest.approx(9 / 84**0.5)
     assert result["within_state_pearson"] == pytest.approx(9 / 84**0.5)
+    # Nor does their type or their size: whole numbers whose differences don't
+    # fit their own type, and deviations whose squares don't fit a float.
+    for rising in (
+        np.array([-20_000, 0, 20_000], dtype=np.int16),
+        np.array([-(2**62), 0, 2**62], dtype=np.int64),
+        np.array([-1e155, 0.0, 1e155]),
+    ):
+        result = district_comparison(_measures(codes, rising), acs)["measures"][POVERTY]
+        assert result["pearson"] == pytest.approx(1.0)
+        assert result["within_state_pearson"] == pytest.approx(1.0)
     short = district_comparison(_measures(codes, [0.1, 0.2, np.nan]), acs)["measures"]
     assert short[POVERTY]["districts"] == 2
     assert short[POVERTY]["pearson"] is None
@@ -667,9 +677,17 @@ def test_a_ladder_names_the_district_plan_too(tmp_path, ladder) -> None:
     district = '"congressional_district"'
     for text, why in (
         (f'{{{district}: "{other}", {district}: "{current}"}}', "named twice"),
-        (f"{{{district}: null}}", "names no plan"),
-        (f'{{{district}: ""}}', "names no plan"),
+        (f"{{{district}: null}}", "congressional_district names no vintage"),
+        (f'{{{district}: ""}}', "congressional_district names no vintage"),
+        (f'{{{district}: "{current} "}}', "congressional_district names no vintage"),
+        # The word is there, so the caller's plan must not stand in for it.
+        (f'{{"congressional_district ": "{other}"}}', "no ladder has a layer"),
+        (f'{{{district}: "{current}", "blocks": "2020"}}', "no ladder has a layer"),
+        ('{"block": []}', "block names no vintage"),
+        ('{"block": NaN}', "NaN is no JSON"),
+        (f'{{{district}: "{current}", "block": Infinity}}', "Infinity is no JSON"),
         ("[]", "no list of layers"),
+        ("{}", "no list of layers"),
         ("", "is damaged"),
     ):
         with pytest.raises(SystemExit, match=why):

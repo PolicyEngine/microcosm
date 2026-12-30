@@ -243,8 +243,10 @@ def _deviations(values: pd.Series, groups: Any = None) -> np.ndarray:
 
     The smallest value goes off first. So a constant leaves zeros, not a
     rounding error that would correlate, and values that differ only in their
-    last digits keep their differences.
+    last digits keep their differences. Whole numbers become floats before
+    that, because their differences can be too large for their own type.
     """
+    values = values.astype(np.float64)
     key = np.zeros(len(values)) if groups is None else groups
     above = values - values.groupby(key).transform("min")
     return (above - above.groupby(key).transform("mean")).to_numpy()
@@ -253,13 +255,13 @@ def _deviations(values: pd.Series, groups: Any = None) -> np.ndarray:
 def _pearson(x: np.ndarray, y: np.ndarray) -> float | None:
     """Pearson's r of two sets of deviations.
 
-    ``None`` for under three pairs or a side that doesn't vary.
+    ``None`` for under three pairs or a side that doesn't vary. Each side is
+    divided by its largest deviation first, so that no square overflows.
     """
-    if len(x) < 3:
+    if len(x) < 3 or not x.any() or not y.any():
         return None
+    x, y = x / np.abs(x).max(), y / np.abs(y).max()
     spread = math.sqrt(float((x**2).sum()) * float((y**2).sum()))
-    if spread <= 0:
-        return None
     return float(np.clip((x * y).sum() / spread, -1.0, 1.0))
 
 
