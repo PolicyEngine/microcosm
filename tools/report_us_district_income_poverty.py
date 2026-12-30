@@ -251,7 +251,8 @@ def group_quarters_columns(household: pd.DataFrame) -> dict[str, str]:
 def _ladder_district_plan(text: str) -> str | None:
     """The district plan among a ladder's vintages; ``None`` without that layer.
 
-    A ladder's record gives each of its layers one vintage. Raises
+    A ladder's record gives each of its layers one vintage; a builder that
+    knows no vintages writes an empty one, which says nothing. Raises
     ``ValueError`` for anything else: a layer named twice, a name that no
     ladder has (a damaged ``congressional_district`` would otherwise read as a
     ladder without districts), a vintage that is no text, or damaged JSON.
@@ -278,7 +279,7 @@ def _ladder_district_plan(text: str) -> str | None:
         raise ValueError(f"{constant} is no JSON")
 
     layers = json.loads(text, object_pairs_hook=once, parse_constant=refuse)
-    if not isinstance(layers, dict) or not layers:
+    if not isinstance(layers, dict):
         raise ValueError("no list of layers")
     if unknown := sorted(set(layers) - known):
         raise ValueError(f"no ladder has a layer {unknown[0]!r}")

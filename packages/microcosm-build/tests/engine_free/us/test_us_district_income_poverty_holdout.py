@@ -12,6 +12,7 @@ import io
 import json
 from importlib.resources import files
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -687,12 +688,73 @@ def test_a_ladder_names_the_district_plan_too(tmp_path, ladder) -> None:
         ('{"block": NaN}', "NaN is no JSON"),
         (f'{{{district}: "{current}", "block": Infinity}}', "Infinity is no JSON"),
         ("[]", "no list of layers"),
-        ("{}", "no list of layers"),
         ("", "is damaged"),
     ):
         with pytest.raises(SystemExit, match=why):
             tool.district_plan(dataset(**{ladder: text}), current)
-    # A ladder without district layer says nothing about districts.
-    silent = dataset(**{ladder: json.dumps({"block": "2020"})})
-    with pytest.raises(SystemExit, match="doesn't say which Congress"):
-        tool.district_plan(silent, None)
+    # A ladder without district layer says nothing about districts, and
+    # neither does the empty record of a builder that knew no vintages.
+    for text in (json.dumps({"block": "2020"}), "{}"):
+        silent = dataset(**{ladder: text})
+        with pytest.raises(SystemExit, match="doesn't say which Congress"):
+            tool.district_plan(silent, None)
+        assert tool.district_plan(silent, current) == {
+            "plan": current,
+            "named_by": "the caller",
+        }
+
+
+@pytest.mark.parametrize("puma_vintages_known", [True, False])
+def test_the_records_that_the_builders_write_are_read(
+    tmp_path, puma_vintages_known
+) -> None:
+    """Every layer name comes from the ladders and the staging tool themselves."""
+    pytest.importorskip("tables")
+    from microcosm.build.us_runtime.block_location import UsLocationLadder
+    from microcosm.build.us_runtime.geography_ladder import (
+        GEOGRAPHY_LADDER_VINTAGES_ATTR,
+        US_BLOCK_LADDER_DERIVED_LAYERS,
+        UsBlockLadder,
+    )
+    from microcosm.build.us_runtime.puma_ladder import (
+        US_PUMA_LADDER_DERIVED_LAYERS,
+        UsPumaLadder,
+    )
+
+    tool = load_tool("report_us_district_income_poverty")
+    staging = load_tool("build_us_acs_multispine_base")._legacy
+    current = "119th_congress"
+
+    def metadata(layers, anchor) -> dict:
+        vintages = {
+            layer: {"vintage": current if layer == "congressional_district" else "2020"}
+            for layer in layers
+        }
+        return {"layers": vintages, f"{anchor}_vintage": "2020"}
+
+    blocks = SimpleNamespace(
+        metadata=metadata((*US_BLOCK_LADDER_DERIVED_LAYERS, "puma"), "block")
+    )
+    blocks.layer_vintages = UsBlockLadder.layer_vintages.fget(blocks)
+    block = UsLocationLadder.layer_vintages.fget(
+        SimpleNamespace(blocks=blocks, puma=object())
+    )
+    puma = UsPumaLadder.layer_vintages.fget(
+        SimpleNamespace(metadata=metadata(US_PUMA_LADDER_DERIVED_LAYERS, "puma"))
+    )
+    assert {"block", "puma", "congressional_district"} <= set(block)
+    attributes = staging.location_root_attributes(
+        location_rule="block_v1",
+        location_seed=0,
+        location_clones=1,
+        block_ladder_sha256="a" * 64,
+        block_ladder_vintages=block,
+        puma_ladder_sha256="b" * 64,
+        puma_ladder_vintages=puma if puma_vintages_known else {},
+    )
+    attributes[GEOGRAPHY_LADDER_VINTAGES_ATTR] = json.dumps(block, sort_keys=True)
+    path = write_population_h5(_tables(), tmp_path / "us.h5", year=2024)
+    with pd.HDFStore(path, mode="a") as store:
+        for name, value in attributes.items():
+            store.get_node("/")._v_attrs[name] = value
+    assert tool.district_plan(path, None) == {"plan": current, "named_by": "the file"}
