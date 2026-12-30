@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools import compare_us_file_columns as comparison
 from tools.compare_us_file_columns import main
 
 
@@ -85,7 +86,7 @@ def test_offsetting_changes(tmp_path):
     )
     assert income["first"]["positive_top10_pct"] == 83.3
     assert income["first"]["negative_top1_pct"] == 8.3
-    assert income["first"]["positive_records"] == 0
+    assert income["first"]["positive_records"] == "rounds to zero"
     assert "positive_total changed" in md and "negative_total changed" in md
     assert "person.label" in report["first"]["omitted"]
     assert "person.label" not in report["columns"]
@@ -235,7 +236,7 @@ def test_rounding_and_exact_cutoffs(tmp_path):
     assert value["second"]["positive_total"] == 1_621_000_000
     assert value["ratios"]["distinct_nonzero"] == 0.9
     assert value["ratios"]["positive_weighted"] == 0.9
-    assert value["second"]["negative_total"] == "fewer than ten"
+    assert value["second"]["negative_total"] == "no such record"
     assert not any(item["column"] == "person.value" for item in report["to look at"])
 
 
@@ -279,3 +280,276 @@ def test_a_smaller_file_with_the_same_totals_has_nothing_to_look_at(tmp_path):
     assert "person.person_id" in report["first"]["omitted"]
     assert "household.household_weight" in report["first"]["omitted"]
     assert list(report["columns"]) == ["person.income"]
+
+
+def test_twenty_weighted_cuts(tmp_path):
+    rng = np.random.default_rng(731)
+    homes = np.arange(20_000)
+    size = 2 + homes % 5
+    weight = 1 + size / 10
+    owner = np.repeat(homes, size)
+    rows = np.arange(len(owner))
+    rank = rows - np.repeat(size.cumsum() - size, size)
+    rare = np.zeros(len(rows))
+    rare[rng.choice(rows, len(rows) // 500, replace=False)] = 5000
+    first = {
+        "household": pd.DataFrame(
+            {
+                "household_id": homes,
+                "household_weight": weight,
+                "household_support_clone_index": homes % 2,
+            }
+        ),
+        "person": pd.DataFrame(
+            {
+                "person_household_id": owner,
+                "income": rng.lognormal(10, 0.9, len(rows)),
+                "balance": np.select([rank == 0, rank == 1], [100.0, -98.0]),
+                "rare": rare,
+                "flag": rng.random(len(rows)) < 0.5,
+                "code": rng.integers(1, 13, len(rows)),
+                "label": rng.choice(["east", "west"], len(rows)),
+                "age": rng.integers(1, 91, len(rows)),
+                "sample_weight": weight[owner],
+            }
+        ),
+    }
+
+    def alerts(cut, frame):
+        report, _ = run(tmp_path, first, {"household": cut, "person": frame})
+        return {item["column"] for item in report["to look at"]}
+
+    clean = 0
+    for seed in range(20):
+        keep = np.random.default_rng(seed).choice(
+            homes, 8000, replace=False, p=weight / weight.sum()
+        )
+        cut = first["household"].loc[keep].copy()
+        totals = np.bincount(size, weights=weight)
+        cut["household_weight"] = (totals / np.maximum(1, np.bincount(size[keep])))[
+            size[keep]
+        ]
+        people = first["person"].loc[np.isin(owner, keep)]
+        found = alerts(cut, people)
+        print(seed, sorted(found))
+        clean += not (found - {"person.rare"})
+        for column in ("flag", "income", "code", "balance", "sample_weight", "age"):
+            bad = people.copy()
+            if column == "flag":
+                bad[column] = bad[column].astype(float)
+            elif column == "income":
+                bad.loc[bad.index[0], column] = np.nan
+            elif column == "code":
+                bad.loc[bad[column] == 12, column] = 1
+            elif column == "balance":
+                bad.loc[bad[column] > 0, column] = 96.0
+            elif column == "sample_weight":
+                bad[column] = 0.0
+            else:
+                bad.loc[bad.person_household_id % 2 == 1, column] = 0
+            assert f"person.{column}" in alerts(cut, bad), (seed, column)
+        # Extra nonholders leave both signed holder counts unchanged.
+        expanded = pd.concat([people, people[people.balance == 0]], ignore_index=True)
+        assert "person.balance" in alerts(cut, expanded), seed
+    assert clean >= 19
+
+
+def homes(n, weight=1, **fields):
+    return {
+        "household": pd.DataFrame(
+            {"household_id": np.arange(n), "household_weight": float(weight), **fields}
+        )
+    }
+
+
+def reasons(report, name):
+    return [
+        reason
+        for item in report["to look at"]
+        if item["column"] == name
+        for reason in item["reasons"]
+    ]
+
+
+@pytest.mark.parametrize(
+    "n,old,new,limit,expected",
+    [
+        (16, 1 / 48, 1 / 16, 0.05, False),
+        (50, 0.02, 0.05, 0.05, False),
+        (50, 0.02, 0.051, 0.05, True),
+        (20, 0.03, 0.10, 0.05, False),
+        (20, 0.03, 0.101, 0.05, True),
+        (50, 0.08, 0.16, 0.05, False),
+        (50, 0.08, 0.161, 0.05, True),
+    ],
+)
+def test_concentration_limits(tmp_path, n, old, new, limit, expected):
+    def amounts(count, fraction):
+        # Integer totals avoid a summation error at exact cutoffs.
+        values = np.full(count, round((1 - fraction) * 48000))
+        values[0] = round(fraction * 48000 * (count - 1))
+        return values
+
+    a = homes(3 * n, x=amounts(3 * n, old))
+    b = homes(n, 3, x=amounts(n, new))
+    report, _ = run(tmp_path, a, b, "--largest-share", str(limit))
+    found = "second positive concentration" in reasons(report, "household.x")
+    assert found == expected
+    if old > limit and not expected:
+        assert report["concentrated in both files"][0]["column"] == "household.x"
+
+
+def test_types(tmp_path):
+    a = homes(100, flag=True, code=1, width=np.int32(1))
+    b = homes(50, 2, flag=1.0, code="one", width=np.int64(1))
+    report, md = run(tmp_path, a, b)
+    assert report["types"]["household.width"] == ["int32", "int64"]
+    assert not reasons(report, "household.width")
+    for name in ("flag", "code"):
+        assert "type changed" in reasons(report, f"household.{name}")
+    assert "bool → float64" in md
+
+
+def test_blanks(tmp_path):
+    a = homes(200, x=np.repeat([1.0, 0.0], 100), other_id=np.arange(200.0))
+    b = homes(100, 2, x=np.repeat([1.0, 0.0, np.nan], [50, 40, 10]), other_id=1.0)
+    for frame in (a, b):
+        frame["household"].loc[:1, "other_id"] = np.nan
+    report, _ = run(tmp_path, a, b)
+    assert "blank share changed (%)" in reasons(report, "household.x")
+    assert not reasons(report, "household.other_id")
+    report, _ = run(tmp_path, a, b, "--blank-change", "0.009")
+    assert reasons(report, "household.other_id")
+
+
+def test_values(tmp_path):
+    a = homes(1000, text=np.repeat(["stay", "gone", "rare"], [601, 200, 199]), x=False)
+    b = homes(500, 2, text="stay", x=np.arange(500) == 0)
+    report, md = run(tmp_path, a, b)
+    assert "value 2 gone (%)" in reasons(report, "household.text")
+    assert "value 1 share changed (%)" in reasons(report, "household.text")
+    assert "value 2 new (%)" in reasons(report, "household.x")
+    assert "1 rare values gone" in md
+    assert "stay" not in md + json.dumps(report)
+
+
+def test_holder_share(tmp_path):
+    a, b = homes(100), homes(50, 2)
+    a["person"] = pd.DataFrame(
+        {
+            "household_id": np.r_[np.arange(100), np.repeat(np.arange(50, 100), 2)],
+            "x": np.arange(200) < 100,
+        }
+    )
+    b["person"] = a["person"].iloc[:50]
+    report, _ = run(tmp_path, a, b)
+    assert "weighted records changed" in reasons(report, "person")
+    assert "positive_share_pct changed" in reasons(report, "person.x")
+    assert report["columns"]["person.x"]["all"]["first"]["positive_share_pct"] == 50
+
+
+@pytest.mark.parametrize("invalid", [np.nan, 1.0])
+def test_identifiers(tmp_path, invalid, capfd):
+    a = homes(50, extra_weight=1, other_id=3)
+    b = homes(50, extra_weight=0, other_id=0)
+    report, _ = run(tmp_path, a, b)
+    for name in ("extra_weight", "other_id"):
+        assert "all zero" in reasons(report, f"household.{name}")
+    a["person"] = pd.DataFrame({"household_id": [0, 1], "person_id": [1.0, invalid]})
+    path = tmp_path / "invalid.h5"
+    write(path, a)
+    assert main([str(path), str(path), "--json-out", str(tmp_path / "bad.json")]) == 2
+    assert "person number" in capfd.readouterr().err
+
+
+def test_paired_suppression(tmp_path):
+    a = homes(501, 1000, household_support_clone_index=np.arange(501) == 500, x=5000)
+    b = homes(501, 1000, household_support_clone_index=np.arange(501) == 500, x=5000)
+    b["household"].loc[500, "x"] = 0
+    report, md = run(tmp_path, a, b)
+    groups = report["columns"]["household.x"]
+    assert groups["all"]["first"]["positive_weighted"] == 501000
+    for group in ("asec", "puf_tax_detail"):
+        row = groups[group]
+        section = md.split(f"## household.x ({group})")[1].split("##")[0]
+        for key in ("positive_weighted", "positive_total", "positive_records"):
+            # Neither rendering supplies the subtrahend or a usable ratio.
+            assert row["first"][key] == "fewer than ten"
+            assert row["ratios"][key] is None
+            line = next(s for s in section.splitlines() if s.startswith(f"| {key} |"))
+            assert line.split("|")[2].strip() == "fewer than ten"
+            assert not line.split("|")[4].strip()
+    assert "too few records to say" in md
+    assert "lost all positive" not in md + json.dumps(report)
+
+
+def test_net_change(tmp_path):
+    def signed(positive, negative):
+        return homes(200, 10000, x=np.repeat([positive, -negative], 100))
+
+    a = signed(100, 98)
+    report, _ = run(tmp_path, a, signed(96, 98))
+    assert "net_total changed" in reasons(report, "household.x")
+    report, _ = run(tmp_path, signed(100, 95), signed(94, 95))
+    assert "positive_total changed" in reasons(report, "household.x")
+    assert "net_total changed" in reasons(report, "household.x")
+
+
+def test_byte_batches(tmp_path, monkeypatch):
+    calls = []
+    original = comparison.read
+
+    def observe(store, entity, columns):
+        calls.append(tuple(columns))
+        return original(store, entity, columns)
+
+    monkeypatch.setattr(comparison, "read", observe)
+    a = homes(100, x=1.0, y=2.0, z=3.0)
+    run(tmp_path, a, a, "--batch-bytes", "1600", fmt="fixed")
+    assert calls.count(("x", "y")) == calls.count(("z",)) == 2
+    assert list(comparison.batches(a["household"][["x"]], 100, 1)) == [["x"]]
+
+
+def test_report_guide(tmp_path):
+    report, md = run(tmp_path, homes(100, x=1), homes(100, x=0))
+    assert report["limits"]["batch bytes"] == 256_000_000
+    assert report["limits"]["side and net total change"] == 0.05
+    for term in ("no such record", "rounds to zero", "fewer than ten", "unrounded"):
+        assert term in md and term in " ".join(report["guide"])
+    assert md.index("weighted records") < md.index("## to look at")
+    assert md.index("## concentrated in both files") < md.index("## Changed types")
+    assert "positive_total changed — rounds to zero → no such record" in md
+
+
+def test_equal_third(tmp_path):
+    a = homes(48, amount=700)
+    b = {"household": a["household"].iloc[::3].copy()}
+    b["household"]["household_weight"] *= 3
+    report, _ = run(tmp_path, a, b)
+    assert report["to look at"] == []
+
+
+def test_rare_code_only(tmp_path):
+    a = homes(100000, code=np.repeat([1, 2], [99988, 12]))
+    b = homes(50000, 2, code=1)
+    report, _ = run(tmp_path, a, b)
+    assert report["rare losses"] == {"household.code": "1 rare values gone"}
+    assert report["to look at"] == []
+
+
+def test_value_boundaries(tmp_path):
+    def codes(n):
+        return homes(1000, text=np.repeat(["a", "b"], [n, 1000 - n]))
+
+    for before, after in ((50, 60), (200, 220)):
+        report, _ = run(tmp_path, codes(before), codes(after))
+        assert not reasons(report, "household.text")
+        report, _ = run(tmp_path, codes(before), codes(after + 1))
+        assert reasons(report, "household.text")
+
+
+def test_new_values_above_cutoff(tmp_path):
+    a = homes(200, code=np.arange(200) % 100)
+    b = homes(200, code=np.arange(200) % 101)
+    report, _ = run(tmp_path, a, b)
+    assert "value 101 new (%)" in reasons(report, "household.code")
