@@ -69,7 +69,7 @@ def _values(person, rows):
 
 
 def _totals(offsets, weights):
-    totals = np.nansum(offsets * weights[:, None], axis=0)
+    totals = np.nansum(offsets * weights.reshape(-1, 1), axis=0)
     return dict(zip(OFFSETS, totals.tolist(), strict=True))
 
 
