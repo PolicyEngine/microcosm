@@ -18,8 +18,9 @@ from __future__ import annotations
 import gc
 import json
 import math
+import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -458,7 +459,8 @@ class BaselineLevelSpec:
     is the plain baseline weighted total of ``variable`` at ``period``, so
     every level shares the one baseline simulation. A level is an independent
     test only when the build doesn't calibrate the same quantity. The config
-    marks the others ``in_sample``.
+    marks the others ``in_sample`` unless the release supplies the state
+    EITC targets directly.
     """
 
     id: str
@@ -595,13 +597,48 @@ def federal_eitc_state_level_specs(
 
     The measured variable is the national federal ``eitc`` sliced to each
     state's households (``state`` field). Flat-match state EITCs inherit this
-    geography mechanically, so the cross-check isolates federal-geography
-    error from state-rule error in the state-program suite.
+    geography mechanically. When the build calibrates the state amount,
+    this comparison also reflects changes between source vintages.
     """
     return _baseline_level_specs_from_config(
         path or _federal_eitc_by_state_config_path(),
         default_category="Federal EITC by state",
     )
+
+
+def _state_eitc_sample(
+    levels: Sequence[BaselineLevelSpec], targets: Iterable[str], period: int
+) -> tuple[BaselineLevelSpec, ...]:
+    """Match state dollar totals, excluding claims and child-count subsets."""
+    vintages: dict[tuple[str, int], set[str]] = {}
+    for name in targets:
+        # The builder supplies bare problem names. Diagnostics append @period.
+        match = re.fullmatch(
+            r"irs_soi\.ty(\d{4})\.historic_table_2\.state_eitc\."
+            r"([a-z]{2})\.\2\.eitc_amount(?:@(\d{4}))?",
+            name,
+        )
+        if match:
+            year, state, target_period = match.groups()
+            key = (state.upper(), int(target_period or period))
+            vintages.setdefault(key, set()).add(year)
+
+    resolved = []
+    for level in levels:
+        if level.variable == "eitc" and level.state and level.statistic == "total":
+            years = vintages.get((level.state, level.period))
+            description = level.description
+            if years:
+                sources = ", ".join(
+                    f"SOI TY{year} Historic Table 2" for year in sorted(years)
+                )
+                description += (
+                    f" Calibration uses the state amount from {sources}."
+                    " The comparison also measures vintage drift."
+                )
+            level = replace(level, in_sample=bool(years), description=description)
+        resolved.append(level)
+    return tuple(resolved)
 
 
 def _state_spm_poverty_levels_config_path() -> Path:
@@ -787,6 +824,8 @@ def reform_validation_payload(
 
     estimates = in_sample_estimates or {}
     targets = in_sample_targets or {}
+    if in_sample_targets is not None and baseline_levels:
+        baseline_levels = _state_eitc_sample(baseline_levels, targets, period)
     baseline: Any = None
     baseline_totals: dict[tuple[int, str], float] = {}
     obbba_specs = tuple(spec for spec in specs if _is_obbba_spec(spec))

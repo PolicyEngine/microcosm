@@ -1,5 +1,5 @@
 {
- "_comment": "Out-of-sample federal-EITC-by-state cross-check: the microcosm weighted total of the federal eitc variable over each state's households vs IRS EITC Central administrative totals for TY2024. These are NOT calibration targets (EITC is calibrated nationally, not per state). Because ~20 state EITCs are flat matches on the federal credit, this geography is the mechanical driver of the state-program suite; scoring it separately isolates federal-geography error from state-rule error. IRS rounding: 2-3 significant figures on large states.",
+ "_comment": "The current build calibrates federal EITC claims and amounts by state using SOI TY2023 Historic Table 2. Table 2.5 sets the national level. Comparison with IRS EITC Central TY2024 measures vintage drift as well as fit. Large state benchmarks are rounded to 2-3 significant figures. Each release determines sample status from its own state amount targets.",
  "schema_version": 1,
  "levels": [
   {
@@ -15,7 +15,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for New York households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for New York households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_nj",
@@ -30,7 +30,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for New Jersey households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for New Jersey households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_il",
@@ -45,7 +45,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Illinois households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Illinois households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_mi",
@@ -60,7 +60,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Michigan households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Michigan households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_co",
@@ -75,7 +75,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Colorado households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Colorado households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_ct",
@@ -90,7 +90,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Connecticut households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Connecticut households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_nm",
@@ -105,7 +105,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for New Mexico households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for New Mexico households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_ks",
@@ -120,7 +120,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Kansas households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Kansas households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_la",
@@ -135,7 +135,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Louisiana households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Louisiana households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_ia",
@@ -150,7 +150,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Iowa households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Iowa households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_vt",
@@ -165,7 +165,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Vermont households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Vermont households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_ok",
@@ -180,7 +180,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Oklahoma households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Oklahoma households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_ne",
@@ -195,7 +195,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Nebraska households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Nebraska households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_ri",
@@ -210,7 +210,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Rhode Island households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Rhode Island households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_mt",
@@ -225,7 +225,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Montana households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Montana households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_in",
@@ -240,7 +240,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Indiana households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Indiana households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_hi",
@@ -255,7 +255,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Hawaii households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Hawaii households compared with IRS EITC Central TY2024."
   },
   {
    "id": "fed_eitc_me",
@@ -270,7 +270,7 @@
     "source_url": "https://www.irs.gov/tax-professionals/eitc-central/statistics-for-tax-returns-with-the-earned-income-tax-credit-eitc",
     "score_type": "actual"
    },
-   "description": "Weighted federal EITC total for Maine households vs IRS TY2024 administrative claims. Validates the geographic distribution of the federal EITC independently of any state report \u2014 the state match-rate credits inherit this geography mechanically. National EITC is calibrated to an earlier SOI vintage, so a uniform few-percent undershoot vs TY2024 is expected; state-specific deviations beyond that are geographic error."
+   "description": "Weighted federal EITC for Maine households compared with IRS EITC Central TY2024."
   }
  ]
 }
