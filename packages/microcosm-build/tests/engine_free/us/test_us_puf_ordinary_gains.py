@@ -854,3 +854,52 @@ def test_the_builder_records_the_level_and_the_comparison(monkeypatch, tmp_path,
     assert metadata["gains_by_half"] == tail.puf_capital_gains_by_half(
         frame, ceiling=manifest["boundary"]["realized_boundary"]
     )
+
+
+def _shared_ceiling(short_target, ceiling):
+    frame = _households()
+    head = frame.table("person")["tax_unit_role_input"].eq("HEAD").to_numpy()
+    frame = frame.with_columns("person", **{k: head * 90_000.0 for k in (SHORT, LONG)})
+    donor = (
+        _donor().iloc[:1000].assign(weight=1.0, **{SHORT: short_target, LONG: 9010.0})
+    )
+    result, section = tail._level_ordinary_copies(
+        frame, donor, copied_ids=np.array([]), ceiling=ceiling
+    )
+    returns = _returns(result)
+    leg = section["receipts"][SHORT]["legs"]["positive"]
+    return returns.loc[returns["half"].eq(1)], leg
+
+
+def test_short_gains_use_room_left_by_long_gains():
+    copies, leg = _shared_ceiling(90_000.0, 100_000.0)
+    np.testing.assert_allclose(copies[SHORT], 90_000.0)
+    np.testing.assert_allclose(copies[LONG], 9010.0)
+    assert leg["missing_share"] == 0
+
+    copies, leg = _shared_ceiling(95_000.0, 100_000.0)
+    np.testing.assert_allclose(copies["both"], 99_999.99, atol=1e-8, rtol=0)
+    assert leg["missing_reasons"] == ["ceiling"]
+    assert leg["missing_amount"] == pytest.approx(4010.01 * copies["weight"].sum())
+
+
+def test_unused_initial_room_preserves_every_amount():
+    copies, _ = _shared_ceiling(40_000.0, 100_000.0)
+    unrestricted, _ = _shared_ceiling(40_000.0, 1_000_000.0)
+    pd.testing.assert_frame_equal(copies, unrestricted, check_exact=True)
+
+
+def test_column_limit_and_absent_holders_explain_shortfalls():
+    _, legs = tail._level_to_donor(
+        np.ones(20),
+        np.ones(20),
+        np.repeat([4.0, -1.0], 10),
+        np.ones(20),
+        floor=-np.ones(20),
+        cap=np.full(20, 3.0),
+        disclosure_records=np.ones(20, dtype=bool),
+    )
+    assert legs["positive"]["missing_reasons"] == ["column_limit"]
+    assert legs["positive"]["missing_amount"] == 20
+    assert legs["negative"]["missing_reasons"] == ["no_holders"]
+    assert legs["negative"]["missing_share"] == 1

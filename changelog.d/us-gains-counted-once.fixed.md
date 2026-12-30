@@ -8,3 +8,4 @@ average, and short-term plus long-term gains below the tail's cutoff.
 level that its `PUF_GAINS_LEVEL` names. The tail stage's record names the setting
 and adds up gains by half of the file, and the tail manifest moves to schema
 version 3 where the step runs.
+Short-term gains can now use room left under the cutoff by long-term gains.

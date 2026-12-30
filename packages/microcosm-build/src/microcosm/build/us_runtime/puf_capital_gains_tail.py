@@ -1211,6 +1211,7 @@ def _level_to_donor(
     floor: np.ndarray,
     cap: np.ndarray,
     disclosure_records: np.ndarray,
+    ceiling_room: np.ndarray | None = None,
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Give each sign the donor's average per holder, inside the bounds."""
 
@@ -1225,6 +1226,10 @@ def _level_to_donor(
     )
     for leg, sign, bound in (("positive", 1.0, cap), ("negative", -1.0, -floor)):
         rows = np.flatnonzero(sign * values > 0.0)
+        limited = np.zeros(len(rows), dtype=bool)
+        if sign > 0 and ceiling_room is not None:
+            limited = ceiling_room[rows] < bound[rows]
+            bound = np.minimum(bound, ceiling_room)
         receipt = dict(legs[leg].receipt)
         factor = legs[leg].factor
         amounts, row_weights = sign * values[rows], weights[rows]
@@ -1242,6 +1247,18 @@ def _level_to_donor(
             )
             # Rounding leaves a share of about 1e-16 either way.
             receipt["missing_share"] = missing if missing > 1e-9 else 0.0
+            if missing > 1e-9:
+                receipt["missing_amount"] = wanted - float(np.dot(scaled, row_weights))
+                receipt["missing_reasons"] = [
+                    reason
+                    for reason, mask in (
+                        ("ceiling", limited),
+                        ("column_limit", ~limited),
+                    )
+                    if (mask & (row_weights > 0)).any()
+                ]
+        elif receipt["status"] == "left_arm_lacks_leg":
+            receipt.update(missing_share=1.0, missing_reasons=["no_holders"])
         receipts[leg] = receipt
     return leveled, receipts
 
@@ -1267,7 +1284,7 @@ def _level_ordinary_copies(
     2. The amounts are scaled to the rest's average per holder. The bounds of
        finalization, read on the rest, still hold afterwards, and so does the
        tail's cutoff on short plus long: what they take off goes to the holders
-       below theirs, and no total is lost.
+       below theirs until the target is met or all holders reach a bound.
 
     Nothing else moves: not the weights, the survey half, the tail copies, a
     dependent's own gains or any other column.
@@ -1369,25 +1386,41 @@ def _level_ordinary_copies(
         cap=bounds[long][1],
         disclosure_records=regular,
     )
-    for column in _GAINS_VECTOR_COLUMNS:
+
+    def level(column: str, values: np.ndarray, available: np.ndarray | None) -> None:
         floor, cap = bounds[column]
-        if column == short:
-            cap = np.minimum(cap, room - long_loss)
-        elif column == long:
-            cap = np.minimum(cap, ceiling - amounts[short])
         amounts[column], receipts[column]["legs"] = _level_to_donor(
-            amounts[column],
+            values,
             weights,
             reference[column],
             rest_weights,
             floor=floor,
             cap=cap,
             disclosure_records=regular,
+            ceiling_room=available,
         )
         for leg, receipt in receipts[column]["legs"].items():
             if receipt["withheld"]:
                 # Few returns: their share says as much as their level.
                 receipts[column]["donor_rates"][leg] = None
+
+    original_short = amounts[short]
+    first_room = room - long_loss
+    level(short, original_short, first_room)
+    level(long, amounts[long], ceiling - amounts[short])
+
+    # Only a fully capped positive leg can have a shortfall. Retry from the
+    # original draws so the target and the receipt still refer to those draws,
+    # even when the receipt withholds the factor.
+    holders = (original_short > 0) & (weights > 0)
+    first_cap = np.minimum(bounds[short][1], first_room)
+    available = ceiling - amounts[long]
+    if np.all(amounts[short][holders] >= first_cap[holders]) and np.any(
+        holders & (np.minimum(bounds[short][1], available) > first_cap)
+    ):
+        level(short, original_short, available)
+    for column in _GAINS_VECTOR_COLUMNS[2:]:
+        level(column, amounts[column], None)
 
     changed: dict[str, dict[str, np.ndarray]] = {"person": {}, "tax_unit": {}}
     for column in _GAINS_VECTOR_COLUMNS:
