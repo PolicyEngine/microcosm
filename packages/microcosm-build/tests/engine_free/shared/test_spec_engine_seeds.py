@@ -650,7 +650,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # seed protocol hashes that module's source. No imputed value changes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "d0f503a7cf8fe6a0287df532b30e511dd463cd48346389de13574b223d67eb34"
+        == "06526b5c984acce4c1f5eebf824db9d2896692f19ee457323f667ee435dbbc09"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

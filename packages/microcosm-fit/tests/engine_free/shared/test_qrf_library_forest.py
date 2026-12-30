@@ -12,8 +12,8 @@ These tests pin that the fit builds the library's own class and that a pickled
 ``_Forest`` loads as it; that each tree stores exactly its bootstrap draws,
 without padding; that every grid prediction behind a draw asks for linear
 interpolation, which here gives other values than the library's default; that
-the draw passes the library the rows sorted by their feature values, which
-changes no draw and no located quantile; and that a missing predictor value
+the draw passes the library the rows sorted by their first four fitted columns,
+which changes no draw and no located quantile; and that a missing predictor value
 among the rows a forest is grown on is still refused, as quantile-forest 1.4.2
 refused it, although 1.5 would fit with it.
 """

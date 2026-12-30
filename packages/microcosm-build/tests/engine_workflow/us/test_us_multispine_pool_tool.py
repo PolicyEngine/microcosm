@@ -491,7 +491,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # their feature values, in microcosm.fit.qrf (microcosm#2453), moves
             # it again: the seed protocol hashes that module's source. No
             # imputed value changes.
-            "spec_sha256": "983e5222b1d75e861aade67fab2377efc1ce285458066c478d30ed2298386683",
+            "spec_sha256": "4bee239d85bc5fd2b8e46181ac11fc6503aceeb98815f03374f951b2af7501ac",
         },
     }
 

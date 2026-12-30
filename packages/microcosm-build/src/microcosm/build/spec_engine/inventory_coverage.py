@@ -568,8 +568,8 @@ EXPECTED_HASHES = {
     # Querying quantile-forest with the QRF's recipient rows sorted by their
     # feature values, in microcosm.fit.qrf (microcosm#2453), moves both again:
     # the seed protocol hashes that module's source. No imputed value changes.
-    "seed_map": "43d0e3483325f5efa15da6e7738f15dc305ad26d1fcaa1cb3aa1628e5d44cf62",
-    "seed_protocol": "06b1f0e5e9864e2f7c6aaa89e1b31d2b4fb3eb79ee3b62ff65ecbbb2866cd744",
+    "seed_map": "116ef282754c405d707540b8bde144c68c983453e583ba207bc92f61c4070e84",
+    "seed_protocol": "9f433b2661556f2710f9458ad883cf8405eeaec839d6f04d2c970165f7a64a56",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
