@@ -16,8 +16,10 @@ uv run --no-sync python tools/report_us_city_taxes.py population.h5 \
 | `pa_philadelphia_wage_tax_resident` | Person in county 42101 |
 | `pa_philadelphia_wage_tax_taxable_wages` | Resident’s positive `employment_income_before_lsr`, zero otherwise |
 
-A missing column or one blank county or place withholds every input that
-needs it across the file. Place codes require block geography in these files.
+A missing column, county or place withholds every input that needs it across
+the file. An empty place code means that the home's block lies in no place,
+so it counts as an answer when the home has a block. Place codes require
+block geography in these files.
 Conflicting inputs, a block outside its county or missing Philadelphia
 resident wages stop the comparison.
 

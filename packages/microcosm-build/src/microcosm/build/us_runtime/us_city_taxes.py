@@ -103,6 +103,10 @@ def city_inputs(household, person):
     county = codes(household, "county_fips", 5)
     place = codes(household, "place_fips", 5)
     block = codes(household, "block_geoid", 15)
+    # The build writes "" for a block in no place. That is an answer.
+    if "place_fips" in household:
+        empty = household["place_fips"].map(lambda x: x in ("", b""))
+        place = place.mask(empty & block.notna(), 0)
     if (block // 10**10 != county).any():
         raise ValueError("block_geoid outside county")
     if (county // 1000 != state).any():

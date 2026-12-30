@@ -76,6 +76,26 @@ def test_unknown(tables, column, absent):
     }
 
 
+@pytest.mark.parametrize("empty", ["", b""])
+def test_home_in_no_place(tables, empty):
+    homes, people = tables
+    homes["block_geoid"] = [
+        f"{int(county):05d}0000000001" for county in homes.county_fips
+    ]
+    homes["place_fips"] = homes.place_fips.astype(object)
+    homes.loc[1, "place_fips"] = empty
+    h, _, audit = city_inputs(homes, people)
+    assert not audit["unavailable"]
+    assert h.index[h.in_wilmington].tolist() == [4]
+    assert h.index[h.in_yonkers].tolist() == [6]
+    # Without its block, or when the code is missing, the place is unknown.
+    for column, value in (("block_geoid", None), ("place_fips", np.nan)):
+        changed = homes.copy()
+        changed.loc[1, column] = value
+        unavailable = city_inputs(changed, people)[2]["unavailable"]
+        assert set(unavailable) == {"in_wilmington", "in_yonkers"}
+
+
 def test_block(tables):
     homes, people = tables
     homes.loc[0, "block_geoid"] = "080050000000001"
