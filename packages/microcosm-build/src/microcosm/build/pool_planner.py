@@ -22,7 +22,9 @@ With P and W so planned (Anthony's decisions of 5 to 7 December 2026):
 
 - Workers: ``min(max(1, cores - 1), floor((budget - P) / W))``, unless the
   stage's setting (:attr:`PooledStage.workers_setting`) names a count or
-  ``serial``.
+  ``serial``. For a stage with comparison figures (below), with C their
+  processes' figure and W' the larger of W and their worker figure, that
+  count is then held to ``max(1, floor((budget - C) / W'))``.
 - A stage whose parent and one worker do not fit within the budget is
   refused, unless the setting names a count or ``serial``. A command plans
   every pooled stage it will run when it starts
@@ -32,7 +34,9 @@ With P and W so planned (Anthony's decisions of 5 to 7 December 2026):
   of 0 bytes.
 - Each worker is capped at ``max(W, (budget - P) / workers)`` of memory
   footprint: a stage limited by cores rather than memory shares the room
-  left between its workers.
+  left between its workers. For a stage with comparison figures, the cap is
+  ``max(W', min(budget - P, budget - C) / workers)``, for the planner's count
+  and for a count set by hand.
 - Each worker inherits the parent's thread variables (tracker decision
   1.4 · 6, part 5), so it scores with the parent's thread counts. Fewer
   threads per worker can change scored values: in Linux containers on
@@ -41,6 +45,19 @@ With P and W so planned (Anthony's decisions of 5 to 7 December 2026):
   on x86_64 (emulated on an arm64 Mac; on arm64 every case matched) for
   vectors of 50,000 entries or more, and Anthony's decision of
   5 December keeps inheritance in that case.
+
+Post-export scoring's plan leaves room for certification's comparison with
+the national release (microcosm#2355), which runs later in the same command
+on that plan's pool settings, beside two large processes: the certifying
+process and the scoring tool's own. Its comparison figures
+(:attr:`PooledStage.comparison_processes_peak_bytes` and
+:attr:`PooledStage.comparison_worker_peak_bytes`) are measured figures
+planned :data:`MARGIN` above them, and for the worker an estimate for Linux
+that no run measured, planned as it is. Where the budget less C has no
+room for one worker, the planner's count is still one, and the plan's line
+gives the comparison's planned peak as above the budget. One post-export
+worker's planned peak stays W, for the plan's peak and the pool's
+free-memory wait.
 
 The plan is run metadata (decision 1.1 · 1): :meth:`PooledStagePlan.record`
 goes in the run's resource plan (tracker task 1.8 · 4).
@@ -104,7 +121,7 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, NamedTuple
 
 if TYPE_CHECKING:
     from microcosm.build.host_resources import ResourceBudget
@@ -201,6 +218,11 @@ def _margin() -> str:
     return f"{float(MARGIN) * 100:g}%"
 
 
+def _with_margin(measured: int) -> int:
+    """``measured`` planned :data:`MARGIN` above it, rounded up to a byte."""
+    return math.ceil(measured * (1 + MARGIN))
+
+
 def _batch_band(maximum_batch_size: int | None) -> str:
     """The cost model's batch band of batches of up to ``maximum_batch_size``
     households, as ``stage_cost_model.batch_band`` reads it."""
@@ -256,6 +278,22 @@ class PooledStage:
         setting_counts: What a count in :attr:`workers_setting` counts, where
             a setting that is not one is refused, when several stages share
             the setting; ``None`` for ``<description> workers``.
+        comparison_processes_peak_bytes: The planned peak, together, of the
+            two large processes of certification's comparison with the
+            national release: the certifying process and the scoring tool's
+            own (microcosm#2355). The comparison runs later in the same
+            command on this stage's pool settings
+            (``_comparison_worker_options`` in
+            ``tools/build_us_fiscal_refresh_release.py``), so the plan holds
+            its count and each worker's cap to the room beside these
+            processes. ``None`` for a stage whose pool settings no comparison
+            runs on; given together with
+            :attr:`comparison_worker_peak_bytes`, and never for a stage that
+            plans when it starts.
+        comparison_worker_peak_bytes: One comparison worker's planned peak.
+            The plan counts and caps the workers at the larger of it and this
+            stage's own worker figure. ``None`` with
+            :attr:`comparison_processes_peak_bytes`.
     """
 
     name: str
@@ -272,6 +310,8 @@ class PooledStage:
     without_room: str = REFUSE
     unit_name: str = "unit"
     setting_counts: str | None = None
+    comparison_processes_peak_bytes: int | None = None
+    comparison_worker_peak_bytes: int | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -337,6 +377,29 @@ class PooledStage:
                 f"Pooled stage {self.name!r}: max_units_per_worker must be a "
                 f"positive whole number or None, got {units!r}."
             )
+        comparison = (
+            ("comparison_processes_peak_bytes", self.comparison_processes_peak_bytes),
+            ("comparison_worker_peak_bytes", self.comparison_worker_peak_bytes),
+        )
+        given = [value is not None for _, value in comparison]
+        if any(given):
+            if not all(given):
+                raise ValueError(
+                    f"Pooled stage {self.name!r}: comparison_processes_peak_bytes "
+                    "and comparison_worker_peak_bytes are given together or not "
+                    "at all."
+                )
+            if self.plans_at_stage_start:
+                raise ValueError(
+                    f"Pooled stage {self.name!r} plans when it starts and takes "
+                    "no comparison figures."
+                )
+            for label, value in comparison:
+                if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                    raise ValueError(
+                        f"Pooled stage {self.name!r}: {label} must be a positive "
+                        f"whole number of bytes, got {value!r}."
+                    )
         object.__setattr__(self, "interim_worker_peak_bytes", interim)
 
 
@@ -355,6 +418,36 @@ class PooledStage:
 #: planner adds that larger figure to the workers' peaks (Anthony, 8 December
 #: 2026), which can plan fewer workers than fit but never more. Reporting its
 #: peak while the workers run is microcosm#1968.
+#:
+#: Certification's comparison with the national release runs later in the
+#: same command on this plan's pool settings (``_comparison_worker_options``
+#: in ``tools/build_us_fiscal_refresh_release.py``), beside two large
+#: processes, the certifying process and the scoring tool's own, so the plan
+#: counts them beside its workers (microcosm#2355). Both comparison figures
+#: come from
+#: 2,000-household batches, and each GiB figure is written out to the nearest
+#: byte:
+#:
+#: - Its processes: 9,019,431,322 bytes, the 8.4 GiB that the certifying
+#:   process and the scoring tool held together beside the comparison's
+#:   workers in the certification of 16 December 2026 of a dense build of
+#:   345,942 households (issue #2355; the release build rule's "Workers for
+#:   the comparison"), planned :data:`MARGIN` above it: 11,274,289,153 bytes
+#:   (10.50 GiB).
+#: - One of its workers: 3,951,369,912 bytes, the 3.68 GiB that a comparison
+#:   worker reached on 5 December 2026, on macOS, scoring two 2,000-household
+#:   slices of the national release's current build of 57,240 households,
+#:   which every certification's comparison scores (``23e3fe79d``; the
+#:   release build rule's "Measured worker memory"), planned :data:`MARGIN`
+#:   above it; plus 751,619,277 bytes, the 0.7 GiB that a Linux worker may
+#:   need beyond a Mac's reading, an estimate that no run measured, planned
+#:   as it is ("Worker counts on Linux"): 5,690,831,667 bytes (5.30 GiB).
+#:
+#: A sparse build's certification, which Route A runs, is planned with these
+#: figures too: no run has measured its own. A sparse build's certification
+#: must not replace them: these two constants plan every certification,
+#: dense or sparse, so figures from a smaller sparse build would plan a dense
+#: build's comparison with too little room.
 POST_EXPORT_SCORING: Final = PooledStage(
     name="post_export_scoring",
     pipeline="us_fiscal_refresh",
@@ -373,6 +466,8 @@ POST_EXPORT_SCORING: Final = PooledStage(
         "included, which run before the workers start, so it can be above "
         "this process's footprint while they run"
     ),
+    comparison_processes_peak_bytes=_with_margin(9_019_431_322),
+    comparison_worker_peak_bytes=_with_margin(3_951_369_912) + 751_619_277,
 )
 
 #: Every pooled stage the planner plans, by name.
@@ -675,11 +770,6 @@ class PlannedPeak:
         }
 
 
-def _with_margin(measured: int) -> int:
-    """``measured`` planned :data:`MARGIN` above it, rounded up to a byte."""
-    return math.ceil(measured * (1 + MARGIN))
-
-
 def _entries(
     model: StageCostModel,
     stage: PooledStage,
@@ -767,6 +857,31 @@ def _planned_peak(
     return PlannedPeak(bytes=interim_bytes, source=INTERIM, reason=reason)
 
 
+class _ComparisonFigures(NamedTuple):
+    """The comparison's figures a plan uses (microcosm#2355)."""
+
+    #: Its two large processes' planned peak together (C).
+    processes_peak_bytes: int
+    #: The worker figure for the count and the caps (W'): the larger of the
+    #: stage's planned worker peak and the comparison's own worker figure.
+    worker_peak_bytes: int
+
+
+def _comparison_figures(
+    stage: PooledStage, worker: PlannedPeak
+) -> _ComparisonFigures | None:
+    """The comparison's figures a plan of ``stage`` with planned worker peak
+    ``worker`` uses; ``None`` for a stage without them."""
+    processes = stage.comparison_processes_peak_bytes
+    comparison_worker = stage.comparison_worker_peak_bytes
+    if processes is None or comparison_worker is None:
+        return None
+    return _ComparisonFigures(
+        processes_peak_bytes=processes,
+        worker_peak_bytes=max(worker.bytes, comparison_worker),
+    )
+
+
 # --------------------------------------------------------------------------- #
 # The settings                                                                 #
 # --------------------------------------------------------------------------- #
@@ -820,7 +935,11 @@ class PooledStagePlan:
         sample_fraction: The run's sample fraction (1.0 at full size).
         parent_peak: The parent's planned peak; ``None`` for a stage that
             plans when it starts whose parent's footprint cannot be read.
-        worker_peak: One worker's planned peak.
+        worker_peak: One of this stage's workers' planned peak, for the
+            plan's peak and the pool's free-memory wait. For a stage with
+            comparison figures, the count and the caps use the larger of it
+            and the comparison's worker figure, which :meth:`record` holds
+            under ``comparison``.
         memory_cap_bytes: Each worker's memory-footprint cap; ``None`` when
             serial.
         max_units_per_worker: Units a worker runs before it is replaced;
@@ -910,7 +1029,9 @@ class PooledStagePlan:
         stage that plans when it starts records its own run's figures in its
         stage's record, so its plan also records why it runs in its parent,
         its units, the units at once, the parent's figure, the room and the
-        budget."""
+        budget. A pooled plan of a stage with comparison figures records
+        them under ``comparison``: the processes' planned peak, and the
+        worker figure the count and the caps used."""
         record: dict[str, object] = {
             "stage": self.stage.name,
             "mode": SERIAL if self.serial else "pooled",
@@ -924,14 +1045,15 @@ class PooledStagePlan:
             "planned_peak_bytes": self.planned_peak_bytes,
             "memory_cap_bytes": self.memory_cap_bytes,
             "max_units_per_worker": self.max_units_per_worker,
-            "figures": {
-                "margin": str(MARGIN),
-                "sample_fraction": self.sample_fraction,
-                "parent": (
-                    None if self.parent_peak is None else self.parent_peak.record()
-                ),
-                "worker": self.worker_peak.record(),
-            },
+        }
+        comparison = _comparison_figures(self.stage, self.worker_peak)
+        if comparison is not None and not self.serial:
+            record["comparison"] = comparison._asdict()
+        record["figures"] = {
+            "margin": str(MARGIN),
+            "sample_fraction": self.sample_fraction,
+            "parent": (None if self.parent_peak is None else self.parent_peak.record()),
+            "worker": self.worker_peak.record(),
         }
         if self.parent_at_start is not None:
             record.update(
@@ -985,7 +1107,8 @@ class PooledStagePlan:
             f"this process, {_gib(self.worker_peak.bytes)} per worker for "
             f"{batch_size}; {self._figures()}), {against} the budget of "
             f"{_gib(budget)} ({self.budget.memory_budget.describe()})."
-            f"{_parent_note(self.stage, self.parent_peak)} Each "
+            f"{_parent_note(self.stage, self.parent_peak)}"
+            f"{self._comparison_text()} Each "
             f"worker is capped at {_gib(self.memory_cap_bytes or 0)}, runs with "
             "this process's thread settings"
             + (
@@ -994,6 +1117,26 @@ class PooledStagePlan:
                 else "."
             )
             + self._hold_text()
+        )
+
+    def _comparison_text(self) -> str:
+        """The sentence on certification's comparison with the national
+        release, which runs the same number of workers, with a leading space;
+        empty for a stage without comparison figures. It names certification,
+        since the export probe plans the same way but runs no comparison."""
+        comparison = _comparison_figures(self.stage, self.worker_peak)
+        if comparison is None or self.workers is None:
+            return ""
+        peak = comparison.processes_peak_bytes + (
+            self.workers * comparison.worker_peak_bytes
+        )
+        against = "above" if peak > self.budget_bytes else "within"
+        return (
+            " Certification's comparison with the national release runs the "
+            "same number of workers beside its two large processes, planned at "
+            f"{_gib(comparison.processes_peak_bytes)} for those processes and "
+            f"{_gib(comparison.worker_peak_bytes)} per worker: a peak of "
+            f"{_gib(peak)}, {against} the budget."
         )
 
     def _hold_text(self) -> str:
@@ -1113,7 +1256,9 @@ def plan_pooled_stage(
     from the package or loaded from their files. The figures are the
     entry of ``maximum_batch_size``'s batch band at ``sample_fraction``, then
     the full-size entry, then the stage's interim figures, figure by figure.
-    ``environment`` gives the stage's setting.
+    ``environment`` gives the stage's setting. For a stage with comparison
+    figures, the count and each worker's cap also count the comparison's two
+    processes, as the module's docstring says.
 
     Raises:
         PoolPlanError: For a setting that is not one, a model entry for the
@@ -1170,11 +1315,31 @@ def plan_pooled_stage(
             **common,
         )
     room = int(budget.memory_budget_bytes) - parent.bytes
+    # The room the workers share, the least each is capped at, and the most
+    # the planner's count may be: beside this process, and, for a stage with
+    # comparison figures, also beside the comparison's two processes at the
+    # larger worker figure (microcosm#2355).
+    comparison = _comparison_figures(stage, worker)
+    if comparison is None:
+        shared_room, smallest_cap, comparison_limit = room, worker.bytes, None
+    else:
+        comparison_room = int(budget.memory_budget_bytes) - (
+            comparison.processes_peak_bytes
+        )
+        shared_room = min(room, comparison_room)
+        smallest_cap = comparison.worker_peak_bytes
+        # At least one: with no room for one worker beside the comparison's
+        # processes, the stage still runs one, and its line says so.
+        comparison_limit = max(
+            1, max(comparison_room, 0) // comparison.worker_peak_bytes
+        )
     if requested is None:
         memory_term = room // worker.bytes if room > 0 else 0
         if memory_term < 1:
             raise PoolPlanError(_refusal(stage, budget, parent, worker))
         workers = min(max(1, int(budget.cores) - 1), memory_term)
+        if comparison_limit is not None:
+            workers = min(workers, comparison_limit)
         chosen_by = PLANNER
     else:
         assert isinstance(requested, int)
@@ -1184,7 +1349,7 @@ def plan_pooled_stage(
         serial=False,
         workers=workers,
         chosen_by=chosen_by,
-        memory_cap_bytes=max(worker.bytes, room // workers),
+        memory_cap_bytes=max(smallest_cap, shared_room // workers),
         max_units_per_worker=stage.max_units_per_worker,
         **common,
     )

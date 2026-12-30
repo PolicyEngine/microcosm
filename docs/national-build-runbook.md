@@ -30,6 +30,7 @@ when you run it, and step 3 is a pull request in another repository.
 - [Step 2: upload and promotion](#step-2-upload-and-promotion)
 - [Step 3: .py's certification](#step-3-pys-certification)
 - [UK local-area builds](#uk-local-area-builds)
+  - [The whole build: `local`](#the-whole-build-local)
 - [Builds made before `tools/certify_build.py`](#builds-made-before-toolscertify_buildpy)
 
 ## Before you start
@@ -603,11 +604,15 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    script in [Reading the quick check](#reading-the-quick-check) applies
    these rules.
 4. **Build, certify, verify, stage and upload** (about 7 to 9 hours for the
-   dense build, then the sparse build's dry run and build, then about 48
-   hours for certification): `bash tools/route_a/route_a.sh`, once the
-   release's owner agrees. It keeps the accepted base, preflight and dry run,
-   and runs calibration, the export and the build's checks, first for the
-   dense build, then for the sparse build. It then runs
+   dense build, then the sparse build's dry run and build, then
+   certification, not yet timed for a sparse build; a dense build of 345,942
+   households, `populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z`, took
+   8.0 hours to certify on the 128 GiB, 18-core build Mac with 8 workers on
+   16 December 2026, not counting 2.3 hours when the Mac was asleep):
+   `bash tools/route_a/route_a.sh`, once the release's owner agrees. It
+   keeps the accepted base, preflight and dry run, and runs calibration, the
+   export and the build's checks, first for the dense build, then for the
+   sparse build. It then runs
    `tools/certify_build.py` on the sparse build's folder
    ([Certifying the build](#certifying-the-build-both-countries)) into
    `microcosm-us-2024-national`, the preflight of the build's checks on the
@@ -655,7 +660,9 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    `RUN_ROOT` with `BASE_FROM_RUN` naming this run, on the same base. A
    build that was not uploaded is certified, so it builds again that way
    too. A change to code needs a new build at a new commit.
-5. **Probe** (about 10 hours, optional): `bash tools/route_a/route_a.sh --probe`
+5. **Probe** (about 10 hours for a 25,827-household sample of a
+   352,932-household export, 2 October 2026; a sparse build's probe has not
+   been timed; optional): `bash tools/route_a/route_a.sh --probe`
    on an accepted build, for example one whose certification failed,
    samples about 7% of the sparse build's export households and runs certification's own
    checks after export on the sample, certifying nothing
@@ -1056,6 +1063,29 @@ itself. The other regional routes and every option are in policyengine.py's
 
 ## UK local-area builds
 
+### The whole build: `local`
+
+`local` runs the UK local-area build from its inputs to its upload in one
+run folder: it resolves the local-area release's current build as its
+reference, builds the output-area ladder and the dense spine below, runs the
+local-area build, assembles the release folder, then verifies, stages and
+uploads it, as `all` does for the national release. When build 1 fails
+checks that a sign-off can exclude, it stops (exit 6) for a person to draft
+and merge the sign-off, and the same command run again at the sign-off's head
+continues the run folder with build 2:
+
+```bash
+cd <clean checkout of the commit to build>
+uv sync --all-packages --locked --extra uk
+export HF_TOKEN=…
+uv run --no-sync python tools/run_uk_cut.py local --label <label> --review-date <YYYY-MM-DD>
+```
+
+It holds the same 58 GiB memory floor and 400 GB of free disk as
+`dense-spine`, and needs write access to the release and staging
+repositories. Its steps, the sign-off, retries and exit codes are in
+[the local-area runbook](uk-dense-release-assembly-runbook-762.md#run-it-with-run_uk_cutpy-local).
+
 ### The dense spine
 
 The UK local-area release's spine pools three FRS years, 2022-23, 2023-24
@@ -1134,6 +1164,8 @@ check's notes stops the binding. They do not hold the stage code, the stage
 declarations or a resource a stage reads without declaring it, so build the
 local-area release at the spine's commit
 ([uk-dense-release-assembly-runbook-762.md](uk-dense-release-assembly-runbook-762.md)).
+`local` builds the spine and build 1 at one commit, in one run folder; build
+2 runs at the sign-off's head, which differs from it only by the sign-off.
 
 The memory floor comes from the full-sample spine of 9 December 2026, of three
 FRS years at 5 copies, built at commit `f86cbdca4`. Its process peaked at 52.2

@@ -41,8 +41,9 @@ _TRANSITION_STATUSES = {
     "started": "started",
     "running": "started",
 }
-#: The figures the adapter attaches to the end of each step it recorded
-#: (``microcosm.build.stage_resource_use.FIGURE_NAMES``).
+#: The measured figures the adapter attaches to the end of each step it
+#: recorded (``microcosm.build.stage_resource_use.FIGURE_NAMES``, apart from
+#: ``linux_threads_left_out``, a statement the recorder's own tests check).
 STEP_FIGURE_NAMES = (
     "tree_peak_footprint_bytes",
     "main_process_peak_footprint_bytes",

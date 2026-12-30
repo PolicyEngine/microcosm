@@ -36,6 +36,7 @@ FIGURE_NAMES = (
     "tree_cpu_system_seconds",
     "footprint_readings",
     "wall_seconds",
+    "linux_threads_left_out",
 )
 
 
@@ -122,6 +123,7 @@ def test_a_stage_records_its_peaks_cpu_time_and_elapsed_time() -> None:
         # The start reading, the two between, and the end reading.
         "footprint_readings": 4,
         "wall_seconds": 2.5,
+        "linux_threads_left_out": True,
     }
     assert recorder.current_stage is None
     assert recorder.completed_stages() == [
@@ -241,6 +243,24 @@ def test_figures_so_far_for_a_stage_that_ended_are_none() -> None:
     assert recorder.figures_so_far(serial) is None
     assert not recorder.is_current(serial)
     assert recorder.is_current(recorder.current_serial)
+
+
+def test_a_stage_s_figures_say_threads_are_left_out() -> None:
+    """Tracker task 5.2 · 3: since ac7dd7c76 the Linux process list keeps only
+    processes, leaving out the threads gVisor lists as children, and each
+    stage's figures now say so, so that a reader can tell them from figures
+    that may have been recorded before then."""
+    readings = ChosenReadings()
+    recorder = _recorder(readings)
+    recorder.start_stage("materialize")
+    readings.now = 70.0
+    so_far = recorder.figures_so_far(recorder.current_serial)
+    readings.now = 80.0
+    ended = recorder.end_stage("completed")
+
+    assert so_far is not None and so_far["linux_threads_left_out"] is True
+    assert ended is not None and ended["linux_threads_left_out"] is True
+    assert list(ended)[-1] == "linux_threads_left_out"
 
 
 def test_a_report_is_due_each_report_interval_after_the_stage_starts() -> None:
@@ -460,6 +480,7 @@ def test_a_reading_listener_receives_the_running_step_s_figures_at_each_report()
             # The start reading and one at each call.
             "footprint_readings": 3,
             "wall_seconds": 60.0,
+            "linux_threads_left_out": True,
         }
     ]
     assert recorder.current_stage == "calibrating"
@@ -539,6 +560,7 @@ def _ended(stage_id: str, run_id: str = "run-1", status: str = "completed") -> d
         "stage_id": stage_id,
         "status": status,
         **{name: 1 for name in FIGURE_NAMES},
+        "linux_threads_left_out": True,
     }
 
 

@@ -100,8 +100,11 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Anthony accepted on 2026-12-22.
     # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
     # it again through the seed protocol; no draw changes.
+    # Taking the log of the weight caps once per solve, and building the sparse
+    # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
+    # it again through its attested bytes; no draw or solve changes.
     assert first.spec_sha256 == (
-        "16dfab5fd12642edcf898060971565cc0e5d04deea15bfacbbb6493a9b44e609"
+        "3e5c673c39ee760ed3d4743f8be3b1c396a65964b3c325ae4b6ce406e6ecf26f"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
