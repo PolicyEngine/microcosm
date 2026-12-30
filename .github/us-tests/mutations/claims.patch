@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_reform_validation.py
+# rule: only the state's dollar total marks its row
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
+@@ -615,7 +615,7 @@
+         # The builder supplies bare problem names. Diagnostics append @period.
+         match = re.fullmatch(
+             r"irs_soi\.ty(\d{4})\.historic_table_2\.state_eitc\."
+-            r"([a-z]{2})\.\2\.eitc_amount(?:@(\d{4}))?",
++            r"([a-z]{2})\.\2\.eitc_\w+(?:@(\d{4}))?",
+             name,
+         )
+         if match:

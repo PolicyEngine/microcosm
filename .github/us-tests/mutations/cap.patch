@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py -k solver_record
+# rule: the shared solver options hold the loss cap
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -12576,7 +12576,6 @@
+         "mass": "conserve",
+         "l2_anchor": "initial",
+         "l2_lambda": args.l2_lambda,
+-        "target_loss_cap": US_FISCAL_TARGET_LOSS_CAP,
+     }
+ 
+ 

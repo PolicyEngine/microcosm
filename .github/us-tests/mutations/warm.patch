@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py -k solver_record
+# rule: another warm start gives another digest
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -12595,7 +12595,7 @@
+         "target_loss_weights_sha256": hashlib.sha256(
+             _strict_json_bytes(target_loss_weights.tolist())
+         ).hexdigest(),
+-        "warm_start_sha256": warm_start["sha256"] if warm_start else None,
++        "warm_start_sha256": None,
+     }
+     if args.exact_k is not None:
+         config["exact_k"] = args.exact_k
