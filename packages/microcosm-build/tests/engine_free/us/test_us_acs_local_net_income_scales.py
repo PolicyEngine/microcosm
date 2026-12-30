@@ -6,6 +6,7 @@ import json
 import shlex
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -113,11 +114,11 @@ def test_county_limits(scoped, cap):
         assert loss["weights"] is weights and loss["scales"] is income.scales
 
 
-def _run_with_rental_rows(monkeypatch, tmp_path):
-    """The fixture's small checkpoint with the 51 state rental rows added."""
+def _run_with_rental_rows(monkeypatch, tmp_path, rows=RENTAL):
+    """Add the rental rows and optionally the other state nets."""
 
     surface = fx._surface
-    rental = list(map(_spec, RENTAL))
+    rental = list(map(_spec, rows))
 
     def extended(module, **kwargs):
         registry, records, matrix, design = surface(module, **kwargs)
@@ -318,3 +319,67 @@ def test_generator(tmp_path):
     csv.write_text("other")
     with pytest.raises(SystemExit, match="sha256"):
         generator.build(csv, output, expected_sha256=digest)
+
+
+def test_cumulative_batches_and_resume(monkeypatch, tmp_path):
+    run = fx._calibrate_run(monkeypatch, tmp_path)
+    path = tmp_path / "calibration_summary.json"
+    assert len(run.run(epochs=5, epoch_batch=2)) == 3
+    summary = json.loads(path.read_bytes())
+    assert type(summary["epochs_done"]) is int
+    assert summary["epochs_done"] == 2 + 2 + 1
+    # A completed January solve lacks the field. Resume with a lower request
+    # to distinguish saved work from the current command line.
+    del summary["epochs_done"]
+    path.write_text(json.dumps(summary))
+    assert not run.run(epochs=4, epoch_batch=2, resume=True)
+    assert json.loads(path.read_bytes())["epochs_done"] == 5
+    assert len(run.run(epochs=8, epoch_batch=2, resume=True)) == 2
+    with np.load(tmp_path / "weights_latest.npz") as saved:
+        assert json.loads(path.read_bytes())["epochs_done"] == saved["epochs_done"] == 8
+
+
+def test_same_checkpoint_all_nets_and_default(monkeypatch, tmp_path):
+    specs, run = _run_with_rental_rows(monkeypatch, tmp_path, ROWS)
+    # Make the performance fields and hence the digest of diagnostics repeatable.
+    clock = Mock(wraps=run.module.time)
+    clock.time.return_value = 1.0
+    monkeypatch.setattr(run.module, "time", clock)
+    monkeypatch.setattr(run.module, "rss", lambda: 1.0)
+
+    def solve(**flags):
+        run.run(epochs=2, epoch_batch=2, **flags)
+        summary = json.loads((tmp_path / "calibration_summary.json").read_bytes())
+        diagnostics = json.loads(
+            (tmp_path / "calibration_diagnostics.json").read_bytes()
+        )
+        with np.load(tmp_path / "weights_latest.npz") as saved:
+            return summary, diagnostics, saved["weights"].tolist()
+
+    plain, before, weights = solve()
+    assert solve(net_income_scale_rows="none") == (plain, before, weights)
+    assert "net_income_scale" not in json.dumps([plain, before])
+    scaled, after, _ = solve(net_income_scale_rows="net_income")
+    assert scaled["epochs_done"] == plain["epochs_done"] == 2
+    assert scaled["run_identity_sha256"] == plain["run_identity_sha256"]
+    stamp = scaled["solver_settings"]["target_loss"]["net_income_scale"]
+    assert stamp["rows"] == "net_income" and stamp["n_rows"] == 153
+    assert stamp["json_sha256"] == hashlib.sha256(LIST.read_bytes()).hexdigest()
+    report = scaled["net_income_scale"]
+    assert report == after["build"]["net_income_scale"]
+    listed = {spec.name for spec in specs}
+    assert set(report["rows"]) == listed
+    assert len(before["targets"]) > len(listed)
+    for old, new in zip(before["targets"], after["targets"], strict=True):
+        for key in ("target_name", "target", "initial_estimate"):
+            assert old[key] == new[key]
+        name = new["target_name"]
+        if name in listed:
+            assert new["target_loss_scale"] == report["rows"][name]["scale"]
+        else:
+            assert new["target_loss_scale"] == old["target_loss_scale"]
+            assert new["target_loss_weight"] == old["target_loss_weight"]
+    assert stamp["scales_sha256"] == tool.loss_weighting.target_loss_weights_sha256(
+        [row["name"] for row in after["targets"]],
+        np.asarray([row["target_loss_scale"] for row in after["targets"]]),
+    )

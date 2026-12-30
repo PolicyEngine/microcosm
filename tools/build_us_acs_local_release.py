@@ -9006,6 +9006,10 @@ def do_calibrate(args) -> None:
                     "Delete weights_latest.npz or run without --resume to "
                     "recalibrate."
                 )
+            # A completed checkpoint can predate the cumulative summary count.
+            if previous.get("epochs_done") != done:
+                previous["epochs_done"] = done
+                summary_path.write_text(json.dumps(previous, indent=2))
             log(
                 f"calibration already complete at {done} epochs and "
                 "the calibration summary exists; nothing to do (delete "
@@ -9114,6 +9118,7 @@ def do_calibrate(args) -> None:
         "matrix_shape": [int(x) for x in result.problem.matrix.shape],
         "matrix_nnz": int(result.problem.matrix.nnz),
         "epochs": args.epochs,
+        "epochs_done": int(done),
         "epoch_batch": args.epoch_batch,
         "max_weight_ratio": args.max_weight_ratio,
         # The solver's cap. With a cap for each row it is the equivalent
