@@ -490,7 +490,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # The SSI screen in ssi_disability_criteria reading policyengine-us's
             # own current-law system (tracker task 6.2 · 3) moves it again
             # through the seed protocol; no draw changes.
-            "spec_sha256": "5e9462b78c71f95aae5368af8301f5a05e743b069232adb0558805d926647217",
+            "spec_sha256": "b2a757e848739da88311f02114475e49335328618f4365c3694a08777de8ae8c",
         },
     }
 
