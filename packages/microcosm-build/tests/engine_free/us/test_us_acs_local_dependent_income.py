@@ -496,3 +496,59 @@ def test_gate_rechecks_staging_and_ignores_non_acs_rows(row, column, bad) -> Non
     assert not gate(pooled, receipt | {"untouched_after_sha256": "f" * 64}).passed
     pooled.loc[row, column] = bad
     assert not gate(pooled, receipt).passed
+
+
+def test_own_investment_splits_spouses_separately_and_preserves_blanks():
+    from microcosm.build.us_runtime.acs_own_investment import (
+        PARTS,
+        require_own_investment,
+        with_own_investment,
+    )
+
+    people = [
+        _person(
+            41,
+            "HEAD",
+            300,
+            taxable_interest_income=800.0,
+            rental_income=400.0,
+            employment_income_before_lsr=1000.0,
+        ),
+        _person(40, "SPOUSE", -60, estate_income=20.0, taxable_401k_distributions=50.0),
+        _person(18, investment=40, rental_income=40.0),
+        _person(35, "HEAD", np.nan, rental_income=55.0),
+        _person(15, "HEAD", 80),
+        _person(14, "HEAD", 500),
+    ]
+    person = pd.DataFrame(people).assign(person_id=np.arange(1, 7))
+    tables = {"person": person}
+    for entity in US_SCHEMA.entities:
+        if entity != "person":
+            person[f"person_{entity}_id"] = [1, 1, 1, 2, 3, 4]
+            tables[entity] = pd.DataFrame({f"{entity}_id": [1, 2, 3, 4]})
+    tables["household"]["state_fips"] = [6, 36, 36, 36]
+    frame = Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(np.array([2.0, 3.0, 4.0, 5.0]), WeightKind.DESIGN)},
+    )
+    expected = person.copy()
+    expected.loc[0, ["taxable_interest_income", "rental_income"]] = [200, 100]
+    expected.loc[1, ["estate_income", "rental_income"]] = [0, -60]
+    expected.loc[4, "taxable_interest_income"] = 80
+    done, receipt = with_own_investment(frame)
+    pd.testing.assert_frame_equal(done.person, expected, check_exact=True)
+    assert receipt["answered"] == 3
+    assert set(receipt["all"]) == set(PARTS)
+    rent = receipt["states"]["06"]["rental_income"]
+    assert rent["before"]["positive"]["weighted_dollars"] == 880
+    assert rent["after"]["negative"]["weighted_people"] == 2
+    assert rent["after"]["negative"]["weighted_dollars"] == -120
+    total = receipt["all"]["rental_income"]["after"]
+    assert total["positive"]["weighted_dollars"] == 445
+    json.dumps(receipt, allow_nan=False)
+    for row in range(len(person)):
+        damaged = done.person.copy()
+        damaged.loc[row, "rental_income"] += 1
+        with pytest.raises(ValueError, match="investment"):
+            require_own_investment(damaged, np.ones(len(person), bool), before=person)

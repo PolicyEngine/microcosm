@@ -202,6 +202,7 @@ from microcosm.build.us_runtime.acs_multispine import (
     AcsMultispineResult,
     build_optional_acs_multispine,
 )
+from microcosm.build.us_runtime.acs_own_investment import require_own_investment
 from microcosm.build.us_runtime.acs_pums import (
     ACS_2024_1YR_SPINE,
     DEFAULT_CHUNKSIZE,
@@ -327,6 +328,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--base-h5", required=True, type=Path)
     parser.add_argument("--out-h5", required=True, type=Path)
+    parser.add_argument(
+        "--own-investment",
+        action="store_true",
+        help="Split each ACS head's and spouse's own adjusted investment answer.",
+    )
     parser.add_argument(
         "--summary",
         type=Path,
@@ -910,6 +916,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         # ACS FS), on --donor-channel; every other draw is unchanged.
         snap_asset_predictors=True,
         dependent_income=True,
+        own_investment=args.own_investment,
         # microcosm#1720: the donor's tip, overtime and car-loan models on
         # the ACS rows, after every other ACS-only step and before pooling.
         **obbba_input_donors,
@@ -996,6 +1003,10 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     gc.collect()
     telemetry.transition_stage("audit_inputs")
     dependent_income = _require_local_dependent_income(result)
+    if args.own_investment:
+        require_own_investment(
+            result.frame.table("person"), _acs_person_rows(result.frame)
+        )
     input_null_audit = _engine_input_null_audit(result.frame)
     gc.collect()
     hours_gate = acs_local_hours_signal_gate(
@@ -1130,6 +1141,9 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
     summary.update(tax_scale)
     summary.update(snap_assets)
     summary.update(dependent_income)
+    if args.own_investment:
+        summary["own_investment"] = result.provenance["own_investment"]
+        summary["own_investment_gate"] = True
     summary.update(ssi_disability)
     summary.update(voluntary_filing)
     summary["local_esi_premiums"] = local_esi_premiums
