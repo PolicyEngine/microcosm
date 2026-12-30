@@ -11,7 +11,10 @@ produce the same bytes. The target-parity resources (`us/target_parity_manifest.
 `tools/build_us_target_parity_manifest.py` refuses to regenerate them against
 any other feed, and `test_us_chronicle_feed.py` fails if the parity resources,
 the generator and the pin disagree, or if the scope file changes without a
-new pin.
+new pin. The Modal base's plan template
+(`docs/us-modal-stage-route-a-rerun-base-plan.json`) names the pinned file too:
+a re-pin moves its `base_ledger_facts` entry, and `test_route_a_asec_pool.py`
+fails until it does.
 
 ## Rebuild it on GitHub
 
@@ -549,8 +552,10 @@ state row and its national control are now of one tax year. The district
 file of tax year 2023 is on the 118th Congress's plan, so the compile reads
 the packaged 118th->119th crosswalk (sha256 `e3b65d94…`,
 [the crosswalk page](../packages/microcosm-build/src/microcosm/build/us_runtime/data/CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK.md)).
-The location draw keeps the 117th crosswalk, which it names by file and
-sha256.
+The stacked multispine pool, which names its crosswalk by file and sha256, and
+Route A's `block_v1` base keep the 117th crosswalk. Route A's `legacy` base
+draws districts from the same file of tax year 2023, so its command passes the
+118th crosswalk (microcosm#2113).
 
 - **Scope.** 654 pairs (705 before). The pairs of tax year 2023 replace
   those of tax year 2022 for Historic Table 2 (the US record set and the 51
@@ -1087,8 +1092,10 @@ The comparison scripts and their reports are in
 `experiments/us-esi-454/feed-repin/`. The release tool now refuses a feed
 whose B4923C values differ from the stage's pinned anchor
 (`us_esi_premiums_anchor_feed_mismatches`); a diagnostic run under
-`--allow-unpinned-feed` or `--allow-esi-premium-gaps` continues and records
-the difference in `esi_premiums.json` (in the report, for a dry run). A later re-pin that changes other rows
+`--allow-unpinned-feed` continues, records the check as failed and waived, and
+records the difference in `esi_premiums.json` (in the report, for a dry run).
+A run with `--checks report` also continues and records it as a failure. The
+release tool's `--allow-esi-premium-gaps` went in 2.1 · 4. A later re-pin that changes other rows
 (microcosm#1192 re-dates the W-2 item facts) must carry the three B4923C
 pairs and redo the row comparison against its own previous feed.
 

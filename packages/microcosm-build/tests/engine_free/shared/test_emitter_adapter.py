@@ -324,6 +324,13 @@ def _start_build_emitter(monkeypatch, tmp_path):
 @pytest.mark.parametrize(
     ("version_answer", "reported"),
     [
+        # The release just before 0.25.0, which hands a build's verification
+        # report to Hugging Face but not to the collector, sends the collector
+        # no promotion details, and changes the current build without checking
+        # that it is still the one the caller read.
+        (_version_answer("0.24.0"), "reports version 0.24.0"),
+        # The minimum until 2026-12-27.
+        (_version_answer("0.17.0"), "reports version 0.17.0"),
         # The minimum until 2026-11-19 and the release just before 0.17.0,
         # which leaves parent_build_manifest.json and reform_validation.json,
         # handed over with a release publication, out of the build's
@@ -355,6 +362,8 @@ def _start_build_emitter(monkeypatch, tmp_path):
         ("not JSON", "reports no version"),
     ],
     ids=[
+        "0.24.0",
+        "0.17.0",
         "0.16.0",
         "0.15.0",
         "0.14.0",
@@ -387,14 +396,14 @@ def test_an_emitter_older_than_the_minimum_is_never_started_and_the_build_contin
     assert not emitter.available
     warning = capsys.readouterr().err
     assert f"The installed microcosm-emitter {reported};" in warning
-    assert "this build needs 0.17.0 or later" in warning
+    assert "this build needs 0.25.0 or later" in warning
     # The warning says what the build loses without the emitter, including
     # the one option that then fails the build.
     assert (
         "The build continues without hosted telemetry or staging hand-overs; "
         "a UK build given --staging-read-back will fail at the read-back." in warning
     )
-    assert "uv tool install --upgrade 'microcosm-emitter>=0.17.0'" in warning
+    assert "uv tool install --upgrade 'microcosm-emitter>=0.25.0'" in warning
     # It also says that a remote stage of the dataset bundle is refused, so
     # the pre-flight's later refusal does not contradict it.
     assert "will continue without it" not in warning
@@ -419,8 +428,8 @@ def test_the_fake_client_reports_a_release_builds_start():
 @pytest.mark.parametrize(
     "installed_version",
     # Compared by number, not as text: as text, 0.9.0, which is refused,
-    # sorts after 0.17.0.
-    ["0.17.0", "0.17.10", "0.18.0", "1.0.0"],
+    # sorts after 0.25.0.
+    ["0.25.0", "0.25.10", "0.26.0", "1.0.0"],
 )
 def test_an_emitter_from_the_minimum_on_starts(
     monkeypatch, capsys, tmp_path, installed_version

@@ -40,6 +40,11 @@ the build; the certification record lists each one it was given, in
 - ``--allow-incomplete-reform-validation``, for a US build only: a reform
   validation that skipped its out-of-sample reforms, or none.
 
+``--checks report``, for a US build only, certifies a build its checks
+failed into the national release with every failure recorded, so its
+verification report fails and Route A stages it and does not upload it. A
+UK build takes ``--checks`` only as ``enforce``, the default.
+
 Either way the release folder holds ``release_certification.json``, the
 record of kind ``microcosm_release_certification`` that names the release,
 the build, the dataset, the commit that certified it, the commit that built
@@ -91,8 +96,12 @@ US_OPTIONS = {
     "reference_build": "--reference-build",
 }
 #: The US certification's options a UK build takes too (``ALLOW_MISSING_STAGING``
-#: in ``microcosm.data.build_checks``).
-BOTH_COUNTRIES_OPTIONS = {"allow_missing_staging": "--allow-missing-staging"}
+#: in ``microcosm.data.build_checks``); a UK build takes ``--checks`` only as
+#: ``enforce``.
+BOTH_COUNTRIES_OPTIONS = {
+    "allow_missing_staging": "--allow-missing-staging",
+    "checks": "--checks",
+}
 ALLOW_MISSING_STAGING = BOTH_COUNTRIES_OPTIONS["allow_missing_staging"]
 #: A UK build folder: ``<work dir>/cuts/<label>-<first 9 characters of the
 #: commit>``.
@@ -123,6 +132,16 @@ def _parser() -> argparse.ArgumentParser:
             "Certify a build whose progress uploads never reached the staging "
             "repository, which is otherwise refused; the certification record "
             "and the build manifest list the override."
+        ),
+    )
+    parser.add_argument(
+        "--checks",
+        choices=("enforce", "report"),
+        help=(
+            "enforce (the default) refuses a build its checks fail; report, "
+            "for a US build only, certifies it into the national release with "
+            "its failures recorded, so its verification report fails and it "
+            "is staged and not uploaded. UK builds always enforce their checks."
         ),
     )
     us = parser.add_argument_group(
@@ -337,13 +356,43 @@ def uk_certification_inputs(paths, *, overrides: Sequence[str] = ()):
     )
 
 
+#: The UK national release's parts whose policy digests its build manifest
+#: records (``code.check_parts``): the national build's ``calibration`` and
+#: ``national_feed`` parts, and certification's ``national`` and
+#: ``national_release`` parts, each in its own part file in ``build/``.
+UK_NATIONAL_BUILD_MANIFEST_PARTS = (
+    "calibration",
+    "national_feed",
+    "national",
+    "national_release",
+)
+
+
 def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]:
     """``tools/assemble_uk_release_dir.py``'s arguments: the certified build,
     assembled into ``<build folder>/releases/<release>/``, with
-    ``--allow-missing-staging`` if ``allow_missing_staging``."""
+    ``--allow-missing-staging`` if ``allow_missing_staging``.
+
+    The build's own manifest, beside its Orrery inputs, is passed as
+    ``--candidate-manifest-json``. Each part file of
+    :data:`UK_NATIONAL_BUILD_MANIFEST_PARTS` that the build
+    and certification wrote is passed as ``--check-results``, in the check
+    file's order; a build made before a part file existed passes none for
+    it.
+    """
 
     cut = _cut_tool()
     overrides = [ALLOW_MISSING_STAGING] if allow_missing_staging else []
+    part_files = [
+        paths.build_files / f"{cut.CANDIDATE_NAME}.{part}.check_results.json"
+        for part in UK_NATIONAL_BUILD_MANIFEST_PARTS
+    ]
+    check_results = [
+        argument
+        for part_file in part_files
+        if part_file.is_file()
+        for argument in ("--check-results", str(part_file))
+    ]
     return [
         "--candidate-h5", str(paths.candidate_h5),
         "--spine-h5", str(paths.spine_h5),
@@ -355,7 +404,10 @@ def uk_assembly_argv(paths, *, allow_missing_staging: bool = False) -> list[str]
         "--release-cut-gate-json", str(paths.release_cut_gates),
         "--score-receipt", str(paths.score_receipt),
         "--reform-validation-json", str(paths.reform_validation),
+        "--candidate-manifest-json",
+        str(paths.build_files / "rowwise_candidate_manifest.json"),
         "--out-dir", str(paths.release_dir.parent),
+        *check_results,
         *overrides,
     ]  # fmt: skip
 
@@ -488,6 +540,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit(
             f"error: {', '.join(given)} apply to a US build only; {folder} holds "
             "a UK build."
+        )
+    if options.checks not in (None, "enforce"):
+        raise SystemExit(
+            f"error: --checks {options.checks} applies to a US build only: UK "
+            f"builds always enforce their checks, so {folder} is certified with "
+            "--checks enforce, the default."
         )
     certify_uk_build(folder, allow_missing_staging=options.allow_missing_staging)
     return 0

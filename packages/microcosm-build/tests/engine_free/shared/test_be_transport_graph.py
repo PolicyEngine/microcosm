@@ -94,7 +94,7 @@ def test_calibration_bindings_match_the_adopted_statbel_cells():
     )
 
 
-def test_solver_settings_copy_nz_after_uniform_design_weights():
+def test_solver_settings_are_the_reviewed_engineering_values():
     settings = _read("calibration_settings")
     assert set(settings) == {
         "version",
@@ -112,7 +112,7 @@ def test_solver_settings_copy_nz_after_uniform_design_weights():
     assert "d3517" in reference_method_card["note"]
     assert {name: settings[name] for name in settings["reasons"]} == {
         "epochs": 3000,
-        "learning_rate": 0.15,
+        "learning_rate": 0.02,
         "mass": "free",
         "max_weight_ratio": 4,
         "weight_anchor": "design",
@@ -477,7 +477,7 @@ def _validate_bindings(graph, bindings, closure, receipts):
     builder.validate_other_bindings(graph, bindings, closure)
 
 
-def test_packaged_bindings_are_family_benefits_and_three_income_rules(
+def test_packaged_bindings_are_family_benefits_and_four_income_rules(
     packaged_documents,
 ):
     _, bindings, _, _ = packaged_documents
@@ -486,8 +486,9 @@ def test_packaged_bindings_are_family_benefits_and_three_income_rules(
         "worker_contributions",
         "self_employed_contributions",
         "individual_income_tax",
+        "low_income_credit",
     ]
-    assert len(bindings["bindings"]) == 14
+    assert len(bindings["bindings"]) == 15
     _validate_bindings(*packaged_documents)
 
 
@@ -1664,7 +1665,8 @@ def test_a_new_inventory_never_admits_a_compared_fact(name):
     ("name", "field"),
     [
         ("fpb_net_mixed_income", "semantic_facts"),
-        ("onss_worker_personal_contributions", "operand_facts"),
+        ("onss_worker_personal_contributions", "semantic_facts"),
+        ("nbb_household_gross_disposable_income", "operand_facts"),
         ("rsz_people_with_pay", "operand_facts"),
         ("rsz_pay", "semantic_facts"),
     ],
@@ -1696,15 +1698,23 @@ def test_an_identifier_outside_the_selector_is_refused(resource):
 
 
 def test_reads_the_inventory_leaves_out_are_refused():
-    """The digest covers neither the operation nor what a base operand moves."""
+    """An operation that nobody reviewed, or one that the inventory can't list."""
     references, row = _rewritten({})
     row["ledger_selector"] = _read("target_references")["target_references"][0][
         "ledger_selector"
     ]
     _check_reads(references)
-    for operation in ("linear_combination", "scaled_by_ratio"):
+    # The digest covers the operation, so a reviewed row can't change it alone.
+    for operation in (
+        "sum",
+        "scaled_by_ratio",
+        "rolled_forward_by_ratio",
+        "linear_combination",
+    ):
         row["value_operation"] = operation
-        with pytest.raises(ValueError, match=f"because of its operation {operation}"):
+        with pytest.raises(
+            ValueError, match="reads facts that reference_inventory.json doesn't list"
+        ):
             _check_reads(references)
     moved = {**_REPLACED["equivalent-selector"], "value_operation": "sum"}
     moved["value_operands"] = [{"role": "base", "geography_id": "BE2"}]
@@ -1713,6 +1723,12 @@ def test_reads_the_inventory_leaves_out_are_refused():
         "operand_facts": [],
         "semantic_facts": [],
     }
+    # With a new digest, an operation still needs one that the inventory lists, and a
+    # linear combination reads no base fact.
+    for operation in ("difference", "linear_combination"):
+        change = {**_REPLACED["equivalent-selector"], "value_operation": operation}
+        with pytest.raises(ValueError, match=f"because of its operation {operation}"):
+            _check_reads(*_reviewed_again(change, **own))
     with pytest.raises(ValueError, match="or its base operand"):
         _check_reads(*_reviewed_again(moved, **own))
 
@@ -1830,7 +1846,9 @@ def test_calibration_itself_never_selects_diagnostic_rows():
 def test_the_builder_refuses_diagnostic_rows_before_calibration(monkeypatch):
     made = builder.calibration_nodes
     reader = _reader("be.central", _CARRIES_DIAGNOSTICS["document"])
-    monkeypatch.setattr(builder, "calibration_nodes", lambda: [*made(), reader])
+    monkeypatch.setattr(
+        builder, "calibration_nodes", lambda **options: [*made(**options), reader]
+    )
     with pytest.raises(ValueError, match="be.toy.reader selects or embeds"):
         builder.documents()
 
@@ -2526,7 +2544,7 @@ def test_composes_through_export_with_test_receipt():
     settings = _read("calibration_settings")
     assert calibrate.params == {name: settings[name] for name in settings["reasons"]}
     income = {row["id"] for row in bindings if "views" not in row}
-    assert (len(income), len(bindings)) == (3, 14)
+    assert (len(income), len(bindings)) == (4, 15)
     for binding in bindings:
         rules = graph.node(f"be.rules.{binding['id']}")
         assert rules.kernel == "simulate.rules_by_ref@1"

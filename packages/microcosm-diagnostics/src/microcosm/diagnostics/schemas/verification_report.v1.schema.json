@@ -3,7 +3,7 @@
   "$id": "verification_report.v1.schema.json",
   "$comment": "Generated from microcosm.diagnostics.VerificationReportV1. Do not edit it; regenerate it with `uv run --no-sync python tools/generate_check_results_json_schemas.py`.",
   "title": "Microcosm verification report, schema 1",
-  "description": "The verification_report.json document, schema 1, that verifying a Microcosm build for a release writes: the build's verdict, the entries that block in each group, and the SHA-256 of its check_results.json and of each data file the verdict covers. The build group's mode is the least strict of the modes its parts ran in, as check_results.json records them. Neither the models nor this schema check that, because they read only the report. The pydantic models it is generated from remain the authority. A document that satisfies this schema can still break one of the rules below, which the models enforce and this schema does not express, so validate with microcosm.diagnostics.VerificationReportV1 for the complete contract.\n\nRules the models enforce that this schema does not express:\n- Every number is finite, at any depth, including each reduced part's sample_fraction. JSON has no NaN or Infinity, but lenient parsers such as Python's json module accept those tokens, and a JSON Schema number cannot exclude the values they produce, so parse documents with a parser that refuses them.\n- Integer fields (each group's entries and each reduced part's household_cap) hold integers written without a fraction or exponent. JSON Schema counts 2.0 and 1e3 as integers; the strict models refuse them, because Python's json module decodes them as floats.\n- Strings the models type as non-blank contain at least one character that is not whitespace: the country, release and build, the keys of reduced_parts, the blocking entry ids and every path.\n- SHA-256 digests, commits and verified_at match their pattern with nothing after it. In the ECMA-262 regular expressions JSON Schema specifies, $ matches only at the end of the string, but validators that evaluate pattern with Python's re module also let $ match before a final newline, so they accept such a value followed by a newline.\n- verified_at is a real UTC time: its pattern also matches a month 13 or a minute 61, which the models refuse.\n- A reduced build that is not null states a sample_fraction, a household_cap or both: at least one of the two is not null.\n- In each group, the blocking entry ids are unique and no more than entries, and verdict is failed exactly when blocking is not empty or mode is skip.\n- verdict is passed exactly when both groups passed.\n- A release candidate has an empty reduced_parts.\n- data_files paths are unique.\n\nWhere this schema is stricter than the models' parser:\n- schema_version and kind hold exactly their declared JSON value. The models compare literals with Python equality, so their parser also accepts true for schema_version 1. The writers always emit the declared value, which this schema requires.",
+  "description": "The verification_report.json document, schema 1, that verifying a Microcosm build for a release writes: the build's verdict, the entries that block in each group, and the SHA-256 of its check_results.json and of each data file the verdict covers. The build group's mode is the least strict of the modes its parts ran in, as check_results.json records them. Neither the models nor this schema check that, because they read only the report. The pydantic models it is generated from remain the authority. A document that satisfies this schema can still break one of the rules below, which the models enforce and this schema does not express, so validate with microcosm.diagnostics.VerificationReportV1 for the complete contract.\n\nRules the models enforce that this schema does not express:\n- Every number is finite, at any depth, including each reduced part's sample_fraction. JSON has no NaN or Infinity, but lenient parsers such as Python's json module accept those tokens, and a JSON Schema number cannot exclude the values they produce, so parse documents with a parser that refuses them.\n- Integer fields (each group's entries and each reduced part's household_cap) hold integers written without a fraction or exponent. JSON Schema counts 2.0 and 1e3 as integers; the strict models refuse them, because Python's json module decodes them as floats.\n- Strings the models type as non-blank contain at least one character that is not whitespace: the country, release and build, the keys of reduced_parts, the blocking and waived entry ids and every path.\n- SHA-256 digests, commits and verified_at match their pattern with nothing after it. In the ECMA-262 regular expressions JSON Schema specifies, $ matches only at the end of the string, but validators that evaluate pattern with Python's re module also let $ match before a final newline, so they accept such a value followed by a newline.\n- verified_at is a real UTC time: its pattern also matches a month 13 or a minute 61, which the models refuse.\n- A reduced build that is not null states a sample_fraction, a household_cap or both: at least one of the two is not null.\n- In each group, the blocking entry ids are unique and no more than entries, and verdict is failed exactly when blocking is not empty or mode is skip.\n- In each group, the waived entry ids are unique, none is also a blocking entry id, and the blocking and waived ids together are no more than entries.\n- verdict is passed exactly when both groups passed.\n- A release candidate has an empty reduced_parts.\n- data_files paths are unique.\n\nWhere this schema is stricter than the models' parser:\n- schema_version and kind hold exactly their declared JSON value. The models compare literals with Python equality, so their parser also accepts true for schema_version 1. The writers always emit the declared value, which this schema requires.",
   "$defs": {
     "ReducedBuildV1": {
       "additionalProperties": false,
@@ -65,7 +65,7 @@
     },
     "ReportGroupV1": {
       "additionalProperties": false,
-      "description": "One group's mode and verdict, how many entries it covers, and the ids of\nthose that block.\n\nA group whose mode is ``skip`` fails, so a reader that looks only at the\nverdict never takes it as passed. It can still hold the entries and\nblocking ids of the parts that ran.",
+      "description": "One group's mode and verdict, how many entries it covers, the ids of\nthose that block, and the ids of those whose failure a waiver excused.\n\nA group whose mode is ``skip`` fails, so a reader that looks only at the\nverdict never takes it as passed. It can still hold the entries and\nblocking ids of the parts that ran. A waived outcome never blocks, so it\ndoesn't change the verdict; automatic promotion refuses a build that has\none.",
       "properties": {
         "mode": {
           "description": "How the group's checks ran. The build group's mode is the least strict of the modes its parts ran in, as check_results.json records them: skip when any of them was skipped, otherwise report when any only recorded its outcomes, and otherwise enforce.",
@@ -96,13 +96,21 @@
           },
           "title": "Blocking",
           "type": "array"
+        },
+        "waived": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Waived",
+          "type": "array"
         }
       },
       "required": [
         "mode",
         "verdict",
         "entries",
-        "blocking"
+        "blocking",
+        "waived"
       ],
       "title": "ReportGroupV1",
       "type": "object"

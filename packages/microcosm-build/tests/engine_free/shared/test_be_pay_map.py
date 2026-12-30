@@ -335,9 +335,14 @@ def test_the_switch_adds_only_the_pay_income_and_comparison_nodes(
         "be.work.rate_bands",
         "be.work.rates",
         "be.encode.work",
+        "be.work.contribution_costs",
         "be.rules.worker_contributions",
         "be.rules.self_employed_contributions",
+        "be.work.credit_income",
+        "be.rules.low_income_credit",
+        "be.work.credit_input",
         "be.rules.individual_income_tax",
+        "be.work.before_corrections",
         "be.evidence.work_income_holdouts",
         "be.evidence.work_income_diagnostics",
     ]
@@ -677,6 +682,6 @@ def test_only_the_map_may_write_pay(monkeypatch, change):
     nodes = builder.pay_nodes(True)
     assert nodes[0]["outputs"][0]["rewrite"] is True
     change(nodes)
-    monkeypatch.setattr(builder, "pay_nodes", lambda released: nodes)
+    monkeypatch.setattr(builder, "pay_nodes", lambda released, jobs=False: nodes)
     with pytest.raises(ValueError, match="Only be.earnings.map may write person.emp"):
         builder.documents()

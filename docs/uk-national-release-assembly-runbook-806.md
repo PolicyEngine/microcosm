@@ -11,13 +11,21 @@ the calibration attempt id; nothing is tagged.
 Do not run this sequence in PR CI. Calibration, certification, assembly, and
 publication consume licensed data and operator credentials.
 
+`tools/run_uk_cut.py all` runs this whole sequence by itself and ends every
+run in verification, staging and upload, making the build current when its
+verification report allows (tracker task 3.1 · 6; see
+[the national build runbook](national-build-runbook.md#building-a-uk-national-build)).
+It checks before any step that the token can write the UK release and
+staging repositories. This runbook is the same sequence step by step, for a
+build assembled or uploaded by hand.
+
 ## Prerequisites
 
 Before starting, export:
 
 - `HF_TOKEN` (or `HUGGINGFACE_TOKEN`, or a token saved by `hf auth login`),
   with write access to `policyengine/populace-uk-private`. The publication
-  command starts the separately installed `microcosm-emitter` (0.17.0 or
+  command starts the separately installed `microcosm-emitter` (0.25.0 or
   later) as its child process, and the emitter uses the token it inherits,
   for the release commit and for submitting the build's calibration
   diagnostics to the collector.
@@ -261,6 +269,7 @@ uv run --no-sync python tools/assemble_uk_release_dir.py \
   --release-cut-gate-json <candidate-dir>/build/microcosm_uk_2024_25.release_cut_gates.json \
   --score-receipt <candidate-dir>/build/score_vs_reference.json \
   --reform-validation-json <candidate-dir>/build/reform_validation.json \
+  --candidate-manifest-json <candidate-dir>/build/rowwise_candidate_manifest.json \
   --out-dir <candidate-dir>/releases
 ```
 
@@ -270,8 +279,10 @@ calibration NPZ lands beside the candidate, in `<candidate-dir>/artifacts/`.
 Both manifests name the release and the build (`release` and `build`), the release manifest records
 `built_at`, `built_with_model_package` and `built_with_core_package` at its
 top level and each file's `role` (`dataset`, `calibration_weights`,
-`calibration_diagnostics`, and each evidence file's key), and no artifact
-pins a revision. The JSON summary records every digest, the release and the
+`calibration_diagnostics`, each evidence file's key, and for the build's
+Orrery inputs, which the release folder holds too, `orrery_schema`,
+`execution_overlay` and `orrery_upstream`), and no artifact pins a revision.
+[UK graph inputs](orrery-publication.md) says how they reach the collector. The JSON summary records every digest, the release and the
 build, and the exact publication and promotion commands.
 
 The release manifest lists `release_certification.json`, `spine_gates.json`,
@@ -320,8 +331,14 @@ local-area checks, so a UK national build gets its whole contract), starts
 the emitter, and hands nothing over unless the emitter's write-access check
 finds a credential that can write the repository. It then hands every
 file to the emitter with its role and SHA-256. The emitter writes the build's
-folder and `releases.json` in one commit, listing the build without making
-it current. The command waits for the emitter's answer and prints its
+folder and `releases.json` in one commit, listing the build. The build's
+verification report decides whether that commit also makes it current
+([automatic promotion](automatic-promotion.md)): it does when the report
+passed, lists no waived outcome and compared the build with the release's
+current build, which `releases.json` still names; otherwise the build is
+listed without becoming current, and the printed `not_current_reason` says
+why. Upload refuses a folder without a report, one whose files changed since
+the verification, and one whose build checks failed. The command waits for the emitter's answer and prints its
 receipt: `status` is `published`, `pending` (the emitter is still trying, and
 keeps the change queued for an hour), `refused` with an `error_code`, or
 `unavailable` (no emitter answered).
@@ -331,8 +348,9 @@ different manifest is refused (`BUILD_FOLDER_EXISTS`), since a build is never
 changed after publishing. `--preflight-only` runs the checks and starts no
 emitter.
 
-The assembler also prints this `promote_command`; keep it for §6 and run it
-only after the build passes the review in §5:
+The assembler also prints this `promote_command`; keep it for §6 and run it,
+for a build that upload did not make current, only after the build passes the
+review in §5:
 
 ```bash
 uv run microcosm-publish-release-build \
@@ -358,8 +376,13 @@ The dashboard shows a build published into its own folder only once it reads
 
 ## 6. Make the reviewed build current
 
-After completing the review in §5, run the assembler's `promote_command` shown
-in §4. The emitter sets the national release's `current` in `releases.json`
+A build that upload made current (§4) needs no promotion. For one it did not,
+after completing the review in §5, run the assembler's `promote_command`
+shown in §4. Its verification report decides again: the promotion is refused
+unless the report passed, lists no waived outcome and compared the build with
+the release's current build, or `--forced-reason "<why>"` is added, which
+never passes failed build checks
+([automatic promotion](automatic-promotion.md#forced-promotion)). The emitter sets the national release's `current` in `releases.json`
 to this build. The command succeeds only when the receipt is `published` and
 names this build as `current`.
 

@@ -102,7 +102,9 @@ def build_folder_release_manifest(
         {
             key: {
                 **{name: value for name, value in entry.items() if name != "revision"},
-                "role": release_artifact_role(key, entry.get("kind")),
+                "role": release_artifact_role(
+                    key, entry.get("kind"), entry.get("path")
+                ),
             }
             if isinstance(entry, Mapping)
             else entry

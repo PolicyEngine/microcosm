@@ -187,6 +187,51 @@ def test_the_us_options_are_refused_for_a_uk_build(
     )
 
 
+@pytest.mark.parametrize("mode", ["enforce", "report"])
+def test_the_checks_mode_reaches_the_us_certification_unchanged(
+    tmp_path: Path, monkeypatch, mode
+) -> None:
+    """``--checks report`` certifies a failed US build into the national
+    release, so Route A verifies it and stages it with its failed report
+    (tracker task 3.1 · 6); the US certification takes it as given."""
+    folder = _folder_with(tmp_path / "us-build", _US_RECORD)
+    passed: list[list[str]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "build_us_fiscal_refresh_release",
+        SimpleNamespace(certify_main=passed.append),
+    )
+    argv = [str(folder), "--checks", mode]
+
+    assert certify_build.main(argv) == 0
+
+    assert passed == [argv]
+
+
+def test_a_uk_build_takes_only_the_enforcing_checks_mode(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """UK builds always enforce their checks, so a UK build refuses
+    ``--checks report``, and ``skip`` is no mode certification takes."""
+    folder = _folder_with(tmp_path / "uk-build", _UK_RECORD)
+    certified: list[Path] = []
+    monkeypatch.setattr(
+        certify_build,
+        "certify_uk_build",
+        lambda folder, **options: certified.append(folder),
+    )
+    with pytest.raises(SystemExit) as refused:
+        certify_build.main([str(folder), "--checks", "report"])
+    assert "enforce" in str(refused.value)
+    assert certified == []
+    with pytest.raises(SystemExit):
+        certify_build.main([str(folder), "--checks", "skip"])
+    assert "invalid choice" in capsys.readouterr().err
+
+    assert certify_build.main([str(folder), "--checks", "enforce"]) == 0
+    assert certified == [folder]
+
+
 def _certify_parser_options() -> set[str]:
     """The option strings ``_certify_parser`` declares, read from the US
     tool's source, which this test does not import. It names its overrides by
@@ -234,7 +279,8 @@ def test_the_us_options_are_the_us_certification_s() -> None:
         *certify_build.BOTH_COUNTRIES_OPTIONS.values(),
     }
     assert certify_build.BOTH_COUNTRIES_OPTIONS == {
-        "allow_missing_staging": "--allow-missing-staging"
+        "allow_missing_staging": "--allow-missing-staging",
+        "checks": "--checks",
     }
 
 
@@ -371,6 +417,58 @@ def test_a_uk_build_derives_every_certification_input_from_its_folder(
         "repository": inputs.repository,
         "overrides": (),
     }
+
+
+def test_the_uk_assembly_reads_each_part_file_the_build_wrote(
+    tmp_path: Path,
+) -> None:
+    """Tracker task 2.1 · 6: the assembler is given each of the UK national
+    release's part files that the build and certification wrote, in the
+    check file's order, so the build manifest records each part's own
+    digest; a part file an older build never wrote is left out."""
+    paths = _uk_cut(tmp_path)
+    build = paths.build_files
+    written = ("calibration", "national", "national_release")
+    for part in written:
+        (build / f"microcosm_uk_2024_25.{part}.check_results.json").write_text("{}")
+
+    argv = certify_build.uk_assembly_argv(paths)
+
+    given = [
+        argv[index + 1] for index, flag in enumerate(argv) if flag == "--check-results"
+    ]
+    assert given == [
+        str(build / f"microcosm_uk_2024_25.{part}.check_results.json")
+        for part in written
+    ]
+    (build / "microcosm_uk_2024_25.national_feed.check_results.json").write_text("{}")
+    given = [
+        argv[index + 1]
+        for argv in [certify_build.uk_assembly_argv(paths)]
+        for index, flag in enumerate(argv)
+        if flag == "--check-results"
+    ]
+    assert [Path(name).name.split(".")[1] for name in given] == [
+        "calibration",
+        "national_feed",
+        "national",
+        "national_release",
+    ]
+
+
+def test_the_uk_assembly_reads_the_build_s_candidate_manifest(
+    tmp_path: Path,
+) -> None:
+    """Tracker task 3.1 · 6: the assembler is given the build's own manifest,
+    which registers the build's Orrery inputs beside it, so the release
+    manifest lists them."""
+    paths = _uk_cut(tmp_path)
+
+    argv = certify_build.uk_assembly_argv(paths)
+
+    assert argv[argv.index("--candidate-manifest-json") + 1] == str(
+        paths.build_files / "rowwise_candidate_manifest.json"
+    )
 
 
 def test_a_uk_build_whose_folder_holds_no_build_row_is_refused(
