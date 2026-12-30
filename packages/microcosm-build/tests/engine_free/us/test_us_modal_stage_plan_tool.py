@@ -4630,3 +4630,25 @@ def test_a_stage_s_tool_gets_its_resource_request(fake_runner, monkeypatch) -> N
     app._run_stage(data)
     assert given
     assert all(resources == plan_lib.parse_plan(data).resources for resources in given)
+
+
+def test_parser_probe_imports_sibling_and_resolves_dataclass(app, tmp_path):
+    (tmp_path / "stage_options.py").write_text("STAGE = 'score'\n")
+    tool = tmp_path / "tool.py"
+    tool.write_text(
+        "from __future__ import annotations\n"
+        "from dataclasses import dataclass\n"
+        "from stage_options import STAGE\n"
+        "@dataclass\n"
+        "class Options:\n"
+        "    stages: list[str]\n"
+        "def parse(argv):\n"
+        "    return Options([STAGE, *argv])\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", app._PARSE_SNIPPET, str(tool), "parse", "report"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(result.stdout) == {"stages": ["score", "report"]}

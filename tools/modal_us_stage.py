@@ -440,8 +440,11 @@ def _check_input(ref: plan_lib.InputRef, work: Path) -> dict[str, object]:
 
 _PARSE_SNIPPET = """
 import importlib.util, json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(sys.argv[1]).resolve().parent))
 spec = importlib.util.spec_from_file_location("stage_tool", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
 spec.loader.exec_module(module)
 parser = module
 for name in sys.argv[2].split("."):
