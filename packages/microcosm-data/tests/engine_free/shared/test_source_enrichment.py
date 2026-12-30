@@ -742,6 +742,29 @@ def _relabelling_the_diagnostics(release, root):
     return release
 
 
+def _misdeclaring_the_added_column(release, root):
+    _edit(
+        release,
+        enrichment.SOURCE_ENRICHMENT_FILE,
+        lambda report: report["added_variable"].update(dtype="int8"),
+    )
+    return release
+
+
+def _forging_the_role_evidence(release, root):
+    evidence = release / enrichment.SOURCE_EVIDENCE_FILE
+    evidence.write_text(evidence.read_text().replace("1,1,False", "1,1,True"))
+    _refresh(release, evidence.name)
+    _edit(
+        release,
+        enrichment.SOURCE_ENRICHMENT_FILE,
+        lambda report: report["source"].update(
+            person_evidence_sha256=enrichment.sha256_file(evidence)
+        ),
+    )
+    return release
+
+
 # The checks checks.json runs as part source_enrichment, in file order.
 _SOURCE_ENRICHMENT_CHECKS = (
     enrichment.check_release_layout,
@@ -770,6 +793,8 @@ _SOURCE_ENRICHMENT_CHECKS = (
         _copying_a_built_with_claim,
         _changing_a_preserved_value,
         _relabelling_the_diagnostics,
+        _misdeclaring_the_added_column,
+        _forging_the_role_evidence,
     ],
     ids=lambda change: "unchanged" if change is None else change.__name__.strip("_"),
 )
@@ -799,6 +824,29 @@ def test_the_checks_report_exactly_the_validators_failures(
 
     assert sorted(check_failures) == sorted(validator_failures)
     assert (change is None) == (validator_failures == [])
+
+
+def test_after_the_validators_early_stop_the_checks_fail_too(build_folder_candidate):
+    """An H5 inside the release folder stops the validator at once; the
+    checks report the same failures and go on, so both fail. (The other
+    early stop, an annual projection extension that does not validate, is
+    the layout check's only failure, as it is the validator's.)"""
+
+    release, parent, root = build_folder_candidate
+    dataset = US_RELEASE_DATASET_FILES[US_NATIONAL_RELEASE_ID]
+    shutil.copyfile(root / dataset, release / dataset)
+
+    with pytest.raises(ReleaseContractError, match="release-local H5") as stopped:
+        _validate((release, parent, root))
+    context = enrichment.SourceEnrichmentContext.read(
+        release, parent_h5=parent, artifact_root=root
+    )
+    check_failures = [
+        failure for check in _SOURCE_ENRICHMENT_CHECKS for failure in check(context)
+    ]
+
+    assert stopped.value.failures
+    assert all(failure in check_failures for failure in stopped.value.failures)
 
 
 def test_certification_records_a_build_folders_built_with_packages_at_its_top_level(

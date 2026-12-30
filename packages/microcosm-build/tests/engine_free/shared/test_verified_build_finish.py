@@ -14,7 +14,6 @@ import pytest
 
 from microcosm.build.verified_build_finish import FinishedBuild, finish_verified_build
 from test_support.microcosm_build.finish_commands import (
-    CURRENT_BUILD,
     STAGE,
     STAGED_STATE,
     UPLOAD,
@@ -261,22 +260,3 @@ def test_a_step_that_raises_is_a_failed_step(
     assert finished.failure == failure
     assert not finished.uploaded
     assert len(finished.not_done) == not_done
-
-
-def test_a_current_build_that_cannot_be_read_after_the_upload_is_named(
-    folder, monkeypatch
-):
-    fakes = install_fake_commands(
-        monkeypatch, errors={CURRENT_BUILD: OSError("the Hub did not answer")}
-    )
-
-    finished = _finish(folder)
-
-    assert fakes.names() == [VERIFY, STAGE, UPLOAD]
-    assert finished.uploaded
-    assert not finished.made_current
-    assert finished.failure == (
-        "the build was uploaded, but reading the release's current build "
-        "raised OSError: the Hub did not answer"
-    )
-    assert finished.not_done == ()

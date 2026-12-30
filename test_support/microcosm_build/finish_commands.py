@@ -27,9 +27,8 @@ from microcosm.build.release_publication import WriteAccessCheck
 VERIFY = "verify"
 STAGE = "stage"
 UPLOAD = "upload"
-# The two reads of the Hub the sequence makes, for ``errors``.
+# The read of the staging repository the sequence makes, for ``errors``.
 STAGED_STATE = "staged_state"
-CURRENT_BUILD = "current_build"
 
 
 @dataclass
@@ -47,6 +46,9 @@ class FakeCommands:
     write_access: list[WriteAccessCheck] = field(default_factory=list)
     # What a command or read raises, by its name, after it is recorded.
     errors: dict[str, BaseException] = field(default_factory=dict)
+    # Whether each command prints a line to standard output, as the real
+    # commands print their records.
+    prints: bool = False
     calls: list[tuple[str, list[str]]] = field(default_factory=list)
     write_access_calls: list[tuple[tuple[str, ...], bool, bool]] = field(
         default_factory=list
@@ -61,6 +63,8 @@ class FakeCommands:
         return found
 
     def _raise_for(self, name: str) -> None:
+        if self.prints and name in (VERIFY, STAGE, UPLOAD):
+            print(f"{name}: the command's own output")
         if name in self.errors:
             raise self.errors[name]
 
@@ -103,7 +107,6 @@ class FakeCommands:
         return self.staged_state
 
     def current_build_of(self, repository, release):
-        self._raise_for(CURRENT_BUILD)
         return self.current_build
 
     def checks(self, releases, *, staging, upload):

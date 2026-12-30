@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import zipfile
 from datetime import datetime
 from importlib import metadata
@@ -862,28 +863,68 @@ def test_a_certification_error_stops_the_tool_with_its_results_written(
     }
 
 
-def test_an_uploaded_build_whose_current_build_cannot_be_read_exits_0(
+def test_a_failure_while_building_the_candidate_is_a_refusal(
     inputs, tool, tmp_path, monkeypatch, capsys
 ):
-    """The upload is done; only the read of ``releases.json`` after it
-    failed, so the tool names that and exits as for an uploaded build."""
+    """The producer record runs git; a git that fails refuses the candidate
+    (exit 2), as a refused candidate does."""
 
-    from test_support.microcosm_build.finish_commands import (
-        CURRENT_BUILD,
-        install_fake_commands,
-    )
+    from test_support.microcosm_build.finish_commands import install_fake_commands
 
-    install_fake_commands(
-        monkeypatch, errors={CURRENT_BUILD: OSError("the Hub did not answer")}
+    fakes = install_fake_commands(monkeypatch)
+
+    def failing_git():
+        raise subprocess.CalledProcessError(128, ["git", "rev-parse", "HEAD"])
+
+    monkeypatch.setattr(builder, "_producer_identity", failing_git)
+
+    with pytest.raises(SystemExit) as stopped:
+        builder.main(_tool_arguments(inputs, *_wheel_arguments(_wheels(tmp_path))))
+
+    assert stopped.value.code == 2
+    assert "Source-enrichment candidate refused" in capsys.readouterr().err
+    assert fakes.calls == []
+
+
+def test_a_failure_outside_the_named_steps_exits_2(
+    inputs, tool, tmp_path, monkeypatch, capsys
+):
+    from microcosm.build.us_runtime import source_enrichment_publication
+    from test_support.microcosm_build.finish_commands import install_fake_commands
+
+    fakes = install_fake_commands(monkeypatch)
+
+    def failing_record(release_dir, part_file):
+        raise ValueError("the certified build manifest is not JSON")
+
+    monkeypatch.setattr(
+        source_enrichment_publication, "_record_check_parts", failing_record
     )
 
     code = builder.main(_tool_arguments(inputs, *_wheel_arguments(_wheels(tmp_path))))
 
-    assert code == 0
+    assert code == 2
     output = capsys.readouterr()
-    finished = json.loads(output.out)["finished"]
-    assert finished["uploaded"] is True
-    assert finished["made_current"] is False
-    assert "the Hub did not answer" in finished["failure"]
-    assert "the Hub did not answer" in output.err
-    assert "refused" not in output.err
+    record = json.loads(output.out)
+    assert record["release"] == US_NATIONAL_RELEASE_ID
+    assert "the certified build manifest is not JSON" in output.err
+    assert fakes.calls == []
+
+
+def test_the_tools_standard_output_is_its_record_alone(
+    inputs, tool, tmp_path, monkeypatch, capsys
+):
+    """The commands' own output goes to standard error, so standard output
+    holds one JSON document."""
+
+    from test_support.microcosm_build.finish_commands import install_fake_commands
+
+    install_fake_commands(monkeypatch, prints=True)
+
+    assert (
+        builder.main(_tool_arguments(inputs, *_wheel_arguments(_wheels(tmp_path)))) == 0
+    )
+
+    output = capsys.readouterr()
+    assert json.loads(output.out)["finished"]["uploaded"] is True
+    assert "verify: the command's own output" in output.err
