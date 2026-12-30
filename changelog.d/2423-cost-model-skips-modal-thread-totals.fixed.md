@@ -1,0 +1,1 @@
+The cost model refresh skips Modal runs whose stage figures do not say that the recorder counted each worker once, rather than once for each of its threads, as figures recorded before `ac7dd7c76` did not; each stage's figures now say so (`linux_threads_left_out`).
