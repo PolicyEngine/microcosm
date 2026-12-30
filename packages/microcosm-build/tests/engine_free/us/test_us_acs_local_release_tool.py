@@ -143,7 +143,7 @@ def _the_release_runs_the_reviewed_engine(monkeypatch):
 def _this_engine(module) -> dict[str, str]:
     """The ``engine_versions`` that staging and materialize record here."""
 
-    return {"policyengine_us": module._installed_engine_version()}
+    return module._stage_versions("staging")
 
 
 @pytest.fixture(autouse=True)
@@ -484,7 +484,10 @@ def _write_qa_receipts(module, args) -> None:
     for name, receipt in (
         ("run_identity.json", identity),
         ("consumer_export.json", export),
-        ("calibration_summary.json", {"weights_sha256": "weights"}),
+        (
+            "calibration_summary.json",
+            {"weights_sha256": "weights", "engine_versions": _this_engine(module)},
+        ),
     ):
         (checkpoint / name).write_text(json.dumps(receipt))
 
@@ -3664,7 +3667,7 @@ def test_materialize_refuses_a_summary_of_another_staging_file(
     (tmp_path / "staging.h5").write_bytes(b"older staging")
     summary = _staging_spm_unit_summary(
         reviewed_engine_input_nulls=[{"entity": "person"}],
-        engine_versions={"policyengine_us": module._installed_engine_version()},
+        engine_versions=_this_engine(module),
         output={"sha256": "a" * 64},
     )
     (tmp_path / "staging.summary.json").write_text(json.dumps(summary))
@@ -4032,10 +4035,7 @@ def test_materialize_refuses_a_staging_run_on_another_engine(summary) -> None:
 
 def test_materialize_accepts_a_staging_run_on_its_own_engine() -> None:
     module = _load_tool_module()
-    installed = module._installed_engine_version()
-    module._require_staging_engine(
-        {"engine_versions": {"policyengine_us": installed, "policyengine_core": "x"}}
-    )
+    module._require_staging_engine({"engine_versions": _this_engine(module)})
 
 
 @pytest.mark.parametrize("stage", ["calibrate", "qa", "finalize", "package"])
@@ -4189,6 +4189,8 @@ def _fixture_ladder() -> dict[str, str]:
 def _staging_spm_unit_summary(**overrides) -> dict:
     """A current staging run with the SPM-unit split and shared pension transfer."""
 
+    from microcosm.build.us_runtime.local_engine import _us_core
+
     pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     summary = _staging_receipt_anchor_summary(
         geography_ladder=_fixture_ladder(),
@@ -4199,7 +4201,12 @@ def _staging_spm_unit_summary(**overrides) -> dict:
             "failures": [],
         },
         # Every tool this module loads reports this engine.
-        engine_versions={"policyengine_us": _REVIEWED_ENGINE},
+        engine_versions={
+            "policyengine_us": _REVIEWED_ENGINE,
+            "policyengine_core": _us_core(
+                (_TEST_PATHS.repository / "uv.lock").read_bytes()
+            ),
+        },
         transfer_coverage={"registered_inputs": pensions},
         orchestration={
             "provenance": {
@@ -4370,9 +4377,7 @@ def test_consumer_export_refuses_a_pre_spm_unit_staging_before_loading_it(
 def test_materialize_requires_federal_pension(tmp_path, monkeypatch, missing) -> None:
     module = _load_tool_module()
     args = module._parse_args(_materialize_argv(tmp_path))
-    summary = _staging_spm_unit_summary(
-        engine_versions={"policyengine_us": module._installed_engine_version()}
-    )
+    summary = _staging_spm_unit_summary(engine_versions=_this_engine(module))
     public = "taxable_public_pension_income"
     federal = "taxable_federal_pension_income"
     module._require_local_pensions(summary, [public, federal])
@@ -6005,9 +6010,7 @@ def test_materialize_reads_the_snap_counts_from_the_same_compile(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
                 **_staging_spm_unit_summary(),
-                "engine_versions": {
-                    "policyengine_us": module._installed_engine_version()
-                },
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -6079,9 +6082,7 @@ def test_materialize_resolves_the_take_up_counts_before_hashing_the_staging_h5(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
                 **_staging_spm_unit_summary(),
-                "engine_versions": {
-                    "policyengine_us": module._installed_engine_version()
-                },
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -6140,9 +6141,7 @@ def test_materialize_reads_the_aca_counts_from_the_same_compile(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
                 **_staging_spm_unit_summary(),
-                "engine_versions": {
-                    "policyengine_us": module._installed_engine_version()
-                },
+                "engine_versions": _this_engine(module),
             }
         )
     )
@@ -6893,6 +6892,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
         gates["acs_local_hours_signal"] = hours_report
     evidence = {
         "calibration_summary.json": {
+            "engine_versions": _this_engine(module),
             "households": 1,
             "calibration_diagnostics": {
                 "status": "failed",
@@ -6909,6 +6909,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
             "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
+            "engine_versions": _this_engine(module),
             "plain_consumption": True,
             "artifact_sha256": artifact_sha,
             "per_spine": {},
@@ -6928,7 +6929,9 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
     }
     for name, payload in evidence.items():
         (ckpt / name).write_text(json.dumps(payload))
-    (tmp_path / "out.summary.json").write_text(json.dumps({"simulation_ready": True}))
+    (tmp_path / "out.summary.json").write_text(
+        json.dumps({"simulation_ready": True, "engine_versions": _this_engine(module)})
+    )
     monkeypatch.setattr(
         module, "_load_calibrated_columns", lambda *_a, **_k: _plausible_hours_frame()
     )
@@ -8103,6 +8106,7 @@ def _finalize_args(module, tmp_path: Path):
     (ckpt / "calibration_summary.json").write_text(
         json.dumps(
             {
+                "engine_versions": _this_engine(module),
                 "final_loss": 0.1,
                 "initial_loss": 0.5,
                 "mass_conserved_ratio": 1.0,
@@ -9447,6 +9451,7 @@ def test_the_district_ess_gate_ships_in_both_manifests(
             "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
+            "engine_versions": _this_engine(module),
             "plain_consumption": True,
             "artifact_sha256": artifact_sha,
             "per_spine": {},
@@ -9500,6 +9505,7 @@ def test_finalize_report_round_trips_into_package(tmp_path, monkeypatch) -> None
             "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
+            "engine_versions": _this_engine(module),
             "plain_consumption": True,
             "artifact_sha256": artifact_sha,
             "per_spine": {},
@@ -9582,6 +9588,7 @@ def test_a_sparse_era_calibration_is_bound_through_finalize_and_package(
         "code": _writer_code(module),
     }
     qa = {
+        "engine_versions": _this_engine(module),
         "plain_consumption": True,
         "artifact_sha256": artifact_sha,
         "per_spine": {},
@@ -9764,7 +9771,9 @@ def _package_args_with_hours(
     # microcosm#454: package checks the ESI premium verdict before these gates.
     gates = {**_passing_esi_premium_gates(artifact_sha), **gates}
     args.gate_report.write_text(json.dumps({"gates": gates}))
-    args.out_summary.write_text(json.dumps({"simulation_ready": True}))
+    args.out_summary.write_text(
+        json.dumps({"simulation_ready": True, "engine_versions": _this_engine(module)})
+    )
     evidence = {
         "run_identity.json": {
             "staging_sha256": module._sha256(args.staging_h5),
@@ -9773,6 +9782,7 @@ def _package_args_with_hours(
             "engine_versions": _this_engine(module),
         },
         "spine_qa.json": {
+            "engine_versions": _this_engine(module),
             "plain_consumption": True,
             "artifact_sha256": artifact_sha,
             "per_spine": {},
@@ -15655,3 +15665,115 @@ def test_a_staging_file_that_changes_while_the_chunks_are_written_is_refused(
     assert not any(directory.exists() for directory in recorded["chunk directories"])
     runs = {run for run, _acs in _runs_by_population(stand_ins.call_log(log_directory))}
     assert stand_ins.CHUNK_ENGINE_RUN not in runs
+
+
+@pytest.mark.parametrize("bad", [None, "x", ""])
+@pytest.mark.parametrize("stage", ["staging", "materialize"])
+def test_local_core_record_required(bad, stage):
+    module = _load_tool_module()
+    check = (
+        module._require_staging_engine
+        if stage == "staging"
+        else module._require_materialize_engine
+    )
+    versions = _this_engine(module)
+    check({"engine_versions": versions})
+    if bad is None:
+        del versions["policyengine_core"]
+    else:
+        versions["policyengine_core"] = bad
+    with pytest.raises(
+        SystemExit, match=f"expected policyengine-core .*found .*{stage}"
+    ):
+        check({"engine_versions": versions})
+
+
+@pytest.mark.parametrize("bad", ["missing", "duplicate", "installed", "loaded"])
+def test_core_must_match_the_us_lock_dependency(monkeypatch, tmp_path, bad):
+    from microcosm.build.us_runtime import local_engine
+
+    path = tmp_path / "uv.lock"
+    lock = (
+        '[[package]]\nname="policyengine-uk"\n'
+        'dependencies=[{name="policyengine-core",version="other"}]\n'
+        '[[package]]\nname="policyengine-us"\n'
+        'dependencies=[{name="policyengine-core",version="right"}]\n'
+    )
+    path.write_text(lock)
+    monkeypatch.setattr(local_engine, "version", lambda _: "right")
+    monkeypatch.delitem(sys.modules, "policyengine_core", raising=False)
+    assert local_engine.checked_core(path, stage="staging") == "right"
+    if bad == "missing":
+        path.unlink()
+    elif bad == "duplicate":
+        path.write_text(lock + lock)
+    elif bad == "installed":
+        monkeypatch.setattr(local_engine, "version", lambda _: "other")
+    else:
+        monkeypatch.setitem(
+            sys.modules, "policyengine_core", SimpleNamespace(__version__="other")
+        )
+    with pytest.raises(SystemExit, match="uv.lock: expected .*found .*re-run staging"):
+        local_engine.checked_core(path, stage="staging")
+
+
+@pytest.mark.parametrize(
+    "file,stage",
+    [
+        ("calibration_summary.json", "calibrate"),
+        ("spine_qa.json", "qa"),
+        ("out.summary.json", "finalize"),
+    ],
+)
+def test_package_requires_each_stage_core(tmp_path, monkeypatch, file, stage):
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+    )
+    path = args.out_summary if stage == "finalize" else args.checkpoint_dir / file
+    record = json.loads(path.read_text())
+    del record["engine_versions"]["policyengine_core"]
+    path.write_text(json.dumps(record))
+    with pytest.raises(SystemExit, match=f"{file}.*policyengine-core.*--stage {stage}"):
+        module.do_package(args)
+
+
+def test_package_records_each_stage_engine(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+    )
+    directory = Path(module.do_package(args)["release_dir"])
+    stages = ("staging", "materialize", "calibrate", "qa", "finalize", "package")
+    expected = dict.fromkeys(stages, _this_engine(module))
+    build = json.loads((directory / "build_manifest.json").read_text())
+    release = json.loads((directory / "release_manifest.json").read_text())
+    assert build["stage_engine_versions"] == expected
+    assert release["stage_engine_versions"] == expected
+
+
+def test_packaged_refresh_commands_parse_together(tmp_path, monkeypatch):
+    from microcosm.build.us_runtime.acs_local_hours import ACS_UNDER15_ZERO_POLICY
+
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+    )
+    path = module._staging_summary_path(args)
+    summary = json.loads(path.read_text())
+    summary["orchestration"].update(
+        acs_share=0.8,
+        provenance={"hours_modeled_completion": {"policy": ACS_UNDER15_ZERO_POLICY}},
+    )
+    path.write_text(json.dumps(summary))
+    directory = Path(module.do_package(args)["release_dir"])
+    manifest = json.loads((directory / "release_manifest.json").read_text())
+    recipe = manifest["refresh_recipe"]
+    staging = _load_staging_builder_module()._legacy._parse_args(
+        shlex.split(recipe["staging"])[3:]
+    )
+    refresh = module._parse_args(shlex.split(recipe["release"])[3:])
+    assert staging.acs_share == 0.8
+    assert staging.hours_under15_policy == ACS_UNDER15_ZERO_POLICY
+    assert refresh.staging_h5 == staging.out_h5
+    assert refresh.donor_snap_take_up == Path("<us_snap_state_take_up.json>")

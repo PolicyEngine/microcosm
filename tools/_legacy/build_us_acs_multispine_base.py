@@ -718,18 +718,23 @@ def _engine_versions() -> dict[str, str | None]:
 
     Staging audits the nulls of every input the installed policyengine-us
     defines (``reviewed_engine_input_nulls``), so its summary only holds for
-    that engine. A package that is not installed is recorded as ``None``.
+    that engine. Require the core pinned for the US engine.
     """
 
     from importlib.metadata import PackageNotFoundError, version
 
-    versions: dict[str, str | None] = {}
-    for package in ("policyengine-us", "policyengine-core"):
-        try:
-            versions[package.replace("-", "_")] = version(package)
-        except PackageNotFoundError:
-            versions[package.replace("-", "_")] = None
-    return versions
+    from microcosm.build.us_runtime.local_engine import checked_core
+
+    try:
+        engine = version("policyengine-us")
+    except PackageNotFoundError:
+        engine = None
+    return {
+        "policyengine_core": checked_core(
+            _REPOSITORY_ROOT / "uv.lock", stage="staging"
+        ),
+        "policyengine_us": engine,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -791,6 +796,7 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
                 f"{ACS_POOL_DONOR_LOCATION_REFUSAL}"
             )
 
+    started_on = _engine_versions()
     manifest = acs_sources.load_acs_source_manifest(args.source_manifest)
     manifest_file = _manifest_file(args.source_manifest)
     manifest_sha256 = _sha256(manifest_file)
@@ -1067,6 +1073,11 @@ def _build(args: argparse.Namespace, telemetry: LocalTelemetryEmitter) -> int:
         puma_ladder=puma_ladder,
         puma_ladder_sha256=puma_ladder_sha256,
     )
+    if summary["engine_versions"] != started_on:
+        raise SystemExit(
+            f"{summary_path}: expected {started_on}, found {summary['engine_versions']}. "
+            "Restore the starting environment and re-run staging."
+        )
     if block_location:
         assert block_ladder is not None and location_gate is not None
         summary["household_location"] = _household_location_summary(

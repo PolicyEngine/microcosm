@@ -1961,6 +1961,7 @@ def test_materialize_replaces_a_checkpoint_of_another_engine(
     module = _release()
     installed = ["2.0.0"]
     monkeypatch.setattr(module, "_installed_engine_version", lambda: installed[0])
+    monkeypatch.setattr(module, "checked_core", lambda *_a, **_k: "8.8.8")
     identity_path = tmp_path / "checkpoint" / "run_identity.json"
     identity_path.parent.mkdir()
     identity_path.write_text(
@@ -1970,7 +1971,10 @@ def test_materialize_replaces_a_checkpoint_of_another_engine(
     run = _materialize_county_fixture(monkeypatch, tmp_path)
 
     identity = json.loads(identity_path.read_text())
-    assert identity["engine_versions"] == {"policyengine_us": "2.0.0"}
+    assert identity["engine_versions"] == {
+        "policyengine_us": "2.0.0",
+        "policyengine_core": "8.8.8",
+    }
     assert module._verify_run_identity(run.args) == identity
     installed[0] = "2.0.1"
     monkeypatch.setattr(
@@ -2019,7 +2023,7 @@ def test_a_run_identity_that_records_the_dropped_soi_rows_flag_is_refused(
     staging.write_bytes(b"staging")
     identity = {
         "staging_sha256": hashlib.sha256(b"staging").hexdigest(),
-        "engine_versions": {"policyengine_us": module._installed_engine_version()},
+        "engine_versions": module._stage_versions("materialize"),
         "geographies": "state,county",
         "county_targets_dropped": [],
     }

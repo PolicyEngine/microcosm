@@ -415,6 +415,7 @@ from microcosm.build.us_runtime.input_run_pool import (
     SNAP_ELIGIBILITY_RUN,
     InputRunUnit,
 )
+from microcosm.build.us_runtime.local_engine import checked_core
 from microcosm.build.us_runtime.medicare_take_up import (
     US_MEDICARE_TAKE_UP_OUTPUT_COLUMNS,
 )
@@ -932,6 +933,20 @@ def _sha256(path: Path) -> str:
 
 def _load_json(path: Path) -> dict:
     return json.loads(Path(path).read_text()) if Path(path).exists() else {}
+
+
+def _stage_record(path: Path, stage: str) -> dict:
+    """Keep missing-file diagnostics at the caller and explain unreadable evidence."""
+    try:
+        record = _load_json(path)
+        if not isinstance(record, dict):
+            raise ValueError(type(record).__name__)
+        return record
+    except (OSError, ValueError) as error:
+        raise SystemExit(
+            f"{path}: expected a JSON object with engine_versions, found {error}. "
+            f"Re-run {stage}."
+        ) from error
 
 
 # ---------------------------------------------------------------------------
@@ -3288,7 +3303,7 @@ class _MaterializeChunks:
         workers: _LocalPoolPlanning | None,
         batch_parent: Path,
         worker_setup: Callable[[ModuleType], None] | None,
-        engine_version: str,
+        engine_version: str | tuple[str, str],
         report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         self._frame = frame
@@ -3583,7 +3598,8 @@ class _LocalMaterializeWorker:
     the chunks run, before the first chunk. ``fills`` holds, per table, each
     column's fill value and value type as :class:`ReviewedFill` holds them,
     decided from every chunk's null counts (tracker task 3.1 · 8).
-    ``engine_version`` is the policyengine-us version the stage started on. The
+    ``engine_version`` carries the starting US version and, for materialize,
+    its locked core version. The
     worker refuses another when it is made, and again after each chunk, by when
     this process has loaded the engine (:func:`_require_started_engine`)."""
 
@@ -3595,7 +3611,7 @@ class _LocalMaterializeWorker:
         refuse_population_aggregates: bool | None,
         worker_setup: Callable[[ModuleType], None] | None,
         fills: Mapping[str, Mapping[str, tuple[object, type | None]]],
-        engine_version: str,
+        engine_version: str | tuple[str, str],
     ) -> None:
         import build_us_fiscal_refresh_release as release_tool
 
@@ -3693,7 +3709,7 @@ def prepare_materialize_chunks(
     workers: _LocalPoolPlanning | None = None,
     batch_parent: Path | None = None,
     worker_setup: Callable[[ModuleType], None] | None = None,
-    engine_version: str | None = None,
+    engine_version: str | tuple[str, str] | None = None,
     report_pool: Callable[[str, dict[str, object]], None] | None = None,
 ) -> _MaterializeChunks:
     """Divide the frame's households into chunks for the engine pass, to be
@@ -3745,7 +3761,7 @@ def prepare_materialize_chunks(
     with the national release tool before its first chunk; tests install a
     fake engine with it.
 
-    ``engine_version`` is the policyengine-us version the stage started on, by
+    ``engine_version`` carries the starting US and core versions, by
     default the one installed now. A chunk worker that finds another one
     returns no values (:func:`_require_started_engine`).
 
@@ -5680,8 +5696,8 @@ class _StagingBatchWorker:
     whose bytes differ, as the national input runs' workers do, since its
     per-batch functions compute every take-up value. ``None``, which only a
     run in the build process passes, imports the tool it already holds;
-    every caller names one or the other. ``engine_version`` is the
-    policyengine-us version the stage started on. The worker refuses another
+    every caller names one or the other. ``engine_version`` carries the
+    starting engine versions. The worker refuses another
     when it is made, and again after each batch, by when this process has
     loaded the engine (:func:`_require_started_engine`).
     """
@@ -5694,7 +5710,7 @@ class _StagingBatchWorker:
         worker_setup: Callable[[ModuleType], None] | None,
         fills: Mapping[str, Mapping[str, tuple[object, object]]],
         national_tool: tuple[str, str, str] | None,
-        engine_version: str,
+        engine_version: str | tuple[str, str],
     ) -> None:
         if national_tool is None:
             import build_us_fiscal_refresh_release as release_tool
@@ -5790,7 +5806,7 @@ class _TakeUpEngineRuns:
     that moment, the set's batches and the largest batch's households.
     ``worker_setup``, a module-level function, is called in each pool worker
     with the national release tool before its first batch; tests install
-    stand-in engines with it. ``engine_version`` is the policyengine-us version
+    stand-in engines with it. ``engine_version`` identifies the engine
     the stage started on, by default the one installed now; a run's worker that
     finds another one returns no values (:func:`_require_started_engine`). With
     ``workers`` and ``report_pool``, each run hands ``report_pool`` its stage's
@@ -5810,7 +5826,7 @@ class _TakeUpEngineRuns:
         summary: dict | None = None,
         workers: _LocalPoolPlanning | None = None,
         worker_setup: Callable[[ModuleType], None] | None = None,
-        engine_version: str | None = None,
+        engine_version: str | tuple[str, str] | None = None,
         report_pool: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         self.staging_h5 = Path(staging_h5)
@@ -5822,7 +5838,12 @@ class _TakeUpEngineRuns:
         self.workers = workers
         self.worker_setup = worker_setup
         self.engine_version = (
-            _installed_engine_version() if engine_version is None else engine_version
+            (
+                _installed_engine_version(),
+                checked_core(_REPO_ROOT / "uv.lock", stage="take-up"),
+            )
+            if engine_version is None
+            else engine_version
         )
         self.report_pool = report_pool
         self._sets: list[_StagingBatchFiles] | None = None
@@ -7451,6 +7472,7 @@ def do_materialize(
     _require_local_pensions(staging_summary)
     # Read once: the staging check, every worker and the run identity use it.
     engine_version = _installed_engine_version()
+    core_version = checked_core(_REPO_ROOT / "uv.lock", stage="materialize")
     _require_staging_engine(staging_summary, installed=engine_version)
     # microcosm#1661: the donor's REVIEWED_DONOR_LINEAGES entry is required
     # from calibrate on, not here. Materialize writes nothing the entry
@@ -7526,7 +7548,7 @@ def do_materialize(
         workers=materialize_workers,
         batch_parent=args.checkpoint_dir,
         worker_setup=worker_setup,
-        engine_version=engine_version,
+        engine_version=(engine_version, core_version),
         report_pool=report_pool,
     ) as take_up_engine:
         frame, ssi_medicaid = _with_local_ssi_medicaid_take_up(
@@ -7635,7 +7657,7 @@ def do_materialize(
             batch_parent=args.checkpoint_dir,
             report_pool=report_pool,
             worker_setup=worker_setup,
-            engine_version=engine_version,
+            engine_version=(engine_version, core_version),
         ) as chunks:
             frame = chunks.frame_after_chunks(frame)
             # The chunk files are written. Refuse a staging H5 that changed
@@ -7737,7 +7759,7 @@ def do_materialize(
     # The workers checked the engine they ran on. This process loads one too,
     # for the reviewed-null rules and the county AGI pass, and an engine
     # replaced after the last chunk shows only here.
-    _require_started_engine(engine_version, refusal=SystemExit)
+    _require_started_engine((engine_version, core_version), refusal=SystemExit)
     (args.checkpoint_dir / "run_identity.json").write_text(
         json.dumps(
             {
@@ -7745,7 +7767,10 @@ def do_materialize(
                 "feed": str(Path(args.feed).resolve()),
                 "feed_sha256": _require_main_feed(args),
                 "staging_sha256": staging_sha,
-                "engine_versions": {"policyengine_us": engine_version},
+                "engine_versions": {
+                    "policyengine_us": engine_version,
+                    "policyengine_core": core_version,
+                },
                 "ladder_sha256": ladder_sha,
                 "households": n_households,
                 "n_targets": len(roles),
@@ -7810,7 +7835,7 @@ def do_materialize(
 def _verify_run_identity(args, *, require: bool = True) -> dict:
     """Load and re-verify the materialize-time run identity."""
 
-    identity = _load_json(args.checkpoint_dir / "run_identity.json")
+    identity = _stage_record(args.checkpoint_dir / "run_identity.json", "materialize")
     if not identity:
         if require:
             raise SystemExit(
@@ -8281,6 +8306,14 @@ def _require_current_artifact(
     wherever they are reached from.
     """
 
+    if not summary:
+        raise SystemExit(
+            "calibration_summary.json: expected calibration and engine records, "
+            f"found none. Please re-run --stage calibrate before --stage {stage}."
+        )
+    _require_stage_core(summary, "calibration_summary.json", "--stage calibrate")
+    if spine_qa is not None:
+        _require_stage_core(spine_qa, "spine_qa.json", "--stage qa")
     if "target_roles_sha256" not in identity:
         return
     digest = _run_identity_digest(identity)
@@ -8655,7 +8688,7 @@ def do_calibrate(args) -> None:
     # Likewise a checkpoint materialized from a pre-#1020, pre-#1021 or
     # pre-#1022 (income or SSI disability) staging run: the consumer export at
     # the end of this stage would refuse its summary.
-    staging_summary = _load_json(_staging_summary_path(args))
+    staging_summary = _stage_record(_staging_summary_path(args), "staging")
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
@@ -8752,12 +8785,13 @@ def do_calibrate(args) -> None:
         log(f"RESUME from {done} epochs")
     if done >= args.epochs:
         summary_path = args.checkpoint_dir / "calibration_summary.json"
-        previous = _load_json(summary_path)
+        previous = _stage_record(summary_path, "calibrate")
         if (
             previous.get("run_identity_sha256") == stamp
             and _stamped_settings(previous.get("solver_settings")) == settings
             and previous.get("weights_sha256") == _weights_digest(warm)
         ):
+            _require_stage_core(previous, str(summary_path), "--stage calibrate")
             # The summary's evidence must be what this code computes from the
             # checkpoint and these weights. Otherwise the shortcut ships what
             # an older build wrote, such as county reliability grades that
@@ -8861,6 +8895,7 @@ def do_calibrate(args) -> None:
         )
     caps_receipt = target_loss_caps_receipt(solver_loss, result)
     summary = {
+        "engine_versions": _stage_versions("calibrate"),
         "run_identity_sha256": stamp,
         "solver_settings": settings,
         "weights_sha256": _weights_digest(result.weights),
@@ -9705,7 +9740,7 @@ def _write_calibrated_artifact(
     )
 
     recorded_take_up = _recorded_take_up(identity)
-    staging_summary = _load_json(_staging_summary_path(args))
+    staging_summary = _stage_record(_staging_summary_path(args), "staging")
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
@@ -10583,7 +10618,9 @@ def do_qa(args) -> None:
     _require_current_artifact(
         identity,
         consumer_export=_load_json(args.checkpoint_dir / "consumer_export.json"),
-        summary=_load_json(args.checkpoint_dir / "calibration_summary.json"),
+        summary=_stage_record(
+            args.checkpoint_dir / "calibration_summary.json", "calibrate"
+        ),
         spine_qa=None,
         out_h5=args.out_h5,
         out_h5_sha256=artifact_sha256,
@@ -10707,6 +10744,7 @@ def do_qa(args) -> None:
         bands=list((take_up.get("ssi") or {}).get("bands") or []),
     )
     payload = {
+        "engine_versions": _stage_versions("qa"),
         "run_identity_sha256": run_identity_sha256,
         "period": PERIOD,
         "variable": "ssi",
@@ -13307,10 +13345,28 @@ REVIEWED_FILL_MANIFESTS = (
 )
 
 
+def _stage_versions(stage: str) -> dict[str, str]:
+    return {
+        "policyengine_us": _installed_engine_version(),
+        "policyengine_core": checked_core(_REPO_ROOT / "uv.lock", stage=stage),
+    }
+
+
+def _require_stage_core(record: dict, filename: str, stage: str) -> None:
+    expected = checked_core(_REPO_ROOT / "uv.lock", stage=stage)
+    versions = record.get("engine_versions")
+    found = versions.get("policyengine_core") if isinstance(versions, dict) else None
+    if found != expected:
+        raise SystemExit(
+            f"{filename}: expected policyengine-core {expected}, found {found!r}. "
+            f"Re-run {stage} on this engine and then the following stages."
+        )
+
+
 def _require_staging_engine(
     staging_summary: dict, *, installed: str | None = None
 ) -> None:
-    """Refuse a staging run made on another policyengine-us than this one.
+    """Require staging's US engine and core to match this installation.
 
     Staging audits the nulls of every input its own engine defines
     (``reviewed_engine_input_nulls``), so on another engine the fill step
@@ -13321,7 +13377,8 @@ def _require_staging_engine(
     reviewed-fill pre-check passes its own).
     """
 
-    recorded = (staging_summary.get("engine_versions") or {}).get("policyengine_us")
+    versions = staging_summary.get("engine_versions")
+    recorded = versions.get("policyengine_us") if isinstance(versions, dict) else None
     if installed is None:
         installed = _installed_engine_version()
     if recorded != installed:
@@ -13331,13 +13388,15 @@ def _require_staging_engine(
             "inputs its own engine defines, so re-run staging on this engine "
             "(the summary's engine_versions)."
         )
+    output = staging_summary.get("output") or {}
+    filename = output.get("summary_path") if isinstance(output, dict) else None
+    _require_stage_core(staging_summary, filename or "staging.summary.json", "staging")
 
 
 def _require_started_engine(
-    started_on: str, *, refusal: type[BaseException] = RuntimeError
+    started_on: str | tuple[str, str], *, refusal: type[BaseException] = RuntimeError
 ) -> None:
-    """Refuse to go on with another policyengine-us than the one the run
-    started on.
+    """Refuse a change of US engine or core while the stage runs.
 
     It compares the installed version and, in a process that has already loaded
     the engine, the loaded one, which stays what it was when another is
@@ -13350,6 +13409,9 @@ def _require_started_engine(
     ``SystemExit`` is not, so the workers raise ``RuntimeError``.
     """
 
+    core = None
+    if isinstance(started_on, tuple):
+        started_on, core = started_on
     loaded = getattr(sys.modules.get("policyengine_us"), "__version__", started_on)
     for found in (_installed_engine_version(), loaded):
         if found != started_on:
@@ -13358,10 +13420,16 @@ def _require_started_engine(
                 "this was running, so its results may hold answers of both. "
                 "Run it again."
             )
+    checked_core(
+        _REPO_ROOT / "uv.lock",
+        expected=core,
+        stage="materialize or the county AGI check",
+        refusal=refusal,
+    )
 
 
 def _require_materialize_engine(identity: dict) -> None:
-    """Refuse a checkpoint materialized on another policyengine-us than this one.
+    """Require the US engine and core that materialized the checkpoint.
 
     The target matrix and the recorded take-up are answers of the engine
     materialize ran on, and no file digest shows that the installed engine
@@ -13370,9 +13438,11 @@ def _require_materialize_engine(identity: dict) -> None:
     records no engine predates the record, so it is refused too.
     """
 
-    recorded = (identity.get("engine_versions") or {}).get("policyengine_us")
+    versions = identity.get("engine_versions")
+    recorded = versions.get("policyengine_us") if isinstance(versions, dict) else None
     installed = _installed_engine_version()
     if recorded == installed:
+        _require_stage_core(identity, "run_identity.json", "--stage materialize")
         return
     if recorded is None:
         record = "records no policyengine-us version for materialize"
@@ -13635,9 +13705,11 @@ def do_finalize(args) -> None:
     from microcosm.build.us_runtime.puma_ladder import load_us_puma_ladder
     from microcosm.calibrate import TargetRegistry
 
-    staging_summary = _load_json(_staging_summary_path(args))
+    staging_summary = _stage_record(_staging_summary_path(args), "staging")
     _require_reviewed_donor_lineage(staging_summary)
-    diagnostics = _load_json(args.checkpoint_dir / "calibration_summary.json")
+    diagnostics = _stage_record(
+        args.checkpoint_dir / "calibration_summary.json", "calibrate"
+    )
     if not diagnostics:
         raise SystemExit(
             f"No calibration summary under {args.checkpoint_dir}; run "
@@ -13673,7 +13745,7 @@ def do_finalize(args) -> None:
         # registry became the materialize-stage artifact. Current materialize
         # runs always write target_registry.json.
         targets = _load_json(args.checkpoint_dir / "targets.json") or []
-    spine_qa = _load_json(args.checkpoint_dir / "spine_qa.json")
+    spine_qa = _stage_record(args.checkpoint_dir / "spine_qa.json", "qa")
     consumer_export = _load_json(args.checkpoint_dir / "consumer_export.json")
 
     # The hours gate certifies specific artifact bytes. Hash the calibrated
@@ -14280,6 +14352,7 @@ def do_finalize(args) -> None:
     updated_summary.update(
         {
             "calibration_applied": True,
+            "engine_versions": _stage_versions("finalize"),
             "simulation_ready": not hard_failures,
             "simulation_ready_except_calibration": True,
             "simulation_readiness_blockers": hard_failures,
@@ -14559,7 +14632,9 @@ def do_package(
     takes only once this stage returns; without them, the file's entries.
     """
     release_dir = _new_release_dir(args)
-    diagnostics = _load_json(args.checkpoint_dir / "calibration_summary.json")
+    diagnostics = _stage_record(
+        args.checkpoint_dir / "calibration_summary.json", "calibrate"
+    )
     diagnostics_status = diagnostics.get("calibration_diagnostics")
     if not isinstance(diagnostics_status, dict) or diagnostics_status.get(
         "status"
@@ -14569,12 +14644,12 @@ def do_package(
             "run --stage calibrate with the current builder."
         )
     gate_report = _load_json(args.gate_report)
-    staging_summary = _load_json(_staging_summary_path(args))
-    final_summary = _load_json(args.out_summary)
+    staging_summary = _stage_record(_staging_summary_path(args), "staging")
+    final_summary = _stage_record(args.out_summary, "finalize")
     held_back = _load_json(args.checkpoint_dir / "held_back_columns.json")
     null_fills = _load_json(args.checkpoint_dir / "reviewed_null_fills.json")
     materialize_rss = _load_json(args.checkpoint_dir / "materialize_rss.json")
-    spine_qa = _load_json(args.checkpoint_dir / "spine_qa.json")
+    spine_qa = _stage_record(args.checkpoint_dir / "spine_qa.json", "qa")
     consumer_export = _load_json(args.checkpoint_dir / "consumer_export.json")
     identity = _verify_run_identity(args)
     _require_summary_of_staging(staging_summary, identity["staging_sha256"])
@@ -14653,6 +14728,7 @@ def do_package(
         out_h5_sha256=h5_sha,
         stage="package",
     )
+    _require_stage_core(final_summary, str(args.out_summary), "--stage finalize")
     # microcosm#1712: the SNAP reports QA wrote for these bytes ship beside
     # spine_qa.json; a QA run from before them records none.
     qa_snap_reports = _qa_snap_reports(args.checkpoint_dir, spine_qa)
@@ -14940,7 +15016,16 @@ def do_package(
     stage_resource_use = stage_resource_use_block(
         _stage_resource_file(args.checkpoint_dir).entries()
     )
+    stage_engines = {
+        "staging": staging_summary["engine_versions"],
+        "materialize": identity["engine_versions"],
+        "calibrate": diagnostics["engine_versions"],
+        "qa": spine_qa["engine_versions"],
+        "finalize": final_summary["engine_versions"],
+        "package": _stage_versions("package"),
+    }
     build_manifest = {
+        "stage_engine_versions": stage_engines,
         "build_id": build_id,
         "build_sha": code["sha"],
         # Dirty if either the packaging tree or the tree that wrote the
@@ -14949,7 +15034,7 @@ def do_package(
         "created_at": datetime.now(UTC).isoformat(),
         "code": {"branch": code["branch"], "repo": "microcosm"},
         "runtime": {
-            "policyengine_core": _version("policyengine-core"),
+            "policyengine_core": stage_engines["package"]["policyengine_core"],
             "policyengine_us": _version("policyengine-us"),
             "python": sys.version.split()[0],
         },
@@ -15149,10 +15234,11 @@ def do_package(
         "namespace": RELEASE_NAMESPACE,
         "build": {
             "build_id": build_id,
+            "stage_engine_versions": stage_engines,
             "built_at": datetime.now(UTC).isoformat(),
             "built_with_core_package": {
                 "name": "policyengine-core",
-                "version": _version("policyengine-core"),
+                "version": stage_engines["package"]["policyengine_core"],
             },
             "built_with_model_package": {
                 "name": "policyengine-us",

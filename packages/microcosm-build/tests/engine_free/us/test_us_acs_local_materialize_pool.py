@@ -1225,3 +1225,21 @@ def test_the_frame_kept_after_the_chunks_holds_no_array_of_a_dropped_column() ->
                 assert not np.shares_memory(owner, dropped_values), (entity, column)
                 compared += 1
     assert compared > 0
+
+
+@pytest.mark.parametrize("setting", ["serial", "2"])
+def test_chunk_worker_refuses_another_core(setting, monkeypatch, tmp_path):
+    runs = _PooledRuns(monkeypatch, tmp_path)
+    with (
+        runs.prepared(
+            workers=_planning(runs.module, setting),
+            batch_parent=tmp_path / "chunks",
+            worker_setup=install_stand_ins_in_worker,
+            engine_version=(runs.module._installed_engine_version(), "wrong-core"),
+        ) as chunks,
+        pytest.raises(
+            RuntimeError, match="uv.lock: expected policyengine-core .*wrong-core"
+        ),
+        chunks,
+    ):
+        chunks.materialize()

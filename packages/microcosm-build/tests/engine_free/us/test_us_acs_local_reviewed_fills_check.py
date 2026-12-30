@@ -201,7 +201,8 @@ def test_command_exits_2_on_an_unregistered_fill(
     monkeypatch.setattr(check, "_engine_version", lambda _release: _REVIEWED)
     summary = tmp_path / "staging.summary.json"
     out = tmp_path / "report.json"
-    engine = {"policyengine_us": _REVIEWED, "policyengine_core": "3.32.5"}
+    engine = check._release_tool()._stage_versions("staging")
+    engine["policyengine_us"] = _REVIEWED
     summary.write_text(
         json.dumps(
             {

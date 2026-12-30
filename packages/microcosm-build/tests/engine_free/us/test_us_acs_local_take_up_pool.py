@@ -2391,3 +2391,21 @@ def test_each_batch_loop_computes_each_batch_with_its_per_batch_function(
     expected = raw > 4.2 if dtype is np.bool_ else raw * 10.0
     assert values.dtype == dtype
     assert np.array_equal(values, expected)
+
+
+@pytest.mark.parametrize("setting", ["serial", "2"])
+def test_take_up_worker_refuses_another_core(setting, monkeypatch, tmp_path):
+    runs = _TakeUpRuns(monkeypatch, tmp_path)
+    with (
+        runs.engine(
+            batch_parent=tmp_path / "batches",
+            workers=_planning(runs.module, setting),
+            engine_version=(runs.module._installed_engine_version(), "wrong-core"),
+        ) as engine,
+        pytest.raises(
+            RuntimeError, match="uv.lock: expected policyengine-core .*wrong-core"
+        ),
+    ):
+        runs.module._with_local_ssi_medicaid_take_up(
+            runs.frame(), seed=5, targets=runs.targets, engine=engine
+        )
