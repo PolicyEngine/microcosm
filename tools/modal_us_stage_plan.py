@@ -1341,6 +1341,9 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             # never passes it, so a Modal staging plan keeps the whole gate:
             # an allowance is a reviewed local decision for one patched donor.
             "--allow-default-donor-column",
+            # Each spouse's own investment income. The runner never passes the
+            # switch, so a Modal staging plan keeps the default, which is off.
+            "--own-investment",
         }
     ),
     argv_builder=_acs_multispine_staging_argv,

@@ -915,6 +915,8 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
         allow_default_donor_column=None,
         # The parser's default: no household limit.
         max_households=None,
+        # The parser's default: the investment answer isn't split by person.
+        own_investment=False,
         # The parser's defaults for the multispine build's own options.
         acs_share=0.5,
         hours_under15_policy=None,
@@ -927,6 +929,9 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
     pooled = SimpleNamespace(frame=object(), provenance={})
     passed_check = SimpleNamespace(name="check", passed=True, failures=(), details={})
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    # The real one asks for the core that the lock pins for the US engine.
+    engine = {"policyengine_core": "1.2.3", "policyengine_us": None}
+    monkeypatch.setattr(module, "_engine_versions", lambda: engine)
     monkeypatch.setattr(module, "_validate_artifact_paths", _passes)
     monkeypatch.setattr(
         module.acs_sources, "load_acs_source_manifest", lambda path: object()
@@ -1024,7 +1029,11 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
     monkeypatch.setattr(
         module,
         "_build_summary",
-        lambda **parts: {"orchestration": {}, "reviewed_limitations": []},
+        lambda **parts: {
+            "orchestration": {},
+            "reviewed_limitations": [],
+            "engine_versions": engine,
+        },
     )
     return module
 
