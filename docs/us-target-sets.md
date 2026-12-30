@@ -368,6 +368,22 @@ wage projection uses the same wage across its existing population. BEA
 still measures gross pay with `employment_income_before_lsr`. The two
 district wage measures keep their scored-only role in local `state_cd`.
 
+To compare the two wage definitions before recalibration, run
+`python tools/report_us_wage_concept.py FILE.h5 --facts FACTS --out report.json`
+with a finished release and a local Ledger consumer facts file. The tool
+compiles the national and state targets for the file's year with aging
+enabled. It loads the entity tables once and simulates whole households
+in batches (`--batch-households`, default 5,000). The IRS rows require
+the release's filing inputs. CBO includes nonfilers as in the build.
+
+Each row gives the target, weighted estimates and signed misses as
+100 × (estimate − target) / target, or null for a zero target. Survey
+and tax-file subtotals, when identified by household support metadata,
+contribute to one target. The file has no separate target for either
+group. National totals include the engine's pre-tax contributions by
+kind and gross payroll wages capped separately for each person at
+$7,000 and $43,000. The report writes only aggregates to a new file.
+
 Then the district file's AGI classes from $100,000 up joined (microcosm#1731;
 [US target nesting](us-target-nesting.md), "One call over the SOI levels"):
 three classes, returns and AGI, each district row a share of its state's
