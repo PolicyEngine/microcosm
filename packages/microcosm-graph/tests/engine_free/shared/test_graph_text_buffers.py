@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 
 import microcosm.graph.executor as graph_executor
@@ -55,14 +56,14 @@ class _Label(str):
     """A ``str`` subclass, which the conversion without a loop refuses."""
 
 
-class _LoudLabel(str):
-    """A ``str`` subclass whose own ``encode`` and ``__str__`` raise."""
+class _EncodingLabel(str):
+    """A ``str`` subclass with its own ``encode``, whose ``__str__`` raises."""
 
-    def encode(self, *_arguments: object, **_keywords: object) -> bytes:
-        raise AssertionError("_LoudLabel.encode was called")
+    def encode(self, encoding: str = "utf-8", errors: str = "strict") -> bytes:
+        return b"<" + str.encode(self, encoding, errors) + b">"
 
     def __str__(self) -> str:
-        raise AssertionError("_LoudLabel.__str__ was called")
+        raise AssertionError("_EncodingLabel.__str__ was called")
 
 
 #: Object columns: strings alone, and the per-value encoding's other values.
@@ -290,6 +291,97 @@ def test_a_str_subclass_is_stored_as_the_text_it_holds(tmp_path: Path) -> None:
     assert files == _reference_files(plain)
 
 
+@pytest.mark.parametrize("dtype_name", ["python, pd.NA", "python, NaN"])
+def test_a_str_subclass_s_own_encode_gives_its_stored_bytes(
+    tmp_path: Path, dtype_name: str
+) -> None:
+    """The per-value writer called each value's own ``encode``; so does the store.
+
+    ``storage_equal`` and the input check read the same bytes as the store,
+    and nothing calls the value's ``__str__``.
+    """
+
+    dtype = STRING_DTYPES[dtype_name]
+    series = pd.Series([_EncodingLabel("alpha"), None, "beta"], dtype=dtype)
+    stored_text = pd.Series(["<alpha>", None, "beta"], dtype=dtype)
+    assert type(series.to_numpy(dtype=object)[0]) is _EncodingLabel
+
+    files, spec = _stored_files(series, tmp_path / "column")
+
+    assert files == _reference_files(series)
+    _assert_same_column(_read(tmp_path / "column", spec), stored_text)
+    assert storage_equal(series, stored_text)
+    assert _series_digest(series) == _series_digest(stored_text)
+
+
+#: pyarrow-backed columns whose Arrow memory is not one array from offset 0.
+ARROW_LAYOUTS = (
+    "several chunks",
+    "a slice across chunks",
+    "a sliced array",
+    "bytes under a missing value",
+)
+
+
+def _arrow_layout(layout: str, dtype: pd.StringDtype) -> pd.Series:
+    if layout in ("several chunks", "a slice across chunks"):
+        chunked = pa.chunked_array(
+            [pa.array(["ab", None, "é中"]), pa.array(["", "xyz", None])]
+        )
+        series = pd.Series(pd.array(chunked, dtype=dtype))
+        return series if layout == "several chunks" else series.iloc[1:5]
+    if layout == "a sliced array":
+        array = pa.array(["skip", "ab", None, "é", "skip"], type=pa.large_string())
+        return pd.Series(pd.array(array.slice(1, 3), dtype=dtype))
+    hidden = pa.LargeStringArray.from_buffers(
+        3,
+        pa.py_buffer(np.asarray([0, 2, 5, 6], dtype=np.int64)),
+        pa.py_buffer(b"abHIDc"),
+        pa.py_buffer(np.packbits(np.asarray([True, False, True]), bitorder="little")),
+        1,
+    )
+    return pd.Series(pd.array(hidden, dtype=dtype))
+
+
+@pytest.mark.parametrize("dtype_name", ["pyarrow, pd.NA", "pyarrow, NaN"])
+@pytest.mark.parametrize("layout", ARROW_LAYOUTS)
+def test_a_pyarrow_column_s_memory_layout_leaves_its_bytes_alone(
+    tmp_path: Path, layout: str, dtype_name: str
+) -> None:
+    """Chunks, an array offset and bytes under a null change no stored byte.
+
+    The column also compares and hashes as the same values built afresh.
+    """
+
+    dtype = STRING_DTYPES[dtype_name]
+    series = _arrow_layout(layout, dtype)
+    afresh = pd.Series(series.tolist(), dtype=dtype)
+
+    files, spec = _stored_files(series, tmp_path / "column")
+
+    assert files == _reference_files(series)
+    _assert_same_column(_read(tmp_path / "column", spec), afresh)
+    assert storage_equal(series.reset_index(drop=True), afresh)
+    assert _series_digest(series.reset_index(drop=True)) == _series_digest(afresh)
+
+
+@pytest.mark.parametrize("dtype_name", ["pyarrow, pd.NA", "pyarrow, NaN"])
+def test_string_buffers_lend_no_writable_view_of_a_column_s_memory(
+    dtype_name: str,
+) -> None:
+    """A pyarrow column's bytes come back as a view that refuses writes."""
+
+    from microcosm.graph import text_buffers
+
+    series = pd.Series(["abc", "de"], dtype=STRING_DTYPES[dtype_name])
+
+    _offsets, payload, _nulls = text_buffers.string_buffers(series)
+
+    with pytest.raises(ValueError, match="read-only"):
+        payload[0] = ord("X")
+    assert series.tolist() == ["abc", "de"]
+
+
 # ----------------------------------------------------------------------
 # What the reader refuses
 # ----------------------------------------------------------------------
@@ -381,6 +473,57 @@ def test_strings_from_buffers_restores_each_dtype_s_own_marker(
     )
 
     _assert_same_column(restored, expected)
+
+
+@pytest.mark.parametrize(
+    ("offsets", "payload", "nulls", "message"),
+    [
+        pytest.param(
+            np.asarray([0, 1, 2], dtype=np.int32),
+            np.frombuffer(b"ab", dtype=np.uint8),
+            np.asarray([False, False]),
+            "offsets must be one-dimensional int64, not int32",
+            id="int32 offsets",
+        ),
+        pytest.param(
+            np.asarray([0, 1, 2], dtype=np.int64),
+            np.frombuffer(b"ab", dtype=np.int8),
+            np.asarray([False, False]),
+            "bytes must be one-dimensional uint8, not int8",
+            id="int8 bytes",
+        ),
+        pytest.param(
+            np.asarray([0, 1, 2], dtype=np.int64),
+            np.frombuffer(b"ab", dtype=np.uint8),
+            np.asarray([0, 1], dtype=np.int8),
+            "null mask must be one-dimensional bool, not int8",
+            id="int8 null mask",
+        ),
+        pytest.param(
+            np.asarray([1, 2], dtype=np.int64),
+            np.frombuffer(b"ab", dtype=np.uint8),
+            np.asarray([False]),
+            "offsets must start at 0, not 1",
+            id="offsets from 1",
+        ),
+        pytest.param(
+            np.asarray([0, 1], dtype=np.int64),
+            np.frombuffer(b"ab", dtype=np.uint8),
+            np.asarray([False]),
+            "offsets end at 1, but there are 2 bytes",
+            id="a spare byte",
+        ),
+    ],
+)
+def test_strings_from_buffers_names_arrays_it_cannot_read(
+    offsets: np.ndarray, payload: np.ndarray, nulls: np.ndarray, message: str
+) -> None:
+    from microcosm.graph import text_buffers
+
+    with pytest.raises(ValueError, match=message):
+        text_buffers.strings_from_buffers(
+            offsets, payload, nulls, STRING_DTYPES["python, pd.NA"]
+        )
 
 
 # ----------------------------------------------------------------------
@@ -635,20 +778,6 @@ def test_the_input_check_tells_strings_from_other_object_values() -> None:
     assert _series_digest(subclass) == _series_digest(
         pd.Series([_Label("1"), "2"], dtype=object)
     )
-
-
-def test_a_str_subclass_s_own_methods_are_never_called(tmp_path: Path) -> None:
-    """A python-storage column is encoded with ``str.encode``, not the value's."""
-
-    series = pd.Series(
-        [_LoudLabel("alpha"), None], dtype=STRING_DTYPES["python, pd.NA"]
-    )
-
-    spec = graph_store._write_series(tmp_path, series)
-    assert storage_equal(series, series.copy(deep=True))
-    graph_executor._update_series(hashlib.sha256(), series)
-
-    assert _read(tmp_path, spec).tolist() == ["alpha", pd.NA]
 
 
 # ----------------------------------------------------------------------

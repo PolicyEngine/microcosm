@@ -8,11 +8,17 @@ header, the shape header, every per-value length prefix and every payload --
 must be identical to what the boxing loop wrote.  Every test compares the live
 helper against ``_reference_update_series`` below, a verbatim copy of the
 pre-change body, at the byte level rather than only at the digest.
+
+Text columns are the exception (microcosm#2454): a ``StringDtype`` column, and
+an object column of nothing but ``str`` and ``numpy.str_`` values, add a marker
+byte, their length and their offsets, UTF-8 bytes and null mask instead.
+``_expected_text_series`` builds those bytes one value at a time.
 """
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 
 import numpy as np
 import pandas as pd
@@ -77,6 +83,57 @@ def _reference_update_series(digest, series):
     _reference_update_array(digest, series.index.to_numpy(copy=False))
 
 
+def _is_text_column(series):
+    """Whether ``_update_series`` hashes this column's text buffers."""
+
+    if isinstance(series.dtype, pd.StringDtype):
+        return True
+    return series.dtype == np.dtype(object) and all(
+        type(value) is str or type(value) is np.str_ for value in series
+    )
+
+
+def _expected_text_series(digest, series):
+    """A text column's bytes, built one value at a time (microcosm#2454).
+
+    After the dtype: the marker byte 1, the length as 8 bytes, little-endian,
+    the int64 end offsets from 0, the values' bytes and, for a ``StringDtype``
+    column, one byte per value that is 1 where the value is missing. An object
+    column's values each start with the string tag byte 7, as the store's
+    ``object-scalars-v1`` files have them, and have no null mask.
+    """
+
+    digest.update(str(series.dtype).encode("utf-8"))
+    digest.update(b"\0")
+    digest.update(b"\x01")
+    digest.update(len(series).to_bytes(8, "little"))
+    if isinstance(series.dtype, pd.StringDtype):
+        values = series.astype(object).tolist()
+        nulls = [bool(pd.isna(value)) for value in values]
+        chunks = [
+            b"" if missing else value.encode("utf-8")
+            for value, missing in zip(values, nulls, strict=True)
+        ]
+    else:
+        nulls = None
+        chunks = [b"\x07" + value.encode("utf-8") for value in series]
+    ends = itertools.accumulate(map(len, chunks), initial=0)
+    digest.update(b"".join(end.to_bytes(8, "little") for end in ends))
+    digest.update(b"".join(chunks))
+    if nulls is not None:
+        digest.update(bytes(nulls))
+    _reference_update_array(digest, series.index.to_numpy(copy=False))
+
+
+def _expected_update_series(digest, series):
+    """The text bytes for a text column, the pre-change bytes for any other."""
+
+    if _is_text_column(series):
+        _expected_text_series(digest, series)
+    else:
+        _reference_update_series(digest, series)
+
+
 class _Recorder:
     """A digest-shaped sink that keeps every byte the helper writes."""
 
@@ -103,10 +160,8 @@ def _digest(helper, series):
 
 
 def _assert_identical(series):
-    assert _written(_update_series, series) == _written(
-        _reference_update_series, series
-    )
-    assert _digest(_update_series, series) == _digest(_reference_update_series, series)
+    assert _written(_update_series, series) == _written(_expected_update_series, series)
+    assert _digest(_update_series, series) == _digest(_expected_update_series, series)
 
 
 def _invented_columns():
@@ -208,6 +263,8 @@ def test_categorical_is_not_mistaken_for_its_integer_codes():
 
 
 def test_datetime_and_string_columns_take_the_reference_loop():
+    """None takes the numpy stream; the string column hashes its buffers."""
+
     for series in (
         pd.Series(pd.to_datetime([0, 1], unit="s")),
         pd.Series(pd.to_timedelta([0, 1], unit="s")),
