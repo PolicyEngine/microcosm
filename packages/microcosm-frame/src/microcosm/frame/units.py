@@ -383,6 +383,10 @@ def _microunit_input_frame(person: pd.DataFrame) -> pd.DataFrame:
     for harmonized, asec in _HARMONIZED_INCOME_TO_ASEC.items():
         if asec not in view.columns and harmonized in person.columns:
             view[asec] = pd.to_numeric(person[harmonized], errors="coerce").fillna(0.0)
+    # In mixed-year pools microunit treats individual blanks as zero once
+    # any year supplies outside-retirement interest.
+    if "TRDINT_VAL" in view and "INT_VAL" in view:
+        view["TRDINT_VAL"] = view["TRDINT_VAL"].fillna(view["INT_VAL"])
     return view
 
 

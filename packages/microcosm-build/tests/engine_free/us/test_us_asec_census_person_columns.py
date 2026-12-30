@@ -911,3 +911,46 @@ def test_restores_outside_interest_by_peridnum(tmp_path):
     _, archive, pin = _write(tmp_path, member)
     restored, _ = _restore(_h5_person(member), archive, pin)
     assert restored["TRDINT_VAL"].tolist() == _H5_ORDER
+
+
+def test_mixed_pool_uses_total_interest_only_for_missing_breakdowns(
+    pool_inputs, tmp_path
+):
+    from microcosm.build.us_runtime.asec_pool import (
+        build_pooled_asec_unit_frame,
+        pool_asec_sources,
+    )
+    from microcosm.frame.units import _microunit_input_frame
+
+    _, (restored, old) = pool_inputs
+    person = pd.read_hdf(old.path, "person")
+    family = person["PH_SEQ"] == 4
+    person.loc[family, "A_AGE"] = [60, 30]
+    person.loc[family, "PEPAR1"] = [0, 1]
+    person["WSAL_VAL"] = person["INT_VAL"] = 0
+    person.loc[family, "WSAL_VAL"] = [50_000, 0]
+    person.loc[family, "INT_VAL"] = [0, 7_200]
+    person["PTOTVAL"] = person["WSAL_VAL"] + person["INT_VAL"]
+    path = tmp_path / "without_breakdown.h5"
+    person.to_hdf(path, key="person")
+    pd.read_hdf(old.path, "household").to_hdf(path, key="household")
+    sources = [
+        restored,
+        replace(old, path=path, census_person_source=None, census_person_pin=None),
+    ]
+
+    pooled = pool_asec_sources(sources).person
+    child = (
+        (pooled["source_year"] == old.year)
+        & (pooled["source_household_id"] == 4)
+        & (pooled["A_LINENO"] == 2)
+    )
+    view = _microunit_input_frame(pooled)
+    assert view.loc[child, "TRDINT_VAL"].item() == 7_200
+    assert pd.isna(pooled.loc[child, "TRDINT_VAL"].item())
+    known = pooled["source_year"] == restored.year
+    assert view.loc[known, "TRDINT_VAL"].equals(pooled.loc[known, "TRDINT_VAL"])
+
+    frame, _ = build_pooled_asec_unit_frame(sources, target_year=2024)
+    # Total interest alone exceeds the 2024 qualifying-relative limit of $5,050.
+    assert frame.table("person").loc[child, "tax_unit_role_input"].item() == "HEAD"
