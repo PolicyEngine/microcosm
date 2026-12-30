@@ -1,0 +1,19 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  reference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python 3.14 --all-packages --quiet
+      - run: |
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" -o "$RUNNER_TEMP/csv_hus.zip" https://www2.census.gov/programs-surveys/acs/data/pums/2024/1-Year/csv_hus.zip
+          sha256sum "$RUNNER_TEMP/csv_hus.zip"
+      - run: /usr/bin/time -v .venv/bin/python tools/build_us_heating_cost_reference.py "$RUNNER_TEMP/csv_hus.zip" 2>&1 | grep -v -E "Page size|Swaps|Socket|Signals|Average|swapped"; exit "${PIPESTATUS[0]}"
+      - run: .venv/bin/python -I .github/us-read/table.py "$RUNNER_TEMP/csv_hus.zip"
