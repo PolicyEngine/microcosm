@@ -536,3 +536,138 @@ def test_national_social_security_mix(inputs, suffix):
         np.testing.assert_allclose(actual, benefits * factor)
         np.testing.assert_array_equal(person["social_security"], actual.sum(axis=1))
         assert weights @ actual.sum(axis=1) == pytest.approx(target)
+
+
+def test_part_series_in_engine():
+    pairs = annual.PART_TO_WHOLE
+    assert len(pairs) == 9
+    _, _, mapping = annual.uprating_series([*pairs, *pairs.values()], (2024, 2025))
+    for part, whole in pairs.items():
+        assert mapping[part] == mapping[whole]
+
+
+def test_part_absent():
+    person = pd.DataFrame({"disability_benefits": [100.0]})
+    assert annual._part_columns(person, {"disability_benefits": "benefits"}) == {}
+
+
+def test_part_series_mismatch():
+    mapping = {"tip_income": "tips_path", "employment_income_before_lsr": "wage_path"}
+    with pytest.raises(ValueError) as error:
+        annual._part_columns(pd.DataFrame(columns=list(mapping)), mapping)
+    for name in [*mapping, *mapping.values()]:
+        assert name in str(error.value)
+
+
+@pytest.fixture(params=["national", "local"])
+def part_projection(inputs, tmp_path, request, monkeypatch):
+    from test_support.microcosm_build.us_annual_local import (
+        Household,
+        local_build_kwargs,
+        read_tables,
+    )
+
+    # Only the older group doubles in weight. Independent scaling therefore
+    # gives the younger worker's overtime a larger factor than wages.
+    columns = {
+        "fsla_overtime_premium": np.array([100, 0, 0], dtype=np.float32),
+        "long_term_capital_gains_before_response": [100.0, -50.0, -100.0],
+        "long_term_capital_gains_on_collectibles": [50.0, -25.0, -100.0],
+        "tax_exempt_disability_benefits": [0.0, 50.0, 0.0],
+    }
+    local = request.param == "local"
+    if local:
+        households = [
+            Household(6, 1, i, ((age, False, True, 7860, 2310, i * 100.0, 0.0),))
+            for i, age in enumerate([35, 60, 60], 1)
+        ]
+        inputs = local_build_kwargs(tmp_path, households, person_columns=columns)
+    else:
+        base = inputs["base_h5"]
+        person = read_tables(base)["person"].assign(
+            age=[35, 60, 60], is_female=False, **columns
+        )
+        with pd.HDFStore(base, "a") as store:
+            put_frame_table(
+                store, "person", person, preferred_format="table", data_columns=True
+            )
+        inputs["base_sha256"] = annual._sha256(base)
+    ssa = inputs["ssa_csv"]
+    pd.DataFrame(
+        {
+            "Year": [2024, 2025] * 3,
+            "Age": [35, 35, 60, 60, 85, 85],
+            "M Tot": [1, 1, 5, 10, 0, 0],
+            "F Tot": [0] * 6,
+        }
+    ).to_csv(ssa, index=False)
+    inputs.pop("epochs")
+    inputs.update(
+        ssa_sha256=annual._sha256(ssa),
+        end_year=2025,
+        aging_method="raking",
+        raking_bounds="fixed",
+    )
+    solve = annual.static_aging
+    previous = {}
+
+    def compare(frame, *, column_series, **kwargs):
+        mapping = dict(column_series)
+        for part, whole in annual.PART_TO_WHOLE.items():
+            if part in frame.person and whole in frame.person:
+                mapping[part] = mapping[whole]
+        previous.update(
+            solve(frame, column_series=mapping, **kwargs).year(2025).factors
+        )
+        assert "fsla_overtime_premium" not in column_series
+        return solve(frame, column_series=column_series, **kwargs)
+
+    monkeypatch.setattr(annual, "static_aging", compare)
+    annual.build_annual_static_aging(**inputs)
+    output = inputs["output_dir"]
+    receipt = json.loads((output / "projection_2025.json").read_text())
+    path = next(output.glob("microcosm_us_2025*.h5"))
+    return read_tables(path)["person"], receipt, previous
+
+
+def test_part_follows_whole(part_projection):
+    person, receipt, previous = part_projection
+    part = "fsla_overtime_premium"
+    whole = "employment_income_before_lsr"
+    assert previous[part] > previous[whole]
+    overtime = person[part]
+    wages = person[whole].astype(overtime.dtype)
+    assert (overtime <= wages).all()
+    assert overtime.iloc[0] == wages.iloc[0]
+    for name, factor in annual._factor_record(previous).items():
+        if name not in annual.PART_TO_WHOLE:
+            assert receipt["factors"][name] == factor
+
+
+def test_part_signed_scale(part_projection):
+    person, receipt, _ = part_projection
+    part = "long_term_capital_gains_on_collectibles"
+    whole = "long_term_capital_gains_before_response"
+    scale = receipt["factors"][whole]
+    assert scale["negative"] != scale["positive"]
+    assert receipt["factors"][part] == scale
+    np.testing.assert_array_equal(person[part], person[whole] * [0.5, 0.5, 1.0])
+
+
+def test_part_without_whole(part_projection):
+    _, receipt, previous = part_projection
+    part = "tax_exempt_disability_benefits"
+    assert previous[part] != 1.0
+    assert receipt["factors"][part] == previous[part]
+
+
+def test_part_receipt(part_projection):
+    _, receipt, _ = part_projection
+    assert receipt["part_to_whole"] == {
+        "fsla_overtime_premium": "employment_income_before_lsr",
+        "long_term_capital_gains_on_collectibles": "long_term_capital_gains_before_response",
+    }
+    assert receipt["base_rows_part_exceeds_whole"] == {
+        "fsla_overtime_premium": 0,
+        "long_term_capital_gains_on_collectibles": 1,
+    }

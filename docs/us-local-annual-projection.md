@@ -94,9 +94,12 @@ Static aging changes two things, as on the national line
   2024 calibration is kept and only the growth is applied. It is a
   calibration target, not an identity: a cell's projected count can miss it,
   within the calibration's fit and the weight cap below.
-- **Monetary amounts.** Each column that follows an engine uprating series
-  gets one national factor, the same for every county. The factor depends on
-  the kind of series:
+- **Monetary amounts.** Each independent column uses the same national
+  factors in every county. As in the [national build](us-annual-static-aging.md),
+  a listed part uses its whole's factor for the part's sign when both
+  columns are present. This keeps each person's share for same-sign amounts
+  up to storage rounding. The part's national share can change. For each
+  independent column the factor depends on the kind of series:
   - **A national total** (a CBO or IRS SOI aggregate). The factor is
     `growth × base weighted total / reweighted total`: the column's 2024
     values summed nationally under the 2024 weights, divided by the same

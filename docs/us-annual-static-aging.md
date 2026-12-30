@@ -190,9 +190,24 @@ projected sum. It contributes nothing extra to the factor. A nonzero
 payment that scales to zero or a nonfinite value stops the year, even if
 other payments in the same field survive.
 
-Local files and the registered survey backcast retain per-column factors.
-Other signed income inputs retain separate factors for gains and losses. Each
-annual H5 uses root entity tables and an explicit `_time_period` equal to its
+Local files still scale Social Security payments separately. Both backcast
+tools keep per-column factors.
+
+In national and local annual files, a part listed in `PART_TO_WHOLE` uses
+its whole's factor when both columns are present. For example, tips and
+overtime premiums grow with wages. The whole's weighted total follows its
+national series. Each person's part keeps its share up to storage rounding,
+so its national share can shift with the weights. When gains and losses
+have separate factors, the part's own sign selects the factor. The share
+is preserved when the part and whole have the same sign.
+
+A part without its whole keeps its own factor. A pair with different
+series stops the build. Each `projection_<year>.json` lists the active
+pairs in `part_to_whole` and counts base rows where each part exceeds its
+whole in `base_rows_part_exceeds_whole`. The build leaves those rows
+uncapped.
+
+Each annual H5 uses root entity tables and an explicit `_time_period` equal to its
 year. Logical and native-loader round trips compare all table values. Consumers
 must select the exact annual file and year; its inputs are already projected.
 On the national line the current publication contract requires table-format

@@ -41,10 +41,13 @@ imposed, so a cell's realized count can miss it, within the calibration's fit
 and the ``max_weight_ratio`` cap; under ``aging_method="raking"`` each target
 the year keeps is met to ``margin_tolerance`` or the year fails. It
 then scales each monetary column that follows an engine uprating series by
-one national factor per column, pooling the four Social Security payments
-on the national line:
+one national factor per independent column, pooling the four Social Security
+payments on the national line. On both lines a listed part with its whole
+present uses the whole's factor for the part's sign. For amounts of the same
+sign this preserves each person's share up to storage rounding. Reweighting
+can change the part's national share.
 
-* A column whose series is a national total gets ``growth * base weighted
+* An independent column whose series is a national total gets ``growth * base weighted
   total / reweighted total``, where both totals are the column's base-year
   values summed nationally, under the base and the new weights. The
   column's national weighted total then grows by exactly the series' growth,
@@ -1583,6 +1586,37 @@ def _verify_native_local(path: Path, year: int, rows: Mapping[str, int]) -> bool
 # --- The build ----------------------------------------------------------------
 
 
+# A part is an amount already included in one other column on the same person.
+PART_TO_WHOLE = {
+    "tip_income": "employment_income_before_lsr",
+    "fsla_overtime_premium": "employment_income_before_lsr",
+    "long_term_capital_gains_on_collectibles": "long_term_capital_gains_before_response",
+    "long_term_capital_gains_on_small_business_stock": "long_term_capital_gains_before_response",
+    "unrecaptured_section_1250_gain": "long_term_capital_gains_before_response",
+    "schedule_d_capital_gain_distributions": "long_term_capital_gains_before_response",
+    "sstb_w2_wages_from_qualified_business": "w2_wages_from_qualified_business",
+    "taxable_federal_pension_income": "taxable_public_pension_income",
+    "tax_exempt_disability_benefits": "disability_benefits",
+}
+
+
+def _part_columns(person: pd.DataFrame, mapping: Mapping[str, str]) -> dict[str, str]:
+    pairs = {}
+    for part, whole in PART_TO_WHOLE.items():
+        if part not in person or whole not in person:
+            continue
+        if not mapping.get(part) or mapping[part] != mapping.get(whole):
+            raise ValueError(
+                f"{part} ({mapping.get(part)}) and {whole} ({mapping.get(whole)}) "
+                "must follow the same series."
+            )
+        # Keep the solver's input check for columns it no longer sees.
+        if not np.isfinite(person[part].to_numpy(dtype=float)).all():
+            raise ValueError(f"Column {part!r} contains non-finite values.")
+        pairs[part] = whole
+    return pairs
+
+
 def _benefit_columns(
     person: pd.DataFrame, mapping: Mapping[str, str], *, local: bool
 ) -> tuple[str, ...]:
@@ -2357,13 +2391,19 @@ def build_annual_static_aging(
         totals, tuple(range(base_year, end_year + 1)), system=system
     )
     benefits = _benefit_columns(frame.person, mapping, local=local)
-    independent = mapping
+    parts = _part_columns(frame.person, mapping)
+    excess_rows = {
+        part: int((frame.person[part] > frame.person[whole]).sum())
+        for part, whole in parts.items()
+    }
+    independent = {
+        k: v for k, v in mapping.items() if k not in benefits and k not in parts
+    }
     if benefits:
         path_name = mapping[benefits[0]]
         if path_name not in totals or totals[path_name][base_year] <= 0:
             raise ValueError("Social Security needs a positive national base total.")
         benefit_series = totals[path_name]
-        independent = {k: v for k, v in mapping.items() if k not in benefits}
     if local:
         refuse_protected_factors(mapping, what="the uprating map")
         aged_frame = aging_frame(frame, mapping)
@@ -2545,6 +2585,8 @@ def build_annual_static_aging(
                 projection = result.year(year)
                 year_weights = projection.weights.values
                 factors = dict(projection.factors)
+                for part, whole in parts.items():
+                    factors[part] = factors[whole]
                 if benefits:
                     factor = _benefit_factor(
                         frame.person,
@@ -2558,6 +2600,8 @@ def build_annual_static_aging(
                     "year": year,
                     "base_year": base_year,
                     "column_series": mapping,
+                    "part_to_whole": parts,
+                    "base_rows_part_exceeds_whole": excess_rows,
                     "totals": totals,
                     "indices": indices,
                     "factors": _factor_record(factors),
