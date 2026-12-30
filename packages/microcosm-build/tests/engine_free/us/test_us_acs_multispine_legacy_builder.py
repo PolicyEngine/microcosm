@@ -1006,6 +1006,7 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         "tax_scale_predictors": True,
         "snap_asset_predictors": True,
         "dependent_income": True,
+        "own_investment": False,
         "donor_channel": builder.ACS_DONOR_CHANNEL_AUTO,
         "seed": 11,
         "n_estimators": 32,

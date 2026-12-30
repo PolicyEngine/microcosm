@@ -1586,8 +1586,14 @@ def test_calibration_outputs_are_bound_to_the_materialization(tmp_path) -> None:
         "out_h5_sha256": h5_sha,
         "weights_sha256": weights_sha,
     }
-    summary = {"run_identity_sha256": stamp, "weights_sha256": weights_sha}
-    qa = {"run_identity_sha256": stamp, "artifact_sha256": h5_sha}
+    # Each stage records the engine that it ran on.
+    versions = {"engine_versions": _load_release_tool_tests()._this_engine(module)}
+    summary = {
+        **versions,
+        "run_identity_sha256": stamp,
+        "weights_sha256": weights_sha,
+    }
+    qa = {**versions, "run_identity_sha256": stamp, "artifact_sha256": h5_sha}
     module._require_current_artifact(
         identity,
         consumer_export=export,

@@ -7530,7 +7530,6 @@ def _with_rental_baseline(materialize):
     return run
 
 
-@_with_rental_baseline
 @_local_gate_stage("materialize")
 def do_materialize(
     args,
@@ -7553,6 +7552,11 @@ def do_materialize(
     from scipy import sparse
 
     from microcosm.build.us_runtime import target_nesting
+
+    if getattr(args, "bounded_rent", False) and not (
+        getattr(args, "rental_baseline", False) or hasattr(args, "rental_targets")
+    ):
+        raise SystemExit("--bounded-rent needs its baseline run first.")
 
     # microcosm#1760: the shared cross-grain operator makes the district and
     # county share rows. Record its own receipt of each pass from here on.
@@ -16130,7 +16134,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             if "materialize" in args.stages:
                 _start_local_stage(telemetry, args, "materialize")
-                do_materialize(
+                _with_rental_baseline(do_materialize)(
                     args,
                     report_pool=functools.partial(_report_local_pool, telemetry),
                 )

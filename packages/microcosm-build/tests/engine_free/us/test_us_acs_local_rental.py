@@ -250,6 +250,19 @@ def test_filing_units_before_households_and_export_round_trip(tmp_path, monkeypa
     materialize(args)
 
 
+def test_materialize_refuses_the_step_without_its_baseline():
+    from types import SimpleNamespace
+
+    from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
+        load_tool_module,
+    )
+
+    tool = load_tool_module()
+    # main runs the baseline around the stage; a direct call has none.
+    with pytest.raises(SystemExit, match="needs its baseline run first"):
+        tool.do_materialize.__wrapped__(SimpleNamespace(bounded_rent=True))
+
+
 @pytest.mark.parametrize("flag", ["own_investment", "bounded_rent"])
 def test_checkpoint_options_are_symmetric(flag):
     from types import SimpleNamespace
