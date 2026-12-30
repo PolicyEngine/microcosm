@@ -23,6 +23,7 @@ import json
 import re
 import warnings
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from microcosm.data.contract import (
@@ -578,65 +579,190 @@ def _check_receipt_producers(
         failures.append(f"qualification producer source identity failed: {exc}")
 
 
-def validate_source_enrichment_candidate(
-    release_dir: Path | str,
-    *,
-    parent_h5: Path | str | None,
-    artifact_root: Path | str | None,
-    require_compatibility: bool = False,
-    compatibility_wheels: tuple[Path | str, ...] = (),
-) -> dict:
-    """Check the inheritance contract; pending candidates cannot be published.
+@dataclass(frozen=True, eq=False)
+class SourceEnrichmentContext:
+    """A source-enrichment folder, read once, for the contract's checks of it.
 
-    Unlike the standard release contract, this never treats parent diagnostics
-    as measurements of the enriched model. Both actual H5 files are mandatory:
-    a hand-written preservation receipt is not sufficient evidence.
+    :func:`validate_source_enrichment_candidate` and the ``source_enrichment``
+    part of the US check file (``us/checks.json``) both judge a folder through
+    the eight ``check_*`` functions below, each given this context and
+    returning its failures. The lineage values are read from this module's
+    pins when they are asked for, so each lineage is exactly its module-level
+    pins.
 
-    ``source_enrichment.json``'s ``operation`` selects the reviewed lineage:
-    the native SPM role added to Build P (every other value, so an unknown
-    operation is still judged, and refused, as the role lane), or
-    :data:`RECEIPT_OPERATION`, the reported-receipt inputs added to the pinned
-    national default. The gates are the same; only the pinned parent, the
-    evidence that proves the addition and the native inputs the loader
-    qualification checks differ.
-
-    A directory named after a build-folder release
-    (:func:`~microcosm.data.contract.publishes_to_build_folder`) is a build in
-    that layout: it must be the lineage's release, name its build and its
-    parent's folder (:func:`parent_reference`), declare that release's dataset
-    file, and give each artifact a role and no revision. Any other directory is
-    an enrichment that keeps only its tag, named after its build ID, whose
-    parent is named by tag.
+    ``read_failures`` are the release manifest's, build manifest's and
+    ``source_enrichment.json``'s read failures, in that order. A release
+    manifest whose annual projection extension does not validate is held in
+    ``annual_error``: the validator stops on it at once.
     """
-    from microcosm.data.annual_projections import validate_annual_projection_extension
-    from microcosm.data.h5_boolean_append import compare_boolean_append
-    from microcosm.data.h5_enrichment import compare_h5_enrichment
 
-    release_dir = Path(release_dir)
-    failures: list[str] = []
-    manifest = _json(release_dir / "release_manifest.json", failures)
-    try:
-        annual_extension = validate_annual_projection_extension(
-            release_dir, manifest, artifact_root=artifact_root
+    release_dir: Path
+    parent_h5: Path | None
+    artifact_root: Path | None
+    require_compatibility: bool
+    compatibility_wheels: tuple[Path | str, ...]
+    manifest: dict
+    build: dict
+    report: dict
+    read_failures: tuple[str, ...]
+    annual_extension: object | None
+    annual_error: Exception | None = None
+
+    @classmethod
+    def read(
+        cls,
+        release_dir: Path | str,
+        *,
+        parent_h5: Path | str | None,
+        artifact_root: Path | str | None,
+        require_compatibility: bool = False,
+        compatibility_wheels: tuple[Path | str, ...] = (),
+    ) -> SourceEnrichmentContext:
+        from microcosm.data.annual_projections import (
+            validate_annual_projection_extension,
         )
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise ReleaseContractError(
-            release_dir, [f"annual projection extension: {exc}"]
-        ) from exc
-    build = _json(release_dir / "build_manifest.json", failures)
-    report = _json(release_dir / SOURCE_ENRICHMENT_FILE, failures)
-    receipts = report.get("operation") == RECEIPT_OPERATION
-    # Read at call time, so each lineage is exactly its module-level pins.
-    lineage_build_id = RECEIPT_PARENT_BUILD_ID if receipts else PARENT_BUILD_ID
-    lineage_dataset_sha256 = (
-        RECEIPT_PARENT_DATASET_SHA256 if receipts else PARENT_DATASET_SHA256
-    )
-    lineage_files = RECEIPT_PARENT_FILES if receipts else PARENT_FILES
-    reused_release_ids = (
-        {PARENT_BUILD_ID, RECEIPT_PARENT_BUILD_ID} if receipts else {PARENT_BUILD_ID}
-    )
-    lineage_release_id = RECEIPT_RELEASE_ID if receipts else SPM_ROLE_RELEASE_ID
-    build_folder = publishes_to_build_folder(release_dir.name)
+
+        release_dir = Path(release_dir)
+        failures: list[str] = []
+        manifest = _json(release_dir / "release_manifest.json", failures)
+        annual_extension = None
+        annual_error = None
+        try:
+            annual_extension = validate_annual_projection_extension(
+                release_dir, manifest, artifact_root=artifact_root
+            )
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            annual_error = exc
+        build = _json(release_dir / "build_manifest.json", failures)
+        report = _json(release_dir / SOURCE_ENRICHMENT_FILE, failures)
+        return cls(
+            release_dir=release_dir,
+            parent_h5=None if parent_h5 is None else Path(parent_h5),
+            artifact_root=None if artifact_root is None else Path(artifact_root),
+            require_compatibility=require_compatibility,
+            compatibility_wheels=tuple(compatibility_wheels),
+            manifest=manifest,
+            build=build,
+            report=report,
+            read_failures=tuple(failures),
+            annual_extension=annual_extension,
+            annual_error=annual_error,
+        )
+
+    @property
+    def annual_failure(self) -> str | None:
+        if self.annual_error is None:
+            return None
+        return f"annual projection extension: {self.annual_error}"
+
+    @property
+    def receipts(self) -> bool:
+        """Whether this is a reported-receipt enrichment
+        (:data:`RECEIPT_OPERATION`); any other operation is judged as the
+        native SPM role lane."""
+        return self.report.get("operation") == RECEIPT_OPERATION
+
+    @property
+    def lineage_build_id(self) -> str:
+        return RECEIPT_PARENT_BUILD_ID if self.receipts else PARENT_BUILD_ID
+
+    @property
+    def lineage_dataset_sha256(self) -> str:
+        return RECEIPT_PARENT_DATASET_SHA256 if self.receipts else PARENT_DATASET_SHA256
+
+    @property
+    def lineage_files(self) -> Mapping[str, str]:
+        return RECEIPT_PARENT_FILES if self.receipts else PARENT_FILES
+
+    @property
+    def reused_release_ids(self) -> set[str]:
+        return (
+            {PARENT_BUILD_ID, RECEIPT_PARENT_BUILD_ID}
+            if self.receipts
+            else {PARENT_BUILD_ID}
+        )
+
+    @property
+    def lineage_release_id(self) -> str:
+        return RECEIPT_RELEASE_ID if self.receipts else SPM_ROLE_RELEASE_ID
+
+    @property
+    def build_folder(self) -> bool:
+        return publishes_to_build_folder(self.release_dir.name)
+
+    @property
+    def dataset(self) -> Mapping:
+        return _mapping(self.report.get("dataset"))
+
+    @property
+    def filename(self) -> str | None:
+        """``dataset.filename`` when it is a bare H5 filename, else ``None``."""
+        filename = self.dataset.get("filename")
+        if (
+            not isinstance(filename, str)
+            or Path(filename).name != filename
+            or not (filename.endswith(".h5"))
+        ):
+            return None
+        return filename
+
+    @property
+    def candidate(self) -> Path | None:
+        filename = self.filename
+        if self.artifact_root and filename:
+            return self.artifact_root / filename
+        return None
+
+    @property
+    def artifacts(self) -> Mapping:
+        return _mapping(self.manifest.get("artifacts"))
+
+    @property
+    def annual_artifacts(self) -> Mapping[str, Path]:
+        extension = self.annual_extension
+        return extension.additional_artifacts if extension else {}
+
+    @property
+    def revision(self) -> str | None:
+        extension = self.annual_extension
+        return extension.revision if extension else self.release_dir.name
+
+    def _bare_path(self, key, path) -> bool:
+        return isinstance(path, str) and (
+            key in self.annual_artifacts or Path(path).name == path
+        )
+
+    @property
+    def by_path(self) -> dict[str, Mapping]:
+        """The release manifest's artifacts by path, those with a bare path."""
+        found: dict[str, Mapping] = {}
+        for key, raw in self.artifacts.items():
+            entry = _mapping(raw)
+            if self._bare_path(key, entry.get("path")):
+                found[entry["path"]] = entry
+        return found
+
+    @property
+    def required_artifacts(self) -> set[str]:
+        if self.receipts:
+            return {
+                *self.lineage_files,
+                SOURCE_ENRICHMENT_FILE,
+                RECEIPT_QUALIFICATION_FILE,
+            }
+        return {
+            *PARENT_FILES,
+            SOURCE_ENRICHMENT_FILE,
+            SOURCE_EVIDENCE_FILE,
+            SOURCE_PROVENANCE_FILE,
+        }
+
+
+def _release_identity_failures(context: SourceEnrichmentContext) -> list[str]:
+    """The folder's reads, release type, schema, build naming and operation."""
+    failures = list(context.read_failures)
+    manifest, build, report = context.manifest, context.build, context.report
+    release_dir = context.release_dir
     if manifest.get("release_type") != SOURCE_ENRICHMENT_RELEASE_TYPE:
         failures.append(
             "release_manifest.json must declare release_type=source_enrichment"
@@ -645,13 +771,13 @@ def validate_source_enrichment_candidate(
         failures.append(
             "source enrichment release manifest schema_version must equal 1"
         )
-    if build_folder:
+    if context.build_folder:
         build_id = _build_folder_build_id(
             release_dir,
             manifest,
             build,
-            lineage_release_id=lineage_release_id,
-            receipts=receipts,
+            lineage_release_id=context.lineage_release_id,
+            receipts=context.receipts,
             failures=failures,
         )
     else:
@@ -667,7 +793,7 @@ def validate_source_enrichment_candidate(
             )
     if (
         not isinstance(build_id, str)
-        or build_id in reused_release_ids
+        or build_id in context.reused_release_ids
         or not build_id.startswith("populace-us-2024-")
     ):
         failures.append("source enrichment requires a NEW US 2024 build ID")
@@ -681,58 +807,25 @@ def validate_source_enrichment_candidate(
         failures.append(
             "source_enrichment.json must declare source_enrichment schema 1"
         )
-    if not receipts and report.get("operation") != SPM_ROLE_OPERATION:
+    if not context.receipts and report.get("operation") != SPM_ROLE_OPERATION:
         failures.append("source enrichment operation must add only the native SPM role")
-    parent = _mapping(report.get("parent"))
-    # A build in a folder names its parent's folder; a tagged enrichment named
-    # its parent by tag, and is still read as it was published.
-    expected_parent = (parent_reference if build_folder else _tag_parent_reference)(
-        lineage_build_id, dataset_sha256=lineage_dataset_sha256, files=lineage_files
-    )
-    if parent != expected_parent:
-        failures.append(
-            "source enrichment parent must match the pinned national default identity"
-            if receipts
-            else "source enrichment parent must match the reviewed BuildP identity"
-        )
-    for name, expected in lineage_files.items():
-        path = release_dir / name
-        if not path.is_file() or sha256_file(path) != expected:
-            failures.append(f"inherited {name} must preserve the reviewed parent bytes")
-    diagnostics = _json(release_dir / "calibration_diagnostics.json", failures)
-    if (
-        type(diagnostics.get("schema_version")) is not int
-        or diagnostics.get("schema_version") != 5
-    ):
-        failures.append("inherited calibration_diagnostics must retain schema 5")
-    if receipts:
-        if report.get("added_variables") != _receipt_added_variables():
-            failures.append(
-                "added_variables must declare exactly the three reported-receipt "
-                "bool inputs, in their append order"
-            )
-    elif report.get("added_variable") != {
-        "name": ROLE_VARIABLE,
-        "entity": "person",
-        "dtype": "bool",
-        "age_gate_applied": False,
-    }:
-        failures.append(
-            "added_variable must declare the person bool primitive before age gate"
-        )
-    dataset = _mapping(report.get("dataset"))
-    filename = dataset.get("filename")
-    if (
-        not isinstance(filename, str)
-        or Path(filename).name != filename
-        or not (filename.endswith(".h5"))
-    ):
+    return failures
+
+
+def _dataset_file_failures(
+    context: SourceEnrichmentContext,
+) -> tuple[list[str], bool]:
+    """``dataset.filename``'s failures, and whether the H5 sits in the release
+    folder, which stops every later check of the folder."""
+    failures: list[str] = []
+    receipts, build_folder = context.receipts, context.build_folder
+    filename = context.filename
+    if filename is None:
         failures.append("source enrichment dataset.filename must be a bare H5 filename")
-        filename = None
     # A build declares its release's dataset file, so a receipt donor's H5 can
     # never be the national release's; a tagged donor kept its own root name.
     expected_filename = (
-        US_RELEASE_DATASET_FILES[lineage_release_id]
+        US_RELEASE_DATASET_FILES[context.lineage_release_id]
         if build_folder
         else TAGGED_RECEIPT_DATASET_FILENAME
         if receipts
@@ -744,11 +837,11 @@ def validate_source_enrichment_candidate(
             "never over the national default's "
             + ("dataset file" if build_folder else "root file")
             if receipts
-            else f"a native SPM role enrichment of {lineage_release_id} publishes "
-            f"its H5 as {expected_filename}"
+            else f"a native SPM role enrichment of {context.lineage_release_id} "
+            f"publishes its H5 as {expected_filename}"
         )
     if filename:
-        release_local_h5 = release_dir / filename
+        release_local_h5 = context.release_dir / filename
         if release_local_h5.exists() or release_local_h5.is_symlink():
             # The publisher treats release-local files as release-dir uploads
             # and suppresses their root uploads, even when the bytes match.
@@ -757,117 +850,21 @@ def validate_source_enrichment_candidate(
                 f"source enrichment rejects release-local H5 {filename}; "
                 "the native dataset must exist only in artifact_root"
             )
-            raise ReleaseContractError(release_dir, failures)
-    candidate = Path(artifact_root) / filename if artifact_root and filename else None
-    if parent_h5 is None or candidate is None:
-        failures.append(
-            "source enrichment requires parent_h5 and artifact_root for exact H5 verification"
-        )
-    elif not Path(parent_h5).is_file() or not candidate.is_file():
-        failures.append("source enrichment parent and candidate H5 files must exist")
-    else:
-        if sha256_file(parent_h5) != lineage_dataset_sha256:
-            failures.append(
-                "parent H5 SHA256 differs from the pinned national default"
-                if receipts
-                else "parent H5 SHA256 differs from reviewed BuildP"
-            )
-        if candidate.resolve() == Path(parent_h5).resolve():
-            failures.append("source enrichment must create a NEW H5")
-        if sha256_file(candidate) != dataset.get("sha256"):
-            failures.append("candidate H5 SHA256 differs from source enrichment report")
-        try:
-            comparison = (
-                compare_boolean_append(Path(parent_h5), candidate, _receipt_plan())
-                if receipts
-                else compare_h5_enrichment(Path(parent_h5), candidate)
-            )
-            if report.get("preservation") != comparison:
-                failures.append(
-                    "preservation report differs from actual exhaustive H5 comparison"
-                )
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            failures.append(f"exact H5 preservation failed: {exc}")
-    if _mapping(build.get("dataset")) != dataset:
-        failures.append("build manifest dataset must match the new H5 identity")
-    calibration = _mapping(build.get("calibration"))
-    if calibration != {
-        "mode": "inherited",
-        "parent_build_id": lineage_build_id,
-        "diagnostics_sha256": lineage_files["calibration_diagnostics.json"],
-        "diagnostics_schema_version": 5,
-    }:
-        failures.append(
-            "build calibration must explicitly inherit schema-5 parent evidence"
-        )
-    if receipts:
-        _check_receipt_qualification(release_dir, report, candidate, failures)
-        required_artifacts = {
-            *lineage_files,
-            SOURCE_ENRICHMENT_FILE,
-            RECEIPT_QUALIFICATION_FILE,
-        }
-    else:
-        source = _mapping(report.get("source"))
-        for field, expected_name in (
-            ("person_evidence", SOURCE_EVIDENCE_FILE),
-            ("provenance", SOURCE_PROVENANCE_FILE),
-        ):
-            name = source.get(f"{field}_filename")
-            path = release_dir / expected_name
-            if (
-                name != expected_name
-                or not path.is_file()
-                or sha256_file(path) != source.get(f"{field}_sha256")
-            ):
-                failures.append(
-                    f"source enrichment {field} must bind the immutable {expected_name}"
-                )
-        evidence_path = release_dir / SOURCE_EVIDENCE_FILE
-        if (
-            not evidence_path.is_file()
-            or sha256_file(evidence_path) != SOURCE_EVIDENCE_SHA256
-        ):
-            failures.append(
-                "source evidence must match the independently reviewed Census-derived person table"
-            )
-        provenance = _json(release_dir / SOURCE_PROVENANCE_FILE, failures)
-        _check_source_provenance(provenance, failures)
-        if report.get("reconciliation") != provenance:
-            failures.append(
-                "source enrichment reconciliation must equal source provenance"
-            )
-        if (
-            candidate
-            and candidate.is_file()
-            and (release_dir / SOURCE_EVIDENCE_FILE).is_file()
-        ):
-            try:
-                counts = _check_person_evidence(
-                    release_dir / SOURCE_EVIDENCE_FILE, candidate
-                )
-                if any(provenance.get(key) != value for key, value in counts.items()):
-                    failures.append(
-                        "source provenance coverage differs from actual person evidence"
-                    )
-            except (ValueError, KeyError, OSError, TypeError) as exc:
-                failures.append(f"native source evidence reconciliation failed: {exc}")
-        required_artifacts = {
-            *PARENT_FILES,
-            SOURCE_ENRICHMENT_FILE,
-            SOURCE_EVIDENCE_FILE,
-            SOURCE_PROVENANCE_FILE,
-        }
-    artifacts = _mapping(manifest.get("artifacts"))
-    annual_artifacts = annual_extension.additional_artifacts if annual_extension else {}
-    revision = annual_extension.revision if annual_extension else release_dir.name
-    by_path = {}
+            return failures, True
+    return failures, False
+
+
+def _artifact_list_failures(context: SourceEnrichmentContext) -> list[str]:
+    """Each listed artifact's path, repository, tag or role and bytes; the
+    required artifacts; and the one native H5 the national default selects."""
+    failures: list[str] = []
+    manifest, artifacts = context.manifest, context.artifacts
+    annual_artifacts, filename = context.annual_artifacts, context.filename
+    by_path: dict[str, Mapping] = {}
     for key, raw in artifacts.items():
         entry = _mapping(raw)
         path = entry.get("path")
-        if not isinstance(path, str) or (
-            key not in annual_artifacts and Path(path).name != path
-        ):
+        if not context._bare_path(key, path):
             failures.append(
                 f"source enrichment artifact {key} must use a bare filename"
             )
@@ -875,7 +872,7 @@ def validate_source_enrichment_candidate(
         if path in by_path:
             failures.append(f"source enrichment duplicate artifact path {path}")
         by_path[path] = entry
-        if build_folder:
+        if context.build_folder:
             if entry.get("repo_id") != REPO_ID:
                 failures.append(
                     f"source enrichment artifact {key} must be in {REPO_ID}"
@@ -896,16 +893,18 @@ def validate_source_enrichment_candidate(
                     "build-folder publisher adds the build's manifests and checksum "
                     "file itself"
                 )
-        elif entry.get("repo_id") != REPO_ID or entry.get("revision") != revision:
+        elif (
+            entry.get("repo_id") != REPO_ID or entry.get("revision") != context.revision
+        ):
             failures.append(
                 f"source enrichment artifact {key} must pin the new repo/tag"
             )
         local = (
             annual_artifacts[key]
             if key in annual_artifacts
-            else candidate
+            else context.candidate
             if path == filename
-            else release_dir / path
+            else context.release_dir / path
         )
         if (
             local is None
@@ -913,7 +912,7 @@ def validate_source_enrichment_candidate(
             or sha256_file(local) != entry.get("sha256")
         ):
             failures.append(f"source enrichment artifact {key} hash/file mismatch")
-    if not required_artifacts.issubset(by_path):
+    if not context.required_artifacts.issubset(by_path):
         failures.append(
             "release manifest must list every inherited and source enrichment artifact"
         )
@@ -926,6 +925,7 @@ def validate_source_enrichment_candidate(
         or native_artifact.get("kind") != "microdata"
     ):
         failures.append("default_datasets.national must select the enriched native H5")
+    annual_extension = context.annual_extension
     if (
         len(
             [
@@ -943,9 +943,214 @@ def validate_source_enrichment_candidate(
         failures.append(
             "source enrichment must deliver exactly one native H5 microdata artifact"
         )
-    compatibility = _mapping(report.get("compatibility"))
+    return failures
+
+
+def check_release_layout(context: SourceEnrichmentContext) -> list[str]:
+    """The folder's manifests and layout: its reads, release type, schema,
+    build naming, operation and dataset file, and the artifacts its release
+    manifest lists.
+
+    An annual projection extension that does not validate, or an H5 inside
+    the release folder, is the only failure reported after it.
+    """
+    if context.annual_error is not None:
+        return [context.annual_failure]
+    failures = _release_identity_failures(context)
+    dataset_failures, stop = _dataset_file_failures(context)
+    failures.extend(dataset_failures)
+    if stop:
+        return failures
+    failures.extend(_artifact_list_failures(context))
+    return failures
+
+
+def check_parent_pins(context: SourceEnrichmentContext) -> list[str]:
+    """The parent reference, the inherited files' bytes and the inherited
+    calibration diagnostics' schema all match the lineage's pinned parent."""
+    failures: list[str] = []
+    receipts, lineage_files = context.receipts, context.lineage_files
+    parent = _mapping(context.report.get("parent"))
+    # A build in a folder names its parent's folder; a tagged enrichment named
+    # its parent by tag, and is still read as it was published.
+    expected_parent = (
+        parent_reference if context.build_folder else _tag_parent_reference
+    )(
+        context.lineage_build_id,
+        dataset_sha256=context.lineage_dataset_sha256,
+        files=lineage_files,
+    )
+    if parent != expected_parent:
+        failures.append(
+            "source enrichment parent must match the pinned national default identity"
+            if receipts
+            else "source enrichment parent must match the reviewed BuildP identity"
+        )
+    for name, expected in lineage_files.items():
+        path = context.release_dir / name
+        if not path.is_file() or sha256_file(path) != expected:
+            failures.append(f"inherited {name} must preserve the reviewed parent bytes")
+    diagnostics = _json(context.release_dir / "calibration_diagnostics.json", failures)
+    if (
+        type(diagnostics.get("schema_version")) is not int
+        or diagnostics.get("schema_version") != 5
+    ):
+        failures.append("inherited calibration_diagnostics must retain schema 5")
+    return failures
+
+
+def check_added_columns(context: SourceEnrichmentContext) -> list[str]:
+    """``source_enrichment.json`` declares exactly the columns its operation
+    adds: the three reported-receipt inputs, or the native SPM role."""
+    report = context.report
+    if context.receipts:
+        if report.get("added_variables") != _receipt_added_variables():
+            return [
+                "added_variables must declare exactly the three reported-receipt "
+                "bool inputs, in their append order"
+            ]
+        return []
+    if report.get("added_variable") != {
+        "name": ROLE_VARIABLE,
+        "entity": "person",
+        "dtype": "bool",
+        "age_gate_applied": False,
+    }:
+        return ["added_variable must declare the person bool primitive before age gate"]
+    return []
+
+
+def check_preservation(context: SourceEnrichmentContext) -> list[str]:
+    """The parent and candidate H5 files are the pinned parent and a new
+    file, and an exhaustive comparison of the two equals the report's
+    preservation record; the build manifest names the new H5 and inherits the
+    parent's calibration."""
+    from microcosm.data.h5_boolean_append import compare_boolean_append
+    from microcosm.data.h5_enrichment import compare_h5_enrichment
+
+    failures: list[str] = []
+    receipts, parent_h5 = context.receipts, context.parent_h5
+    candidate, dataset, report = context.candidate, context.dataset, context.report
+    if parent_h5 is None or candidate is None:
+        failures.append(
+            "source enrichment requires parent_h5 and artifact_root for exact H5 verification"
+        )
+    elif not parent_h5.is_file() or not candidate.is_file():
+        failures.append("source enrichment parent and candidate H5 files must exist")
+    else:
+        if sha256_file(parent_h5) != context.lineage_dataset_sha256:
+            failures.append(
+                "parent H5 SHA256 differs from the pinned national default"
+                if receipts
+                else "parent H5 SHA256 differs from reviewed BuildP"
+            )
+        if candidate.resolve() == parent_h5.resolve():
+            failures.append("source enrichment must create a NEW H5")
+        if sha256_file(candidate) != dataset.get("sha256"):
+            failures.append("candidate H5 SHA256 differs from source enrichment report")
+        try:
+            comparison = (
+                compare_boolean_append(parent_h5, candidate, _receipt_plan())
+                if receipts
+                else compare_h5_enrichment(parent_h5, candidate)
+            )
+            if report.get("preservation") != comparison:
+                failures.append(
+                    "preservation report differs from actual exhaustive H5 comparison"
+                )
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            failures.append(f"exact H5 preservation failed: {exc}")
+    build = context.build
+    if _mapping(build.get("dataset")) != dataset:
+        failures.append("build manifest dataset must match the new H5 identity")
+    calibration = _mapping(build.get("calibration"))
+    if calibration != {
+        "mode": "inherited",
+        "parent_build_id": context.lineage_build_id,
+        "diagnostics_sha256": context.lineage_files["calibration_diagnostics.json"],
+        "diagnostics_schema_version": 5,
+    }:
+        failures.append(
+            "build calibration must explicitly inherit schema-5 parent evidence"
+        )
+    return failures
+
+
+def check_receipt_qualification(context: SourceEnrichmentContext) -> list[str]:
+    """A reported-receipt enrichment's qualification receipt binds this
+    release, its parent and its H5 (:func:`_check_receipt_qualification`).
+    Nothing to check for the native SPM role lane."""
+    if not context.receipts:
+        return []
+    failures: list[str] = []
+    _check_receipt_qualification(
+        context.release_dir, context.report, context.candidate, failures
+    )
+    return failures
+
+
+def check_spm_role_evidence(context: SourceEnrichmentContext) -> list[str]:
+    """The native SPM role lane's source evidence: the reviewed person table
+    and provenance, bound by the report, reconciled with each other and with
+    the candidate H5's persons. Nothing to check for a reported-receipt
+    enrichment."""
+    if context.receipts:
+        return []
+    failures: list[str] = []
+    release_dir, report, candidate = (
+        context.release_dir,
+        context.report,
+        context.candidate,
+    )
+    source = _mapping(report.get("source"))
+    for field, expected_name in (
+        ("person_evidence", SOURCE_EVIDENCE_FILE),
+        ("provenance", SOURCE_PROVENANCE_FILE),
+    ):
+        name = source.get(f"{field}_filename")
+        path = release_dir / expected_name
+        if (
+            name != expected_name
+            or not path.is_file()
+            or sha256_file(path) != source.get(f"{field}_sha256")
+        ):
+            failures.append(
+                f"source enrichment {field} must bind the immutable {expected_name}"
+            )
+    evidence_path = release_dir / SOURCE_EVIDENCE_FILE
+    if (
+        not evidence_path.is_file()
+        or sha256_file(evidence_path) != SOURCE_EVIDENCE_SHA256
+    ):
+        failures.append(
+            "source evidence must match the independently reviewed Census-derived person table"
+        )
+    provenance = _json(release_dir / SOURCE_PROVENANCE_FILE, failures)
+    _check_source_provenance(provenance, failures)
+    if report.get("reconciliation") != provenance:
+        failures.append("source enrichment reconciliation must equal source provenance")
+    if candidate and candidate.is_file() and evidence_path.is_file():
+        try:
+            counts = _check_person_evidence(evidence_path, candidate)
+            if any(provenance.get(key) != value for key, value in counts.items()):
+                failures.append(
+                    "source provenance coverage differs from actual person evidence"
+                )
+        except (ValueError, KeyError, OSError, TypeError) as exc:
+            failures.append(f"native source evidence reconciliation failed: {exc}")
+    return failures
+
+
+def check_compatibility_status(context: SourceEnrichmentContext) -> list[str]:
+    """The report's compatibility status. A pending candidate claims no
+    compatibility, and fails when compatibility is required; a passed one
+    delivers its compatibility receipt, which the native loader qualification
+    is run again to confirm (:func:`_check_compatibility`)."""
+    failures: list[str] = []
+    manifest = context.manifest
+    compatibility = _mapping(context.report.get("compatibility"))
     if compatibility.get("status") == "pending":
-        if require_compatibility:
+        if context.require_compatibility:
             failures.append(
                 "source enrichment compatibility is pending; run real candidate-wheel native loader qualification"
             )
@@ -975,35 +1180,108 @@ def validate_source_enrichment_candidate(
                 "against is recorded at certification, beside the claim"
             )
     elif compatibility.get("status") == "passed":
-        if COMPATIBILITY_FILE not in by_path:
+        if COMPATIBILITY_FILE not in context.by_path:
             failures.append(
                 "release manifest must deliver the native compatibility receipt"
             )
+        extension = context.annual_extension
         _check_compatibility(
-            release_dir,
+            context.release_dir,
             manifest,
             compatibility,
-            candidate,
-            require_compatibility,
-            compatibility_wheels,
+            context.candidate,
+            context.require_compatibility,
+            context.compatibility_wheels,
             failures,
-            annual_revision=annual_extension.revision if annual_extension else None,
-            native_inputs=RECEIPT_NATIVE_INPUTS if receipts else None,
+            annual_revision=extension.revision if extension else None,
+            native_inputs=RECEIPT_NATIVE_INPUTS if context.receipts else None,
         )
     else:
         failures.append(
             "source enrichment compatibility status must be pending or passed"
         )
-    if require_compatibility and receipts:
-        _check_receipt_producers(build, release_dir, failures)
-    elif require_compatibility:
+    return failures
+
+
+def check_producer_identity(context: SourceEnrichmentContext) -> list[str]:
+    """When compatibility is required, the build's producer commit and
+    source files are authenticated against this checkout (for a
+    reported-receipt enrichment, the qualification receipt's too)."""
+    if not context.require_compatibility:
+        return []
+    failures: list[str] = []
+    if context.receipts:
+        _check_receipt_producers(context.build, context.release_dir, failures)
+    else:
         try:
-            _check_producer_source_identity(_mapping(build.get("code")))
+            _check_producer_source_identity(_mapping(context.build.get("code")))
         except (OSError, ValueError) as exc:
             failures.append(f"producer source identity failed: {exc}")
+    return failures
+
+
+def validate_source_enrichment_candidate(
+    release_dir: Path | str,
+    *,
+    parent_h5: Path | str | None,
+    artifact_root: Path | str | None,
+    require_compatibility: bool = False,
+    compatibility_wheels: tuple[Path | str, ...] = (),
+) -> dict:
+    """Check the inheritance contract; pending candidates cannot be published.
+
+    Unlike the standard release contract, this never treats parent diagnostics
+    as measurements of the enriched model. Both actual H5 files are mandatory:
+    a hand-written preservation receipt is not sufficient evidence.
+
+    ``source_enrichment.json``'s ``operation`` selects the reviewed lineage:
+    the native SPM role added to Build P (every other value, so an unknown
+    operation is still judged, and refused, as the role lane), or
+    :data:`RECEIPT_OPERATION`, the reported-receipt inputs added to the pinned
+    national default. The gates are the same; only the pinned parent, the
+    evidence that proves the addition and the native inputs the loader
+    qualification checks differ.
+
+    A directory named after a build-folder release
+    (:func:`~microcosm.data.contract.publishes_to_build_folder`) is a build in
+    that layout: it must be the lineage's release, name its build and its
+    parent's folder (:func:`parent_reference`), declare that release's dataset
+    file, and give each artifact a role and no revision. Any other directory is
+    an enrichment that keeps only its tag, named after its build ID, whose
+    parent is named by tag.
+
+    The checks are the eight ``check_*`` functions of this module, the
+    entries of part ``source_enrichment`` of ``us/checks.json``; this runs
+    them all, in the order their failures were always reported.
+    """
+    context = SourceEnrichmentContext.read(
+        release_dir,
+        parent_h5=parent_h5,
+        artifact_root=artifact_root,
+        require_compatibility=require_compatibility,
+        compatibility_wheels=compatibility_wheels,
+    )
+    release_dir = context.release_dir
+    if context.annual_error is not None:
+        raise ReleaseContractError(
+            release_dir, [context.annual_failure]
+        ) from context.annual_error
+    failures = _release_identity_failures(context)
+    failures.extend(check_parent_pins(context))
+    failures.extend(check_added_columns(context))
+    dataset_failures, stop = _dataset_file_failures(context)
+    failures.extend(dataset_failures)
+    if stop:
+        raise ReleaseContractError(release_dir, failures)
+    failures.extend(check_preservation(context))
+    failures.extend(check_receipt_qualification(context))
+    failures.extend(check_spm_role_evidence(context))
+    failures.extend(_artifact_list_failures(context))
+    failures.extend(check_compatibility_status(context))
+    failures.extend(check_producer_identity(context))
     if failures:
         raise ReleaseContractError(release_dir, failures)
-    return report
+    return context.report
 
 
 def _check_producer_source_identity(

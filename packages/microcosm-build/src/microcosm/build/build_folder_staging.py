@@ -5,9 +5,11 @@ local-area and UK builders write it) lists every file it publishes in its
 release manifest, with each file's role and SHA-256. :func:`stage_build_folder`
 hands those files to the emitter as one staged bundle, with the build
 manifest and two sidecars (``staged_manifest.json`` and ``sha256sums.txt``),
-under ``staged/<run ID>/`` in the repository the release's dataset registry
-entry names (``DatasetSpec.staged_bundle_repo``), or in the repository it is
-given. It uses the same bundle, hand-over and delivery record as a UK build's
+under ``staged/<run ID>/`` in the release's staging repository
+(:func:`staging_repository`: the one its dataset registry entry names,
+``DatasetSpec.staged_bundle_repo``, the US one for the reported-receipt donor
+release and the one BE's release contract names for BE's releases), or in the
+repository it is given. It uses the same bundle, hand-over and delivery record as a UK build's
 staging (:mod:`microcosm.build.staging_dataset`), so the staged manifest
 records when the bundle expires.
 
@@ -86,6 +88,7 @@ __all__ = [
     "main",
     "stage_build_folder",
     "staged_report_state",
+    "staging_repository",
 ]
 
 #: The delivery record written into the sidecar folder in every mode.
@@ -268,17 +271,47 @@ def _report_state(
     return "same_report" if staged_sha256 == report_sha256 else "other_report"
 
 
+def staging_repository(release: str) -> str:
+    """The repository a release's staged bundles go to.
+
+    The registry entry's ``staged_bundle_repo``, when the registry has one
+    for ``release``. The reported-receipt donor release has none: its
+    bundles go to the US staging repository, the US national release's
+    ``staged_bundle_repo``. Nor have BE's releases: theirs go to the
+    staging repository BE's release contract names (``hf.staging_repo``).
+
+    Raises:
+        ValueError: Any other release, naming the option that gives the
+            repository (``--repo-id``).
+    """
+
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.data.contract import (
+        US_NATIONAL_RELEASE_ID,
+        US_RECEIPT_DONOR_RELEASE_ID,
+        is_be_release,
+    )
+
+    try:
+        return spec_for_release(release).staged_bundle_repo
+    except ValueError as error:
+        if release == US_RECEIPT_DONOR_RELEASE_ID:
+            return spec_for_release(US_NATIONAL_RELEASE_ID).staged_bundle_repo
+        if is_be_release(release):
+            contract = load_country_spec("be").release_contract
+            if contract is not None:
+                return contract.staging_repo
+        raise ValueError(
+            f"{error} Name the bundle's repository (--repo-id)."
+        ) from error
+
+
 def _destination(release: str, repository: str | None) -> str:
     if repository is not None:
         if not repository.strip():
             raise ValueError("the repository named for the bundle is empty.")
         return repository
-    try:
-        return spec_for_release(release).staged_bundle_repo
-    except ValueError as error:
-        raise ValueError(
-            f"{error} Name the bundle's repository (--repo-id)."
-        ) from error
+    return staging_repository(release)
 
 
 def staged_report_state(
@@ -287,14 +320,15 @@ def staged_report_state(
     """What ``staged/<run ID>/`` holds, compared with this verified build folder.
 
     Reads ``staged/<run ID>/staged_manifest.json`` from ``repository``, else
-    from the release's ``staged_bundle_repo``: ``same_report`` when it names
+    from the release's staging repository (:func:`staging_repository`):
+    ``same_report`` when it names
     this folder's release and build and lists the folder's verification
     report digest (``files["verification_report.json"].sha256``),
     ``other_report`` when it names this build with another report (the build
     was verified again), and ``absent`` when it cannot be read or names
     another build, whose bundle the emitter's own check refuses
     (``REMOTE_DIFFERS``). Raises ``ValueError`` for an unsafe run ID, an
-    unverified folder or a release with no registry entry and no
+    unverified folder or a release with no staging repository and no
     ``repository``.
     """
 
@@ -399,8 +433,8 @@ def stage_build_folder(
     set, the sidecars are written and the bundle is recorded as
     ``local_only`` (``emitter`` may then be None).
 
-    Otherwise the bundle goes to ``repository``, else the release's
-    ``staged_bundle_repo``. When ``staged/<run ID>/`` there already holds this
+    Otherwise the bundle goes to ``repository``, else the release's staging
+    repository (:func:`staging_repository`). When ``staged/<run ID>/`` there already holds this
     build with the folder's report (:func:`staged_report_state`) and the
     sidecar folder's delivery record covers the bundle, that record is
     returned and nothing is handed over; without such a record the bundle is
@@ -587,7 +621,9 @@ def _parser() -> argparse.ArgumentParser:
         "--repo-id",
         help=(
             "The Hugging Face dataset repository that receives the bundle "
-            "(default: the release's staged_bundle_repo in the dataset registry)."
+            "(default: the release's staging repository: its staged_bundle_repo "
+            "in the dataset registry, the US one for the reported-receipt donor "
+            "release, BE's release contract's for BE's releases)."
         ),
     )
     parser.add_argument(

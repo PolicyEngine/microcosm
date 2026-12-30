@@ -23,9 +23,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from microcosm.diagnostics import (
-    RELEASE_CANDIDACY_PARTS,
     CheckResultsV1,
     VerificationReportV1,
+    release_candidacy_part,
 )
 
 #: The promotion part of each release whose builds are verified, and the
@@ -176,7 +176,7 @@ def verify_folder(
     manifest_path = release_dir / "release_manifest.json"
     manifest = json.loads(manifest_path.read_text())
     country, scope, promotion_part = _RELEASE_PARTS[manifest["release"]]
-    deciding_part = RELEASE_CANDIDACY_PARTS[manifest["release"]]
+    deciding_part = release_candidacy_part(manifest["release"])
     repository = next(iter(manifest["artifacts"].values()))["repo_id"]
     if scope == "national":
         selection = certified_against or ("pinned" if reference_pinned else "current")

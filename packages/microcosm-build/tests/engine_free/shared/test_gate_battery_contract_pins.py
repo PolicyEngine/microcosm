@@ -977,12 +977,14 @@ class TestCheckResultsMirrors:
         from microcosm.build.gate_battery import part_manifest
 
         assert set(data_contract._BUILD_MANIFEST_CHECK_PARTS) == {
-            "microcosm-us-2024-national",
-            "microcosm-us-2024-local",
-            "microcosm-uk-2024-25-national",
-            "microcosm-uk-2024-25-dense",
+            ("microcosm-us-2024-national", None),
+            ("microcosm-us-2024-national", "source_enrichment"),
+            ("microcosm-us-2024-receipt-donor", "source_enrichment"),
+            ("microcosm-us-2024-local", None),
+            ("microcosm-uk-2024-25-national", None),
+            ("microcosm-uk-2024-25-dense", None),
         }
-        for release, parts in data_contract._BUILD_MANIFEST_CHECK_PARTS.items():
+        for (release, _), parts in data_contract._BUILD_MANIFEST_CHECK_PARTS.items():
             gates = load_country_spec(self._country(release)).gates
             for part in parts:
                 # part_manifest raises ValueError for a part the file lacks.
@@ -1027,24 +1029,45 @@ class TestCheckResultsMirrors:
     ) -> None:
         preflight = "preflight_uk_local_release_candidate.py"
         us_national = "build_us_fiscal_refresh_release.py"
+        # Both source-enrichment tools record the part their shared end
+        # runs (tracker task 3.1 · 10).
+        from microcosm.build.us_runtime.source_enrichment_publication import (
+            SOURCE_ENRICHMENT_PART,
+        )
+
         written = {
-            "microcosm-us-2024-national": (
+            ("microcosm-us-2024-national", None): (
                 self._tool_constant(us_national, "US_NATIONAL_PART"),
                 self._tool_constant(us_national, "US_NATIONAL_RELEASE_PART"),
             ),
-            "microcosm-us-2024-local": (
+            ("microcosm-us-2024-national", "source_enrichment"): (
+                SOURCE_ENRICHMENT_PART,
+            ),
+            ("microcosm-us-2024-receipt-donor", "source_enrichment"): (
+                SOURCE_ENRICHMENT_PART,
+            ),
+            ("microcosm-us-2024-local", None): (
                 self._tool_constant("build_us_acs_local_release.py", "US_LOCAL_PART"),
             ),
-            "microcosm-uk-2024-25-national": self._tool_constant(
+            ("microcosm-uk-2024-25-national", None): self._tool_constant(
                 "certify_build.py", "UK_NATIONAL_BUILD_MANIFEST_PARTS"
             ),
-            "microcosm-uk-2024-25-dense": (
+            ("microcosm-uk-2024-25-dense", None): (
                 *self._tool_constant(preflight, "BUILD_CHECK_PARTS"),
                 self._tool_constant(preflight, "LOCAL_RELEASE_PART"),
             ),
         }
 
         assert dict(data_contract._BUILD_MANIFEST_CHECK_PARTS) == written
+
+    def test_the_contract_s_source_enrichment_release_type_mirrors_its_module(
+        self,
+    ) -> None:
+        from microcosm.data.source_enrichment import SOURCE_ENRICHMENT_RELEASE_TYPE
+
+        assert data_contract._SOURCE_ENRICHMENT_RELEASE_TYPE == (
+            SOURCE_ENRICHMENT_RELEASE_TYPE
+        )
 
     def test_the_contract_s_check_results_file_name_mirrors_the_runner(
         self,
@@ -1061,5 +1084,5 @@ class TestCheckResultsMirrors:
         assert set(RELEASE_CANDIDACY_PARTS) == set(
             data_contract._BUILD_MANIFEST_CHECK_PARTS
         )
-        for release, part in RELEASE_CANDIDACY_PARTS.items():
-            assert part in data_contract._BUILD_MANIFEST_CHECK_PARTS[release], release
+        for key, part in RELEASE_CANDIDACY_PARTS.items():
+            assert part in data_contract._BUILD_MANIFEST_CHECK_PARTS[key], key

@@ -201,11 +201,46 @@ def test_report_release_candidate_refuses_an_unknown_release() -> None:
     no value."""
 
     assert diagnostics.RELEASE_CANDIDACY_PARTS == {
-        US_NATIONAL: "national_release",
-        US_LOCAL: "local",
-        UK_NATIONAL: "national_release",
-        UK_LOCAL: "local",
+        (US_NATIONAL, None): "national_release",
+        (US_NATIONAL, "source_enrichment"): "source_enrichment",
+        ("microcosm-us-2024-receipt-donor", "source_enrichment"): "source_enrichment",
+        (US_LOCAL, None): "local",
+        (UK_NATIONAL, None): "national_release",
+        (UK_LOCAL, None): "local",
     }
     parts = _parts("us", _part("us", "national"), _part("us", "national_release"))
     with pytest.raises(ValueError, match="'microcosm-us-2024-evidence'"):
         diagnostics.report_release_candidate("microcosm-us-2024-evidence", parts)
+    # The receipt donor's builds are source enrichments only.
+    with pytest.raises(ValueError, match="'microcosm-us-2024-receipt-donor'"):
+        diagnostics.report_release_candidate("microcosm-us-2024-receipt-donor", parts)
+
+
+@pytest.mark.parametrize(
+    ("release", "release_type", "deciding"),
+    [
+        (US_NATIONAL, None, "national_release"),
+        (US_NATIONAL, "calibration", "national_release"),
+        (US_NATIONAL, "source_enrichment", "source_enrichment"),
+        ("microcosm-us-2024-receipt-donor", "source_enrichment", "source_enrichment"),
+        ("microcosm-us-2024-receipt-donor", None, None),
+        (US_LOCAL, "source_enrichment", "local"),
+    ],
+)
+def test_the_release_type_selects_the_deciding_part(
+    release: str, release_type: str | None, deciding: str | None
+) -> None:
+    """A source enrichment's builds are decided by the part its tool runs
+    (tracker task 3.1 · 10); every other ``release_type`` by the release's
+    own part."""
+
+    assert diagnostics.release_candidacy_part(release, release_type) == deciding
+    if deciding is None:
+        return
+    candidate = _parts("us", _part("us", deciding))
+    assert (
+        diagnostics.report_release_candidate(
+            release, candidate, release_type=release_type
+        )
+        is True
+    )

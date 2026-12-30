@@ -86,7 +86,9 @@ change which file is published.
 ## Build and validate a local candidate
 
 Use the repository's installed environment. These commands do not fetch data,
-calibrate, or publish. Populate the source cache through the existing pinned
+calibrate, or publish; given the compatibility wheels, the tool goes on to
+certify, verify, stage and upload the build
+([One run](#one-run-certify-verify-stage-and-upload)). Populate the source cache through the existing pinned
 Census source acquisition pipeline, or supply its directory explicitly.
 The parent evidence directory contains the original `release_manifest.json`,
 `build_manifest.json`, `calibration_diagnostics.json`, and
@@ -127,7 +129,79 @@ producer commit before certification; do not edit a dirty receipt to say clean.
 The producer also records Python, HDF5, NumPy, pandas, h5py, PyTables, and data
 package versions so serialization can be reproduced in the same runtime.
 
+## One run: certify, verify, stage and upload
+
+Given each compatibility wheel certification requires, the tool goes on from
+the pending candidate:
+
+```bash
+python tools/build_us_spm_role_enrichment.py \
+  --parent-h5 /path/to/certified/populace_us_2024.h5 \
+  --parent-release-dir /path/to/buildp-release-source-receipts \
+  --source-cache /path/to/pinned/census-person-csvs \
+  --reference-evidence-csv /path/to/source-spm-person-independence-private.csv \
+  --output-dir /path/to/new-candidate \
+  --release-id populace-us-2024-buildp-spm-role-REVIEWED-NEW-ID \
+  --compatibility-wheel /path/to/policyengine_us-EXACT.whl \
+  --compatibility-wheel /path/to/policyengine_core-EXACT.whl \
+  --compatibility-wheel /path/to/policyengine-EXACT.whl \
+  --compatibility-wheel /path/to/spm_calculator-EXACT.whl
+```
+
+Giving the wheels uploads the build: give them only once publication is
+authorized (next section). Before it builds the candidate, the tool checks
+that the builder's own `HF_TOKEN` can write `policyengine/populace-us` and,
+unless `--no-staging` is given, the US staging repository, and stops, naming
+each repository it cannot write. Then it:
+
+1. runs the release contract's checks of the candidate as part
+   `source_enrichment` of `packages/microcosm-build/src/microcosm/build/us/checks.json`.
+   Stage `source_enrichment.candidate` holds six entries, run on the pending
+   candidate: the release layout, the parent pins, the added columns, the H5
+   preservation, the qualification receipt (reported-receipt enrichments
+   only, condition `receipt_operation`) and the SPM role source evidence
+   (native SPM role enrichments only, condition `spm_role_operation`);
+2. certifies the candidate, as `--certify` does, into
+   `<output-dir>/certified/releases/microcosm-us-2024-national/`;
+3. runs stage `source_enrichment.certified` on the certified folder: the
+   compatibility entry, which runs the native loader qualification again with
+   the wheels, and the producer-identity entry. It writes the part's results
+   to `<output-dir>/check_results.json`;
+4. records the part's policy digest in the certified build manifest's
+   `code.check_parts`;
+5. runs `microcosm-verify-release-build` on the certified folder with
+   `--checks build=<mode> promotion=skip`, then `microcosm-stage-release-build`
+   (unless `--no-staging`), then, only when the report's build group passed
+   and it names a release candidate, `microcosm-publish-release-build` with
+   `--parent-h5` and the wheels.
+
+`--checks` sets the mode the part runs in: `enforce` (the default) stops at
+the first stage with a blocking entry, before certification when it is the
+candidate's; `report` records every result and leaves the decision to the
+verification report's build group. A source enrichment runs no promotion
+part, so its report's promotion group is skipped and the report's verdict is
+`failed`; its build group decides the upload. The release contract checks the
+uploaded build's `check_results.json` and `verification_report.json` as it
+checks every verified build's: their one part is `source_enrichment`, and the
+build group passed. The upload lists the build in `releases.json` without
+making it current. A person makes it current, after the checks below, with
+`microcosm-promote-release-build --forced-reason "<why>"`.
+
+The tool prints the candidate's release, build, dataset and compatibility, and
+under `finished` the report's verdict, the run ID the build was staged under,
+whether it was uploaded and whether it is current; when a step failed, what
+failed and the commands of the steps left undone. It exits 0 when the build
+was uploaded (or, without wheels, left pending), 1 when the verification
+report kept it from upload (its staged bundle still holds the report), and 2
+when the start check, a blocking entry, certification or a command refused
+or failed.
+
 ## Actual compatibility, preflight, and authorized publication
+
+The tool does the steps below itself when given the wheels
+([One run](#one-run-certify-verify-stage-and-upload)); the commands below do
+them one at a time, for a candidate built without the wheels, with no
+verification report.
 
 Install the actual country, Core, wrapper, and `spm-calculator` wheels in an
 isolated qualification environment. These may be local candidate wheels; prior

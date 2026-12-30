@@ -12,6 +12,16 @@ national and dense releases (`microcosm-us-2024-national`, `microcosm-us-2024-lo
 releases are not verified. Every other release is uploaded and
 promoted as [the release contract](release-contract.md#promotion) describes.
 
+A source-enrichment build of `microcosm-us-2024-national` or
+`microcosm-us-2024-receipt-donor` is verified too: its tool runs part
+`source_enrichment`, verifies the certified folder with `--checks
+promotion=skip`, stages it and uploads it when the report's build group
+passed. Its report does not decide its upload or promotion as the rules
+below describe: the build is uploaded and promoted as before, so it becomes
+current only through `microcosm-promote-release-build --forced-reason`
+([the native SPM role runbook](us-native-spm-role-source-enrichment.md),
+[the reported-receipt runbook](us-reported-receipt-source-enrichment.md)).
+
 The code is in `microcosm.build.release_publication`: `verified_build` reads
 and checks a local folder's report, `publish_release_build` applies the
 upload's rules and `promote_build` the promotion's.
