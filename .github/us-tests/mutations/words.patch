@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_projection_acceptance.py
+# rule: the validator's own words stay out
+--- a/tools/us_annual_projection_runtime.py
++++ b/tools/us_annual_projection_runtime.py
+@@ -234,7 +234,7 @@
+             comparison["checks"] = measures.check_household_measures(sidecar, ids, year)
+         except measures.HouseholdMeasuresError as error:
+             faults = [
+-                fault for sign, fault in _MEASURES_FAULTS.items() if sign in str(error)
++                str(error) for sign, fault in _MEASURES_FAULTS.items() if sign in str(error)
+             ]
+             raise ValueError(
+                 "Invalid household measures"

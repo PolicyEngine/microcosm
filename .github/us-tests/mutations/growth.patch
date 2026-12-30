@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_projection_acceptance.py
+# rule: a family that keeps the old names can grow
+--- a/tools/us_annual_projection_acceptance.py
++++ b/tools/us_annual_projection_acceptance.py
+@@ -507,7 +507,7 @@
+             key = (
+                 SOCIAL_SECURITY_COLUMNS.get(name, name) if entity == "person" else name
+             )
+-            expected = "float64" if key in uprated else base
++            expected = "float64" if name in uprated else base
+             if stored != expected:
+                 wrong.append(f"{entity}.{name} is {stored}, expected {expected}")
+             elif stored != base:

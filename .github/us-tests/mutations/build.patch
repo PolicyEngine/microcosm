@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_projection_acceptance.py
+# rule: the base's build record names the base's columns
+--- a/tools/us_annual_projection_acceptance.py
++++ b/tools/us_annual_projection_acceptance.py
+@@ -417,7 +417,7 @@
+         if field in dataset and dataset[field] != actual:
+             raise ValueError(f"Base build dataset.{field} differs from the H5")
+     for record in (dataset, release["artifacts"][base["dataset"]]):
+-        for field in ("rows", "columns", "dtypes"):
++        for field in ("rows", "dtypes"):
+             if field in record and record[field] != schema[field]:
+                 raise ValueError(f"Base build's declared {field} differ from the H5")
+ 

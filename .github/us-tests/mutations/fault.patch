@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_projection_acceptance.py
+# rule: each kind of fault has its words
+--- a/tools/us_annual_projection_runtime.py
++++ b/tools/us_annual_projection_runtime.py
+@@ -211,7 +211,6 @@
+     "carry year": "another year",
+     "non-finite": "values that aren't finite",
+     "have gross_income": "gross income that differs from its parts",
+-    "have net_income": "net income that differs from its parts",
+ }
+ 
+ 

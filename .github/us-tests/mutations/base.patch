@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_projection_acceptance.py
+# rule: a renamed column counts as the base's
+--- a/tools/us_annual_projection_acceptance.py
++++ b/tools/us_annual_projection_acceptance.py
+@@ -549,7 +549,7 @@
+             or name in SOCIAL_SECURITY_COLUMNS.values()
+         ]
+         columns = _comparison_columns(schema["columns"])
+-        if original is not None and columns != _comparison_columns(original["columns"]):
++        if original is not None and schema["columns"] != original["columns"]:
+             raise ValueError("Stored column names or order differ from the base")
+         # Only the comparison with the base accepts either spelling. A file's
+         # own record names the columns that the file holds.

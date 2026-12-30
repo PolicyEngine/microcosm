@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_projection_acceptance.py
+# rule: a year's record names its own file's columns
+--- a/tools/us_annual_projection_acceptance.py
++++ b/tools/us_annual_projection_acceptance.py
+@@ -553,7 +553,7 @@
+             raise ValueError("Stored column names or order differ from the base")
+         # Only the comparison with the base accepts either spelling. A file's
+         # own record names the columns that the file holds.
+-        if schema["columns"] != entry["columns"]:
++        if columns != _comparison_columns(entry["columns"]):
+             raise ValueError("Stored column names or order differ from the manifest")
+         tables = {
+             entity: store[entity].reset_index(drop=True)

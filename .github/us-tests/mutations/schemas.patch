@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_projection_acceptance.py
+# rule: the base's schema manifest names the base's columns
+--- a/tools/us_annual_projection_acceptance.py
++++ b/tools/us_annual_projection_acceptance.py
+@@ -445,7 +445,6 @@
+             if (
+                 table["storage"] != "fixed"
+                 or table["rows"] != schema["rows"][name]
+-                or [c["name"] for c in table["columns"]] != schema["columns"][name]
+                 or [c["dtype"] for c in table["columns"]] != schema["dtypes"][name]
+             ):
+                 raise ValueError(f"Base {name} differs from schema manifest")
