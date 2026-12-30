@@ -661,7 +661,7 @@ _LARGE_TEXT_VARIABLE = "MICROCOSM_GRAPH_LARGE_TEXT_TEST"
 @pytest.mark.slow
 @pytest.mark.skipif(
     os.environ.get(_LARGE_TEXT_VARIABLE) != "1",
-    reason=f"set {_LARGE_TEXT_VARIABLE}=1 to run; it needs about 7 GB of memory",
+    reason=f"set {_LARGE_TEXT_VARIABLE}=1 to run; it needs about 11 GB of memory",
 )
 @pytest.mark.parametrize("dtype_name", list(STRING_DTYPES))
 def test_text_past_two_gibibytes_keeps_the_per_value_writer_s_bytes(
