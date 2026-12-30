@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import os
 import stat
 from dataclasses import replace
@@ -4815,4 +4816,73 @@ def test_acs_federal_share_refuses_out_of_bounds_recipient(monkeypatch) -> None:
                 recipient,
                 donor,
                 target_families={"person": {"pensions": (public, federal)}},
+            )
+
+
+@pytest.mark.parametrize(
+    ("feature", "column"),
+    [
+        ("__acs_transfer_social_security_income", "social_security_survivors"),
+        ("__acs_transfer_retirement_income", "taxable_ira_distributions"),
+        ("__acs_transfer_interest_dividend_rental_income", "RNT_VAL"),
+    ],
+)
+def test_expected_combined_predictor_requires_each_column(feature, column):
+    donor, recipient = _conditioning_frames()
+    donor = donor.replace_tables(person=donor.person.drop(columns=column))
+    plan = {"person": {"tax_detail": ("qualified_dividend_income",)}}
+    with pytest.raises(ValueError, match=f"{feature}.*{column}"):
+        transfer_acs_inputs(
+            recipient,
+            donor,
+            target_families=plan,
+            expected_combined_predictors=(feature,),
+        )
+    with pytest.raises(ValueError, match=f"{feature}.*{column}"):
+        acs_transfer_donor_requirements(
+            donor, plan, expected_combined_predictors=(feature,)
+        )
+    assert column not in acs_transfer_donor_requirements(donor, plan)["person"]
+
+
+def test_expected_combined_predictors_preserve_patterns_with_blanks(monkeypatch):
+    donor, recipient = _conditioning_frames()
+    assert donor.person["estate_income"].isna().any()
+    monkeypatch.setattr(acs_transfer_module, "QRF", _MeanQRF)
+    monkeypatch.setattr(_MeanQRF, "calls", [])
+    plan = {"person": {"tax_detail": ("qualified_dividend_income",)}}
+    original = transfer_acs_inputs(recipient, donor, target_families=plan)
+    checked = transfer_acs_inputs(
+        recipient,
+        donor,
+        target_families=plan,
+        expected_combined_predictors=acs_transfer_module.ACS_PRODUCTION_COMBINED_PREDICTORS,
+    )
+    assert checked.imputed_inputs == original.imputed_inputs
+    pd.testing.assert_frame_equal(checked.frame.person, original.frame.person)
+
+
+def test_pool_production_calls_require_combined_predictors():
+    assert set(acs_transfer_module.ACS_PRODUCTION_COMBINED_PREDICTORS) == {
+        "__acs_transfer_social_security_income",
+        "__acs_transfer_retirement_income",
+        "__acs_transfer_interest_dividend_rental_income",
+    }
+    root = Path(__file__).resolve().parents[5]
+    stacked = Path(acs_transfer_module.__file__).with_name("stacked_spine.py")
+    for path, count in ((stacked, 2), (root / "tools/build_us_multispine_pool.py", 1)):
+        calls = [
+            node
+            for node in ast.walk(ast.parse(path.read_text()))
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "transfer_acs_inputs"
+        ]
+        assert len(calls) == count
+        for call in calls:
+            keywords = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+            assert keywords.get("expected_combined_predictors") == (
+                "ACS_PRODUCTION_COMBINED_PREDICTORS if production else ()"
+                if path == stacked
+                else "ACS_PRODUCTION_COMBINED_PREDICTORS"
             )

@@ -373,6 +373,30 @@ _DONOR_COMBINED_COMPONENTS: Mapping[str, tuple[str, ...]] = {
     ),
 }
 
+ACS_PRODUCTION_COMBINED_PREDICTORS = (
+    _SOCIAL_SECURITY_FEATURE,
+    _RETIREMENT_FEATURE,
+    _INVESTMENT_FEATURE,
+)
+
+
+def _require_combined_predictors(donor: Frame, expected: Iterable[str]) -> None:
+    """Check the person schema only. Row-level blanks still select patterns."""
+    for feature in expected:
+        if feature not in _DONOR_COMBINED_COMPONENTS:
+            raise ValueError(f"Unknown ACS combined predictor {feature!r}")
+        missing = [
+            column
+            for column in _DONOR_COMBINED_COMPONENTS[feature]
+            if column not in donor.person.columns
+        ]
+        if missing:
+            raise ValueError(
+                f"ACS combined predictor {feature!r} requires missing donor "
+                f"person columns: {', '.join(missing)}"
+            )
+
+
 #: A donor component that is a raw survey column, with the model input it
 #: stands for. ACS rows hold the drawn input and leave the raw column blank,
 #: and contracts sealed before the component was read name the input.
@@ -1456,6 +1480,8 @@ def default_acs_transfer_target_families(donor: Frame) -> TargetFamilies:
 def acs_transfer_donor_requirements(
     donor: Frame,
     target_families: TargetFamilies,
+    *,
+    expected_combined_predictors: Iterable[str] = (),
 ) -> dict[str, tuple[str, ...]]:
     """Resolve raw donor columns consumed by one exact QRF transfer plan.
 
@@ -1466,6 +1492,7 @@ def acs_transfer_donor_requirements(
     requires the concrete head and tenure sources that it promotes to mandatory.
     """
 
+    _require_combined_predictors(donor, expected_combined_predictors)
     required: dict[str, set[str]] = {
         donor.schema.person_entity: {"age", "is_female"},
     }
@@ -1970,9 +1997,13 @@ def transfer_acs_inputs(
     execution_contract: Mapping[str, object] | None = None,
     regime_evidence_targets: Iterable[tuple[str, str]] = (),
     person_predictor_extensions: Sequence[AcsPersonPredictorExtension] | None = None,
+    expected_combined_predictors: Iterable[str] = (),
     semp_covers_partnership_income: bool = False,
 ) -> AcsTransferResult:
     """Impute requested missing leaves from ``donor`` onto ``recipient``.
+
+    Each entry in ``expected_combined_predictors`` requires all its donor
+    columns before matching. An empty sequence keeps discovery optional.
 
     ``target_families`` is an ``entity -> family -> targets`` mapping. Each
     family is split into recipient optional-predictor availability patterns.
@@ -2040,6 +2071,7 @@ def transfer_acs_inputs(
         n_estimators=n_estimators,
         max_targets_per_fit=max_targets_per_fit,
     )
+    _require_combined_predictors(donor, expected_combined_predictors)
     extensions = _normalize_person_predictor_extensions(person_predictor_extensions)
     default_plan = target_families is None or (
         target_families == declared_acs_transfer_target_families()

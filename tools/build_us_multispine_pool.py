@@ -121,6 +121,7 @@ from microcosm.build.us_runtime.acs_sources import (
 )
 from microcosm.build.us_runtime.acs_transfer import (
     ACS_DONOR_CHANNEL_AUTO,
+    ACS_PRODUCTION_COMBINED_PREDICTORS,
     DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
     transfer_acs_inputs,
 )
@@ -4504,6 +4505,7 @@ def _impute_pool(
     transferred = transfer_acs_inputs(
         source_completion.frame,
         source_completion.frame,
+        expected_combined_predictors=ACS_PRODUCTION_COMBINED_PREDICTORS,
         target_families=transfer_families,
         donor_channel=ACS_DONOR_CHANNEL_AUTO,
         seed=POOL_RANDOM_SEED,
