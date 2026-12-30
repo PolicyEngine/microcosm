@@ -194,7 +194,8 @@ def test_an_object_folder_must_hold_only_its_metadata(tmp_path: Path) -> None:
         f"Stored object {_key('d')} holds 'payload.bin' beside meta.json; its "
         "payloads belong under payloads/. A conversion back that stopped "
         "part-way leaves copies here: finish it with "
-        f"python -m microcosm.graph.store_convert --to-v1 {store.root}"
+        f"python -m microcosm.graph.store_convert --to-v1 {store.root}, then "
+        "convert the store again."
     )
 
 
