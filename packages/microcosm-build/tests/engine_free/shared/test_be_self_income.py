@@ -457,8 +457,8 @@ def test_mapped_income_round_trip(rule_documents, tmp_path, real, receipt):
             / "fixtures/be_rulespec_bound_modules.tar.gz"
         )
         with tarfile.open(modules) as archive:
-            archive.extractall(tmp_path, filter="data")
-        engines = engine.real_engines(tmp_path)
+            archive.extractall(tmp_path / "rulespec-be", filter="data")
+        engines = engine.real_engines(tmp_path / "rulespec-be")
     else:
         engines = engine.stand_ins()
     index = next(
