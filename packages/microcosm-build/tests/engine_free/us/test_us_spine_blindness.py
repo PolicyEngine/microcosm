@@ -144,6 +144,9 @@ _SOURCE_SPINE_PROVENANCE_OWNERS = frozenset(
         # Legacy local-lane per-origin ACS SPM-unit partition gate (#1023);
         # the exact boundary function is pinned below.
         "acs_local_spm_units.py",
+        # Local-lane state rental step: picks the ACS homes whose rent may move;
+        # the exact boundary function is pinned below.
+        "acs_rental_surface.py",
         # Owner-approved release boundary: exact raw ACS join and receipt.
         "acs_release_predictors.py",
         "base_pool.py",  # Legacy late-spine assembly.
@@ -348,6 +351,15 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # selects the donor role through resolve_acs_donor_channel). Outside
         # the registry.
         "acs_local_weeks_deferrals.py",
+        # Local-lane split of the ACS heads' and spouses' own investment answer
+        # after the last tax draw, and the state rental step on the same split;
+        # both take the ACS rows from their caller and read no source tags.
+        # Outside the registry.
+        "acs_own_investment.py",
+        "acs_local_rental.py",
+        # Binds the rental step to the release's state rows; provenance owner.
+        # Outside the registry.
+        "acs_rental_surface.py",
         # Local-lane tax-scale predictors of the shared transfer (#2022,
         # tax-only): the ACS RETP and INTP answers ranked onto the donor's
         # amounts, on the ACS-only frame, in temporary columns read by the
@@ -524,6 +536,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # The national materializer's ledger filter rules (moved from the
         # release tool, microcosm#1728); reads spec metadata only, no frame.
         "ledger_filter_rules.py",
+        # Compares the installed engine core with the lock file; reads no frame
+        # and treats no population.
+        "local_engine.py",
         # The chunk and result types of the ACS local release's pooled
         # materialize chunks (microcosm#1900); holds prepared household
         # chunks unchanged and treats no population.
@@ -4024,6 +4039,18 @@ def test_acs_local_voluntary_filing_provenance_is_limited_to_reviewed_boundaries
         type_ignores=[],
     )
     assert not _source_spine_accesses(ast.unparse(remaining))
+
+
+def test_acs_rental_surface_provenance_is_limited_to_its_reviewed_boundary() -> None:
+    """Only the step that picks the ACS homes reads where a home comes from."""
+
+    tree = ast.parse((_US_RUNTIME / "acs_rental_surface.py").read_text())
+    reads = {
+        getattr(node, "name", type(node).__name__)
+        for node in tree.body
+        if _source_spine_accesses(ast.unparse(ast.Module(body=[node], type_ignores=[])))
+    }
+    assert reads == {"rental_inputs"}
 
 
 def test_acs_local_ssi_medicaid_take_up_provenance_is_limited_to_reviewed_boundaries() -> (
