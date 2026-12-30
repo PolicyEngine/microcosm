@@ -92,6 +92,8 @@ def test_family_facts_by_person_id(reverse):
         (11, 2, None, 9, False, 0, 0, 0, 0),
         (12, 45, None, None, False, 12000, 0, 0, 0),
         (13, 18, None, 12, False, 0, 0, 0, 0),
+        # A student who lives alone, in a household of their own.
+        (14, 20, None, None, True, 0, 0, 0, 0),
     ]
     people = pd.DataFrame(
         rows[::-1] if reverse else rows,
@@ -114,12 +116,12 @@ def test_family_facts_by_person_id(reverse):
     people["parent_2_person_id"] = None
     for name in ("partner_person_id", "parent_1_person_id", "parent_2_person_id"):
         people[name] = people[name].astype("Int64")
-    people["person_household_id"] = 100
+    people["person_household_id"] = np.where(people["person_id"] == 14, 200, 100)
     households = pd.DataFrame(
         {
-            "household_id": [100],
-            "reference_person_id": [1],
-            graph.SOURCE_HOUSEHOLD_ID_COLUMN: [100],
+            "household_id": [100, 200],
+            "reference_person_id": [1, 14],
+            graph.SOURCE_HOUSEHOLD_ID_COLUMN: [100, 200],
         }
     )
     actual = _run(people, households)
@@ -128,8 +130,11 @@ def test_family_facts_by_person_id(reverse):
         ([1, 2, 3, 4, 5], 29800.0, 2, False, False),
         ([6, 7, 8], 9100.0, 1, False, False),
         ([9, 11], 0.0, 1, True, True),
-        ([10], 900.0, 0, False, False),
-        ([12, 13], 12000.0, 0, False, False),
+        # Nobody qualifies as a child here. The count stays one, and nobody is a
+        # lone parent.
+        ([10], 900.0, 1, False, True),
+        ([12, 13], 12000.0, 1, False, True),
+        ([14], 0.0, 1, False, True),
     ]:
         for member in members:
             expected[member] = [

@@ -4,6 +4,10 @@ Income uses model year 2025. Wallonia and Flanders use an earlier year.
 Benefits and pensions are absent from income.
 We cannot see parents living apart or shared custody.
 Wallonia treats ages 18 to 20 differently from this enrolment test.
+The count is at least one: a student who lives alone is the child who gets the
+benefit, and a rule given zero would pay the three-child supplement (218).
+The Brussels only-child flag reads one supplement. No bound rule gives those of
+articles 8 and 12.
 Keep this off until rulespec-be fixes amounts (163, 210, 211, 213, 218).
 Keep the German-speaking Community count at one because the pinned rule
 pays the large-family supplement for every child (rulespec-be 212).
@@ -53,10 +57,11 @@ def family_facts_nodes():
 
     total = ["column", "net_earnings"]
     income = ["broadcast", "annual_income"]
-    count = ["broadcast", "qualifying_children"]
+    count = ["broadcast", "counted_children"]
     lone = ["broadcast", "lone_parent"]
     one_adult = ["eq", ["column", "n_adults"], 1]
     has_child = ["gt", ["column", "qualifying_children"], 0]
+    at_least_one = ["where", has_child, ["column", "qualifying_children"], 1]
     flanders = "flanders_family_benefits"
     wallonia = "wallonia_family_benefits"
     brussels = "brussels_family_benefits_social_supplement"
@@ -66,6 +71,7 @@ def family_facts_nodes():
         (UNIT, "net_earnings", "float64", ["sum", "adult_earnings"]),
         (UNIT, "annual_income", "float64", ["where", ["gt", total, 0], total, 0.0]),
         (UNIT, "qualifying_children", "int64", ["sum", "qualifying_child"]),
+        (UNIT, "counted_children", "int64", at_least_one),
         (UNIT, "lone_parent", "bool", ["and", one_adult, has_child]),
         ("person", f"{flanders}_family_annual_income", "float64", income),
         ("person", f"{flanders}_qualifying_children_in_family_count", "int64", count),
