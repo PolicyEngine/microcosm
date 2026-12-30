@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_contract/us/test_us_state_check_rows.py
+# rule: every state EITC row is in sample
+--- a/packages/microcosm-build/src/microcosm/build/us/federal_eitc_by_state.json
++++ b/packages/microcosm-build/src/microcosm/build/us/federal_eitc_by_state.json
+@@ -8,7 +8,6 @@
+    "variable": "eitc",
+    "state": "NY",
+    "period": 2024,
+-   "in_sample": true,
+    "benchmark": {
+     "value": 4200000000.0,
+     "year": "TY2024",

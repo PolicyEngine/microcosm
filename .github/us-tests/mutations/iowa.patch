@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_contract/us/test_us_state_check_rows.py
+# rule: the Iowa bill covers the bracket from 90,000
+--- a/packages/microcosm-build/src/microcosm/build/us/state_reforms.json
++++ b/packages/microcosm-build/src/microcosm/build/us/state_reforms.json
+@@ -181,9 +181,6 @@
+      "2025-01-01.2100-12-31": 0.5
+     },
+     "gov.states.ia.tax.income.credits.child_care.fraction[6].amount": {
+-     "2025-01-01.2100-12-31": 0.5
+-    },
+-    "gov.states.ia.tax.income.credits.child_care.fraction[7].amount": {
+      "2025-01-01.2100-12-31": 0.5
+     }
+    },
