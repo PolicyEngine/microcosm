@@ -177,8 +177,11 @@ each repository it cannot write. Then it:
 
 `--checks` sets the mode the part runs in: `enforce` (the default) stops at
 the first stage with a blocking entry, before certification when it is the
-candidate's; `report` records every result and leaves the decision to the
-verification report's build group. A source enrichment runs no promotion
+candidate's; `report` records every entry's result and goes on. Certification
+runs the same checks of the candidate and refuses one that fails them, so a
+failing candidate stops the tool before verification (exit 2) in either
+mode; in `report` mode its part file records every candidate entry's result.
+A source enrichment runs no promotion
 part, so its report's promotion group is skipped and the report's verdict is
 `failed`; its build group decides the upload. The release contract checks the
 uploaded build's `check_results.json` and `verification_report.json` as it

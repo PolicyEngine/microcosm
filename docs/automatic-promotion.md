@@ -17,8 +17,10 @@ A source-enrichment build of `microcosm-us-2024-national` or
 `source_enrichment`, verifies the certified folder with `--checks
 promotion=skip`, stages it and uploads it when the report's build group
 passed. Its report does not decide its upload or promotion as the rules
-below describe: the build is uploaded and promoted as before, so it becomes
-current only through `microcosm-promote-release-build --forced-reason`
+below describe: the build is uploaded and promoted as before, by a person.
+The tools upload it without `--make-current`; the runbooks promote it with
+`microcosm-promote-release-build --forced-reason "<why>"`, which records the
+reason with the promotion
 ([the native SPM role runbook](us-native-spm-role-source-enrichment.md),
 [the reported-receipt runbook](us-reported-receipt-source-enrichment.md)).
 

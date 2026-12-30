@@ -33,6 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -76,6 +77,20 @@ _PART_RESULTS_FILE = "check_results.json"
 class EnrichmentChecksError(ValueError):
     """The tool's ``--checks`` names a promotion mode other than ``skip``, or
     a form ``--checks`` does not take."""
+
+
+# What certification raises when it refuses a candidate or cannot run the
+# native loader qualification in this process: the errors
+# ``python -m microcosm.data.source_enrichment --certify`` reports (a missing
+# tested package is an ``ImportError``), and a damaged wheel.
+_CERTIFICATION_ERRORS = (
+    ValueError,
+    OSError,
+    ImportError,
+    KeyError,
+    TypeError,
+    zipfile.BadZipFile,
+)
 
 
 def source_enrichment_conditions(report: Mapping) -> dict[str, bool]:
@@ -251,8 +266,8 @@ def finish_enrichment(
                     artifact_root=artifact_root,
                     compatibility_wheels=wheel_paths,
                 )
-            except (ValueError, OSError) as error:
-                refusal = f"certification refused the candidate: {error}"
+            except _CERTIFICATION_ERRORS as error:
+                refusal = f"certification refused the candidate: {error!s}"
             else:
                 certified = source_enrichment.SourceEnrichmentContext.read(
                     certified_dir,

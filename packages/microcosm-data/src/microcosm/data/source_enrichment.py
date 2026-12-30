@@ -25,6 +25,7 @@ import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from microcosm.data.contract import (
     CHECKSUMS_FILE,
@@ -41,6 +42,9 @@ from microcosm.data.contract import (
     release_artifact_role,
 )
 from microcosm.data.us_stored_names import stored_tables
+
+if TYPE_CHECKING:
+    from microcosm.data.annual_projections import AnnualProjectionExtension
 
 SOURCE_ENRICHMENT_RELEASE_TYPE = "source_enrichment"
 SOURCE_ENRICHMENT_FILE = "source_enrichment.json"
@@ -605,7 +609,7 @@ class SourceEnrichmentContext:
     build: dict
     report: dict
     read_failures: tuple[str, ...]
-    annual_extension: object | None
+    annual_extension: AnnualProjectionExtension | None
     annual_error: Exception | None = None
 
     @classmethod
@@ -954,8 +958,9 @@ def check_release_layout(context: SourceEnrichmentContext) -> list[str]:
     An annual projection extension that does not validate, or an H5 inside
     the release folder, is the only failure reported after it.
     """
-    if context.annual_error is not None:
-        return [context.annual_failure]
+    annual_failure = context.annual_failure
+    if annual_failure is not None:
+        return [annual_failure]
     failures = _release_identity_failures(context)
     dataset_failures, stop = _dataset_file_failures(context)
     failures.extend(dataset_failures)
