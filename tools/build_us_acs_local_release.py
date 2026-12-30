@@ -10852,8 +10852,17 @@ def _ess_concentration_limitation(diagnostics: dict) -> dict:
 #: aged 65 and over, 83.2% receive Social Security, against 77.9% CPS-reported
 #: and 55.9% modelled among the erasing default's PUF-support records only.
 #: The build-wide and PUF-support shares cover different records.
+#:
+#: The national built at 36d85b031 was checked on 17 Dec 2026 on its
+#: PUF-support records: 86.4% of their weighted people aged 65 and over receive
+#: Social Security, against 80.0% CPS-reported, and none of their 74,883 CPS
+#: reporters lacks a Social Security component.
+#: ``tools/check_us_donor_social_security.py`` passes on its H5.
 DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE: frozenset[str] = frozenset(
-    {"populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z"}
+    {
+        "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z",
+        "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z",
+    }
 )
 
 #: The inherited limitations ``finalize_reviewed_limitations`` writes about
@@ -10879,6 +10888,12 @@ BUILD_O_LINEAGE_LIMITATIONS = (
 #: it is a dense full-row donor (345,942 households) and its Social Security
 #: is not erased (:data:`DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`), so those
 #: three limitations drop; the two below hold.
+#:
+#: The national built at 36d85b031, reviewed on 17 Dec 2026: its weighted SSI
+#: recipients aged 65 and over meet SSA's count (2,384,096 against 2,382,142),
+#: it is a dense full-row donor (345,942 households) and its Social Security is
+#: not erased (:data:`DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`), so those three
+#: limitations drop; the two below hold.
 REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
         "populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z": MappingProxyType(
@@ -10896,6 +10911,25 @@ REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                     "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
                     "returns (-77.2%), while the tips amount is calibrated "
                     "($28.29B against $28.28B). Tip columns transfer from the "
+                    "donor, so the deficit rides this artifact too."
+                ),
+            }
+        ),
+        "populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z": MappingProxyType(
+            {
+                "miscellaneous_income_loss_side_donor_defect": (
+                    "The donor's miscellaneous_income loss side remains "
+                    "distorted (microcosm#393, open): 1.43M weighted tax units "
+                    "carry a net loss, 4.5 times SOI's 318,839 TY2023 loss "
+                    "returns before aging, and the column nets $8.00B. The QRF "
+                    "transfer replicates the donor distribution onto the ACS "
+                    "spine."
+                ),
+                "tips_return_count_carrier_deficit_inherited": (
+                    "The donor under-carries tip-return counts: 1.69M weighted "
+                    "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
+                    "returns (-72.1%), while the tips amount is calibrated "
+                    "($34.27B against $34.29B). Tip columns transfer from the "
                     "donor, so the deficit rides this artifact too."
                 ),
             }

@@ -282,6 +282,10 @@ local tool ran the district tier at selection
 the district rows as the file gave them. See [US target
 nesting](us-target-nesting.md).
 
+The operator steps of a full congressional district build, from the national
+donor to the preflight, are in [the district build
+runbook](us-district-build.md).
+
 ### One vintage per state concept
 
 Since the 2026-11-30 re-pin (Chronicle `13294b93`, PolicyEngine/chronicle#451)

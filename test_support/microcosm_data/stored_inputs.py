@@ -159,10 +159,20 @@ def _column_strategies(st):
 #: and the auxiliary attainment class (microcosm#297) to
 #: educational_attainment.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN;
 #: test_us_county_vintage_ladders.py proves the PUMA and block assignments
-#: write county_fips_2023. (The parent ids and the four federal student loan
-#: inputs left the register when policyengine-us 2.145.3 defined them as
-#: inputs.)
-_PRODUCER_BOUND_ENTRIES = frozenset({"county_fips_2023", "cps_educational_attainment"})
+#: write county_fips_2023. It binds the two ACA take-up anchors
+#: (microcosm#1720, #1985) to the names acs_local_coverage_anchors reads from
+#: the ACA manifest stage, and test_us_acs_local_coverage_anchors.py proves
+#: the step writes them on ACS persons. (The parent ids and the four federal
+#: student loan inputs left the register when policyengine-us 2.145.3 defined
+#: them as inputs.)
+_PRODUCER_BOUND_ENTRIES = frozenset(
+    {
+        "county_fips_2023",
+        "cps_educational_attainment",
+        "reported_has_subsidized_marketplace_health_coverage_at_interview",
+        "reported_has_unsubsidized_marketplace_health_coverage_at_interview",
+    }
+)
 
 
 #: The role columns policyengine-core's ``build_from_dataset`` reads to build

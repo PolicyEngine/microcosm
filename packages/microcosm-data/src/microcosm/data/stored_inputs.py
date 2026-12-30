@@ -254,6 +254,28 @@ _TAX_UNIT_CONSTRUCTION = (
     "derives {engine} with formulas, which the release writer refuses to "
     "store."
 )
+#: The ACA manifest stage's two take-up anchors, as the ACS local lane's
+#: staging names them (``acs_local_coverage_anchors``, from the
+#: ``reported_true_anchor`` of each assignment in ``aca_marketplace_inputs``).
+_ACA_SUBSIDIZED_ANCHOR = (
+    "reported_has_subsidized_marketplace_health_coverage_at_interview"
+)
+_ACA_UNSUBSIDIZED_ANCHOR = (
+    "reported_has_unsubsidized_marketplace_health_coverage_at_interview"
+)
+_ACS_ACA_ANCHOR = (
+    "ACA take-up anchor, written on the ACS persons by microcosm.build."
+    "us_runtime.acs_local_coverage_anchors in the ACS local lane's staging "
+    "(microcosm#1720): the ACS person's {detail} at interview, from ACS HINS2 "
+    "(insurance purchased directly from an insurance company) and HIMRKS "
+    "(Subsidized Marketplace Coverage). It is True where {rule}, "
+    "Census-allocated values included, and False on every other ACS person; "
+    "donor rows are not written. The step names it by the reported_true_anchor "
+    "of the aca_marketplace_inputs manifest stage's {flag} assignment, and "
+    "materialize's ACA take-up stage (microcosm.build.us_runtime."
+    "acs_local_aca_take_up) reads it as the anchor of {flag}. No engine rule "
+    "reads it, and policyengine-us defines no variable for it."
+)
 #: The six US entity tables, in ``microcosm.frame.units.US_SCHEMA`` order.
 #: microcosm-data depends on no other Microcosm shard, so the names are spelled
 #: here; ``test_us_stored_input_register.py`` (microcosm-build) binds every
@@ -317,6 +339,13 @@ US_AUXILIARY_STORED_COLUMNS: Mapping[str, str] = MappingProxyType(
 #: files. No examined file stores them yet, so they rest on their live
 #: producer, ``educational_attainment.US_CPS_EDUCATIONAL_ATTAINMENT_COLUMN``,
 #: which ``test_us_stored_input_register.py`` binds.
+#: The two ACA take-up anchors postdate those files too: the ACS local lane's
+#: staging has written them on ACS persons since microcosm#1720 (subsidized)
+#: and microcosm#1985 (unsubsidized), and the ACS local-area chain's package
+#: stage refuses a release that stores them without an entry. No examined file
+#: stores them, so they rest on their live producer,
+#: ``acs_local_coverage_anchors``, which names them from the ACA manifest
+#: stage's anchors and which ``test_us_stored_input_register.py`` binds.
 #:
 #: Two model-named non-variable columns that the published default, its
 #: receipt child and the ACS local-area release store are deliberately absent,
@@ -421,6 +450,22 @@ US_STORED_NON_VARIABLE_COLUMNS: Mapping[str, str] = MappingProxyType(
             "alias of the puma input. puma carries the same value and is the "
             "column the engine reads, so this alias is not a separate model "
             "input."
+        ),
+        _ACA_SUBSIDIZED_ANCHOR: _ACS_ACA_ANCHOR.format(
+            detail="subsidized Marketplace coverage",
+            rule=(
+                "HINS2 is 1 and HIMRKS is 1 (direct purchase with a premium subsidy)"
+            ),
+            flag="takes_up_aca_if_eligible",
+        ),
+        _ACA_UNSUBSIDIZED_ANCHOR: _ACS_ACA_ANCHOR.format(
+            detail="unsubsidized Marketplace coverage",
+            rule=(
+                "HINS2 is 1, HIMRKS is 2 (direct purchase without a premium "
+                "subsidy) and the step's has_marketplace_health_coverage_at_"
+                "interview is True (microcosm#1985)"
+            ),
+            flag="takes_up_unsubsidized_aca_marketplace",
         ),
         "source_year": _POOLED_SOURCE.format(
             detail="the source file's year (the ASEC year or the ACS vintage)",
