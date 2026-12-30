@@ -101,6 +101,7 @@ from microcosm.build.us_runtime.acs_local_work_disability import (
     map_acs_local_work_disability_inputs,
     record_acs_local_work_disability_transfer,
 )
+from microcosm.build.us_runtime.acs_own_investment import with_own_investment
 from microcosm.build.us_runtime.acs_pums import (
     DEFAULT_CHUNKSIZE,
     AcsPumsSource,
@@ -197,6 +198,7 @@ def build_optional_acs_multispine(
     tax_scale_predictors: bool = False,
     snap_asset_predictors: bool = False,
     dependent_income: bool = False,
+    own_investment: bool = False,
     tips_donor: AcsLocalDonor | None = None,
     overtime_donor: AcsLocalDonor | None = None,
     auto_loans_donor: AcsLocalDonor | None = None,
@@ -741,6 +743,11 @@ def build_optional_acs_multispine(
         )
         transferred = replace(transferred, frame=adjusted)
         del adjusted
+    own_investment_receipt = None
+    if own_investment:
+        adjusted, own_investment_receipt = with_own_investment(transferred.frame)
+        transferred = replace(transferred, frame=adjusted)
+        del adjusted
     adult_care_gate = _require_recipient_adult_care_structure(transferred.frame)
     weeks_deferrals_frame = None
     weeks_deferrals_fit_records = ()
@@ -964,6 +971,7 @@ def build_optional_acs_multispine(
         provenance["wic_take_up"] = _json_ready(wic_take_up_receipt)
     for key, receipt in (
         (ACS_LOCAL_DEPENDENT_INCOME_KEY, dependent_income_receipt),
+        ("own_investment", own_investment_receipt),
         ("acs_local_tips", tips_receipt),
         ("acs_local_overtime", overtime_receipt),
         ("acs_local_auto_loans", auto_loans_receipt),

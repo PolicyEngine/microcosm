@@ -2181,3 +2181,50 @@ def test__given_an_hours_donor_factory__then_its_donor_is_freed_before_the_join(
     assert donor_held_at_join == [False]
     assert result.provenance["fit_configuration"]["hours_donor_channel"] == "asec"
     assert result.provenance["local_hours_source"] == {"source": "fixture"}
+
+
+def test_own_investment_off_preserves_staging_payload_and_receipts(
+    monkeypatch, tmp_path
+):
+    import h5py
+
+    builder = _load_staging_builder()
+    monkeypatch.setattr(acs_multispine, "with_own_investment", _must_not_run)
+    default = _build_tiny_multispine(monkeypatch, tmp_path, _base_donor_frame())
+    explicit = acs_multispine.build_optional_acs_multispine(
+        _base_donor_frame(),
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        chunksize=2,
+        acs_share=0.25,
+        target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+        seed=4,
+        n_estimators=2,
+        own_investment=False,
+    )
+    assert "own_investment" not in default.provenance
+    assert json.dumps(default.provenance) == json.dumps(explicit.provenance)
+
+    def stored_bytes(frame, path):
+        # HDF object creation timestamps can differ even on identical writes.
+        builder._write_dataset(frame, path, period=2024)
+        payload = {}
+
+        def capture(name, node):
+            if isinstance(node, h5py.Dataset):
+                data = node[()]
+                payload[name] = (
+                    data.dtype.str,
+                    data.shape,
+                    tuple(bytes(value) for value in data.flat)
+                    if data.dtype.hasobject
+                    else data.tobytes(),
+                )
+
+        with h5py.File(path) as staging:
+            staging.visititems(capture)
+        assert payload
+        return payload
+
+    assert stored_bytes(default.frame, tmp_path / "default.h5") == stored_bytes(
+        explicit.frame, tmp_path / "off.h5"
+    )
