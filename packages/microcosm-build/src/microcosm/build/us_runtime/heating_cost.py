@@ -22,6 +22,7 @@ OTHER = (
 CODES = ("HFL", "ELEFP", "GASFP", "FULFP", "BLD")
 REFERENCE = Path(__file__).with_name("heating_cost_2024.csv")
 KEYS = ["state", "tenure", "building", "snap"]
+ANSWERS = ["HFL", "ELEFP", "GASFP", "FULFP", "BLD", "TEN", "FS"]
 
 
 def add_option(parser):
@@ -67,7 +68,7 @@ def cells(state, tenure, building, snap):
 
 def survey(homes):
     """Occupied housing only. Keep missing cost codes separate from no."""
-    x = homes[list(CODES) + ["TEN", "FS"]].apply(pd.to_numeric, errors="coerce")
+    x = homes[ANSWERS].apply(pd.to_numeric, errors="coerce")
     electric = x.ELEFP == 3
     gas = (x.GASFP == 4) | ((x.GASFP == 2) & electric)
     paid = (
@@ -84,7 +85,7 @@ def survey(homes):
 
 
 def check_unknown(counts):
-    bad = counts[counts["sum"] > 0.005 * counts["size"]]
+    bad = counts.loc[counts["sum"] > 0.005 * counts["size"]]
     if not bad.empty:
         raise ValueError(
             f"Over 0.5% unknown ACS heating costs by state: {bad.to_dict('index')}"

@@ -1672,6 +1672,9 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             # never passes it, so a Modal staging plan keeps the whole gate:
             # an allowance is a reviewed local decision for one patched donor.
             "--allow-default-donor-column",
+            # The runner never passes it, so a Modal staging run leaves the
+            # utility cost question out, which is the default.
+            "--heating-cost",
         }
     ),
     argv_builder=_acs_multispine_staging_argv,

@@ -78,6 +78,8 @@ OWNED_FLAGS = {
     # microcosm#454: a Modal staging run always enforces the ESI premium.
     "--allow-esi-premium-gaps",
     "--allow-default-donor-column",
+    # A Modal staging run leaves the utility cost question out.
+    "--heating-cost",
 }
 
 
