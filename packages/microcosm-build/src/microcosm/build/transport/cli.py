@@ -64,6 +64,7 @@ from microcosm.graph import (
     graph_to_json,
     run_graph,
 )
+from microcosm.graph.availability import execution_state
 from microcosm.graph.canonical import canonical_json, sha256_domain
 from microcosm.graph.keys import source_content_key
 from microcosm.graph.reconstruction import code_revision
@@ -610,6 +611,32 @@ def _materialize_deterministic_export(
     return file_artifact(path)
 
 
+def _require_export_ready(manifest: RunManifest, node_id: str) -> None:
+    """Follow recorded blockers back to the gates that raised."""
+    if execution_state(manifest.nodes[node_id].receipt) != "unreached":
+        return
+
+    pending = [node_id]
+    seen = set()
+    reasons = []
+    while pending:
+        current = pending.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        receipt = manifest.nodes[current].receipt
+        if execution_state(receipt) == "gate_exception":
+            evidence = receipt["evidence"]
+            reasons.append(
+                f"{current} raised {evidence['exception_type']}: {evidence['message']}"
+            )
+        else:
+            blockers = sorted(receipt["execution"]["blocked_by"])
+            reasons.append(f"{current} blocked by {', '.join(blockers)}")
+            pending.extend(reversed(blockers))
+    raise ValueError("; ".join(reasons))
+
+
 def execute_transport_graph(
     graph: Graph,
     registry: TransportRegistry,
@@ -717,6 +744,7 @@ def execute_transport_graph(
         current,
         retain_populations=() if resume == "require" else (version,),
     )
+    _require_export_ready(prepared, prepare.id)
     descriptor_bytes = store.load_bytes(
         prepared.nodes[prepare.id].opaque_artifacts["export_descriptor"]
     )

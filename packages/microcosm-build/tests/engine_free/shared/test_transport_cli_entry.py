@@ -59,3 +59,28 @@ def test_each_entry_form_exits_one_on_refused_arguments(command: list[str]) -> N
     result = _run(command)
     assert result.returncode == 1, (result.stdout, result.stderr)
     assert "transport build refused: invalid command-line arguments." in result.stderr
+
+
+def test_blocked_export_names_failed_gate(tmp_path, monkeypatch, capsys) -> None:
+    from microcosm.build.transport import cli
+    from test_support.microcosm_build.transport_composed import make_composed_fixture
+
+    toy = make_composed_fixture(tmp_path / "inputs")
+    prepared = cli.PreparedTransportBuild(
+        toy.graph(), toy.registry, toy.sources, toy.endpoints, toy.pending_outputs
+    )
+
+    def fail(context):
+        raise RuntimeError("invented gate failure")
+
+    monkeypatch.setattr(toy.registry.kernels.get("gates.battery@1"), "run", fail)
+    monkeypatch.setattr(
+        cli, "load_transport_spec", lambda country: {"resource_hashes": {}}
+    )
+    monkeypatch.setattr(cli, "prepare_transport_build", lambda spec, **kwargs: prepared)
+    out = tmp_path / "out"
+    assert cli.main(["--country", "nz", "--out", str(out)]) == 1
+    error = capsys.readouterr().err
+    assert "nz.export.prepare blocked by nz.gates.terminal" in error
+    assert "RuntimeError: invented gate failure" in error
+    assert not (out / "export-descriptor.json").exists()
