@@ -1,6 +1,7 @@
 import ast
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 import numpy as np
@@ -190,6 +191,19 @@ def test_the_staging_parser_offers_the_module_s_settings():
         if keyword.arg == "choices"
     ]
     assert choices == [tuple(cost.MODES)]
+
+
+@pytest.mark.parametrize(
+    "staged, asked", [("off", "heating"), ("heating", "off")], ids=str
+)
+def test_the_local_build_refuses_a_staging_file_with_another_setting(staged, asked):
+    """Refused before the frame is read, so none is needed here."""
+    from tools import build_us_acs_local_release as local
+
+    with pytest.raises(ValueError, match="differs from staging"):
+        local._checked_staging_rung(
+            None, SimpleNamespace(heating_cost=asked), cost.input_list(staged)
+        )
 
 
 def test_setting_is_bound_to_staging_and_export():
