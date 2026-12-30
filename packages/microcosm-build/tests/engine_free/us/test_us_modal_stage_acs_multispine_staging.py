@@ -156,6 +156,14 @@ def _parse_function(source: str):
         # The parser adds --memory-budget and --max-cores from this module,
         # which imports only the standard library (tracker task 1.8 · 1).
         "host_resources": host_resources,
+        # heating_cost's option (importing it would load us_runtime).
+        "heating_cost": types.SimpleNamespace(
+            add_option=lambda parser: parser.add_argument(
+                "--heating-cost",
+                choices=("off", "heating", "heating_or_electricity"),
+                default="off",
+            )
+        ),
     }
     # Every tuning value is supplied explicitly below; synthetic default
     # paths are never used. No executable engine or build code is extracted.
@@ -816,6 +824,9 @@ def _synthetic_builder_source(plan) -> str:
         + "from load_host_resources import load_host_resources\n"
         + "del sys.path[0]\n"
         + "host_resources = load_host_resources()\n"
+        + "heating_cost = types.SimpleNamespace(add_option=lambda parser: "
+        + "parser.add_argument('--heating-cost', default='off', "
+        + "choices=('off', 'heating', 'heating_or_electricity')))\n"
         + parser_source
         + "\n_legacy = types.SimpleNamespace(_parse_args=_parse_args)\n"
         + "if __name__ == '__main__':\n"

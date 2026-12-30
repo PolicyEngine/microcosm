@@ -1,4 +1,6 @@
+import ast
 import json
+from pathlib import Path
 from zipfile import ZipFile
 
 import numpy as np
@@ -154,6 +156,25 @@ def test_unknown_draw_and_state_limit(monkeypatch):
     h.loc[0, "state_fips"] = 36
     with pytest.raises(ValueError, match="0.5%"):
         cost.with_heating_cost(f.replace_tables(household=h), "heating")
+
+
+def test_the_national_export_checks_the_calibrated_frame():
+    """The check stands between the calibrated weights and the H5's write."""
+    from tools import build_us_fiscal_refresh_release as national
+
+    lines = {"weights": [], "check": [], "write": []}
+    for node in ast.walk(ast.parse(Path(national.__file__).read_text())):
+        if isinstance(node, ast.Assign):
+            if ast.unparse(node.targets[0]) == "export_frame":
+                lines["weights"].append(node.lineno)
+        elif isinstance(node, ast.Call):
+            call = ast.unparse(node)
+            if call == "heating_cost.validate(export_frame, utility_mode)":
+                lines["check"].append(node.lineno)
+            elif call.startswith("release_engine.write_dataset(export_frame"):
+                lines["write"].append(node.lineno)
+    assert len(lines["check"]) == len(lines["write"]) == 1
+    assert max(lines["weights"]) < lines["check"][0] < lines["write"][0]
 
 
 def test_setting_is_bound_to_staging_and_export():
