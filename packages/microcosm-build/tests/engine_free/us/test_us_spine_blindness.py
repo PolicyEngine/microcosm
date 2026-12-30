@@ -537,6 +537,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # construction (us/local_target_construction.json, microcosm#1728);
         # reads no frame and treats no population.
         "local_target_construction.py",
+        # National CPS counts of children in large families; reads target facts
+        # only, no frame and no population.
+        "large_family.py",
         # Names the reviewed registers of the fiscal target compile
         # (us/fiscal_target_registers.json, microcosm#1728); reads no frame.
         "fiscal_target_registers.py",
