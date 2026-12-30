@@ -110,7 +110,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
     # it again through the seed protocol; no draw changes.
     assert first.spec_sha256 == (
-        '438fc65e3a6fbe41aaf3272cc503a2b876efe1608d44c9267a1807e2a68c278d'
+        '9350e33606aa9d20ed1399bb7dcd256e8012b713f3d87f45cf560797bc5d8cda'
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

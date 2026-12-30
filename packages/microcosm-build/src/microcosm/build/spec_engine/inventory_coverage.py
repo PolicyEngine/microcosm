@@ -418,12 +418,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": '043e7e68f477c133e7c48daa7e4cc7330461c037373c2e4452fdd27abe6ddb71',
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": '6e251c8e461cd5da2cb2574fa31dd967e5726300354d80b8d907ab6c7669d9b5',
+    "full_checkpoint": 'd12e73a7e2998fd8133a8a91e09c286c54493f0ab8ee24fd7aa133fcf5c18853',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
-    "graph_nodes": 'ccdb78a10491a4b030201a013e55162713e35f98dbe2e99e963f47149031a6e9',
+    "graph_nodes": 'e227a227799222e283bb37c95f27ad8a41889069b818044c642a3e037db874da',
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": '1332d8ee8856eec0845495d622d8456cbb28fee7680d86c3391d4ea4c5cacab3',
-    "late_resource_semantics": '3dbf33eda3905ec0f74c895e30d7f53d34b3e1fc47875f7bb2c5a9b9d9a57b37',
+    "late_resource_semantics": 'bb161626cf2f57484f751d6f9966d9919daa7eb72fbc1158ae25393707986a5a',
     "late_schedule": '399d1949f7ae89ac62fe2755707b0c3a5b3d0600f1b2b73cf7f4e79cefc676a8',
     "ownership": 'f32b049bb0bda019c83a96cb1747ff5a933bd618907f786b253baf941072ec85',
     "primary_tuples": '5f3467ea1a8185d464085c3f900d1ba90fccc98bcf28878867e3dd4d9373d2e5',
@@ -582,11 +582,11 @@ EXPECTED_HASHES = {
     # module, which moves both again. No seed changes.
     # A long-term loss takes its level before the short-term gain beside it is
     # capped: the gains tail's attested bytes move both again. No seed changes.
-    "seed_map": 'b20ef2a160753a1fb4a73f9ad866c3fca229a3d65e96fd5a25d6385921b4b359',
-    "seed_protocol": 'ff30ac630cbea888fa79f67a097b9871cf1e04ef25259c8fb443bb6480174b77',
-    "source_manifest": 'b9398b556b882eb78c376caac528b038f6d7f485f6e9e29db19a3041a442f170',
+    "seed_map": '87627c8d239c9dfb0f0fb92843cc62bda8489c02a750c8243791ef34aa26d11d',
+    "seed_protocol": 'dce8fd8ad99926f66b5c31e0da32ecf6c16726165b89eab4479315803e4799a4',
+    "source_manifest": '1df41255af9a39f8c77a95e2163fffec255ac9c6b0aedb8ae52ad54ea657afd9',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
-    "tail": '322db477b5061f1513b808a4462864ab3e44ca3cdcc204eaff562845a2279e3b',
+    "tail": '86009c7e059f81a1998344badc731a85463d04310fd669622153e5cd8580e273',
 }
 
 INVENTORY_REPORT_SCHEMA_VERSION = 1

@@ -4734,9 +4734,9 @@ producer_graph:
             receipt_min_carriers: 10
           owner_property_tax_carry:
             rule: owner_household_zero_total_survey_carry
-            schema_version: 1
+            schema_version: 2
             output: real_estate_taxes
-            source: same_row_before_finalization
+            source: own_row_before_finalization_dependents_to_return_head
             household_test: owned_tenure_and_zero_household_total
             owned_tenures:
             - OWNED_OUTRIGHT
