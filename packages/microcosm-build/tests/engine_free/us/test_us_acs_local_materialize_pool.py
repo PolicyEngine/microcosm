@@ -561,13 +561,17 @@ def test_the_chunk_workers_are_started_by_the_shared_worker_loader(
     assert sha256 == runs.module._LOCAL_TOOL_SHA256
     assert loader_setup is None
     assert worker_class == "_LocalMaterializeWorker"
-    files, specs, batch, refuse, worker_setup, fills, engine = options["initargs"][5:]
+    files, specs, batch, refuse, worker_setup, fills, engine, dependent_share = options[
+        "initargs"
+    ][5:]
     assert len(files) == len(_CHUNK_SIZES)
     assert (batch, refuse, worker_setup) == (_BATCH, True, install_stand_ins_in_worker)
     # The reviewed-null fills, which each worker applies to its chunks: none
     # for the fixture frame.
     assert fills == {}
     assert engine == runs.module._installed_engine_version()
+    # Dependents' own returns are off unless the stage is told to count them.
+    assert dependent_share is None
 
 
 @pytest.mark.parametrize("setting", ["serial", "2"])
