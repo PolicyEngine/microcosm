@@ -2484,6 +2484,7 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
         "district_age_band_targets",
         "student_loan_targets",
         "attainment_targets",
+        "large_family_targets",  # #880 opts into three rows at any artifact scale.
         "county_facts",
         "population_ladder",
     }

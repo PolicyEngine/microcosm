@@ -4566,6 +4566,9 @@ def _read_cd_vintage_support_provenance(h5_path: Path) -> dict[str, object]:
     try:
         with pd.HDFStore(h5_path, mode="r") as store:
             root_attributes = store.get_node("/")._v_attrs
+            large_family_targets = bool(
+                getattr(root_attributes, "large_family_targets", False)
+            )
             crosswalk_sha256 = _h5_attr_text(
                 root_attributes,
                 CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR,
@@ -4591,6 +4594,7 @@ def _read_cd_vintage_support_provenance(h5_path: Path) -> dict[str, object]:
         CONGRESSIONAL_DISTRICT_VINTAGE_CROSSWALK_SHA256_ATTR: crosswalk_sha256,
         CONGRESSIONAL_DISTRICT_VINTAGE_TARGET_ATTR: target_vintage,
         "household_congressional_district_geoid": cd_lookup,
+        **({"large_family_targets": True} if large_family_targets else {}),
     }
 
 
@@ -25441,10 +25445,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # so attempts 13/14 smoke-scored a stale artifact from a prior run.
     release_engine.write_dataset(export_frame, dataset_path, period=PERIOD)
     if _large_family_settings(args):
-        import h5py
-
-        with h5py.File(dataset_path, "r+") as dataset:
-            dataset.attrs["large_family_targets"] = True
+        with pd.HDFStore(dataset_path, mode="a") as store:
+            store.get_node("/")._v_attrs.large_family_targets = True
     # microcosm#1026: the stored-input gate above graded a model of the
     # writer's output; the written bytes are graded whatever the gate reached
     # and must earn the same verdict (no refusal, if the gate could not
@@ -25887,8 +25889,10 @@ class _PreparedComparison:
         age_targets: bool,
         allow_unaged_dollar_targets: bool,
         maximum_microsim_batch_size: int,
+        large_family_targets: bool = False,
     ) -> None:
         self.build = build
+        self.large_family_targets = large_family_targets
         self.dataset = Path(dataset)
         self.ledger_facts = Path(ledger_facts)
         self.crosswalk = Path(crosswalk)
@@ -25954,6 +25958,7 @@ def _prepare_certification_comparison(
         age_targets=settings["age_targets"],
         allow_unaged_dollar_targets=settings["allow_unaged_dollar_targets"],
         maximum_microsim_batch_size=settings["maximum_microsim_batch_size"],
+        large_family_targets=bool(provenance.get("large_family_targets")),
     )
 
 
@@ -26119,13 +26124,8 @@ def _score_against_comparison_build(
     summary = comparison_summary(payload)
     # The shared scoring command uses the default surface. Disclose which
     # files were fitted with the additional rows in either direction.
-    import h5py
-
     candidate = bool(record.settings.get("large_family_targets"))
-    incumbent = False
-    if h5py.is_hdf5(comparison.dataset):
-        with h5py.File(comparison.dataset, "r") as dataset:
-            incumbent = bool(dataset.attrs.get("large_family_targets"))
+    incumbent = comparison.large_family_targets
     if candidate or incumbent:
         summary["large_family_targets"] = {
             "candidate": candidate,
