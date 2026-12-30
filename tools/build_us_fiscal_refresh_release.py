@@ -84,7 +84,7 @@ from collections.abc import (
     MutableMapping,
     Sequence,
 )
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import UTC, datetime
 from functools import cache, partial
 from importlib.resources import files as package_files
@@ -18246,6 +18246,25 @@ def _advance_work(units: int = 1, **details: object) -> None:
         _ACTIVE_WORK.advance(units, **details)
 
 
+@contextmanager
+def _early_release_check(dry_run: _ReleaseDryRun | None, name: str) -> Iterator[None]:
+    """Collect independent metadata checks only. Never bypass a required input."""
+
+    try:
+        yield
+    except (Exception, SystemExit) as error:
+        if dry_run is None or not _is_release_refusal(error):
+            raise
+        dry_run.early_failures.append(
+            CheckResult(
+                name=name,
+                status="FAIL",
+                summary="the release refuses this check before staging",
+                failures=(f"{type(error).__name__}: {error}",),
+            )
+        )
+
+
 class _ReleaseDryRun:
     """One ``--dry-run-gates-report`` run.
 
@@ -18259,8 +18278,8 @@ class _ReleaseDryRun:
       every register.
     * Its check run records every stage without blocking and writes its
       results beside this report, in ``<report stem>.check_results.json``. At
-      a stage a build stops at, the dry run stops with the block a build would
-      raise, which :meth:`refused` reports.
+      independent register and contract checks it collects failures and goes
+      on. A missing prerequisite still stops the run.
     * A dirty worktree is recorded, not refused.
     * At the stop point :meth:`finish` grades the staged frame and returns
       the exit code.
@@ -18291,6 +18310,7 @@ class _ReleaseDryRun:
         # Set once _main reaches the stop point. An error after it is the dry
         # run's own crash, never a refusal the release would share.
         self.stopped = False
+        self.early_failures: list[CheckResult] = []
         self.seconds_to_stop_point: float | None = None
         # Set by _main after the feed checks; a waived B4923C difference
         # (microcosm#454) is reported here, since a dry run stops before
@@ -18417,6 +18437,29 @@ class _ReleaseDryRun:
 
     def _write(self, report: ReleaseDryRunReport) -> int:
         global _ACTIVE_DRY_RUN
+        if self.early_failures:
+            checks = [*self.early_failures, *report.checks]
+            if not self.stopped:
+                checks.extend(
+                    CheckResult(
+                        name=name,
+                        status="SKIPPED",
+                        summary="unavailable: pre_solve_refusal prevented frame grading",
+                    )
+                    for name in (
+                        "pre_solve_battery",
+                        "qrf_tail_register",
+                        "export_input_mass",
+                        "degenerate_input_register",
+                        "ecps_parity_register",
+                        "input_coverage_register",
+                        "export_signal_regrades",
+                        "stored_inputs",
+                        "spm_composition",
+                        "zero_support_preview",
+                    )
+                )
+            report = ReleaseDryRunReport(checks=tuple(checks), inputs=report.inputs)
         _ACTIVE_DRY_RUN = None
         self.report_path.parent.mkdir(parents=True, exist_ok=True)
         self.report_path.write_text(
@@ -22289,17 +22332,20 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # validation row can ship a silent structural zero. The registry is first
     # checked against the live PolicyEngine-US graph so a stale entry cannot mask
     # a real gap.
-    assert_validation_leaf_registry_current()
-    validation_input_coverage_gate = _national_check(
-        "national.validation_input_coverage",
-        EvidenceContext(),
-    )
+    with _early_release_check(dry_run, "validation_leaf_registry"):
+        assert_validation_leaf_registry_current()
+    with _early_release_check(dry_run, "validation_input_coverage"):
+        validation_input_coverage_gate = _national_check(
+            "national.validation_input_coverage",
+            EvidenceContext(),
+        )
     # Preflight (microcosm#368): the release input-column coverage manifest must
     # still equal the pinned reference eCPS input surface, keep the SSI
     # countable-resource assets as hard requirements, and declare only live
     # PolicyEngine-US input leaves. A drifted manifest fails here before the
     # expensive calibration so a stale contract cannot silently narrow coverage.
-    assert_release_input_coverage_manifest_current()
+    with _early_release_check(dry_run, "release_input_coverage_manifest"):
+        assert_release_input_coverage_manifest_current()
     # The check resolves the probes' list edits on a reformed PolicyEngine-US
     # system that the module caches for the process. Nothing in the build reads
     # it again (the reform-coverage smoke, its other reader, runs at
@@ -22313,18 +22359,19 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # documented-absent). Such a pincer aborts every build AFTER the expensive
     # source stages — the stale TANF exclusion did exactly that on Build G and
     # Build I. Fail it here, in seconds.
-    _national_check(
-        "national.register_consistency",
-        EvidenceContext(
-            artifacts={
-                "degenerate_reviewed_exclusions": (
-                    US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS
-                ),
-                "documented_absent_inputs": US_DOCUMENTED_ABSENT_INPUTS,
-                "nonconstant_required_columns": US_HEALTH_INPUT_NONCONSTANT_COLUMNS,
-            }
-        ),
-    )
+    with _early_release_check(dry_run, "register_consistency"):
+        _national_check(
+            "national.register_consistency",
+            EvidenceContext(
+                artifacts={
+                    "degenerate_reviewed_exclusions": (
+                        US_DEGENERATE_INPUT_REVIEWED_EXCLUSIONS
+                    ),
+                    "documented_absent_inputs": US_DOCUMENTED_ABSENT_INPUTS,
+                    "nonconstant_required_columns": US_HEALTH_INPUT_NONCONSTANT_COLUMNS,
+                }
+            ),
+        )
     # Preflight (microcosm#381): the checked-in take-up contract must still match
     # the installed policyengine-us (entity/default/engine_class of every
     # ``takes_up_*`` flag) and its curated treatments must not contradict the
@@ -22334,8 +22381,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # instead of shipping a mechanical universal-take-up landmine. The seeding
     # stages below read this same contract, so a stale contract must abort the
     # build, not merely a test.
-    assert_take_up_contract_current()
-    assert_take_up_treatments_consistent()
+    with _early_release_check(dry_run, "take_up_contract"):
+        assert_take_up_contract_current()
+    with _early_release_check(dry_run, "take_up_treatments"):
+        assert_take_up_treatments_consistent()
     ledger_artifact = load_ledger_consumer_artifact(
         args.ledger_facts,
         expected_facts_sha256=args.ledger_facts_sha256,
@@ -22440,11 +22489,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # --cps-educational-attainment stage's class, microcosm#297), so they stay
     # off the one-surface parity contract until those stages are default.
     parity_registry = _without_opt_in_target_families(target_registry)
-    assert_target_parity_manifest_current(registry=parity_registry)
-    _national_check(
-        "national.target_parity",
-        EvidenceContext(artifacts={"target_parity_registry": parity_registry}),
-    )
+    with _early_release_check(dry_run, "target_parity_manifest"):
+        assert_target_parity_manifest_current(registry=parity_registry)
+    with _early_release_check(dry_run, "target_parity"):
+        _national_check(
+            "national.target_parity",
+            EvidenceContext(artifacts={"target_parity_registry": parity_registry}),
+        )
     target_specs = (
         *target_registry.specs,
         *_humanitarian_immigration_stock_specs(time_period=PERIOD),

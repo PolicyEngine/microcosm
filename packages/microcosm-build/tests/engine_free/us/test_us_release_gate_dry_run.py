@@ -2436,3 +2436,89 @@ def test_a_sample_dry_run_fails_on_a_qrf_tail_list_it_cannot_read(
     assert tail.status == "FAIL"
     assert "sample_build" not in tail.details
     assert PreflightReport(checks=tuple(checks)).exit_code == 1
+
+
+def test_dry_run_collects_registers_before_a_missing_feed(
+    builder, monkeypatch, tmp_path
+):
+    base = tmp_path / "base.h5"
+    with h5py.File(base, "w"):
+        pass
+    report = tmp_path / "report.json"
+
+    def stale(*args, **kwargs):
+        raise AssertionError("stale fixture")
+
+    monkeypatch.setattr(
+        builder, "_assert_cd_vintage_support_matches", lambda *a, **k: None
+    )
+    monkeypatch.setattr(builder, "_national_check", stale)
+    for check in (
+        "assert_validation_leaf_registry_current",
+        "assert_release_input_coverage_manifest_current",
+        "assert_take_up_contract_current",
+        "assert_take_up_treatments_consistent",
+    ):
+        monkeypatch.setattr(builder, check, stale)
+    with pytest.raises(SystemExit) as stopped:
+        builder.main(
+            [
+                "--base-h5",
+                str(base),
+                "--ledger-facts",
+                str(tmp_path / "absent.jsonl"),
+                "--out",
+                str(tmp_path / "out"),
+                "--dry-run-gates-report",
+                str(report),
+            ]
+        )
+    assert stopped.value.code == 1
+    checks = {c["name"]: c for c in json.loads(report.read_text())["checks"]}
+    for name in (
+        "validation_leaf_registry",
+        "validation_input_coverage",
+        "release_input_coverage_manifest",
+        "register_consistency",
+        "take_up_contract",
+        "take_up_treatments",
+    ):
+        assert checks[name]["status"] == "FAIL"
+        assert "stale fixture" in checks[name]["failures"][0]
+    assert "absent.jsonl" in checks["pre_solve_refusal"]["failures"][0]
+    for name in (
+        "ecps_parity_register",
+        "input_coverage_register",
+        "zero_support_preview",
+    ):
+        assert checks[name]["status"] == "SKIPPED"
+        assert "unavailable" in checks[name]["summary"]
+
+
+def test_dry_run_keeps_early_failures_with_frame_checks(
+    builder, tail_frame, monkeypatch, tmp_path
+):
+    report = tmp_path / "report.json"
+    _, checks = _release_dry_run_checks(builder, tail_frame, monkeypatch)
+    args = builder._parse_args(
+        [
+            "--ledger-facts",
+            "facts.jsonl",
+            "--out",
+            "unused-out",
+            "--dry-run-gates-report",
+            str(report),
+        ]
+    )
+    run = builder._ReleaseDryRun.start(args, [])
+    with builder._early_release_check(run, "take_up_contract"):
+        raise AssertionError("stale take-up")
+    run.stopped = True
+    assert run._write(dry.ReleaseDryRunReport(checks=tuple(checks), inputs={})) == 1
+    rows = {c["name"]: c for c in json.loads(report.read_text())["checks"]}
+    assert rows["take_up_contract"]["status"] == "FAIL"
+    assert rows["qrf_tail_register"]["status"] == "FAIL"
+    assert rows["zero_support_preview"]["status"] == "PASS"
+    with pytest.raises(AssertionError, match="stale take-up"):
+        with builder._early_release_check(None, "take_up_contract"):
+            raise AssertionError("stale take-up")
