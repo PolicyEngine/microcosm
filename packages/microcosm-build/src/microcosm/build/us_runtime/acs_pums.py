@@ -33,6 +33,10 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
+from microcosm.build.us_runtime.acs_family_links import (
+    link_subfamilies,
+    validate_family_codes,
+)
 from microcosm.frame import (
     US_SCHEMA,
     Frame,
@@ -266,6 +270,7 @@ def load_acs_pums_tables(
     source: AcsPumsSource,
     *,
     chunksize: int = DEFAULT_CHUNKSIZE,
+    family_links: bool = False,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
     """Read and key-align the household and person PUMS tables.
 
@@ -308,7 +313,9 @@ def load_acs_pums_tables(
     person, person_members = _read_archive(
         source.person_zip,
         member_prefix="psam_pus",
-        required=_PERSON_REQUIRED,
+        required=(*_PERSON_REQUIRED, "SFN", "SFR")
+        if family_links
+        else _PERSON_REQUIRED,
         optional=_PERSON_OPTIONAL,
         chunksize=chunksize,
         valid_serials=all_household_serials,
@@ -348,6 +355,8 @@ def build_acs_pums_unit_frame(
     source: AcsPumsSource,
     *,
     chunksize: int = DEFAULT_CHUNKSIZE,
+    family_links: bool = False,
+    family_link_tables: dict[str, pd.DataFrame] | None = None,
 ) -> tuple[Frame, dict[str, Any]]:
     """Construct the ACS 2024 1-year US entity frame.
 
@@ -357,9 +366,14 @@ def build_acs_pums_unit_frame(
     their own units afterwards
     (:func:`~microcosm.build.us_runtime.acs_local_spm_units.
     split_acs_adult_nonrelative_spm_units`, microcosm#1023).
+
+    With family_links enabled, family_link_tables receives a "members" table
+    indexed by source_row_id. own_children is missing for child members.
     """
 
-    tables, metadata = load_acs_pums_tables(source, chunksize=chunksize)
+    tables, metadata = load_acs_pums_tables(
+        source, chunksize=chunksize, family_links=family_links
+    )
     household = copy_for_pandas_writes(tables["household"])
     person = copy_for_pandas_writes(tables["person"])
 
@@ -381,6 +395,10 @@ def build_acs_pums_unit_frame(
     person["source_row_id"] = np.arange(len(person), dtype=np.int64)
 
     household_weights = _household_weights(household, person)
+    if family_links:
+        members, metadata["family_links"] = link_subfamilies(person, household)
+        if family_link_tables is not None:
+            family_link_tables["members"] = members
     # SERIALNO belongs on the household table in the returned Frame. Its
     # source identity remains available per person through source_* lineage.
     unit_input = _with_microunit_income_aliases(person.drop(columns=["SERIALNO"]))
@@ -412,6 +430,11 @@ def build_acs_pums_unit_frame(
             ),
         }
     )
+    if family_links:
+        metadata["relationship_pointer_policy"] = (
+            "RELSHIPP reference/spouse and own/adopted/stepchild links retained. "
+            "SFN/SFR adds married pairs and parents in valid related subfamilies."
+        )
     # This parse is a serialization boundary: freshly cast string columns
     # otherwise carry the environment-resolved pandas string storage, which
     # diverges from checkpoint-restored channels when pyarrow is installed.
@@ -467,10 +490,14 @@ def _read_archive(
                     member,
                     usecols=usecols,
                     dtype=string_columns,
+                    # Preserve literal NA-like text for strict code validation.
+                    converters={key: str for key in ("SFN", "SFR") if key in usecols},
                     chunksize=chunksize,
                     low_memory=False,
                 )
                 for chunk in reader:
+                    if "SFN" in required:
+                        validate_family_codes(chunk)
                     if valid_serials is not None:
                         orphan = ~chunk["SERIALNO"].isin(valid_serials)
                         if orphan.any():
