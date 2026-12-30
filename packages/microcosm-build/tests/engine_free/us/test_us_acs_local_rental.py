@@ -294,11 +294,11 @@ def test_materialize_takes_only_the_staging_file_of_its_options(
         load_tool_module,
     )
 
-    class Accepted(Exception):
+    class AcceptedError(Exception):
         pass
 
     def accepted(_args):
-        raise Accepted
+        raise AcceptedError
 
     tool = load_tool_module()
     for name in (
@@ -320,7 +320,7 @@ def test_materialize_takes_only_the_staging_file_of_its_options(
         **asked,
     )
     expected = (
-        pytest.raises(Accepted)
+        pytest.raises(AcceptedError)
         if refusal is None
         else pytest.raises(SystemExit, match=refusal)
     )
