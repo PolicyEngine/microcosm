@@ -87,6 +87,7 @@ from microcosm.build.us_runtime.acs_local_status_inputs import (
 )
 from microcosm.build.us_runtime.acs_local_student_flag import (
     with_acs_local_student_flag,
+    with_acs_own_children,
 )
 from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
     ACS_LOCAL_TAX_SCALE_PREDICTORS_KEY,
@@ -195,6 +196,7 @@ def build_optional_acs_multispine(
     group_quarters_housing: bool = False,
     coverage_anchors: bool = False,
     student_rule: bool = False,
+    own_children_from_relationship: bool = False,
     native_receipt_anchors: bool = False,
     wic_take_up: bool = False,
     semp_covers_partnership_income: bool = False,
@@ -848,6 +850,9 @@ def build_optional_acs_multispine(
     # the pregnancy and own-children inputs, and the frame still holds ACS
     # rows only with the loader's source identity, so the national generator
     # draws the ACS rows' WIC decisions here, before pooling.
+    children_receipt = None
+    if own_children_from_relationship:
+        transferred_frame, children_receipt = with_acs_own_children(transferred_frame)
     wic_take_up_receipt = None
     if wic_take_up:
         transferred_frame, wic_take_up_receipt = with_acs_local_wic_take_up(
@@ -975,6 +980,7 @@ def build_optional_acs_multispine(
     for key, receipt in (
         (ACS_LOCAL_DEPENDENT_INCOME_KEY, dependent_income_receipt),
         ("student_flag", student_receipt),
+        ("own_children", children_receipt),
         ("acs_local_tips", tips_receipt),
         ("acs_local_overtime", overtime_receipt),
         ("acs_local_auto_loans", auto_loans_receipt),

@@ -90,3 +90,27 @@ def with_acs_local_student_flag(frame: Frame, donor: Frame, *, seed: int):
         "matches": int((college == before).sum()),
     }
     return frame.replace_tables(person=rows.assign(**{FLAG: after})), receipt
+
+
+def with_acs_own_children(frame: Frame):
+    """Count all own children for the reference couple, preserving parent IDs."""
+    rows = frame.table("person")
+    relationship = pd.to_numeric(rows["RELSHIPP"])
+    counts = (
+        relationship.isin([25, 26, 27])
+        .groupby(rows["person_household_id"], sort=False)
+        .transform("sum")
+    )
+    before = rows["own_children_in_household"]
+    after = before.mask(relationship.isin([20, 21, 23]), counts)
+    changed = before.ne(after)
+    transitions = pd.DataFrame({"old": before[changed], "new": after[changed]})
+    receipt = {
+        "changed": len(transitions),
+        "transitions": [
+            {"old": int(old), "new": int(new), "records": int(n)}
+            for (old, new), n in transitions.value_counts().items()
+        ],
+    }
+    result = frame.replace_tables(person=rows.assign(own_children_in_household=after))
+    return result, receipt

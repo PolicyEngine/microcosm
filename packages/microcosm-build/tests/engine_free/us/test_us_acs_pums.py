@@ -1429,3 +1429,35 @@ def test_school_invalid(tmp_path, grade):
     build_acs_pums_unit_frame(source)
     with pytest.raises(ValueError, match="SCHG"):
         build_acs_pums_unit_frame(source, student_rule=True)
+
+
+@pytest.mark.parametrize(
+    "members,expected",
+    [
+        (
+            [
+                (20, 55, None, 1, 50000),
+                (21, 55, None, 1, 50000),
+                (26, 5, 2, 5, 0),
+                (27, 30, None, 5, 50000),
+            ],
+            [2, 2, 3, 3],
+        ),
+        ([_PARENT, _COLLEGE], [1, 3]),
+        ([_PARENT, (34, 30, None, 5, 50000)], [0, 3]),
+    ],
+)
+def test_school_own_children(tmp_path, members, expected):
+    from microcosm.build.us_runtime.acs_local_student_flag import with_acs_own_children
+
+    frame, _ = build_acs_pums_unit_frame(_school_home(tmp_path, members))
+    rows = frame.table("person").assign(own_children_in_household=3)
+    result, receipt = with_acs_own_children(frame.replace_tables(person=rows))
+    pd.testing.assert_frame_equal(
+        result.table("person"), rows.assign(own_children_in_household=expected)
+    )
+    changed = expected.count(expected[0])
+    assert receipt == {
+        "changed": changed,
+        "transitions": [{"old": 3, "new": expected[0], "records": changed}],
+    }
