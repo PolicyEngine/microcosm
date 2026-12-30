@@ -6473,7 +6473,21 @@ def _with_medicaid_take_up_outputs(
     )
     if eligibility_recorder is not None:
         eligibility_recorder(frame, eligibility)
-    return with_us_medicaid_take_up(
+    # A supplied simulation is bound to the original frame. The release
+    # builder always uses the batch path, which can create fresh engines.
+    if simulation is None:
+        from microcosm.build.us_medicaid_stage_diagnostics import (
+            medicaid_pass,
+            national_medicaid_diagnostics,
+        )
+
+        if __package__:
+            from tools.us_medicaid_evaluation import evaluate_assigned_medicaid
+        else:
+            from us_medicaid_evaluation import evaluate_assigned_medicaid
+
+        before = medicaid_pass(frame, eligibility)
+    assigned, diagnostics = with_us_medicaid_take_up(
         frame,
         is_medicaid_eligible=eligibility,
         state_fips=_person_state_fips(frame),
@@ -6484,6 +6498,23 @@ def _with_medicaid_take_up_outputs(
             None if state_population_targets.empty else state_population_targets
         ),
     )
+    if simulation is None:
+        diagnostics["pre_calibration_delivery"] = national_medicaid_diagnostics(
+            assigned,
+            before,
+            evaluate=lambda view: medicaid_pass(
+                view,
+                *evaluate_assigned_medicaid(
+                    view,
+                    route="national",
+                    batch_size=maximum_microsim_batch_size or view.n("household"),
+                ),
+            ),
+            state_targets=target_table,
+            state_population_targets=state_population_targets,
+            substitutions=substitutions,
+        )
+    return assigned, diagnostics
 
 
 def _medicaid_claim_crossing(frame: Frame) -> str | None:

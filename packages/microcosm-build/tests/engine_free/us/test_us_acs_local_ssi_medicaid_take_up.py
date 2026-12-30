@@ -1223,3 +1223,60 @@ def test_ssi_medicaid_result_contents_are_unchanged() -> None:
         "assigned": frame_contents_sha256(result),
         "recorded": frame_contents_sha256(recorded),
     } == {"assigned": _ASSIGNED_RESULT_SHA256, "recorded": _RECORDED_RESULT_SHA256}
+
+
+def test_acs_builder_reports_fresh_delivery(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from test_support.microcosm_build.us_acs_local_release_tool import (
+        open_local_check_run,
+    )
+    from tools import build_us_acs_local_release as acs
+    from tools import us_medicaid_evaluation as evaluation
+
+    frame = _example_frame()
+    uncapped, eligible = _stubs(frame)
+    runs = SimpleNamespace(
+        values={
+            acs.DECEMBER_SSI_RUN: uncapped,
+            acs.MEDICAID_ELIGIBILITY_RUN: eligible,
+        }.__getitem__
+    )
+    engine = SimpleNamespace(
+        with_frame=lambda _: nullcontext(runs),
+        measure_medicaid_delivery=True,
+        workers=None,
+        summary_path=tmp_path / "summary.json",
+        summary={},
+        hh_chunk=100,
+    )
+
+    def evaluate(view, *, route, batch_size, summary_path, summary):
+        assert (route, batch_size) == ("acs", 100)
+        assert summary_path == engine.summary_path and summary is engine.summary
+        assert view.person[MEDICAID].notna().all()
+        donor = view.person[TAG].eq(ASEC_PUF_DONOR_SPINE).to_numpy()
+        fresh = donor & view.person[ELIGIBLE].to_numpy(dtype=bool)
+        return fresh, fresh & view.person[MEDICAID].to_numpy(dtype=bool)
+
+    monkeypatch.setattr(evaluation, "evaluate_assigned_medicaid", evaluate)
+    with open_local_check_run(acs, tmp_path, release_candidate=True):
+        result, receipt = acs._with_local_ssi_medicaid_take_up(
+            frame,
+            seed=5,
+            targets={
+                "ssi_band_targets": EXAMPLE_SSI,
+                "medicaid_state_targets": _example_medicaid(),
+                "medicaid_substitutions": [],
+            },
+            engine=engine,
+        )
+    gate = acs_local_ssi_medicaid_take_up_signal_gate(result, receipt=receipt)
+    assert gate.passed, gate.failures
+    (row,) = gate.details["pre_calibration_delivery"]["states"]
+    # The 500 donor enrollees retain weight 0.1 each. ACS delivers zero.
+    assert row["assigned"] > 0
+    assert row["delivered_minus_target"] == -50.0000
+    assert row["pooled"]["delivered"] == 50.0000
+    assert row["pooled"]["delivered_minus_target"] == -50.0000

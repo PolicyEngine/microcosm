@@ -20,7 +20,11 @@ from microcosm.build.us_runtime.medicaid_take_up import (
     US_MEDICAID_TAKE_UP_VARIABLE,
 )
 from microcosm.frame import US_SCHEMA, Frame
-from tools import build_us_fiscal_refresh_release as fiscal
+
+if __package__:
+    from tools import build_us_fiscal_refresh_release as fiscal
+else:  # Direct execution of a builder puts tools/ on the import path.
+    import build_us_fiscal_refresh_release as fiscal
 
 _WORK = "The post-assignment Medicaid pass"
 _OUTPUTS = (US_MEDICAID_ELIGIBILITY_COLUMN, "medicaid_enrolled")
@@ -57,6 +61,7 @@ def evaluate_assigned_medicaid(
     route: Literal["national", "acs"],
     batch_size: int,
     summary_path: Path | None = None,
+    summary: dict | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return raw eligibility and enrollment in the assigned frame's person order.
 
@@ -93,11 +98,16 @@ def evaluate_assigned_medicaid(
     if route == "acs":
         if summary_path is None:
             raise ValueError("ACS evaluation needs the staging summary_path.")
-        from tools import build_us_acs_local_release as acs
+        if __package__:
+            from tools import build_us_acs_local_release as acs
+        else:
+            import build_us_acs_local_release as acs
 
         # The serial pre-pass prints fill counts.
         with redirect_stdout(None):
-            view = acs._prepass_view_contract(view, summary_path=summary_path)
+            view = acs._prepass_view_contract(
+                view, summary_path=summary_path, summary=summary
+            )
         if flag not in view.person or not view.person[flag].equals(person[flag]):
             raise ValueError("ACS preparation changed the Medicaid assignment.")
     if any(name in view.table(entity) for entity in view.entities for name in _OUTPUTS):

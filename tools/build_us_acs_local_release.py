@@ -5862,6 +5862,7 @@ class _TakeUpEngineRuns:
         hh_chunk: int,
         batch_parent: Path,
         summary: dict | None = None,
+        measure_medicaid_delivery: bool = False,
         workers: _LocalPoolPlanning | None = None,
         worker_setup: Callable[[ModuleType], None] | None = None,
         engine_version: str | None = None,
@@ -5871,6 +5872,7 @@ class _TakeUpEngineRuns:
         self.staging_sha256 = staging_sha256
         self.summary_path = summary_path
         self.summary = summary
+        self.measure_medicaid_delivery = measure_medicaid_delivery
         self.hh_chunk = hh_chunk
         self.batch_parent = Path(batch_parent)
         self.workers = workers
@@ -6545,7 +6547,9 @@ def _with_prepass_pending_defaults(view, system) -> tuple[Frame, dict[str, int]]
     return view, read
 
 
-def _prepass_view_contract(view, *, summary_path: Path, system=None) -> Frame:
+def _prepass_view_contract(
+    view, *, summary_path: Path, system=None, summary: dict | None = None
+) -> Frame:
     """The frame that materialize's engine-pass contract makes of a pre-pass view.
 
     The classifier of :func:`project_input_only`, without its copy, then the
@@ -6589,7 +6593,11 @@ def _prepass_view_contract(view, *, summary_path: Path, system=None) -> Frame:
         if pending:
             log(f"pre-pass reads pending cells at the engine default: {pending}")
     view, _fills, _drift = fill_reviewed_nulls(
-        view, summary_path, period=PERIOD, system=system
+        view,
+        summary_path,
+        period=PERIOD,
+        system=system,
+        **({"summary": summary} if summary is not None else {}),
     )
     return view
 
@@ -6616,7 +6624,18 @@ def _with_local_ssi_medicaid_take_up(
 
     started = time.time()
     thresholds = _local_entry_thresholds("us_local_ssi_medicaid_take_up_materialize")
+    measure_delivery = engine.measure_medicaid_delivery
     with engine.with_frame(frame) as runs:
+        eligibility = runs.values(MEDICAID_ELIGIBILITY_RUN)
+        passes = []
+
+        def record_eligibility(mask, columns):
+            # Donor and ACS calls return person-indexed values, possibly
+            # out of order. Preserve the actual post-SSI pre-pass answers.
+            values = eligibility(mask, columns)
+            passes.append(values.copy())
+            return values
+
         try:
             frame, receipt = with_acs_local_ssi_medicaid_take_up(
                 frame,
@@ -6628,13 +6647,45 @@ def _with_local_ssi_medicaid_take_up(
                 medicaid_state_targets=targets["medicaid_state_targets"],
                 medicaid_substitutions=targets["medicaid_substitutions"],
                 uncapped_ssi=runs.values(DECEMBER_SSI_RUN),
-                medicaid_eligibility=runs.values(MEDICAID_ELIGIBILITY_RUN),
+                medicaid_eligibility=(
+                    record_eligibility if measure_delivery else eligibility
+                ),
             )
         except ValueError as exc:
             raise SystemExit(
                 "ACS local SSI/Medicaid take-up stage failed "
                 f"({ACS_LOCAL_SSI_MEDICAID_TAKE_UP_ISSUE}): {exc}"
             ) from exc
+    if measure_delivery:
+        from microcosm.build.us_medicaid_stage_diagnostics import (
+            acs_medicaid_diagnostics,
+            medicaid_pass,
+        )
+
+        if __package__:
+            from tools.us_medicaid_evaluation import evaluate_assigned_medicaid
+        else:
+            from us_medicaid_evaluation import evaluate_assigned_medicaid
+
+        ids = frame.person["person_id"]
+        before = pd.concat(passes, verify_integrity=True).reindex(ids).to_numpy()
+        passes.clear()
+        receipt["medicaid"]["pre_calibration_delivery"] = acs_medicaid_diagnostics(
+            frame,
+            medicaid_pass(frame, before),
+            evaluate=lambda view: medicaid_pass(
+                view,
+                *evaluate_assigned_medicaid(
+                    view,
+                    route="acs",
+                    batch_size=engine.hh_chunk,
+                    summary_path=engine.summary_path,
+                    summary=engine.summary,
+                ),
+            ),
+            state_targets=targets["medicaid_state_targets"],
+            receipt=receipt,
+        )
     receipt["engine_prepass"].update(
         stage_wall_s=round(time.time() - started, 1),
         hh_chunk=engine.hh_chunk,
@@ -7530,6 +7581,9 @@ def do_materialize(
         staging_sha256=staging_sha,
         summary_path=summary_path,
         summary=staging_summary,
+        # A custom worker setup replaces the engine used for assignment.
+        # Only compare passes made with the same installed engine.
+        measure_medicaid_delivery=worker_setup is None,
         hh_chunk=args.hh_chunk,
         workers=materialize_workers,
         batch_parent=args.checkpoint_dir,
@@ -11706,7 +11760,8 @@ def finalize_reviewed_limitations(
                 "then assigns none; where that child has no other listed "
                 "coverage, the final pass finds the caretaker ineligible and "
                 "the state delivers less than the residual the receipt "
-                "records (unmeasured, microcosm#2035). "
+                "records. The gate reports fresh pre-calibration enrollment "
+                "gaps without attributing their cause (microcosm#2035). "
                 "Draws are keyed on acs_2024_1yr:SERIALNO:SPORDER and the "
                 "build seed. The targets bind the pre-calibration frame; the "
                 "release solve does not carry the SSA band counts."

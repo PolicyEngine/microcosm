@@ -1339,6 +1339,10 @@ def _receipt_failures(
             residual_relative_tolerance=residual_relative_tolerance,
         )
         details["medicaid_thinned_states"] = sorted(_thinned_hins4(receipt)[0])
+        if "pre_calibration_delivery" in medicaid:
+            # Evidence only. The original residual and signal tests still
+            # grade the assignment, including for older checkpoint receipts.
+            details["pre_calibration_delivery"] = medicaid["pre_calibration_delivery"]
     details["receipt"] = {"present": True, "failures": len(failures)}
     return failures
 

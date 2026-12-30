@@ -526,3 +526,37 @@ def test_refuse_mixed_origin_household():
         compare_medicaid_stage(
             frame, before, _fresh(frame), state_targets=_targets(), acs_receipt={}
         )
+
+
+def test_national_builder_reports_fresh_delivery(monkeypatch):
+    from tools import build_us_fiscal_refresh_release as fiscal
+    from tools import us_medicaid_evaluation as evaluation
+
+    assigned = _frame()
+    initial = assigned.with_columns("person", **{FLAG: True})
+    monkeypatch.setattr(fiscal, "_medicaid_source_target_table", lambda _: _targets())
+    monkeypatch.setattr(
+        fiscal, "_state_population_target_table", lambda _: pd.DataFrame()
+    )
+    monkeypatch.setattr(
+        fiscal, "_medicaid_person_eligibility", lambda *a, **kw: np.ones(4, dtype=bool)
+    )
+    monkeypatch.setattr(
+        fiscal, "with_us_medicaid_take_up", lambda *a, **kw: (assigned, {})
+    )
+
+    def evaluate(view, *, route, batch_size):
+        assert (route, batch_size) == ("national", 1)
+        assert view.person[FLAG].tolist() == [True, False, True, False]
+        return np.array([0, 1, 1, 1]), np.array([0, 0, 1, 0])
+
+    monkeypatch.setattr(evaluation, "evaluate_assigned_medicaid", evaluate)
+    result, stage = fiscal._with_medicaid_take_up_outputs(
+        initial, (), seed=1, maximum_microsim_batch_size=1
+    )
+    assert result is assigned
+    release = fiscal._attach_medicaid_stage_time_diagnostics({"states": []}, stage)
+    (row,) = release["stage_time"]["pre_calibration_delivery"]["states"]
+    assert row["assigned"] == 6.0000
+    assert row["loss"] == 2.5000
+    assert row["delivered_minus_target"] == -3.5000
