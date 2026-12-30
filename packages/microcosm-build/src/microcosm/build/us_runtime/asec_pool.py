@@ -582,7 +582,16 @@ def _with_relationship_recode(person: pd.DataFrame) -> tuple[pd.DataFrame, str]:
     # CPSRelationshipCode values from microunit's public enum.
     recode = pd.Series(14, index=result.index, dtype="int64")
     recode.loc[household_size > 1] = 12
-    recode.loc[(parent1 > 0) | (parent2 > 0)] = 5
+    # Code 5 adds a parent edge to line 1. Other families' children and
+    # grandchildren retain their own parent pointers without that extra edge.
+    reference_spouse = (
+        spouse.where(line == 1, 0).groupby(result["PH_SEQ"]).transform("max")
+    )
+    own_child = (parent1 == 1) | (parent2 == 1)
+    stepchild = (reference_spouse > 0) & (
+        (parent1 == reference_spouse) | (parent2 == reference_spouse)
+    )
+    recode.loc[own_child | stepchild] = 5
     recode.loc[(spouse > 0) & (sex == 1)] = 3
     recode.loc[(spouse > 0) & (sex == 2)] = 4
     recode.loc[(line == 1) & (household_size > 1)] = 1

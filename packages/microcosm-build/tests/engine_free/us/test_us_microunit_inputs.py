@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import asec_pool
 from microcosm.build.us_runtime import asec_processed_source as processed
 from microcosm.frame import WeightKind, Weights
 from microcosm.frame.units import assign_us_unit_structure
@@ -72,3 +73,36 @@ def test_adult_child_interest(breakdown):
         person["TRDINT_VAL"] = [0, 200]  # 7,200 less 7,000 inside retirement
     roles = _assign(person)["tax_unit_role_input"]
     assert roles.tolist() == ["HEAD", "DEPENDENT" if breakdown else "HEAD"]
+
+
+def test_only_own_children_and_stepchildren_get_reference_parent_edge():
+    # Partner and partner's child, then a married couple, their adult child,
+    # grandchild and a child of the spouse. Line 2 is a spouse only in home 2.
+    person = pd.DataFrame(
+        dict(
+            PH_SEQ=[1, 1, 1, 2, 2, 2, 2, 2],
+            A_LINENO=[1, 2, 3, 1, 2, 3, 4, 5],
+            A_AGE=[47, 40, 9, 60, 52, 30, 8, 12],
+            A_MARITL=[7, 7, 7, 1, 1, 7, 7, 7],
+            A_SEX=[1, 2, 2, 1, 2, 1, 1, 2],
+            A_SPOUSE=[0, 0, 0, 2, 1, 0, 0, 0],
+            PEPAR1=[0, 0, 2, 0, 0, 1, 3, 0],
+            PEPAR2=[0, 0, 0, 0, 0, 0, 0, 2],
+            WSAL_VAL=[80000, 30000, 0, 80000, 0, 30000, 0, 0],
+        )
+    )
+    recoded, source = asec_pool._with_relationship_recode(person)
+    assert source == "derived:line_spouse_parent"
+    assert recoded.A_EXPRRP.tolist() == [1, 12, 12, 1, 4, 5, 12, 5]
+    assigned = _assign(recoded)
+    assert assigned.person_tax_unit_id.tolist() == [1, 2, 2, 3, 3, 4, 4, 3]
+    assert assigned.tax_unit_role_input.tolist() == [
+        "HEAD",
+        "HEAD",
+        "DEPENDENT",
+        "HEAD",
+        "SPOUSE",
+        "HEAD",
+        "DEPENDENT",
+        "DEPENDENT",
+    ]
