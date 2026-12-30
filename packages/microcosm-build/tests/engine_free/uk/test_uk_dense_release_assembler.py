@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import shlex
 from pathlib import Path
 
 import pytest
@@ -647,28 +646,10 @@ def test_assembler_stages_a_contract_valid_dense_release(
         shipped["reviewed_exclusions_stood_on"]
         == coverage["signed_deferrals"]["reviewed_exclusions"]
     )
-    # The printed publication lists the build and the printed promotion makes
-    # it current; --make-current on the publication would do both in one
-    # commit.
-    assert shlex.split(summary["publish_command"]) == [
-        "uv",
-        "run",
-        "microcosm-publish-release-build",
-        str(release_dir),
-        "--repo-id",
-        "policyengine/populace-uk-private",
-        "--artifact-root",
-        str(candidate),
-    ]
-    assert shlex.split(summary.get("promote_command", "")) == [
-        "uv",
-        "run",
-        "microcosm-publish-release-build",
-        str(release_dir),
-        "--repo-id",
-        "policyengine/populace-uk-private",
-        "--promote",
-    ]
+    # ``run_uk_cut.py local`` verifies, stages and uploads the assembled
+    # build, so the summary prints no commands for a person to run.
+    assert "publish_command" not in summary
+    assert "promote_command" not in summary
     published = candidate / "microcosm_uk_2024_25_dense.h5"
     assert (
         published.read_bytes()
@@ -1033,6 +1014,84 @@ def test_assembly_refuses_names_the_candidate_did_not_record(tmp_path) -> None:
             _assemble_args(candidate, spine, incumbent, out)
         )
     assert not (out / UK_DENSE_RELEASE_ID).exists()
+
+
+def test_a_finished_build_lists_its_orrery_inputs(tmp_path: Path, capsys) -> None:
+    """The graph schema, the execution overlay and each upstream file the
+    build registers under ``orrery/`` go into the release folder, listed
+    under the roles the emitter submits them with, so ``run_uk_cut.py
+    local``'s stage step hands them to the collector; the build's other
+    graph files don't, and the release contract accepts the folder."""
+
+    assembler = _load("assemble_uk_dense_release_dir")
+    candidate, spine, _ = _candidate_dir(tmp_path)
+    upstream = f"upstream-{'c' * 64}.json"
+    roles = {
+        "graph.schema.json": "orrery_schema",
+        "graph.execution.json": "execution_overlay",
+        upstream: "orrery_upstream",
+        # A graph file the build registers that is no Orrery input.
+        "execution.evidence.json": None,
+    }
+    expected_keys = {
+        "graph.schema.json": "orrery_schema",
+        "graph.execution.json": "orrery_execution_overlay",
+        upstream: f"orrery_upstream_{'c' * 64}",
+    }
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    for name in roles:
+        path = candidate / name
+        path.write_text(json.dumps({"file": name}))
+        manifest["outputs"][f"orrery/{name}"] = {
+            "path": str(path),
+            "sha256": _sha(path),
+            "bytes": path.stat().st_size,
+        }
+    manifest_path.write_text(json.dumps(manifest))
+    out = tmp_path / "releases"
+
+    code = assembler.main(_assemble_args(candidate, spine, None, out))
+
+    printed = capsys.readouterr()
+    assert code == 0, printed.err
+    release_dir = out / UK_DENSE_RELEASE_ID
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    listed = {entry["path"]: entry for entry in release_manifest["artifacts"].values()}
+    keys = {entry["path"]: key for key, entry in release_manifest["artifacts"].items()}
+    sums = (release_dir / "sha256sums.txt").read_text()
+    for name, role in roles.items():
+        if role is None:
+            assert name not in listed and not (release_dir / name).exists()
+            continue
+        # The design's keys, which the release contract's orrery_input rule
+        # (3.1 · 6) accepts; the role comes from the file name.
+        assert keys[name] == expected_keys[name]
+        assert listed[name]["kind"] == "orrery_input"
+        assert listed[name]["role"] == role
+        assert listed[name]["sha256"] == _sha(candidate / name)
+        assert (release_dir / name).read_bytes() == (candidate / name).read_bytes()
+        assert f"{_sha(candidate / name)}  {name}" in sums
+
+
+def test_a_registered_orrery_input_that_differs_from_its_record_is_refused(
+    tmp_path: Path,
+) -> None:
+    assembler = _load("assemble_uk_dense_release_dir")
+    candidate, spine, _ = _candidate_dir(tmp_path)
+    path = candidate / "graph.schema.json"
+    path.write_text("{}")
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["outputs"]["orrery/graph.schema.json"] = {
+        "path": str(path),
+        "sha256": "9" * 64,
+        "bytes": 2,
+    }
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(SystemExit, match="graph.schema.json"):
+        assembler.main(_assemble_args(candidate, spine, None, tmp_path / "releases"))
 
 
 def _assemble_args(
@@ -1412,7 +1471,8 @@ def test_assembler_stages_a_graph_built_dense_candidate(
     manifest_path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(manifest_path.read_text())
     assert manifest["staging_delivery"]["mode"] == "local_only"
-    assert manifest["staged_dataset"]["status"] == "skipped"
+    # A finished build leaves staging its bundle to ``run_uk_cut.py local``.
+    assert "staged_dataset" not in manifest
     assert manifest["releasable"] is True
     assert manifest["parameters"]["skip_holdout"] is (not diagnostics)
     if sized:
