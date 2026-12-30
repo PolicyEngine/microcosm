@@ -18,16 +18,17 @@ module holds that conversion once, in two layouts:
 
 ``column_text_buffers`` picks the layout a column is compared and hashed in.
 
-Python strings are encoded with ``str.encode`` a batch at a time and joined
-with ``bytes.join``. Arrow is used only for columns that pyarrow already
-stores: it reads a ``str`` with CPython's ``PyUnicode_AsUTF8AndSize``, which
+Python strings are encoded a batch at a time and joined with
+``bytes.join``. Arrow is used only for columns that pyarrow already stores:
+it reads a ``str`` with CPython's ``PyUnicode_AsUTF8AndSize``, which
 keeps a UTF-8 copy inside every non-ASCII string for the rest of that
 string's life.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from operator import methodcaller
 
 import numpy as np
 import pandas as pd
@@ -51,6 +52,8 @@ _PLAIN_STRING_TYPE_IDS = np.asarray([id(str), id(np.str_)], dtype=np.uintp)
 # How many Python strings are encoded at a time, which bounds the temporary
 # ``bytes`` objects and ``bytes.join``'s buffer table.
 _STRING_ENCODE_BATCH = 8_192
+# Calls each value's own ``encode``, as the per-value writer did.
+_ENCODE_EACH_VALUE = methodcaller("encode", "utf-8")
 # About how many payload bytes each step of placing or removing the tag bytes
 # covers, which bounds that step's temporary mask and copy.
 _TAG_BYTE_STEP_BYTES = 1 << 20
@@ -62,10 +65,11 @@ def string_buffers(series: pd.Series) -> tuple[np.ndarray, np.ndarray, np.ndarra
     They are the arrays of the store's ``utf8-offsets-v1`` files, for either
     storage and either missing-value marker. A pyarrow-backed column is read
     from its Arrow buffers after its missing values are filled with ``""``,
-    so a missing value never carries bytes, whatever its slot held. Python
-    strings are encoded with ``str.encode``, ``_STRING_ENCODE_BATCH`` at a
-    time, and raise ``UnicodeEncodeError`` for a lone surrogate, as encoding
-    each value does.
+    so a missing value never carries bytes, whatever its slot held; its
+    bytes come back as a read-only view of that memory. Python strings are
+    encoded ``_STRING_ENCODE_BATCH`` at a time, each with its own ``encode``
+    as the per-value writer did, and raise ``UnicodeEncodeError`` for a lone
+    surrogate, as encoding each value does.
     """
 
     dtype = series.dtype
@@ -112,16 +116,22 @@ def _arrow_string_buffers(series: pd.Series) -> tuple[np.ndarray, np.ndarray]:
     payload = np.frombuffer(
         data_buffer, dtype=np.uint8, count=last - first, offset=first
     )
+    # The view shares the column's Arrow memory, which must not be written.
+    payload.flags.writeable = False
     return offsets, payload
 
 
 def _python_string_buffers(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Offsets from 0 and the UTF-8 bytes of an object array of strings.
 
-    Each batch's values are encoded with ``str.encode`` through ``map`` and
-    joined with ``bytes.join``, and the batches are joined once at the end,
-    which bounds the temporary ``bytes`` objects and ``bytes.join``'s buffer
-    table, as in ``_encode_python_strings``.
+    Each batch's values are encoded through ``map`` and joined with
+    ``bytes.join``, and the batches are joined once at the end, which bounds
+    the temporary ``bytes`` objects and ``bytes.join``'s buffer table, as in
+    ``_encode_python_strings``. A batch of plain ``str`` and ``numpy.str_``
+    values, whose ``encode`` is ``str.encode``, is encoded with ``str.encode``
+    itself; a batch holding any other type, such as a ``str`` subclass, calls
+    each value's own ``encode``, so a subclass that overrides it gets the bytes
+    the per-value writer stored.
     """
 
     value_count = len(values)
@@ -130,7 +140,8 @@ def _python_string_buffers(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     offsets = np.zeros(value_count + 1, dtype=np.int64)
     batches: list[bytes] = []
     for start in range(0, value_count, _STRING_ENCODE_BATCH):
-        encoded = list(map(str.encode, values[start : start + _STRING_ENCODE_BATCH]))
+        batch = values[start : start + _STRING_ENCODE_BATCH]
+        encoded = list(map(_batch_encoder(batch), batch))
         offsets[start + 1 : start + 1 + len(encoded)] = np.fromiter(
             map(len, encoded), dtype=np.int64, count=len(encoded)
         )
@@ -144,6 +155,18 @@ def _python_string_buffers(values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return offsets, np.frombuffer(payload, dtype=np.uint8)
 
 
+def _batch_encoder(batch: np.ndarray) -> Callable[[str], bytes]:
+    """``str.encode`` for plain strings, each value's own ``encode`` otherwise."""
+
+    try:
+        kinds = set(map(type, batch))
+    except TypeError:  # a metaclass that makes its classes unhashable
+        return _ENCODE_EACH_VALUE
+    if all(kind is str or kind is np.str_ for kind in kinds):
+        return str.encode
+    return _ENCODE_EACH_VALUE
+
+
 def strings_from_buffers(
     offsets: np.ndarray,
     payload: np.ndarray,
@@ -152,19 +175,38 @@ def strings_from_buffers(
 ) -> pd.Series:
     """A ``dtype`` column from the arrays ``string_buffers`` returns.
 
-    ``offsets`` must be int64 and ``nulls`` bool, one fewer than the offsets.
+    ``offsets`` must be int64, from 0 to the number of bytes, ``payload``
+    uint8 and ``nulls`` bool, one fewer than the offsets, all one-dimensional.
     Each missing value becomes ``dtype``'s own marker, ``pd.NA`` or ``NaN``.
-    Raises ``ValueError`` when a missing value carries bytes, naming the
-    first such value, or when the offsets or bytes don't hold valid UTF-8
-    text, with Arrow's description of the first fault. A pyarrow-backed
-    result keeps ``offsets`` and ``payload`` as its Arrow buffers.
+    Raises ``ValueError`` when an array is not of that form, when a missing
+    value carries bytes, naming the first such value, or when the offsets or
+    bytes don't hold valid UTF-8 text, with Arrow's description of the first
+    fault. A pyarrow-backed result keeps ``offsets`` and ``payload`` as its
+    Arrow buffers.
     """
 
     if not isinstance(dtype, pd.StringDtype):
         raise TypeError(f"strings_from_buffers needs a StringDtype, not {dtype!s}.")
+    for array, name, wanted in (
+        (offsets, "offsets", np.dtype(np.int64)),
+        (payload, "bytes", np.dtype(np.uint8)),
+        (nulls, "null mask", np.dtype(np.bool_)),
+    ):
+        if array.ndim != 1 or array.dtype != wanted:
+            raise ValueError(
+                f"the {name} must be one-dimensional {wanted}, not {array.dtype}"
+            )
     value_count = len(nulls)
     if len(offsets) != value_count + 1:
         raise ValueError(f"{len(offsets)} offsets cannot bound {value_count} values.")
+    if offsets[0] != 0:
+        raise ValueError(f"the offsets must start at 0, not {int(offsets[0])}")
+    if offsets[-1] != len(payload):
+        raise ValueError(
+            f"the offsets end at {int(offsets[-1])}, but there are {len(payload)} bytes"
+        )
+    offsets = np.ascontiguousarray(offsets)
+    payload = np.ascontiguousarray(payload)
     missing = np.flatnonzero(nulls)
     if missing.size:
         carrying = missing[offsets[missing + 1] != offsets[missing]]
@@ -183,7 +225,9 @@ def strings_from_buffers(
     try:
         strings.validate(full=True)
     except pa.ArrowInvalid as error:
-        raise ValueError(f"the text is not valid UTF-8: {error}") from error
+        raise ValueError(
+            f"the offsets and bytes are not valid UTF-8 text: {error}"
+        ) from error
     if dtype.storage == "pyarrow":
         return pd.Series(pd.array(strings, dtype=dtype), copy=False)
     values = strings.to_numpy(zero_copy_only=False)

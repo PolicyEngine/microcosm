@@ -511,10 +511,10 @@ def _object_stream(series: pd.Series) -> bytes | None:
     return block[keep].tobytes()
 
 
-#: What ``_update_series`` adds before a text column's buffers, and before a
-#: column it adds one value at a time, so the two never read alike.
+#: What ``_update_series`` adds before a text column's buffers. Every other
+#: column adds an array's header next, which starts with its dtype's name, so
+#: the two never read alike.
 _TEXT_BUFFERS_MARKER = b"\x01"
-_PER_VALUE_MARKER = b"\x00"
 
 
 def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
@@ -538,7 +538,6 @@ def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
     else:
         stream = _object_stream(series)
         if stream is None:
-            digest.update(_PER_VALUE_MARKER)
             _update_array(digest, series.to_numpy(dtype=object, copy=False))
         else:
             # The header the object projection would have written: its dtype is
