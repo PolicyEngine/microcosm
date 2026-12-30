@@ -582,8 +582,8 @@ EXPECTED_HASHES = {
     # module, which moves both again. No seed changes.
     # A long-term loss takes its level before the short-term gain beside it is
     # capped: the gains tail's attested bytes move both again. No seed changes.
-    "seed_map": 'b20ef2a160753a1fb4a73f9ad866c3fca229a3d65e96fd5a25d6385921b4b359',
-    "seed_protocol": 'ff30ac630cbea888fa79f67a097b9871cf1e04ef25259c8fb443bb6480174b77',
+    "seed_map": '3bbb3c0cfa7369de7fb6c1bfb51f67878eb104a56785857ca7df88de61fa3887',
+    "seed_protocol": 'b91ba8d7e98b4f09ded75a837f7d79488d954a39bbdad3554d9dad4e6b7d7219',
     "source_manifest": 'b9398b556b882eb78c376caac528b038f6d7f485f6e9e29db19a3041a442f170',
     "take_up": 'ef135a6dfe29fb8fd8020b906e43737a3d013e9bbf678149341edc8d62a71be4',
     "tail": '322db477b5061f1513b808a4462864ab3e44ca3cdcc204eaff562845a2279e3b',

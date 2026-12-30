@@ -2334,3 +2334,130 @@ def test_read_infers_compression_from_the_file_name(tmp_path) -> None:
     # The digests differ, since the bytes on disk differ; the data do not.
     from_compressed.attrs, from_plain.attrs = {}, {}
     pd.testing.assert_frame_equal(from_compressed, from_plain)
+
+
+def _audited_people(case):
+    person = case["person"].copy()
+    person[list(US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS)] = case["blended"]
+    person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY] = dict(
+        case["blended"].attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]
+    )
+    return person
+
+
+def _audited_frame(person):
+    worth = np.linspace(10_000.0, 250_000.0, person["person_household_id"].nunique())
+    worth[:24] *= -1
+    return _us_frame(person, household_extra={"net_worth": worth})
+
+
+def test_assignment_digest_survives_reordering(sipp_scf_blend_case):
+    case = sipp_scf_blend_case
+    person = _audited_people(case).sample(frac=1, random_state=3512)
+    audit = person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY]
+    assert audit["schema_version"] == 5
+    assert len(bytes.fromhex(audit["assignment_sha256"])) == 32
+    frame = _audited_frame(person)
+    assert us_scf_wealth_signal_gate(frame, require_sipp_blend=True).passed
+    assert (
+        with_us_scf_wealth_inputs(
+            frame,
+            seed=case["seed"],
+            time_period=TIME_PERIOD,
+            scf_donor=case["scf_donor"],
+            sipp_donor=case["sipp_donor"],
+        )
+        is frame
+    )
+
+
+def _disturb_assignment(person, change, seed):
+    ids = person["person_household_id"]
+    if change == "snap":
+        # Both households would take SIPP even without the SNAP override.
+        free = ~financial_asset_source_is_scf(ids, seed=seed, time_period=TIME_PERIOD)
+        reports = recipient_household_snap_reported(person).astype(bool)
+        first = ids[free & reports].iloc[0]
+        second = ids[free & ~reports].iloc[0]
+        person.loc[ids == first, "SPM_SNAPSUB"] = 0.0
+        person.loc[ids == second, "SPM_SNAPSUB"] = 1_500.0
+    elif change == "member":
+        members = person.index[person["A_LINENO"] == 2][:2]
+        member_ids = person.loc[members, "person_id"].to_numpy()
+        person.loc[members, "person_id"] = member_ids[::-1]
+    elif change == "carrier":
+        person["is_household_head"] = person["A_LINENO"] == np.where(ids == 1, 2, 1)
+    elif change == "noncarrier":
+        person.loc[person.index[1], "bond_assets"] += 1
+    else:
+        person.loc[person[change].idxmax(), change] += 5_000.0
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["snap", "member", "carrier", "noncarrier", *US_SCF_FINANCIAL_ASSET_OUTPUT_COLUMNS],
+)
+@pytest.mark.parametrize("path", ["carry", "gate"])
+def test_stale_assignment(sipp_scf_blend_case, monkeypatch, change, path):
+    case = sipp_scf_blend_case
+    person = _audited_people(case)
+    _disturb_assignment(person, change, case["seed"])
+    frame = _audited_frame(person)
+    if path == "gate":
+        gate = us_scf_wealth_signal_gate(frame, require_sipp_blend=True)
+        assert not gate.passed
+        assert any("blend audit" in failure for failure in gate.failures)
+        return
+
+    calls = []
+
+    def redraw(*args, **kwargs):
+        calls.append(kwargs["seed"])
+        return impute_us_sipp_scf_financial_assets(*args, **kwargs, n_estimators=8)
+
+    monkeypatch.setattr(
+        scf_wealth_runtime, "impute_us_sipp_scf_financial_assets", redraw
+    )
+    options = dict(
+        seed=case["seed"],
+        time_period=TIME_PERIOD,
+        scf_donor=case["scf_donor"],
+        sipp_donor=case["sipp_donor"],
+    )
+    healed = with_us_scf_wealth_inputs(frame, **options)
+    assert calls == [case["seed"]]
+    np.testing.assert_array_equal(
+        frame.table("household")["net_worth"], healed.table("household")["net_worth"]
+    )
+    assert with_us_scf_wealth_inputs(healed, **options) is healed
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("schema_version", 4),
+        ("assignment_sha256", "0" * 64),
+        ("snap_reported_household_count", 0),
+        ("scf_household_count", "invalid"),
+        ("scf_household_share", 0.0),
+        ("scf_share_among_households_not_reporting_snap", 0.0),
+        ("bank_low_tail_threshold", -1),
+        ("scf_only_bank_low_tail_share", 0.12345),
+        ("blended_bank_low_tail_share", None),
+        ("scf_selected_bank_median", []),
+        ("sipp_selected_bank_median", float("inf")),
+        ("seed", "23"),
+        ("time_period", 2024.5),
+        ("scf_predictors", []),
+        ("scf_probability", 0.75),
+    ],
+)
+def test_edited_assignment_metadata(sipp_scf_blend_case, field, value):
+    case = sipp_scf_blend_case
+    person = _audited_people(case)
+    person.attrs[FINANCIAL_ASSET_BLEND_AUDIT_KEY][field] = value
+    gate = us_scf_wealth_signal_gate(_audited_frame(person), require_sipp_blend=True)
+    assert not gate.passed
+    assert not scf_wealth_runtime._blend_audit_matches(
+        person, seed=case["seed"], time_period=TIME_PERIOD
+    )
