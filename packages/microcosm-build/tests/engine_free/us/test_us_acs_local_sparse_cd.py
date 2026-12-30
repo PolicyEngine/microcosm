@@ -1693,6 +1693,7 @@ def test_resume_refuses_weights_without_the_run_identity_stamp(
         epochs_done=10,
         run_identity_sha256=module._run_identity_digest(identity),
         solver_settings=json.dumps(settings, sort_keys=True),
+        weights_solved_by=json.dumps({"commit": "a" * 40, "dirty": False}),
     )
     (checkpoint / "calibration_summary.json").write_text(
         json.dumps({"run_identity_sha256": "stale"})

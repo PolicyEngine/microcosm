@@ -374,7 +374,7 @@ def test_a_refused_local_area_stage_keeps_the_plan_of_the_run_that_finished_it(
     run()
     run_again, _ran = _run_acs_release(monkeypatch, tmp_path, stages=("calibrate",))
 
-    def refuse(parsed) -> None:
+    def refuse(parsed, *, code) -> None:
         raise SystemExit("calibrate refused its inputs")
 
     monkeypatch.setattr(module, "do_calibrate", refuse)
@@ -612,7 +612,7 @@ def test_the_acs_local_release_records_the_stage_that_failed(
     module = _acs_release()
     run, ran = _run_acs_release(monkeypatch, tmp_path)
 
-    def diverge(parsed) -> None:
+    def diverge(parsed, *, code) -> None:
         raise RuntimeError("calibration diverged")
 
     monkeypatch.setattr(module, "do_calibrate", diverge)
@@ -642,7 +642,7 @@ def test_the_acs_local_release_records_a_budget_stop_as_a_termination(
     module = _acs_release()
     run, ran = _run_acs_release(monkeypatch, tmp_path)
 
-    def stopped_at_the_budget(parsed) -> None:
+    def stopped_at_the_budget(parsed, *, code) -> None:
         # The runner's budget sends SIGTERM to the tool's process group.
         os.kill(os.getpid(), signal.SIGTERM)
 
