@@ -16448,6 +16448,6 @@ def test_resume_requires_a_known_solver_and_same_code_to_continue(
         np.savez(path, **old)
     else:
         args.epochs += 2
-    with pytest.raises(SystemExit, match="solver identity"):
+    with pytest.raises(SystemExit, match="Missing or incompatible solver identity"):
         module.do_calibrate(args)
     assert events.count("solve") == 1

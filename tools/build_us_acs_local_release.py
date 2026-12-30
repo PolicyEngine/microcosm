@@ -16092,12 +16092,14 @@ def _local_resource_plan(
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    code = _calibration_code() if "calibrate" in args.stages else None
     # This invocation's resource plan (tracker task 1.8 · 4): its telemetry
     # run's first event carries it, and the checkpoint directory keeps it,
     # with the stages this invocation finished, beside the other invocations'
     # for the package stage's manifests.
     plan = _local_resource_plan(args, host_resources.report_resource_budget(args))
+    # Read before any stage starts: a materialize step can take hours, and the
+    # checkout can move meanwhile.
+    code = _calibration_code() if "calibrate" in args.stages else None
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE,
         resource_plan=plan,
