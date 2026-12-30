@@ -393,10 +393,12 @@ clean && r2 --stage package --out "$RUN/release" --no-staging
   and two of Washington's among them. With the cap the same draw holds 15
   blocks and 889 rows. `county_holdout` in `run_identity.json` records the cap
   and the blocks it returned to training.
-- If the register or the donor's lineage entry is not in the checkout yet,
-  commit it after materialize and before calibrate (section 3). The `clean`
-  check before calibrate then holds, and calibrate refuses a donor without
-  its entry before it solves.
+- If the reviewed-fill register is not in the checkout yet, commit it after
+  materialize and before calibrate (section 3). The `clean` check before
+  calibrate then holds. Calibrate checks no donor against a list of reviewed
+  donors, since none exists (microcosm#2420): materialize measures the
+  donor's five limitations, and finalize writes the release's register from
+  them ("The donor's limitations" in section 3).
 - QA's engine pass over each chunk also feeds two SNAP reports
   (microcosm#1712), and package ships them in the release:
   `us_snap_caseload_composition_holdout.json`, the national's held-out
