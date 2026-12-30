@@ -66,6 +66,35 @@ class _EncodingLabel(str):
         raise AssertionError("_EncodingLabel.__str__ was called")
 
 
+class _BufferLabel(str):
+    """A ``str`` subclass whose ``encode`` gives an array of 16-bit items."""
+
+    def encode(self, encoding: str = "utf-8", errors: str = "strict") -> np.ndarray:
+        text = str.encode(self, encoding, errors)
+        return np.frombuffer(text.ljust(4, b"_"), dtype=np.int16)
+
+
+class _ListLabel(str):
+    """A ``str`` subclass whose ``encode`` gives a list of byte values."""
+
+    def encode(self, encoding: str = "utf-8", errors: str = "strict") -> list[int]:
+        return list(str.encode(self, encoding, errors))
+
+
+class _RaisingEqualityType(type):
+    """A metaclass whose classes hash like ``str`` and refuse ``==``."""
+
+    def __eq__(cls, other: object) -> bool:
+        raise ValueError("no comparison")
+
+    def __hash__(cls) -> int:
+        return hash(str)
+
+
+class _RaisingEqualityLabel(str, metaclass=_RaisingEqualityType):
+    """A ``str`` subclass of that metaclass."""
+
+
 #: Object columns: strings alone, and the per-value encoding's other values.
 OBJECT_CASES: dict[str, list[object]] = {
     "str": ["alpha", "", "é中😀", "nul\0inside", "alpha"],
@@ -312,6 +341,38 @@ def test_a_str_subclass_s_own_encode_gives_its_stored_bytes(
     _assert_same_column(_read(tmp_path / "column", spec), stored_text)
     assert storage_equal(series, stored_text)
     assert _series_digest(series) == _series_digest(stored_text)
+
+
+@pytest.mark.parametrize("label", [_BufferLabel, _ListLabel])
+def test_a_str_subclass_whose_encode_gives_other_than_bytes_is_stored_as_before(
+    tmp_path: Path, label: type[str]
+) -> None:
+    """The per-value writer added the bytes ``bytearray.extend`` takes from it.
+
+    An array's bytes are all its items' bytes, not one per item, and a list
+    of ints gives one byte per int. The store reads the files back.
+    """
+
+    series = pd.Series([label("ab"), None, "c"], dtype=STRING_DTYPES["python, pd.NA"])
+
+    files, spec = _stored_files(series, tmp_path / "column")
+
+    assert files == _reference_files(series)
+    _read(tmp_path / "column", spec)
+
+
+def test_a_str_subclass_whose_type_refuses_comparison_is_stored_as_before(
+    tmp_path: Path,
+) -> None:
+    """A batch's types are looked at without the comparison raising."""
+
+    series = pd.Series(["b", "x"], dtype=STRING_DTYPES["python, pd.NA"])
+    series[1] = _RaisingEqualityLabel("a")
+    assert type(series.to_numpy(dtype=object)[1]) is _RaisingEqualityLabel
+
+    files, _spec = _stored_files(series, tmp_path / "column")
+
+    assert files == _reference_files(series)
 
 
 #: pyarrow-backed columns whose Arrow memory is not one array from offset 0.
