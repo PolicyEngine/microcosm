@@ -768,6 +768,8 @@ class TestImplementationHashes:
             binding_identity.source_closure([evidence_contract.__name__])
         )
         assert "microcosm.build.transport.registry" not in modules
+        # The optional local staging draw stays outside shared binding identities.
+        assert "microcosm.build.us_runtime.acs_local_student_flag" not in modules
         assert "microcosm.build.transport.evidence_kernels" not in modules
 
 

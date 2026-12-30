@@ -2228,3 +2228,26 @@ def test_own_investment_off_preserves_staging_payload_and_receipts(
     assert stored_bytes(default.frame, tmp_path / "default.h5") == stored_bytes(
         explicit.frame, tmp_path / "off.h5"
     )
+
+
+def test_school_defaults_preserve_transfer_and_receipts(monkeypatch, tmp_path):
+    base = _base_donor_frame()
+    default = _build_tiny_multispine(monkeypatch, tmp_path, base)
+    off = acs_multispine.build_optional_acs_multispine(
+        base,
+        AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+        chunksize=2,
+        acs_share=0.25,
+        target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+        seed=4,
+        n_estimators=2,
+        student_rule=False,
+        own_children_from_relationship=False,
+    )
+    for entity in default.frame.entities:
+        pd.testing.assert_frame_equal(
+            default.frame.table(entity), off.frame.table(entity), check_exact=True
+        )
+    assert default.frame.metadata == off.frame.metadata
+    assert default.provenance == off.provenance
+    assert not {"student_flag", "own_children"}.intersection(off.provenance)

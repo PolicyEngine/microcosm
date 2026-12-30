@@ -982,3 +982,81 @@ def test_coverage_anchors_result_contents_are_unchanged() -> None:
     _, result = _coverage_anchors_input_and_result()
 
     assert frame_contents_sha256(result) == _COVERAGE_ANCHORS_RESULT_SHA256
+
+
+def _college_donor(age, hours, flags):
+    donor = _support_donor(n_asec=len(age))
+    return donor.replace_tables(
+        person=donor.table("person").assign(
+            age=np.tile(age, 2),
+            weekly_hours_worked_before_lsr=np.tile(hours, 2),
+            A_HSCOL=2,
+            is_full_time_college_student=np.r_[flags, np.logical_not(flags)],
+        )
+    )
+
+
+def test_school_asec_fallback():
+    from microcosm.build.us_runtime.acs_local_student_flag import _shares
+
+    donor = _college_donor(
+        [16] * 99 + [20] * 100 + [22] * 199,
+        [0] * 199 + [10] * 99 + [35] * 100,
+        [False] * 298 + [True] * 100,
+    )
+    _, receipt = _shares(donor)
+    cells = receipt["cells"]
+    assert cells["15-18"]["0"]["records"] == 398
+    assert cells["15-18"]["0"]["share"] == pytest.approx(100 / 398)
+    assert cells["19-21"]["0"]["source"] == "cell"
+    assert cells["19-21"]["35+"]["source"] == "age"
+    assert cells["22-23"]["1-19"]["share"] == pytest.approx(100 / 199)
+    assert cells["22-23"]["35+"]["share"] == 1.0000
+    for column in ("A_HSCOL", "is_full_time_college_student"):
+        with pytest.raises(ValueError, match=column):
+            _shares(
+                donor.replace_tables(person=donor.table("person").drop(columns=column))
+            )
+
+
+def test_school_draw_by_identity_and_cell():
+    from microcosm.build.us_runtime.acs_local_student_flag import (
+        FLAG,
+        with_acs_local_student_flag,
+    )
+
+    age = np.repeat([18, 19, 23, 24, 30], 4)
+    hours = np.tile([0, 1, 20, 35], 5)
+    rates = np.arange(1, 21) * 4
+    donor = _college_donor(
+        np.repeat(age, 100),
+        np.repeat(hours, 100),
+        np.tile(np.arange(100), 20) < np.repeat(rates, 100),
+    )
+    original = frame_contents_sha256(donor)
+    n = 2000
+    frame = _acs_frame(
+        rows=[_ROWS[0]] * (20 * n + 2),
+        age=np.r_[np.repeat(age, n), 19, 20],
+        weekly_hours_worked_before_lsr=np.r_[np.repeat(hours, n), 0, 0],
+        SCHG=np.r_[np.tile([15, 16], 10 * n), 14, np.nan],
+        is_full_time_college_student=True,
+    )
+    result, receipt = with_acs_local_student_flag(frame, donor, seed=2268)
+    assert frame_contents_sha256(donor) == original
+    assert receipt["agreement"] == {"records": 20 * n + 2, "matches": 20 * n}
+    flags = result.table("person")[FLAG].to_numpy()
+    assert not flags[-2:].any()
+    observed = flags[:-2].reshape(20, n).mean(axis=1)
+    np.testing.assert_allclose(observed, rates / 100, atol=0.045)
+    for entity in frame.entities:
+        pd.testing.assert_frame_equal(
+            result.table(entity).drop(columns=FLAG, errors="ignore"),
+            frame.table(entity).drop(columns=FLAG, errors="ignore"),
+            check_exact=True,
+        )
+    reverse = frame.table("person").iloc[::-1].reset_index(drop=True)
+    reordered, _ = with_acs_local_student_flag(
+        frame.replace_tables(person=reverse), donor, seed=2268
+    )
+    np.testing.assert_array_equal(flags, reordered.table("person")[FLAG][::-1])

@@ -386,6 +386,8 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # before pooling; tag-free (the donor role through
         # resolve_acs_donor_channel). Outside the registry.
         "acs_local_coverage_anchors.py",
+        # ACS-only post-transfer school and household roster inputs.
+        "acs_local_student_flag.py",
         # Legacy local-lane Head Start take-up fill, ACS VEH availability
         # receipt and grade helpers (#1022); tag-free, the take-up stage
         # passes the spine masks. Outside the registry.
