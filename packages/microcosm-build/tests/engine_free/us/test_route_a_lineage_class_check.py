@@ -204,3 +204,83 @@ def test_property_any_value_moved_by_1e9_is_outside(check, rents, data):
         "person", "pre_subsidy_rent", local, pd.Series(moved, dtype=float)
     )
     assert entry is not None and "problem" in entry
+
+
+@given(exponent=st.integers(-1022, 950))
+def test_rent_total_survives_cancellation(check, exponent):
+    unit = 2.0**exponent
+    large = unit * 2**60
+    local = pd.Series([large, unit, -large, -unit])
+    modal = local.copy()
+    modal.iloc[1] = np.nextafter(unit, np.inf)
+    entry = check.compare_column("person", "pre_subsidy_rent", local, modal)
+    assert entry["max_rel"] <= check.REL_TOL
+    assert entry["sum_local"] == 0
+    assert entry["sum_modal"] == modal.iloc[1] - unit
+    assert entry["sum_rel_diff"] == 1
+    assert "problem" in entry
+
+
+@given(exponent=st.integers(-1022, 1023))
+def test_balanced_rent_changes_with_zero_totals_pass(check, exponent):
+    value = 2.0**exponent
+    moved = np.nextafter(value, np.inf)
+    entry = check.compare_column(
+        "person",
+        "pre_subsidy_rent",
+        pd.Series([value, -value]),
+        pd.Series([moved, -moved]),
+    )
+    assert entry["sum_rel_diff"] == 0
+    assert "problem" not in entry
+
+
+@pytest.mark.parametrize("prefix", [[np.inf], [-np.inf, np.inf], [1e308, 1e308]])
+def test_uncomputable_total_stops_only_differing_rents(check, prefix):
+    local = pd.Series([*prefix, 1.0])
+    modal = pd.Series([*prefix, np.nextafter(1.0, np.inf)])
+    assert check.compare_column("person", "pre_subsidy_rent", local, local) is None
+    entry = check.compare_column("person", "pre_subsidy_rent", local, modal)
+    assert "total" in entry["problem"]
+
+
+@pytest.mark.parametrize("multi", [False, True])
+@pytest.mark.parametrize("change", ["name", "dtype", "neither"])
+def test_index_metadata(check, monkeypatch, tmp_path, multi, change):
+    local = _tables([1, 2, 3])
+    modal = _tables([1, 2, 3])
+    index = local["person"].index
+    other = index
+    if change == "name":
+        other = index.rename("renamed")
+    if change == "dtype":
+        other = index.astype(float)
+    if multi:
+        index = pd.MultiIndex.from_arrays([[0, 0, 1], index])
+        other = pd.MultiIndex.from_arrays([[0, 0, 1], other])
+    local["person"].index = index
+    modal["person"].index = other
+    rc, verdict = _run(check, monkeypatch, tmp_path, local, modal)
+    assert rc == int(change != "neither")
+    if rc:
+        assert "index differs" in verdict["problems"][0]
+
+
+def test_one_step_esi_change_still_stops(check, monkeypatch, tmp_path):
+    local = _tables([1, 2, 3])
+    modal = _tables([1, 2, 3])
+    column = "employer_sponsored_insurance_premiums"
+    local["person"][column] = 1.0
+    modal["person"][column] = np.nextafter(1.0, np.inf)
+    rc, verdict = _run(check, monkeypatch, tmp_path, local, modal)
+    assert rc == 1
+    assert "not the 9/30 column" in verdict["problems"][0]
+
+
+def test_subnormal_rent_total_has_no_denominator_floor(check):
+    value = np.finfo(float).tiny
+    local = pd.Series([value, -value])
+    modal = pd.Series([np.nextafter(value, np.inf), -value])
+    entry = check.compare_column("person", "pre_subsidy_rent", local, modal)
+    assert entry["sum_rel_diff"] == 1
+    assert "problem" in entry

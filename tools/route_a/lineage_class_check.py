@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -69,12 +70,21 @@ def compare_column(name: str, column: str, a: pd.Series, b: pd.Series) -> dict |
     if bool((np.isnan(av) != np.isnan(bv)).any()):
         entry["problem"] = "NaN positions differ"
         return entry
+    try:
+        sum_a = math.fsum(av[~np.isnan(av)])
+        sum_b = math.fsum(bv[~np.isnan(bv)])
+    except (ValueError, OverflowError):
+        entry["problem"] = "column total cannot be computed"
+        return entry
+    if not (math.isfinite(sum_a) and math.isfinite(sum_b)):
+        entry["problem"] = "non-finite column total"
+        return entry
+    denominator = max(abs(sum_a), abs(sum_b))
+    sum_rel = abs(sum_a - sum_b) / denominator if denominator else 0.0
     da, db = av[differ], bv[differ]
     absdiff = np.abs(da - db)
     scale = np.maximum(np.abs(da), np.abs(db))
     rel = np.where(scale > 0, absdiff / np.where(scale > 0, scale, 1.0), np.inf)
-    sum_a, sum_b = float(np.nansum(av)), float(np.nansum(bv))
-    sum_rel = abs(sum_a - sum_b) / max(abs(sum_a), abs(sum_b), 1e-300)
     entry.update(
         {
             "max_abs": float(absdiff.max()),
@@ -87,6 +97,17 @@ def compare_column(name: str, column: str, a: pd.Series, b: pd.Series) -> dict |
     if not (rel.max() <= REL_TOL and sum_rel <= REL_TOL):
         entry["problem"] = f"difference above {REL_TOL} relative"
     return entry
+
+
+def _same_index(a: pd.Index, b: pd.Index) -> bool:
+    if a.names != b.names or a.nlevels != b.nlevels:
+        return False
+    a_levels = a.levels if isinstance(a, pd.MultiIndex) else [a]
+    b_levels = b.levels if isinstance(b, pd.MultiIndex) else [b]
+    return all(
+        left.dtype == right.dtype
+        for left, right in zip(a_levels, b_levels, strict=True)
+    ) and a.equals(b)
 
 
 def main() -> int:
@@ -103,7 +124,7 @@ def main() -> int:
         if a.shape != b.shape:
             problems.append(f"{name}: shape {a.shape} != {b.shape}")
             continue
-        if not a.index.equals(b.index):
+        if not _same_index(a.index, b.index):
             problems.append(f"{name}: index differs")
             continue
         if list(a.columns) != list(b.columns):
