@@ -43,8 +43,9 @@ Factor policy (priority order):
    cbo(series, pivot)`` where the pivot is the earliest CBO year. Observed
    growth for observed years, projected growth only where nothing is
    observed.
-3. **CBO AGI default.** Any other dollar amount is aged by the CBO AGI
-   ratio, direct or chained by the national SOI AGI series.
+3. **CBO AGI default.** Other income amounts use the CBO AGI ratio,
+   direct or chained by the national SOI AGI series. Cross-year program
+   benefits require a program index, which the current feed lacks.
 4. **Counts stay raw.** Return/claim counts (``measure_mode ==
    "indicator_sum"``) and population counts are never aged here; a growing
    nominal aggregate does not imply a growing return count.
@@ -68,6 +69,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from math import isfinite
 
 from microcosm.build.target_adjustments import AGING, AdjustedTarget, Rescale, adjust
 from microcosm.calibrate import TargetRegistry, TargetSpec
@@ -108,6 +110,21 @@ DECLARED_UNAGED_PERIOD_ALIGNMENTS: frozenset[str] = frozenset(
 # is the priority-(b) default growth index for dollar amounts with no
 # source-aligned CBO series.
 _CBO_AGI_INCOME_SOURCE = "adjusted_gross_income"
+
+# The income projections describe tax bases. None measures growth in
+# these payments, caseloads or premiums.
+_PROGRAM_TOTALS = {
+    "social_security_total",
+    "ssa_retirement_total",
+    "ssa_disability_total",
+    "ssa_survivors_total",
+    "ssa_dependents_total",
+    "snap_total",
+    "tanf_total",
+    "ssi_total",
+    "ssi_state_payments",
+    "medicare_part_b_premium_total",
+}
 
 # CBO revenue-projection facts are identified structurally in the consumer
 # feed by source name + measure id + income-source groupby dimension.
@@ -196,14 +213,15 @@ class ProjectionFactor:
     ``income_source`` is the series that gave the factor. It is the AGI
     default where the measure's own series does not cover the periods;
     ``measure_income_source`` is the measure's own series.
-    ``factor_source`` is the lineage string that an aged target records as
-    its ``aging_factor_source``.
+    ``factor_source`` and ``denominator_source`` identify the facts on
+    either side of the ratio, in the same order for chained links.
     """
 
     factor: float
     income_source: str
     measure_income_source: str
     factor_source: str
+    denominator_source: str = ""
 
     @property
     def fell_back(self) -> bool:
@@ -261,12 +279,13 @@ class TargetProjectionFactors:
         )
         if result is None:
             return None
-        factor, factor_source, used = result
+        ratio, used = result
         return ProjectionFactor(
-            factor=factor,
+            factor=ratio.factor,
             income_source=used,
             measure_income_source=income_source,
-            factor_source=factor_source,
+            factor_source=ratio.numerator,
+            denominator_source=ratio.denominator,
         )
 
 
@@ -289,7 +308,8 @@ def age_us_dollar_targets(
         A new registry. Ageable dollar targets whose source period differs
         from the build period are scaled by a CBO projection ratio and carry
         ``basis``/``source_period``/``aged_to``/``aging_factor``/
-        ``aging_factor_source`` diagnostics. Every other spec is returned
+        ``aging_factor_source`` and ``aging_factor_denominator_source``
+        diagnostics. Every other spec is returned
         unchanged except for the same diagnostics recording that it was not
         aged (counts, same-period dollars) or could not be (missing facts).
     """
@@ -511,6 +531,13 @@ def _age_spec(
             else "unavailable",
         )
 
+    role = spec.metadata.get("target_role")
+    if role in _PROGRAM_TOTALS:
+        raise ValueError(
+            f"{spec.name} ({role}) needs a program-specific index for "
+            f"{source_period_key} to {build_period_key}. AGI cannot age benefits."
+        )
+
     factor_result = _factor_with_fallback(
         projections,
         chain_series,
@@ -530,14 +557,15 @@ def _age_spec(
             aging_factor_source="unavailable",
         )
 
-    factor, factor_source, _ = factor_result
+    ratio, _ = factor_result
     return _with_aging_metadata(
         spec,
         basis="projection",
         source_period=source_period,
         aged_to=aged_to,
-        aging_factor=factor,
-        aging_factor_source=factor_source,
+        aging_factor=ratio.factor,
+        aging_factor_source=ratio.numerator,
+        aging_factor_denominator_source=ratio.denominator,
     )
 
 
@@ -586,6 +614,15 @@ def _cbo_income_source_for_spec(spec: TargetSpec) -> str:
     )
 
 
+@dataclass(frozen=True)
+class _Ratio:
+    """Record ids on each side of the ratio, in link order for a chain."""
+
+    factor: float
+    numerator: str
+    denominator: str
+
+
 def _factor_with_fallback(
     projections: dict[str, dict[int, tuple[float, str]]],
     chain_series: dict[str, dict[int, tuple[float, str]]],
@@ -593,7 +630,7 @@ def _factor_with_fallback(
     income_source: str,
     build_period_key: int,
     source_period_key: int,
-) -> tuple[float, str, str] | None:
+) -> tuple[_Ratio, str] | None:
     """The factor of ``income_source``, else of the CBO AGI series.
 
     Returns the ratio, its lineage and the series that gave it, or ``None``
@@ -608,7 +645,7 @@ def _factor_with_fallback(
         source_period_key=source_period_key,
     )
     if result is not None:
-        return result[0], result[1], income_source
+        return result, income_source
     if income_source == _CBO_AGI_INCOME_SOURCE:
         return None
     # Fall back to the CBO AGI growth ratio (direct or chained) when the
@@ -622,7 +659,7 @@ def _factor_with_fallback(
     )
     if result is None:
         return None
-    return result[0], result[1], _CBO_AGI_INCOME_SOURCE
+    return result, _CBO_AGI_INCOME_SOURCE
 
 
 def _projection_factor(
@@ -632,7 +669,7 @@ def _projection_factor(
     income_source: str,
     build_period_key: int,
     source_period_key: int,
-) -> tuple[float, str] | None:
+) -> _Ratio | None:
     """The growth factor for one series, direct or chained, if usable.
 
     Direct: ``projected(build) / projected(source)`` when the CBO series
@@ -641,9 +678,8 @@ def _projection_factor(
     series' national SOI actuals through the earliest CBO year (the pivot):
     ``soi(pivot) / soi(source) × projected(build) / projected(pivot)``.
 
-    Returns the ratio and the factor's lineage — the build-year projection
-    fact's source_record_id, prefixed ``chained:<soi pivot record>+`` for
-    chained factors — or ``None`` when no usable pair exists.
+    Returns the ratio and both sides of its lineage, or ``None`` when
+    no usable pair exists.
     """
 
     series = projections.get(income_source)
@@ -653,15 +689,21 @@ def _projection_factor(
     if build is None:
         return None
     build_value, build_record_id = build
+    if not isfinite(build_value) or not build_record_id.strip():
+        raise ValueError(f"Invalid {income_source} projection for {build_period_key}")
     if build_value <= 0:
         return None
 
     source = series.get(source_period_key)
     if source is not None:
-        source_value, _ = source
+        source_value, source_id = source
+        if not isfinite(source_value) or not source_id.strip():
+            raise ValueError(
+                f"Invalid {income_source} projection for {source_period_key}"
+            )
         if source_value <= 0:
             return None
-        return build_value / source_value, build_record_id
+        return _Ratio(build_value / source_value, build_record_id, source_id)
 
     soi_series = chain_series.get(income_source)
     if not soi_series:
@@ -674,13 +716,21 @@ def _projection_factor(
     soi_pivot = soi_series.get(pivot_year)
     if pivot_projection is None or soi_source is None or soi_pivot is None:
         return None
-    pivot_value, _ = pivot_projection
-    soi_source_value, _ = soi_source
+    pivot_value, pivot_id = pivot_projection
+    soi_source_value, soi_source_id = soi_source
     soi_pivot_value, soi_pivot_record_id = soi_pivot
+    if not all(i.strip() for i in (pivot_id, soi_source_id, soi_pivot_record_id)):
+        raise ValueError(f"Missing source record id in {income_source} chain")
+    if not all(isfinite(v) for v in (pivot_value, soi_source_value, soi_pivot_value)):
+        raise ValueError(f"Nonfinite value in {income_source} chain")
     if min(pivot_value, soi_source_value, soi_pivot_value) <= 0:
         return None
     factor = (soi_pivot_value / soi_source_value) * (build_value / pivot_value)
-    return factor, f"chained:{soi_pivot_record_id}+{build_record_id}"
+    return _Ratio(
+        factor,
+        f"chained:{soi_pivot_record_id}+{build_record_id}",
+        f"chained:{soi_source_id}+{pivot_id}",
+    )
 
 
 def _soi_national_chain_series(
@@ -741,7 +791,7 @@ def _cbo_projection_series(
 
     Result maps ``income_source -> {tax_year -> (value, source_record_id)}``.
     The source_record_id is retained so aged targets can cite the exact CBO
-    fact whose value formed the numerator of their aging factor.
+    facts on both sides of their aging factor.
     """
 
     series: dict[str, dict[int, tuple[float, str]]] = {}
@@ -794,6 +844,7 @@ def _with_aging_metadata(
     aged_to: str,
     aging_factor: float,
     aging_factor_source: str,
+    aging_factor_denominator_source: str = "",
 ) -> TargetSpec:
     """Age ``spec`` by ``aging_factor``, its last rescale (one, when not aged).
 
@@ -814,6 +865,7 @@ def _with_aging_metadata(
     if source_period:
         record["source_period"] = source_period
     if projected:
+        record["aging_factor_denominator_source"] = aging_factor_denominator_source
         record["alignment_model_id"] = AGING_MODEL_ID
         record["alignment_model_version"] = AGING_MODEL_VERSION
     return adjust(

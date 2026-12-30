@@ -10033,6 +10033,8 @@ def test_age_targets_defaults_off_leaves_surface_unchanged() -> None:
 
     # Byte-identical content: the opt-in flag is inert by default.
     assert default_registry.version == explicit_off_registry.version
+    # Frozen before the aging repair, with fiscal-year JCT observations.
+    assert default_registry.version == "ee7774082931"
     income_tax = _aged_spec_by_source_record_id(
         default_registry,
         "irs_soi.ty2023.table_3_3.us.all.income_tax_liability_amount",
@@ -11021,3 +11023,85 @@ def test_jct_references_require_fiscal_year_even_by_direct_id():
     facts[0]["period"]["type"] = "tax_year"
     with pytest.raises(ValueError, match="requires fiscal_year"):
         compile_us_fiscal_target_registry(facts, allow_unaged_dollar_targets=True)
+
+
+@pytest.mark.parametrize("source", [2022, 2023])
+def test_aging_identifies_both_sides_of_every_link(source):
+    from microcosm.build.us_runtime.target_aging import (
+        TargetProjectionFactors,
+        age_us_dollar_targets,
+    )
+    from microcosm.calibrate import TargetRegistry, TargetSpec
+
+    spec = TargetSpec(
+        name="income",
+        entity="household",
+        measure="income",
+        value=100,
+        period=2024,
+        source="irs_soi",
+        metadata={"measure_mode": "sum", "source_period": str(source)},
+    )
+    series = "adjusted_gross_income"
+    facts = [
+        _cbo_income_source_projection_fact(2023, series, value=100),
+        _cbo_income_source_projection_fact(2024, series, value=110),
+        _soi_national_actual_fact(2022, value=80),
+        _soi_national_actual_fact(2023, value=100),
+    ]
+    denominator, numerator, start, pivot = [
+        f["lineage"]["source_record_id"] for f in facts
+    ]
+    if source == 2022:
+        numerator = f"chained:{pivot}+{numerator}"
+        denominator = f"chained:{start}+{denominator}"
+    aged = age_us_dollar_targets(
+        TargetRegistry([spec], country="us"), facts, target_period=2024
+    )
+    (row,) = aged.specs
+    assert row.value == pytest.approx(137.5 if source == 2022 else 110)
+    assert row.metadata["aging_factor_source"] == numerator
+    assert row.metadata["aging_factor_denominator_source"] == denominator
+    factor = TargetProjectionFactors(facts).for_soi_measure(
+        series, source_period=source, build_period=2024
+    )
+    assert factor.denominator_source == denominator
+    facts[0]["lineage"]["source_record_id"] = ""
+    with pytest.raises(ValueError, match=series):
+        TargetProjectionFactors(facts).for_soi_measure(
+            series, source_period=source, build_period=2024
+        )
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        "social_security_total",
+        "snap_total",
+        "tanf_total",
+        "ssi_total",
+        "medicare_part_b_premium_total",
+    ],
+)
+def test_benefit_totals_cannot_use_agi_growth(role):
+    from microcosm.build.us_runtime.target_aging import age_us_dollar_targets
+    from microcosm.calibrate import TargetRegistry, TargetSpec
+
+    spec = TargetSpec(
+        name=role,
+        entity="household",
+        measure=role,
+        value=100,
+        period=2024,
+        source="fixture",
+        metadata={"measure_mode": "sum", "source_period": "2024", "target_role": role},
+    )
+    registry = TargetRegistry([spec], country="us")
+    facts = [
+        _cbo_income_source_projection_fact(year, "adjusted_gross_income", value=value)
+        for year, value in ((2024, 100), (2025, 110))
+    ]
+    current = age_us_dollar_targets(registry, facts, target_period=2024)
+    assert current.specs[0].value == 100
+    with pytest.raises(ValueError, match=f"{role}.*program-specific index"):
+        age_us_dollar_targets(registry, facts, target_period=2025)
