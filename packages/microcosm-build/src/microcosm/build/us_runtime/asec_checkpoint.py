@@ -24,6 +24,9 @@ from microcosm.build.outer_stage_runtime import (
     frame_identity,
 )
 from microcosm.build.serialization_dtypes import canonicalize_frame_string_dtypes
+from microcosm.build.us_runtime.education_assistance_source import (
+    ASEC_EDUCATION_ASSISTANCE_ARCHIVES,
+)
 from microcosm.build.us_runtime.operator_boundary import (
     assert_operator_free_source_frame,
 )
@@ -199,6 +202,7 @@ def load_asec_raw_stage_checkpoint(
         label=f"ASEC raw-stage checkpoint {checkpoint_path}",
     )
     _validate_raw_stage_source_columns(loaded.frame, path=checkpoint_path)
+    _validate_lkweeks_source_provenance(loaded.frame, metadata, path=checkpoint_path)
     source_construction_identity = FrameIdentity.from_payload(
         metadata["source_construction_identity"],
         label="ASEC raw-stage source-construction identity",
@@ -420,6 +424,41 @@ def _validate_raw_source_mappings(mappings: object, *, path: Path) -> None:
                     f"ASEC raw-stage checkpoint {path} raw_source_mappings"
                     f"[{column!r}].source_pins[{index}] lacks immutable pins."
                 )
+
+
+def asec_person_source_pin(income_year: int) -> dict[str, object]:
+    """Bind a raw mapping to the reviewed Census archive and person member."""
+    archive = ASEC_EDUCATION_ASSISTANCE_ARCHIVES.get(income_year)
+    if archive is None:
+        raise ValueError(f"No reviewed ASEC person member for {income_year}.")
+    return {
+        "income_year": income_year,
+        "locator": archive.zip_url,
+        "member": archive.member,
+        "member_sha256": archive.member_sha256,
+        "sha256": archive.zip_sha256,
+    }
+
+
+def _validate_lkweeks_source_provenance(frame: Frame, metadata: dict, *, path: Path):
+    years = {item["year"] for item in metadata["source_receipt"]["sources"]}
+    actual = set(pd.to_numeric(frame.table("person")["source_year"]))
+    if actual != years:
+        raise ValueError(
+            f"ASEC raw-stage checkpoint {path} person years {sorted(actual)} "
+            f"disagree with source receipt years {sorted(years)}."
+        )
+    # Historical mappings describe only the repair. Newer pools verify
+    # every carried value against the corresponding survey member.
+    expected = {2022} if 2022 in years else years
+    pins = metadata["raw_source_mappings"]["LKWEEKS"]["source_pins"]
+    if sorted(pins, key=lambda pin: pin["income_year"]) != [
+        asec_person_source_pin(year) for year in sorted(expected)
+    ]:
+        raise ValueError(
+            f"ASEC raw-stage checkpoint {path} has incorrect LKWEEKS source "
+            f"pins for income years {sorted(expected)}."
+        )
 
 
 def _validate_raw_stage_source_columns(frame: Frame, *, path: Path) -> None:

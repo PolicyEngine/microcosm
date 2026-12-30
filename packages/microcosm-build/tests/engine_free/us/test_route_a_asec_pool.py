@@ -13,7 +13,7 @@ instead of deriving them, so these tests hold them to the registries:
   moves Route A as well.
 - Every pooled year sits in all four year-keyed registries.
 - Every ASEC pin the driver or the template carries is its registry's: the
-  digest, the byte count and the file name, and the LKWEEKS archive's.
+  digest, the byte count and the file name.
 - The driver's base command is the default-pool registration's command, flag
   for flag and value for value except file locations (a differential test).
 - ``check_commit`` parses the build commit's registries and refuses one
@@ -21,7 +21,7 @@ instead of deriving them, so these tests hold them to the registries:
   comment, under another year or outside the registry does not pass.
   ``tools/route_a/check_registry_pins.py`` does the parsing.
 - The default-pool registration differs from the rerun registration only in
-  its pool, its seeded LKWEEKS archive, its crosswalk and its facts file check,
+  its pool, its lack of a LKWEEKS seed, its crosswalk and its facts file check,
   and its argv builder maps any pool
   year for year (a Hypothesis property).
 - The default-pool registration passes the crosswalk of the pinned facts file's
@@ -96,7 +96,7 @@ PRE_D2603_TEMPLATE_SHA256 = (
 )
 DEFAULT_POOL_TOOL = plan_lib.US_PUF_SUPPORT_BASE_2023_2025
 BLOCK_V1_TOOL_NAME = "us-puf-support-base-block-v1"
-SEED = plan_lib.LKWEEKS_ARCHIVE_SEED
+SEED = plan_lib.ASEC_2023_ARCHIVE_SEED
 ASEC_PIN_REL = "packages/microcosm-build/src/microcosm/build/us_runtime/asec_sources.py"
 EDU_PIN_REL = (
     "packages/microcosm-build/src/microcosm/build/us_runtime/"
@@ -307,13 +307,14 @@ def test_every_template_asec_pin_is_its_registry_s() -> None:
         weeks_unemployed.ASEC_2023_WEEKS_UNEMPLOYED_ZIP_SHA256,
         _archive_name(weeks_unemployed.ASEC_2023_WEEKS_UNEMPLOYED_ZIP_URL),
     )
-    expected[SEED.input] = lkweeks
+    assert "asec_weeks_unemployed_zip" not in plan.inputs
+    assert all(ref.sha256 != lkweeks[0] for ref in plan.inputs.values())
     for role, (sha256, name) in expected.items():
         ref = plan.inputs[role]
         assert ref.uri == f"volume://{plan_lib.cas_volume_path(sha256, name)}", role
         assert ref.sha256 == sha256, role
     # The LKWEEKS archive is the income-2022 Census archive, which the tool
-    # pins once for both uses; the runner seeds the tool's cache with it.
+    # pins once for both uses in the historical registrations.
     assert lkweeks == (
         ASEC_EDUCATION_ASSISTANCE_ARCHIVES[2022].zip_sha256,
         _archive_name(ASEC_EDUCATION_ASSISTANCE_ARCHIVES[2022].zip_url),
@@ -411,13 +412,12 @@ def test_the_driver_s_base_command_is_the_default_pool_registration_s(
         _as_staged(_driver_base_argv(tmp_path), plan, rows)
     )
     assert driver == modal
-    # Every path became a token, and every staged input but the seeded LKWEEKS
-    # archive is named: the same files, digests, years and order on both sides.
+    # Every path became a token and every staged input is named.
     assert not [value for value in driver if value.startswith(_INPUT_ROOT)]
     named = {
         match for value in modal for match in re.findall(r"<input:([a-z0-9_]+)>", value)
     }
-    assert named == set(plan.inputs) - {SEED.input}
+    assert named == set(plan.inputs)
 
 
 def test_staging_moves_the_verified_path_not_a_file_of_the_same_name(
@@ -2321,14 +2321,12 @@ def test_the_default_pool_registration_changes_only_its_pool_and_district_files(
         dataclasses.replace(stage, required_inputs=rerun.stages["all"].required_inputs)
         == rerun.stages["all"]
     )
-    # The seed is the historical seed's file under a role of its own, because
-    # this pool has no income-2022 education archive to seed it from.
-    assert tool.home_seeds == (SEED,)
+    assert tool.home_seeds == ()
+    assert plan_lib.TOOLS[BLOCK_V1_TOOL_NAME].home_seeds == ()
     (historical,) = rerun.home_seeds
     assert (SEED.path, SEED.sha256) == (historical.path, historical.sha256)
-    assert tool.inputs == (
-        *plan_lib.puf_support_base_inputs(plan_lib.PUF_SUPPORT_BASE_POOL_2023_2025),
-        SEED.input,
+    assert tool.inputs == plan_lib.puf_support_base_inputs(
+        plan_lib.PUF_SUPPORT_BASE_POOL_2023_2025
     )
     # Every registration of the base tool names its pool, and the two that
     # came first keep 2022-2024, so earlier plans still validate.

@@ -24,6 +24,7 @@ from microcosm.build.us_runtime import (
     load_asec_raw_stage_checkpoint,
     load_take_up_contract,
 )
+from microcosm.build.us_runtime.asec_checkpoint import asec_person_source_pin
 from microcosm.build.us_runtime.spm_role_source import NATIVE_SPM_ROLE
 from microcosm.frame import US_SCHEMA, EntitySchema, Frame, WeightKind, Weights
 
@@ -114,13 +115,7 @@ def _binding(frame: Frame) -> dict[str, object]:
 
 
 def _raw_binding(frame: Frame) -> dict[str, object]:
-    pin = {
-        "income_year": 2022,
-        "locator": "https://example.test/asec.zip",
-        "member": "pppub.csv",
-        "member_sha256": "b" * 64,
-        "sha256": "a" * 64,
-    }
+    pin = asec_person_source_pin(2022)
     return {
         "artifact_kind": ASEC_RAW_STAGE_ARTIFACT_KIND,
         "identity": frame_identity(frame).to_payload(),
@@ -153,9 +148,16 @@ def _raw_binding(frame: Frame) -> dict[str, object]:
                     "max_households": None,
                     "path": "/raw/asec_2022.h5",
                     "sha256": "d" * 64,
-                    "share": 1.0,
+                    "share": 0.5,
                     "year": 2022,
-                }
+                },
+                {
+                    "max_households": None,
+                    "path": "/raw/asec_2023.h5",
+                    "sha256": "e" * 64,
+                    "share": 0.5,
+                    "year": 2023,
+                },
             ],
             "target_year": 2022,
         },
@@ -237,6 +239,47 @@ def test_rejects_wrong_outer_stage_binding(
 
     with pytest.raises(ValueError, match=message):
         load_asec_pre_clone_checkpoint(path)
+
+
+@pytest.mark.parametrize("year", [2022, 2023])
+def test_weeks_pin_cannot_hide_missing_pool_year(tmp_path: Path, year: int) -> None:
+    frame = _raw_us_frame()
+    metadata = _raw_binding(frame)
+    receipt = metadata["source_receipt"]
+    receipt["sources"] = [s for s in receipt["sources"] if s["year"] == year]
+    metadata["raw_source_mappings"]["LKWEEKS"]["source_pins"] = [
+        asec_person_source_pin(year)
+    ]
+    path = tmp_path / "missing.h5"
+    _write_checkpoint(path, frame, metadata=metadata)
+    with pytest.raises(ValueError, match="person years"):
+        load_asec_raw_stage_checkpoint(path)
+
+
+@pytest.mark.parametrize("year", [2022, 2023])
+def test_weeks_mapping_binds_reviewed_member(tmp_path: Path, year: int) -> None:
+    frame = _raw_us_frame()
+    person = frame.table("person").assign(source_year=year)
+    frame = frame.replace_tables(person=person)
+    metadata = _raw_binding(frame)
+    receipt = metadata["source_receipt"]
+    receipt["sources"] = [s for s in receipt["sources"] if s["year"] == year]
+    mapping = metadata["raw_source_mappings"]["LKWEEKS"]
+    mapping["source_pins"] = [asec_person_source_pin(year)]
+    path = tmp_path / "valid.h5"
+    _write_checkpoint(path, frame, metadata=metadata)
+    assert load_asec_raw_stage_checkpoint(path)[1] == metadata
+    for index, pin in enumerate(
+        [
+            dict(asec_person_source_pin(year), member_sha256="0" * 64),
+            asec_person_source_pin(4045 - year),
+        ]
+    ):
+        mapping["source_pins"] = [pin]
+        path = tmp_path / f"wrong-{index}.h5"
+        _write_checkpoint(path, frame, metadata=metadata)
+        with pytest.raises(ValueError, match="incorrect LKWEEKS"):
+            load_asec_raw_stage_checkpoint(path)
 
 
 def test_loads_operator_untouched_raw_stage_checkpoint(tmp_path: Path) -> None:

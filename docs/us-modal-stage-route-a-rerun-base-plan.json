@@ -44,10 +44,6 @@
       "uri": "volume://cas/sha256/fe819d0d2fc4470c282e76c247b8aa8b6054811619730307e9f2fe6186707d93/asecpub26csv.zip",
       "sha256": "fe819d0d2fc4470c282e76c247b8aa8b6054811619730307e9f2fe6186707d93"
     },
-    "asec_weeks_unemployed_zip": {
-      "uri": "volume://cas/sha256/d2e000250782adfbdd7f29c82b66d866591a30f0d330496698ec19f9c784ce11/asecpub23csv.zip",
-      "sha256": "d2e000250782adfbdd7f29c82b66d866591a30f0d330496698ec19f9c784ce11"
-    },
     "base_ledger_facts": {
       "uri": "volume://cas/sha256/3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e/consumer_facts_us_5437808.jsonl",
       "sha256": "3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e"

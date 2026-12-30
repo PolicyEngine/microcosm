@@ -130,12 +130,7 @@ from microcosm.build.stage_profile import (
 )
 from microcosm.build.telemetry_emitter import LocalTelemetryEmitter
 from microcosm.build.us_runtime import (
-    ASEC_2023_WEEKS_UNEMPLOYED_MEMBER,
-    ASEC_2023_WEEKS_UNEMPLOYED_MEMBER_SHA256,
     ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256,
-    ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_YEAR,
-    ASEC_2023_WEEKS_UNEMPLOYED_ZIP_URL,
-    ASEC_EDUCATION_ASSISTANCE_ARCHIVES,
     ASEC_LABOR_FORCE_STATUS_COLUMN,
     ASEC_RAW_STAGE_ARTIFACT_KIND,
     ASEC_RAW_STAGE_CHECKPOINT_FILENAME,
@@ -251,6 +246,7 @@ from microcosm.build.us_runtime import (
     with_us_workers_compensation,
     write_puf_capital_gains_tail_manifest,
 )
+from microcosm.build.us_runtime.asec_checkpoint import asec_person_source_pin
 from microcosm.build.us_runtime.asec_sources import ASEC_SOURCE_ARTIFACTS
 from microcosm.build.us_runtime.battery_bindings import us_part_manifest
 from microcosm.build.us_runtime.block_location import (
@@ -308,6 +304,10 @@ from microcosm.build.us_runtime.puf_support import (
 from microcosm.build.us_runtime.support_half_levels import us_support_half_levels_gate
 from microcosm.build.us_runtime.take_up_contract import check_us_engine_abi_lock
 from microcosm.build.us_runtime.unit_placement import split_by_weights
+from microcosm.build.us_runtime.weeks_unemployed_census_source import (
+    needs_2022_weeks_source,
+    verify_carried_weeks,
+)
 from microcosm.data.us_stored_names import build_tables
 from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES, CheckGroupMode
 from microcosm.frame import Frame, WeightKind, Weights
@@ -579,8 +579,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=Path,
         help=(
             "Optional local path to the SHA-pinned official 2023 ASEC CSV ZIP "
-            "used to restore income-year-2022 LKWEEKS. When omitted the "
-            "official Census archive is fetched and verified."
+            "used only for income-year-2022 LKWEEKS. Only bases containing "
+            "2022 fetch the archive automatically."
         ),
     )
     parser.add_argument(
@@ -2137,6 +2137,60 @@ def _pooled_income_years(args: argparse.Namespace) -> tuple[int, ...]:
     return tuple(sorted(set(years)))
 
 
+def _weeks_path(
+    args: argparse.Namespace,
+    frame: Frame,
+    metadata: Mapping[str, object] | None = None,
+) -> Path | None:
+    """Resolve once, then require the recorded choice on stage re-entry."""
+
+    explicit = getattr(args, "asec_2023_weeks_unemployed_source", None)
+    pool = _pooled_income_years(args)
+    recorded = None
+    if metadata is not None:
+        if "weeks_unemployed_source_path" not in metadata:
+            raise ValueError("Checkpoint weeks source path is missing.")
+        recorded = metadata["weeks_unemployed_source_path"]
+        if recorded is not None and (
+            not isinstance(recorded, str) or not Path(recorded).is_absolute()
+        ):
+            raise ValueError("Checkpoint weeks source path must be absolute.")
+    if pool:
+        years = set(pd.to_numeric(frame.table("person")["source_year"]))
+        if years != set(pool):
+            raise ValueError("Person source years disagree with the ASEC pool.")
+        needed = 2022 in years
+    elif isinstance(frame, Frame) and "source_year" in frame.table("person"):
+        needed = needs_2022_weeks_source(frame)
+    else:
+        # Legacy single bases without year labels can only opt in explicitly.
+        needed = explicit is not None or recorded is not None
+    if not needed and explicit is not None:
+        raise ValueError("--asec-2023-weeks-unemployed-source requires 2022 rows.")
+    if metadata is not None:
+        if needed != (recorded is not None) or (
+            explicit is not None and str(explicit.resolve()) != recorded
+        ):
+            raise ValueError("Checkpoint weeks source path disagrees with base.")
+        return Path(str(recorded)) if needed else None
+    if not needed:
+        return None
+    return (explicit or fetch_asec_2023_weeks_unemployed_source()).resolve()
+
+
+def _weeks_record(path: Path | None, source: pd.DataFrame | None) -> dict | None:
+    if path is None:
+        return None
+    assert source is not None
+    return {
+        "path": str(path),
+        "sha256": _sha256(path),
+        "upstream_archive_sha256": ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256,
+        "rows": int(len(source)),
+        "audit": dict(source.attrs.get("source_audit", {})),
+    }
+
+
 #: QRF thread counts the first run records and a resume does not compare: they
 #: change no imputed value. Everything else in ``thread_environment`` stays
 #: compared, including ``blas_threads_in_use``: on Linux the OpenBLAS count
@@ -2867,13 +2921,9 @@ def _run_all_steps(
     donor, donor_build_summary = _checked_puf_donor(args)
     raw_base, base_source = _load_base_frame_from_args(args)
     _observe_frame_boundary(boundary_observer, "source_construction", raw_base)
-    weeks_unemployed_source_path = (
-        args.asec_2023_weeks_unemployed_source
-        if args.asec_2023_weeks_unemployed_source is not None
-        else fetch_asec_2023_weeks_unemployed_source()
-    )
-    weeks_unemployed_source = load_asec_2023_weeks_unemployed_source(
-        weeks_unemployed_source_path
+    weeks_path = _weeks_path(args, raw_base)
+    weeks_unemployed_source = (
+        load_asec_2023_weeks_unemployed_source(weeks_path) if weeks_path else None
     )
     education_assistance_source = load_asec_education_assistance_sources(
         _asec_education_source_paths(args),
@@ -3335,13 +3385,7 @@ def _run_all_steps(
         "acs_rent_donor_rows": (
             int(len(acs_rent_donor)) if acs_rent_donor is not None else None
         ),
-        "weeks_unemployed_source": {
-            "path": str(Path(weeks_unemployed_source_path).resolve()),
-            "sha256": _sha256(weeks_unemployed_source_path),
-            "upstream_archive_sha256": (ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256),
-            "rows": int(len(weeks_unemployed_source)),
-            "audit": dict(weeks_unemployed_source.attrs.get("source_audit", {})),
-        },
+        "weeks_unemployed_source": _weeks_record(weeks_path, weeks_unemployed_source),
         "education_assistance_source": {
             "income_years": [int(year) for year in _pooled_income_years(args)],
             "audit": dict(education_assistance_source.attrs.get("source_audit", {})),
@@ -3905,16 +3949,12 @@ def _source_construction_stage(
     args: argparse.Namespace,
 ) -> tuple[Frame, dict[str, object]]:
     frame, base_source = _load_base_frame_from_args(args)
-    weeks_path = (
-        args.asec_2023_weeks_unemployed_source
-        if args.asec_2023_weeks_unemployed_source is not None
-        else fetch_asec_2023_weeks_unemployed_source()
-    )
+    weeks_path = _weeks_path(args, frame)
     return frame, {
         "base_source": base_source,
         "base_rows": _row_counts(frame),
         "base_household_weight_total": float(frame.weights_for("household").total),
-        "weeks_unemployed_source_path": str(Path(weeks_path).resolve()),
+        "weeks_unemployed_source_path": str(weeks_path) if weeks_path else None,
     }
 
 
@@ -3938,7 +3978,7 @@ def _ensure_asec_raw_stage_checkpoint(
     raw_frame, raw_source_mappings = _asec_raw_source_mapping_frame(
         args,
         source_frame,
-        weeks_path=Path(str(source_metadata["weeks_unemployed_source_path"])),
+        weeks_path=_weeks_path(args, source_frame, source_metadata),
     )
     metadata: dict[str, object] = json.loads(
         json.dumps(
@@ -4011,11 +4051,29 @@ def _asec_raw_source_mapping_frame(
     args: argparse.Namespace,
     source_frame: Frame,
     *,
-    weeks_path: Path,
+    weeks_path: Path | None,
 ) -> tuple[Frame, dict[str, object]]:
     """Copy source construction and add only exact measured ASEC joins."""
 
-    weeks_source = load_asec_2023_weeks_unemployed_source(weeks_path)
+    years = _pooled_income_years(args)
+    person = source_frame.table("person")
+    if set(pd.to_numeric(person["source_year"]).unique()) != set(years):
+        raise ValueError("LKWEEKS source years disagree with the ASEC pool.")
+    if 2022 in years:
+        if weeks_path is None:
+            raise ValueError("Missing 2022 weeks source path.")
+        weeks_source = load_asec_2023_weeks_unemployed_source(weeks_path)
+        person = fill_asec_2022_weeks_unemployed_source(person, weeks_source)
+        weeks_audit = dict(weeks_source.attrs.get("source_audit", {}))
+        weeks_years = (2022,)
+    else:
+        if weeks_path is not None:
+            raise ValueError("Unexpected 2022 weeks source path.")
+        paths = resolve_asec_spm_role_source_paths(
+            _asec_education_source_paths(args), income_years=years
+        )
+        weeks_audit = verify_carried_weeks(person, paths)
+        weeks_years = years
     education_source = load_asec_education_assistance_sources(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
@@ -4027,10 +4085,6 @@ def _asec_raw_source_mapping_frame(
     # Each join returns a new person table and leaves the one it is given
     # unchanged, so the frame shares every other table, the weights and the
     # strata with the source frame instead of copying them.
-    person = fill_asec_2022_weeks_unemployed_source(
-        source_frame.table("person"),
-        weeks_source,
-    )
     person = fill_asec_education_assistance_source(person, education_source)
     person = fill_asec_labor_force_status_source(person, education_source)
     person = fill_asec_public_assistance_type_source(
@@ -4050,18 +4104,7 @@ def _asec_raw_source_mapping_frame(
         raw_frame,
         label="producer ASEC raw_source_mapping artifact",
     )
-    education_pins = [
-        {
-            "income_year": income_year,
-            "locator": ASEC_EDUCATION_ASSISTANCE_ARCHIVES[income_year].zip_url,
-            "member": ASEC_EDUCATION_ASSISTANCE_ARCHIVES[income_year].member,
-            "member_sha256": (
-                ASEC_EDUCATION_ASSISTANCE_ARCHIVES[income_year].member_sha256
-            ),
-            "sha256": ASEC_EDUCATION_ASSISTANCE_ARCHIVES[income_year].zip_sha256,
-        }
-        for income_year in _pooled_income_years(args)
-    ]
+    education_pins = [asec_person_source_pin(year) for year in years]
     return raw_frame, {
         "ED_VAL": {
             "audit": dict(education_source.attrs.get("source_audit", {})),
@@ -4080,20 +4123,12 @@ def _asec_raw_source_mapping_frame(
             "source_pins": education_pins,
         },
         "LKWEEKS": {
-            "audit": dict(weeks_source.attrs.get("source_audit", {})),
+            "audit": weeks_audit,
             "column": "LKWEEKS",
             "entity": "person",
             "join_keys": ["source_year", "PERIDNUM"],
             "operation": "exact_source_join",
-            "source_pins": [
-                {
-                    "income_year": ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_YEAR,
-                    "locator": ASEC_2023_WEEKS_UNEMPLOYED_ZIP_URL,
-                    "member": ASEC_2023_WEEKS_UNEMPLOYED_MEMBER,
-                    "member_sha256": ASEC_2023_WEEKS_UNEMPLOYED_MEMBER_SHA256,
-                    "sha256": ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256,
-                }
-            ],
+            "source_pins": [asec_person_source_pin(year) for year in weeks_years],
         },
         # PAW_TYP and A_LFSR live in the same pinned survey-year person members
         # as ED_VAL, so their mappings reuse those archive pins.
@@ -4134,8 +4169,10 @@ def _pre_clone_enrichment_stage(
     # This process fits survey models. The clone process rebuilds the donor
     # from the same pinned inputs, so it checks its own copy again.
     donor_summary = _checked_puf_donor(args)[1]
-    weeks_path = Path(str(source_metadata["weeks_unemployed_source_path"]))
-    weeks_source = load_asec_2023_weeks_unemployed_source(weeks_path)
+    weeks_path = _weeks_path(args, raw_base, source_metadata)
+    weeks_source = (
+        load_asec_2023_weeks_unemployed_source(weeks_path) if weeks_path else None
+    )
     public_assistance_type_source = load_asec_public_assistance_type_sources(
         _asec_education_source_paths(args),
         income_years=_pooled_income_years(args),
@@ -4276,13 +4313,7 @@ def _pre_clone_enrichment_stage(
             int(len(acs_rent_donor)) if acs_rent_donor is not None else None
         ),
         "signals": signals,
-        "weeks_unemployed_source": {
-            "path": str(weeks_path),
-            "sha256": _sha256(weeks_path),
-            "upstream_archive_sha256": ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256,
-            "rows": int(len(weeks_source)),
-            "audit": dict(weeks_source.attrs.get("source_audit", {})),
-        },
+        "weeks_unemployed_source": _weeks_record(weeks_path, weeks_source),
     }
 
 
@@ -4724,15 +4755,21 @@ def _post_qrf_frame_stage(
         recorded_weeks = stage_metadata["pre_clone_enrichment"][
             "weeks_unemployed_source"
         ]
-        weeks_path = Path(str(source["weeks_unemployed_source_path"]))
-        actual_weeks_sha256 = _sha256(weeks_path)
-        if actual_weeks_sha256 != recorded_weeks["sha256"]:
-            raise SystemExit(
-                "Weeks-unemployed source changed between pre-clone and post-clone "
-                f"stages: expected {recorded_weeks['sha256']}, got "
-                f"{actual_weeks_sha256}. Start a new checkpoint directory."
-            )
-        weeks_source = load_asec_2023_weeks_unemployed_source(weeks_path)
+        weeks_path = _weeks_path(args, frame, source)
+        if (weeks_path is None) != (recorded_weeks is None):
+            raise ValueError("Checkpoint weeks source presence changed.")
+        weeks_source = None
+        if weeks_path is not None:
+            actual_weeks_sha256 = _sha256(weeks_path)
+            if actual_weeks_sha256 != recorded_weeks["sha256"]:
+                raise SystemExit(
+                    "Weeks-unemployed source changed between pre-clone and post-clone "
+                    f"stages: expected {recorded_weeks['sha256']}, got "
+                    f"{actual_weeks_sha256}. Start a new checkpoint directory."
+                )
+            if recorded_weeks["path"] != str(weeks_path):
+                raise ValueError("Checkpoint weeks source path changed.")
+            weeks_source = load_asec_2023_weeks_unemployed_source(weeks_path)
         frame = with_us_weeks_unemployed(
             frame,
             seed=args.seed,

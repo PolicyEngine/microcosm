@@ -87,13 +87,11 @@ PYTHONHASHSEED=0 uv run python tools/build_us_puf_support_base.py \
   --asec-education-source 2023=asecpub24csv.zip \
   --asec-education-source 2024=asecpub25csv.zip \
   --asec-education-source 2025=asecpub26csv.zip \
-  --asec-2023-weeks-unemployed-source asecpub23csv.zip \
   …
 ```
 
 `--asec-education-source` years without a mapping are fetched from Census and
-verified against the same pins. The last flag is explained under "What a
-2022-free pool still reads".
+verified against the same pins.
 
 ### Every pooled year needs four registries
 
@@ -218,16 +216,14 @@ The `source_construction` and `pre_clone_enrichment` stages ran on the real
 2023/2024/2025 files, fully pinned, at commit `e96165359` on 28 September 2026
 (see the experiment README). Things that still name income year 2022 or the old pool:
 
-- **The LKWEEKS sidecar.** The builder loads the income-2022 sidecar
-  `asecpub23csv.zip` in every mode. It fetches the file when
-  `--asec-2023-weeks-unemployed-source` is omitted, and records it as the
-  `LKWEEKS` source pin. For a pool without 2022 the repair fills no rows,
-  because every other file carries `LKWEEKS`. The raw-stage checkpoint
-  validator requires a non-empty `LKWEEKS` pin list, so the sidecar cannot
-  simply be dropped. Pass the local archive when building offline. Route A
-  passes no path: its prefetch stage fills the fetcher's cache, and its Modal
-  template stages the archive as `asec_weeks_unemployed_zip` to seed that
-  cache, so a local and a Modal base lock the same run config.
+- **Weeks unemployed.** Only bases containing income year 2022 need
+  `--asec-2023-weeks-unemployed-source asecpub23csv.zip` for offline repair.
+  Their raw checkpoint keeps the single repair pin. For later pools the
+  raw stage verifies carried `LKWEEKS` by income year and person ID against
+  each year's pinned Census person member. Schema 6 checks that person
+  years match the receipt in both cases. Rebuild older 2022-free raw
+  checkpoints that incorrectly name the repair archive. The release target
+  and reform cache use a null digest when no repair archive was read.
 - **The generated spec.** `us/spec/sources.yaml` `asec_raw_stage` still pins
   the income-2022..2024 raw-stage checkpoint (`51e9fafc…`) and its
   `asec_2022/2023/2024` authorities. That checkpoint is the certified lineage

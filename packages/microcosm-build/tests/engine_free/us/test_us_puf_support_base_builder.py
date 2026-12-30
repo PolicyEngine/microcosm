@@ -4133,3 +4133,90 @@ def test_stage_cli_round_trips_the_locked_run_config(tmp_path: Path) -> None:
     parent_config = builder._stage_run_config(parent)
     child_config = builder._stage_run_config(child)
     assert child_config == parent_config
+
+
+@pytest.mark.parametrize("pooled", [True, False])
+def test_weeks_source_only_for_2022_rows(monkeypatch, tmp_path, pooled):
+    builder = _load_support_builder_module()
+    args = _raw_stage_args(builder, tmp_path)
+    args.asec_2023_weeks_unemployed_source = None
+    args.asec_h5 = ["2023=a", "2024=b", "2025=c"] if pooled else None
+    frame = _with_person_column(
+        _raw_asec_frame(), "source_year", np.array([2023, 2024, 2025])
+    )
+    monkeypatch.setattr(builder, "_load_base_frame_from_args", lambda _: (frame, {}))
+    monkeypatch.setattr(
+        builder,
+        "fetch_asec_2023_weeks_unemployed_source",
+        lambda: pytest.fail("unused weeks archive fetched"),
+    )
+    _, metadata = builder._source_construction_stage(args)
+    assert metadata["weeks_unemployed_source_path"] is None
+    assert builder._weeks_path(args, frame, metadata) is None
+    assert builder._weeks_record(None, None) is None
+    metadata["weeks_unemployed_source_path"] = "stale.zip"
+    with pytest.raises(ValueError, match="Checkpoint weeks source"):
+        builder._weeks_path(args, frame, metadata)
+    args.asec_2023_weeks_unemployed_source = tmp_path / "unused.zip"
+    with pytest.raises(ValueError, match="requires 2022 rows"):
+        builder._source_construction_stage(args)
+    if pooled:
+        with pytest.raises(ValueError, match="disagree"):
+            builder._weeks_path(args, _raw_asec_frame())
+
+
+def test_resume_2022_weeks_path_and_receipt(monkeypatch, tmp_path):
+    builder = _load_support_builder_module()
+    args = _raw_stage_args(builder, tmp_path)
+    frame = _raw_asec_frame()
+    _patch_raw_stage_source_files(monkeypatch, builder)
+    path = args.asec_2023_weeks_unemployed_source
+    metadata = {"weeks_unemployed_source_path": str(path)}
+    assert builder._weeks_path(args, frame, metadata) == path
+    with pytest.raises(ValueError, match="Checkpoint weeks source"):
+        builder._weeks_path(args, frame, {"weeks_unemployed_source_path": None})
+    _, mappings = builder._asec_raw_source_mapping_frame(args, frame, weeks_path=path)
+    weeks = mappings["LKWEEKS"]
+    assert weeks["source_pins"] == [builder.asec_person_source_pin(2022)]
+    assert weeks["audit"] == _weeks_source().attrs.get("source_audit", {})
+    args.asec_h5 = None
+    args.asec_2023_weeks_unemployed_source = None
+    monkeypatch.setattr(
+        builder, "fetch_asec_2023_weeks_unemployed_source", lambda: path
+    )
+    assert builder._weeks_path(args, frame) == path
+
+
+def test_carried_weeks_mapping_pins_only_the_verified_years(monkeypatch, tmp_path):
+    builder = _load_support_builder_module()
+    args = _raw_stage_args(builder, tmp_path)
+    years = [2023, 2024, 2025]
+    args.asec_h5 = [f"{year}=sample.h5" for year in years]
+    args.asec_education_source = [f"{year}={tmp_path}/{year}.csv" for year in years]
+    args.asec_2023_weeks_unemployed_source = None
+    frame = _raw_asec_frame().with_columns(
+        "person", source_year=np.array(years), LKWEEKS=np.array([7, -1, 12])
+    )
+    for name, source in (
+        ("load_asec_education_assistance_sources", _education_source()),
+        ("load_asec_public_assistance_type_sources", _public_assistance_type_source()),
+        ("load_asec_pension_sources", _pension_source()),
+    ):
+        monkeypatch.setattr(
+            builder,
+            name,
+            lambda paths, *, income_years, data=source: data.assign(source_year=years),
+        )
+
+    def verify(person, paths):
+        assert paths == {year: tmp_path / f"{year}.csv" for year in years}
+        assert person["LKWEEKS"].tolist() == [7, -1, 12]
+        return {"rows": 3, "income_years": years}
+
+    monkeypatch.setattr(builder, "verify_carried_weeks", verify)
+    raw, mapping = builder._asec_raw_source_mapping_frame(args, frame, weeks_path=None)
+    assert mapping["LKWEEKS"]["source_pins"] == [
+        builder.asec_person_source_pin(year) for year in years
+    ]
+    assert mapping["LKWEEKS"]["audit"]["income_years"] == years
+    pd.testing.assert_series_equal(raw.person["LKWEEKS"], frame.person["LKWEEKS"])

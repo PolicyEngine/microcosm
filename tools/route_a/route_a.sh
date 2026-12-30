@@ -1819,19 +1819,18 @@ if ! stage_done prefetch; then
   write_config prefetch 26 10800 20000 "$W" "$BUILD_ENV" -- "$PY" -B -c '
 import json
 from microcosm.build.us_runtime import (
-    fetch_asec_2023_weeks_unemployed_source, fetch_org_2024_donor,
+    fetch_org_2024_donor,
     fetch_scf_2022_full_extract, fetch_scf_2022_summary_extract,
     fetch_sipp_2023_financial_asset_donor, fetch_sipp_2023_tip_donor)
 paths = {}
-for fn in (fetch_asec_2023_weeks_unemployed_source, fetch_scf_2022_summary_extract,
+for fn in (fetch_scf_2022_summary_extract,
            fetch_sipp_2023_financial_asset_donor, fetch_scf_2022_full_extract,
            fetch_sipp_2023_tip_donor, fetch_org_2024_donor):
     paths[fn.__name__] = str(fn())
     print(fn.__name__, paths[fn.__name__], flush=True)
 print(json.dumps(paths, indent=1))
 '
-  # Non-fatal here. The base reads only the LKWEEKS archive and the full SCF
-  # extract (for retirement accounts), and it fetches both itself. The release
+  # Non-fatal here. The base fetches the full SCF extract itself. The release
   # stage below requires every one of these, so it retries the prefetch.
   if ! ( run_stage prefetch 0 ); then
     rm -f "$RUN_ROOT/ROUTE_A_FAILED"
@@ -1843,13 +1842,8 @@ fi
 # policyengine-us 1.819.0: 2,787.90 s wall, 6,238 CPU-s, 72.47 GB (67.5 GiB)
 # peak, 44 GB of frame checkpoints + a 2.35 GB H5; under contention 5,058 s,
 # 8,560 CPU-s, 65.10 GB. Not re-measured on policyengine-us 2.2.1. ---
-# The base also reads the LKWEEKS sidecar, the income-2022 Census archive
-# asecpub23csv.zip, in every mode; it is not a pooled year. The driver passes
-# no --asec-2023-weeks-unemployed-source: the base fetches the archive into
-# ~/.cache/microcosm/cps/asec_2023/ (the prefetch above warms it) and checks
-# its pin, and the Modal registrations seed the same cache, so a local base and
-# a Modal base of the same LOCATION_RULE lock the same run config
-# (us-puf-support-base-block-v1 builds a block_v1 base on Modal).
+# The default years carry LKWEEKS. A release using an older base fetches
+# the pinned archive itself if the loaded frame contains income-2022 rows.
 BASE_CKPT=$RUN/base-checkpoints
 BASE_OUT=$RUN/base-out
 BASE_H5=$BASE_OUT/base_populace_us_2024_puf_support.h5

@@ -81,7 +81,6 @@ SPARSE_OPTIONS = {
 #: The files the build downloads when its cache lacks them, by the helper that
 #: Route A's ``prefetch`` step calls for each, and the plan input of each.
 DONOR_INPUTS = {
-    "fetch_asec_2023_weeks_unemployed_source": "asec_2023_archive",
     "fetch_scf_2022_summary_extract": "scf_2022_summary_dta",
     "fetch_scf_2022_full_extract": "scf_2022_full_dta",
     "fetch_sipp_2023_financial_asset_donor": "sipp_2023_csv",
@@ -591,14 +590,15 @@ def test_the_build_s_donor_files_are_the_ones_route_a_downloads() -> None:
         required = tool.stages[NATIONAL_STAGES[name]].required_inputs
         seeded = {seed.input for seed in tool.home_seeds}
         assert set(DONOR_INPUTS.values()) <= set(required)
-        assert seeded == set(DONOR_INPUTS.values()) | set(SCF_2025_INPUTS)
+        assert seeded == {*DONOR_INPUTS.values(), *SCF_2025_INPUTS, "asec_2023_archive"}
+        assert "asec_2023_archive" not in required
         # The 2025 files are read only with --scf-education-debt.
         assert not set(SCF_2025_INPUTS) & set(required)
 
 
-@pytest.mark.parametrize("role", DONOR_INPUTS.values())
+@pytest.mark.parametrize("role", [*DONOR_INPUTS.values(), "asec_2023_archive"])
 def test_a_build_plan_needs_every_donor_file_at_its_pinned_digest(role: str) -> None:
-    data = _plan_data(BUILD)
+    data = _plan_data(BUILD, extra_inputs=("asec_2023_archive",))
     plan_lib.parse_plan(data)
     changed = {**data, "inputs": dict(data["inputs"])}
     changed["inputs"][role] = {
@@ -608,8 +608,11 @@ def test_a_build_plan_needs_every_donor_file_at_its_pinned_digest(role: str) -> 
     with pytest.raises(plan_lib.PlanError, match="pins that file"):
         plan_lib.parse_plan(changed)
     del changed["inputs"][role]
-    with pytest.raises(plan_lib.PlanError, match=role):
+    if role == "asec_2023_archive":
         plan_lib.parse_plan(changed)
+    else:
+        with pytest.raises(plan_lib.PlanError, match=role):
+            plan_lib.parse_plan(changed)
 
 
 def test_the_2025_wealth_files_are_read_from_the_cache_without_a_download(

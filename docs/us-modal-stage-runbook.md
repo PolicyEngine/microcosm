@@ -1127,16 +1127,14 @@ rows, which are on the 118th Congress's plan. So:
 - [Rebuild the file](us-chronicle-feed-repin.md#rebuild) at the pin's
   Chronicle commit, or copy one with that digest.
 
-It takes twelve inputs, one more than the rerun:
+It takes eleven inputs, as does the rerun.
 
 - the 2025, 2024 and 2023 ASEC H5s;
 - `puf_2024.h5`, `puf_2015.csv` and `acs_2022.h5`;
 - the archives `asecpub24csv.zip` to `asecpub26csv.zip`;
-- the Ledger feed and the CT block ladder;
-- `asec_weeks_unemployed_zip`, the 2023 ASEC archive `asecpub23csv.zip`.
+- the Ledger feed and the CT block ladder.
 
-The pool has no income-2022 education archive to seed the tool's LKWEEKS cache
-from, so the runner seeds it from this input of its own. No flag names it.
+The pooled years carry LKWEEKS and need no income-2022 archive.
 `census_cps_2025.h5`, `asecpub26csv.zip` and the pinned facts file must reach
 the inputs volume before the check; `upload-commands` hashes them with the rest:
 
@@ -1150,7 +1148,6 @@ python3 tools/modal_us_stage_plan.py upload-commands "$PLAN" --shell \
   "asec_education_2023_zip=$EDU/asecpub24csv.zip" \
   "asec_education_2024_zip=$EDU/asecpub25csv.zip" \
   "asec_education_2025_zip=$EDU/asecpub26csv.zip" \
-  "asec_weeks_unemployed_zip=$HOME/.cache/microcosm/cps/asec_2023/asecpub23csv.zip" \
   "base_ledger_facts=$FEED" "block_ladder_npz=$LADDER" \
   > upload-route-a-base.sh && bash upload-route-a-base.sh
 ```
@@ -1337,9 +1334,7 @@ The plan is `docs/us-modal-stage-route-a-base-plan.json` (run
   same file: the tool pins both to `d2e00025…`, and a plan with another
   digest for that input is refused), so the stage makes no Census request.
   The tool still verifies the archive itself. The receipt lists the copy
-  under `runner.home_seeds`. The default-pool registration has no income-2022
-  education archive, so it seeds the same cache from its own
-  `asec_weeks_unemployed_zip` input.
+  under `runner.home_seeds`. The default pool needs no such cache seed.
 - **Environment.** The plan sets only `PYTHONUNBUFFERED=1`, as the local
   run did. It sets no thread counts, because the local run set none;
   Modal's container defaults apply, and the receipt records them
@@ -1921,7 +1916,7 @@ limit. The runner doesn't refuse such a plan.
 | `ssi_take_up_prior_weights` | 4, 5 | Route A's SSI prior-weight basis (`SSI`) |
 | `scf_2022_summary_dta` | 4, 5 | `rscfp2022.dta` |
 | `scf_2022_full_dta` | 4, 5 | `p22i6.dta` |
-| `asec_2023_archive` | 4, 5 | The Census March 2023 supplement archive |
+| `asec_2023_archive` | 4, 5 | Supply the Census March 2023 supplement archive only for a base with income-year 2022 rows |
 | `sipp_2023_csv` | 4, 5 | The full 2023 SIPP file, `pu2023.csv` |
 | `sipp_2023_tips_csv` | 4, 5 | The 2023 SIPP tip file |
 | `org_2024_wages_gz` | 4, 5 | The 2024 outgoing rotation group wage file |

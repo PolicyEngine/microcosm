@@ -68,7 +68,7 @@ from test_support.microcosm_build.us_release_base_input import (
 _EXPECTED_POOL_ABSENT_STATEMENTS = (
     (
         "base_frame = with_us_weeks_unemployed(base_frame, seed=args.seed"
-        ", time_period=PERIOD, asec_2023_source=weeks_unemployed_source)"
+        ", time_period=PERIOD, asec_2023_source=weeks_source)"
     ),
     "base_frame, base_population_repair = _with_base_population_mass_repair(base_frame)",
     "base_frame = with_us_qbi_input_reconciliation(base_frame)",

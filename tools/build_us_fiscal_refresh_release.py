@@ -702,6 +702,9 @@ from microcosm.build.us_runtime.warm_start_selection import (
     load_selection_source_from_manifest,
     select_frozen_support,
 )
+from microcosm.build.us_runtime.weeks_unemployed_census_source import (
+    needs_2022_weeks_source,
+)
 from microcosm.build.worker_pool import (
     MemoryHold,
     WorkerPool,
@@ -1860,8 +1863,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         type=Path,
         help=(
             "Optional local path to the SHA-pinned official 2023 ASEC CSV ZIP "
-            "used to restore income-year-2022 LKWEEKS. When omitted the "
-            "official Census archive is fetched and verified."
+            "used only for single bases with income-year-2022 LKWEEKS. "
+            "For those bases the archive is fetched and verified when omitted."
         ),
     )
     parser.add_argument(
@@ -3967,6 +3970,21 @@ def _staged_frame_sha256(frame: Frame) -> str:
     return digest.hexdigest()
 
 
+def _release_weeks_source(
+    frame: Frame, explicit: Path | None, *, pooled: bool
+) -> tuple[Path | None, str | None]:
+    if pooled or not needs_2022_weeks_source(frame):
+        if explicit is not None:
+            raise ValueError(
+                "--asec-2023-weeks-unemployed-source requires a single base "
+                "with income-year 2022 rows."
+            )
+        return None, None
+    if explicit is None:
+        explicit = fetch_asec_2023_weeks_unemployed_source()
+    return explicit, ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256
+
+
 def _target_frame_checkpoint_identity(
     *,
     base_dataset_sha256: str,
@@ -3974,7 +3992,7 @@ def _target_frame_checkpoint_identity(
     seed: int,
     target_period: int,
     target_registry_version: str,
-    weeks_unemployed_source_sha256: str,
+    weeks_unemployed_source_sha256: str | None,
     congressional_district_vintage_crosswalk_sha256: object,
     ssi_take_up_assignment_sha256: str,
     selection_identities_sha256: str | None,
@@ -3996,7 +4014,7 @@ def _target_frame_checkpoint_identity(
         # same frame still hits, and the writing commit is recorded beside
         # the identity as information only.
         "staged_frame_sha256": str(staged_frame_sha256),
-        "weeks_unemployed_source_sha256": str(weeks_unemployed_source_sha256),
+        "weeks_unemployed_source_sha256": weeks_unemployed_source_sha256,
         "policyengine_us_version": str(policyengine_us_version),
         "seed": int(seed),
         "target_period": int(target_period),
@@ -22579,29 +22597,35 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             message="Verified the materialized PUF capital-gains own-tail.",
             **capital_gains_tail_presence,
         )
+    weeks_path, weeks_digest = _release_weeks_source(
+        base_frame,
+        args.asec_2023_weeks_unemployed_source,
+        pooled=pool_frame is not None,
+    )
     if pool_frame is None:
-        weeks_unemployed_source_path = (
-            args.asec_2023_weeks_unemployed_source
-            if args.asec_2023_weeks_unemployed_source is not None
-            else fetch_asec_2023_weeks_unemployed_source()
-        )
-        weeks_unemployed_source = load_asec_2023_weeks_unemployed_source(
-            weeks_unemployed_source_path
+        weeks_source = (
+            load_asec_2023_weeks_unemployed_source(weeks_path)
+            if weeks_path is not None
+            else None
         )
         base_frame = with_us_weeks_unemployed(
             base_frame,
             seed=args.seed,
             time_period=PERIOD,
-            asec_2023_source=weeks_unemployed_source,
+            asec_2023_source=weeks_source,
         )
         weeks_unemployed_source_receipt = {
-            "source_path": str(Path(weeks_unemployed_source_path).resolve()),
-            "source_sha256": ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256,
-            "source_rows": len(weeks_unemployed_source),
+            "source_path": str(weeks_path.resolve())
+            if weeks_path is not None
+            else None,
+            "source_sha256": weeks_digest,
+            "source_rows": len(weeks_source) if weeks_source is not None else 0,
         }
         weeks_unemployed_message = (
             "Restored measured ASEC LKWEEKS before frozen-support selection "
             "and target materialization."
+            if weeks_path is not None
+            else "Used carried ASEC LKWEEKS before frozen-support selection."
         )
     else:
         weeks_unemployed_source_receipt = {
@@ -23998,7 +24022,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         target_period=PERIOD,
         target_registry_version=active_target_registry.version,
-        weeks_unemployed_source_sha256=(ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256),
+        weeks_unemployed_source_sha256=weeks_digest,
         congressional_district_vintage_crosswalk_sha256=(
             congressional_district_vintage_crosswalk_metadata or {}
         ).get("sha256"),
@@ -24075,9 +24099,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             target_materialization_cache_dir=target_materialization_cache_dir,
             target_materialization_cache_context={
                 "base_dataset_sha256": base_dataset_sha256,
-                "weeks_unemployed_source_sha256": (
-                    ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256
-                ),
+                "weeks_unemployed_source_sha256": weeks_digest,
                 "build_commit": full_commit,
                 "policyengine_us_version": policyengine_us_version,
                 "seed": args.seed,

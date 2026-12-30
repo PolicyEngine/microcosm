@@ -1420,19 +1420,11 @@ US_PUF_SUPPORT_BASE_RERUN = replace(
 # d2603 (Max, 2026-11-07): Route A's next certified build pools main's default
 # ASEC years, income years 2023-2025, with the same resources. The two registrations above keep the 2022-2024 pool, so
 # the plans of the 10/18 rerun and the November 2026 build still validate.
-# This pool has no income-2022 education archive, so the 2023 ASEC archive
-# that the tool still reads in every mode for LKWEEKS is an input of its own,
-# staged only to seed the tool's cache (the same file and pin as above).
+# All three processed years carry LKWEEKS, so no archive seed is needed.
 # The base also reads the full 2022 SCF extract for retirement accounts. It
 # isn't seeded: the container downloads it and checks its pinned hash.
-LKWEEKS_ARCHIVE_SEED = HomeSeed(
-    input="asec_weeks_unemployed_zip",
-    path=ASEC_2023_ARCHIVE_SEED.path,
-    sha256=ASEC_2023_ARCHIVE_SEED.sha256,
-)
-PUF_SUPPORT_BASE_INPUTS_2023_2025 = (
-    *puf_support_base_inputs(PUF_SUPPORT_BASE_POOL_2023_2025),
-    LKWEEKS_ARCHIVE_SEED.input,
+PUF_SUPPORT_BASE_INPUTS_2023_2025 = puf_support_base_inputs(
+    PUF_SUPPORT_BASE_POOL_2023_2025
 )
 # The base ages the PUF donor from the facts file, and draws each household's
 # district from the file's SOI district return counts. Since microcosm#2014
@@ -1467,7 +1459,7 @@ US_PUF_SUPPORT_BASE_2023_2025 = replace(
     ),
     tree_files={"cd_vintage_crosswalk": CD_VINTAGE_CROSSWALK_118TH},
     tree_pins=(PINNED_LEDGER_FACTS,),
-    home_seeds=(LKWEEKS_ARCHIVE_SEED,),
+    home_seeds=(),
 )
 # The base of a county or district build: the same command, inputs and size,
 # with each household's census block drawn under ``block_v1``. It reads no
@@ -1832,8 +1824,8 @@ US_NATIONAL_PREFLIGHT = ToolSpec(
 # The files the build downloads into ~/.cache/microcosm when it does not find
 # them there (Route A's prefetch step). Each is an input here, so the build
 # downloads nothing.
+US_NATIONAL_WEEKS_SEED = replace(ASEC_2023_ARCHIVE_SEED, input="asec_2023_archive")
 US_NATIONAL_DONOR_SEEDS = (
-    replace(ASEC_2023_ARCHIVE_SEED, input="asec_2023_archive"),
     SCF_2022_SUMMARY_SEED,
     SCF_2022_FULL_SEED,
     SIPP_2023_FULL_SEED,
@@ -2044,6 +2036,7 @@ US_NATIONAL_RELEASE = ToolSpec(
     script="tools/build_us_fiscal_refresh_release.py",
     inputs=(
         *US_NATIONAL_RELEASE_REQUIRED_INPUTS,
+        US_NATIONAL_WEEKS_SEED.input,
         *(seed.input for seed in US_NATIONAL_EDUCATION_DEBT_SEEDS),
         SAMPLE_RECEIPT_INPUT,
     ),
@@ -2084,7 +2077,11 @@ US_NATIONAL_RELEASE = ToolSpec(
     owned_flags=US_NATIONAL_RELEASE_BUILDER_FLAGS | US_NATIONAL_RELEASE_WITHHELD_FLAGS,
     argv_builder=_us_national_release_arguments,
     parse_function="_parse_args",
-    home_seeds=(*US_NATIONAL_DONOR_SEEDS, *US_NATIONAL_EDUCATION_DEBT_SEEDS),
+    home_seeds=(
+        *US_NATIONAL_DONOR_SEEDS,
+        US_NATIONAL_WEEKS_SEED,
+        *US_NATIONAL_EDUCATION_DEBT_SEEDS,
+    ),
     plan_problems=_us_national_release_problems,
 )
 #: The build's checks, run by its own program before it compiles its targets.

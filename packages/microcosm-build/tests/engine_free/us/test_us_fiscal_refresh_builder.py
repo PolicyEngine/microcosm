@@ -8868,6 +8868,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             return pd.DataFrame(
                 {
                     "household_id": np.arange(1, size + 1, dtype="int64"),
+                    "source_year": [2022, 2023, 2024, 2022][:size],
                     "immigration_status_str": [
                         "REFUGEE",
                         "LEGAL_PERMANENT_RESIDENT",
@@ -27480,3 +27481,77 @@ def test_medicaid_and_qrf_lines_are_entries(tmp_path: Path, sample) -> None:
             "us_national_medicaid_final_diagnostics_not_evaluated",
         ):
             assert check_run.outcome(entry_id).status.value == "passed"
+
+
+def test_release_weeks_source_follows_loaded_base(monkeypatch, tmp_path):
+    builder = _load_builder_module()
+    archive = tmp_path / "asecpub23csv.zip"
+    calls = []
+
+    def fetch():
+        calls.append("fetch")
+        return archive
+
+    monkeypatch.setattr(builder, "fetch_asec_2023_weeks_unemployed_source", fetch)
+    person = pd.DataFrame({"source_year": [2023, 2025]})
+    frame = SimpleNamespace(table=lambda entity: person)
+    resolve = builder._release_weeks_source
+    assert resolve(frame, None, pooled=False) == (None, None)
+    with pytest.raises(ValueError, match="--asec-2023-weeks-unemployed-source"):
+        resolve(frame, archive, pooled=False)
+    person.loc[1, "source_year"] = 2022
+    assert resolve(frame, None, pooled=True) == (None, None)
+    with pytest.raises(ValueError, match="single base"):
+        resolve(frame, archive, pooled=True)
+    expected = (archive, builder.ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256)
+    assert resolve(frame, archive, pooled=False) == expected
+    assert calls == []
+    assert resolve(frame, None, pooled=False) == expected
+    assert calls == ["fetch"]
+
+
+def test_carried_weeks_invalidate_old_release_caches(tmp_path, small_frame):
+    builder = _load_builder_module()
+    frame = SimpleNamespace(table=lambda entity: pd.DataFrame({"source_year": [2025]}))
+    _, digest = builder._release_weeks_source(frame, None, pooled=False)
+    key = "weeks_unemployed_source_sha256"
+    identity = builder._target_frame_checkpoint_identity(
+        base_dataset_sha256="base",
+        policyengine_us_version="1",
+        seed=0,
+        target_period=builder.PERIOD,
+        target_registry_version="targets",
+        weeks_unemployed_source_sha256=digest,
+        congressional_district_vintage_crosswalk_sha256=None,
+        ssi_take_up_assignment_sha256="ssi",
+        selection_identities_sha256=None,
+        staged_frame_sha256="frame",
+    )
+    assert identity[key] is None
+    path = tmp_path / "old.h5"
+    pin = builder.ASEC_2023_WEEKS_UNEMPLOYED_SOURCE_SHA256
+    builder._write_target_frame_checkpoint(
+        path,
+        rows=_checkpoint_rows(small_frame),
+        household_weights=small_frame.weights_for("household"),
+        identity={**identity, key: pin},
+        compilation={},
+        build_commit="fixture",
+    )
+    assert (
+        builder._read_target_frame_checkpoint(
+            path, base_frame=small_frame, identity=identity, target_specs=()
+        )
+        is None
+    )
+
+    def reform(source):
+        return builder._target_materialization_cache_identity(
+            context={**_base_cache_context(builder), key: source},
+            reform_spec=SimpleNamespace(measure="test", neutralized_variable="test"),
+            n_households=2,
+        )
+
+    assert reform(digest)["context"][key] is None
+    assert reform(pin)["context"][key] == pin
+    assert reform(digest) != reform(pin)
