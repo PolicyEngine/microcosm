@@ -226,6 +226,9 @@ def test_release_and_fiscal_scorer_signatures_have_no_membership_switches() -> N
         "target_materialization_cache_dir",
         "legacy_pe_flat_h5",
         "soi_population",
+        # The file whose filing settings count when another file is scored. It
+        # chooses no targets.
+        "filing_settings_from",
     }
 
 
