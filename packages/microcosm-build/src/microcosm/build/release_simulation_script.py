@@ -23,6 +23,10 @@ any HDF5 node pandas does not read. Every ``*_weight`` column is scaled by
 the file's total household weight over the sample's, so the sample's
 household weights sum to the file's total. A file with fewer households is
 used whole.
+
+A US simulation runs with a recursion limit of at least
+:data:`US_RECURSION_LIMIT`, and its result records the limit
+(:func:`ensure_us_recursion_limit`).
 """
 
 from __future__ import annotations
@@ -40,6 +44,11 @@ from typing import Any
 _YEAR_KEYS = ("_time_period", "time_period")
 #: The model package each country's simulation imports.
 _MODEL_PACKAGES = {"uk": "policyengine-uk", "us": "policyengine-us"}
+#: The lowest recursion limit a US simulation runs with. policyengine-us sets
+#: the same floor when it is imported, from the release that has
+#: policyengine-us#12446. An earlier one leaves Python's default of 1,000,
+#: which net income for 2027 can exceed.
+US_RECURSION_LIMIT = 3_000
 
 
 def _keys(store: Any) -> list[str]:
@@ -130,7 +139,25 @@ def write_sample(
     }
 
 
-def _simulate(arguments: argparse.Namespace) -> dict[str, Any]:
+def ensure_us_recursion_limit() -> dict[str, int]:
+    """Raise Python's recursion limit to :data:`US_RECURSION_LIMIT` if it is
+    lower, and return the limit the model's import left and the one in use.
+
+    The result shows when a plain install of the model runs with a lower
+    limit than this simulation did.
+    """
+    after_import = sys.getrecursionlimit()
+    used = max(after_import, US_RECURSION_LIMIT)
+    if used != after_import:
+        sys.setrecursionlimit(used)
+    return {"after_import": after_import, "used": used}
+
+
+def _simulate(
+    arguments: argparse.Namespace, on_failure: dict[str, Any]
+) -> dict[str, Any]:
+    """The simulation's result. What it puts in ``on_failure`` is reported
+    even if a later step raises."""
     import numpy as np
 
     country = arguments.country
@@ -150,6 +177,9 @@ def _simulate(arguments: argparse.Namespace) -> dict[str, Any]:
             "policyengine-core": version("policyengine-core"),
         },
     }
+    if country == "us":
+        result["recursion_limit"] = ensure_us_recursion_limit()
+        on_failure["recursion_limit"] = result["recursion_limit"]
     with tempfile.TemporaryDirectory(prefix="microcosm-sample-") as scratch:
         sample = Path(scratch) / "sample.h5"
         result |= write_sample(
@@ -241,11 +271,16 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
+    on_failure: dict[str, Any] = {}
     try:
-        result = (_simulate if arguments.command == "simulate" else _load)(arguments)
+        if arguments.command == "simulate":
+            result = _simulate(arguments, on_failure)
+        else:
+            result = _load(arguments)
         result["error"] = None
     except Exception as error:  # noqa: BLE001 - reported to the command
         result = {
+            **on_failure,
             "error": f"{type(error).__name__}: {error}",
             "error_kind": error_kind(error),
         }
