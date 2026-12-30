@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import functools
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -143,9 +144,12 @@ def _households(few_separate: bool = False) -> Frame:
     below = np.flatnonzero(donor[[SHORT, LONG]].max(axis=1) <= 1.7e6)
     p = donor["weight"].to_numpy()[below]
     drawn = donor.iloc[r.choice(below, count, p=p / p.sum())]
-    level /= _positive(drawn[LONG], weight[units - 1])
-    drawn = drawn.assign(**{LONG: np.minimum(drawn[LONG] * level, 1.9e6)})
+    gains = (drawn[SHORT] + drawn[LONG]).clip(lower=0).to_numpy()
+    level /= _positive(gains, weight[units - 1])
     household = units[people["unit"] - 1]
+    wages = r.lognormal(10.5, 0.8, len(people))
+    cap_val = np.minimum(gains * level, 1.9e6)[people["unit"] - 1] * share
+    cap_val[dependent & (r.random(len(people)) < 0.1)] = 300.0
     person = pd.DataFrame(
         {
             "person_id": np.arange(1, len(people) + 1),
@@ -157,11 +161,10 @@ def _households(few_separate: bool = False) -> Frame:
             },
             "tax_unit_role_input": people["tax_unit_role_input"],
             "age": np.where(dependent, 17.0, 48.0),
-            WAGES: np.where(dependent, 0.0, r.lognormal(10.5, 0.8, len(people))),
+            WAGES: np.where(dependent, 0.0, wages),
             INTEREST: 20.0,
-            SHORT: drawn[SHORT].to_numpy()[people["unit"] - 1] * share,
-            LONG: drawn[LONG].to_numpy()[people["unit"] - 1] * share
-            + np.where(dependent & (r.random(len(people)) < 0.1), 300.0, 0.0),
+            SHORT: cap_val * (1 - 0.88),
+            LONG: cap_val * 0.88,
             COLLECTIBLES: 0.0,
             DIRECT: 0.0,
             CASH: np.where(head, 10.0, 0.0),
@@ -193,6 +196,13 @@ def _households(few_separate: bool = False) -> Frame:
             {"household": Weights(weight, WeightKind.DESIGN)},
         )
     )
+
+
+def test_survey_splits_nonnegative_net_gains():
+    people = _households().table("person")
+    net = people[SHORT] + people[LONG]
+    assert net.ge(0).all()
+    np.testing.assert_allclose(people[LONG], 0.88 * net)
 
 
 @functools.cache
@@ -324,6 +334,38 @@ def test_the_room_beside_a_loss_is_what_the_loss_is_after_its_level():
     assert (copies["both"] <= ceiling).all()
 
 
+def test_missing_arm_withholds_a_small_donor_rate():
+    frame = _finalized("right draws")
+    donor = _donor().iloc[:100].copy()
+    donor["weight"] = 1.0
+    donor[DIRECT] = 0.0
+    donor.loc[:9, DIRECT] = 400.0
+    donor.loc[9, "tax_unit_id"] = 1_000_000
+    _, section = tail._level_ordinary_copies(
+        frame.replace_tables(person=frame.table("person").assign(**{DIRECT: 0.0})),
+        donor,
+        copied_ids=np.array([]),
+        ceiling=2e6,
+    )
+    record = section["receipts"][DIRECT]
+    assert record["legs"]["positive"]["status"] == "left_arm_lacks_leg"
+    assert record["donor_rates"]["positive"] is None
+
+
+def test_tail_uses_the_supplied_synthetic_start():
+    spec = replace(
+        tail.load_default_puf_aggregate_disaggregation_spec(),
+        synthetic_recid_start=10,
+        aggregate_recids=(9,),
+    )
+    _, manifest = tail.transfer_puf_capital_gains_tail(
+        _finalized("right draws"), _donor(), seed=3, gains_level=ON, spec=spec
+    )
+    assert (
+        manifest["ordinary_copies"]["receipts"][LONG]["donor_rates"]["positive"] is None
+    )
+
+
 def test_synthetic_returns_do_not_count_toward_the_receipts_floor():
     donor = _donor().copy()
     copied = [
@@ -373,7 +415,10 @@ def test_each_sign_has_the_average_and_the_holders_of_the_rest(case, column, sig
     record = manifest["ordinary_copies"]["receipts"][column]
     receipt = record["legs"][leg]
     share = source["weight"].sum() / rest["weight"].sum()
-    assert record["donor_rates"][leg] == pytest.approx(share, rel=1e-12)
+    if source.empty:
+        assert receipt["withheld"] and record["donor_rates"][leg] is None
+    else:
+        assert record["donor_rates"][leg] == pytest.approx(share, rel=1e-12)
     if not len(held):
         # Both Schedule D terms have losses in the donor and the draws.
         assert not (sign < 0 and column in (SHORT, LONG))
@@ -565,10 +610,10 @@ def test_the_reference_leaves_out_the_returns_that_were_copied(monkeypatch):
     seen = {}
     real = tail._level_ordinary_copies
 
-    def spy(frame, donor, *, copied_ids, ceiling):
+    def spy(frame, donor, *, copied_ids, **kwargs):
         seen["copied"] = sorted(copied_ids)
         seen["held"] = _returns(frame).loc[lambda table: table["half"].eq(2)]
-        return real(frame, donor, copied_ids=copied_ids, ceiling=ceiling)
+        return real(frame, donor, copied_ids=copied_ids, **kwargs)
 
     monkeypatch.setattr(tail, "_level_ordinary_copies", spy)
     _, manifest = tail.transfer_puf_capital_gains_tail(

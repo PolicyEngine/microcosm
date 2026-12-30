@@ -22503,8 +22503,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # the build: one that stops in between leaves this mark beside them
         # (review of #1681).
         _mark_build_incomplete(release_root, build=release_id)
-    # A dry run writes only its report under --out and creates no staging
-    # artifacts. Hosted telemetry identifies it separately from a release.
+    # A dry run writes nothing under --out: only the report that
+    # --dry-run-gates-report names, and its check results beside it. It creates
+    # no staging artifacts. Hosted telemetry identifies it separately from a
+    # release.
     if dry_run is None:
         telemetry = _build_progress(
             args,
@@ -24529,7 +24531,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # output: the Bernoulli-law recheck and anchor/envelope laws are
     # weight-safe, so any downstream transform that corrupted the frozen
     # decisions fails the build here instead of shipping (PR #477 review
-    # finding 3). The SSA-count miss itself stays scorecard-only.
+    # finding 3). The delivery gate below judges the SSA-count miss: an
+    # enforced band more than 5% off joins the terminal failures, and a fenced
+    # band stays on the scorecard.
     final_ssi_take_up = _national_waiting_check(
         "national.ssi_take_up_final",
         EvidenceContext(

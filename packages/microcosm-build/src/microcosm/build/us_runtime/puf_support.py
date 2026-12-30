@@ -2228,12 +2228,17 @@ def _split_us_puf_e19200_components(donor: pd.DataFrame) -> None:
 _DONOR_DISCLOSURE_COLUMN = "_puf_regular_donor"
 
 
-def _regular_donor_records(donor: pd.DataFrame) -> np.ndarray:
+def _regular_donor_records(
+    donor: pd.DataFrame, *, synthetic_recid_start: int | None = None
+) -> np.ndarray:
     """Identify regular returns before the model replaces the source IDs."""
 
-    spec = load_default_puf_aggregate_disaggregation_spec()
+    if synthetic_recid_start is None:
+        synthetic_recid_start = (
+            load_default_puf_aggregate_disaggregation_spec().synthetic_recid_start
+        )
     ids = pd.to_numeric(donor["tax_unit_id"], errors="raise").to_numpy()
-    return ids < spec.synthetic_recid_start
+    return ids < synthetic_recid_start
 
 
 def _tax_detail_model_donor(
@@ -5878,12 +5883,19 @@ def _donor_level_pin_legs(
         )
         arm_carrier_weight = float(arm_weights_array[arm_in_leg].sum())
         donor_carrier_weight = float(donor_weights_array[donor_in_leg].sum())
+        counted = (
+            donor_in_leg
+            if disclosure_records is None
+            else donor_in_leg & disclosure_records
+        )
+        minimum = _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS
+        withheld = int(counted.sum()) < minimum
         receipt: dict[str, object] = {
             "status": "absent",
             "factor": 1.0,
             "arm_over_donor_level_before": None,
             "arm_carrier_rate": None,
-            "withheld": False,
+            "withheld": withheld,
         }
         factor = 1.0
         if arm_carrier_weight > 0.0 and donor_carrier_weight > 0.0:
@@ -5908,17 +5920,8 @@ def _donor_level_pin_legs(
                     f"The donor-level pin found no finite positive factor for the "
                     f"{leg} leg."
                 )
-            counted = (
-                donor_in_leg
-                if disclosure_records is None
-                else donor_in_leg & disclosure_records
-            )
-            disclosed = (
-                min(int(arm_in_leg.sum()), int(counted.sum()))
-                >= _PUF_TAX_DETAIL_DONOR_LEVEL_PIN_RECEIPT_MIN_CARRIERS
-            )
             receipt["status"] = "pinned"
-            if disclosed:
+            if not withheld and int(arm_in_leg.sum()) >= minimum:
                 receipt.update(
                     {
                         "factor": factor,

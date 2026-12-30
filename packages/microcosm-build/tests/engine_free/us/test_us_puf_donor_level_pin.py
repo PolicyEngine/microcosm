@@ -147,7 +147,8 @@ def test_each_leg_takes_the_donor_level_per_carrier(
                 )
             continue
         assert receipt["arm_over_donor_level_before"] is None
-        assert receipt["withheld"] is False
+        donors = (np.sign(donor_values) == sign) & (donor_weights > 0.0)
+        assert receipt["withheld"] is (int(donors.sum()) < _MIN_CARRIERS)
         if arm_level is not None:
             # A leg the donor lacks goes to zero: the arm keeps the donor's sign.
             assert receipt["status"] == "zeroed_donor_lacks_leg"

@@ -1028,6 +1028,7 @@ def transfer_puf_capital_gains_tail(
             transferred,
             donor,
             copied_ids=tail["tax_unit_id"].to_numpy(),
+            synthetic_recid_start=resolved_spec.synthetic_recid_start,
             ceiling=float(preflight["boundary"]["realized_boundary"]),
         )
     after_distribution = _frame_combined_distribution(transferred)
@@ -1257,6 +1258,7 @@ def _level_ordinary_copies(
     *,
     copied_ids: np.ndarray,
     ceiling: float,
+    synthetic_recid_start: int | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Set the ordinary PUF copies' gains to the returns the tail didn't copy.
 
@@ -1272,7 +1274,8 @@ def _level_ordinary_copies(
     2. The amounts are scaled to the rest's average per holder. The bounds of
        finalization, read on the rest, still hold afterwards, and so does the
        tail's cutoff on short plus long: what they take off goes to the holders
-       below theirs, and no total is lost.
+       below theirs. Once every holder is at a bound, the rest is lost, and the
+       receipt gives its share as ``missing_share``.
 
     Nothing else moves: not the weights, the survey half, the tail copies, a
     dependent's own gains or any other column.
@@ -1288,7 +1291,9 @@ def _level_ordinary_copies(
     source_ids = tax_unit.loc[ordinary, support_source_id_column("tax_unit")].to_numpy()
 
     copied = pd.to_numeric(donor["tax_unit_id"], errors="raise").isin(copied_ids)
-    regular = _regular_donor_records(donor)[~copied.to_numpy()]
+    regular = _regular_donor_records(
+        donor, synthetic_recid_start=synthetic_recid_start
+    )[~copied.to_numpy()]
     rest = donor.loc[~copied.to_numpy(), ["weight", *_GAINS_VECTOR_COLUMNS]].apply(
         pd.to_numeric, errors="raise"
     )

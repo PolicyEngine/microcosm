@@ -5672,7 +5672,9 @@ def test_real_late_executor_follows_canonical_order_and_finalizes_sources_once(
         "transfer:person/source_operator_immigration"
     ]
     immigration_targets = immigration_group["targets"]
-    clock = immigration_targets["person/source_operator_immigration/years_since_us_entry"]
+    clock = immigration_targets[
+        "person/source_operator_immigration/years_since_us_entry"
+    ]
     assert "post_transfer_reconciliation" not in clock
     assert "qrf_pattern_evidence" not in clock
     pair_receipts = [
@@ -7965,6 +7967,16 @@ def test_run_stacked_puf_pass_applies_clone_two_capital_gains_tail() -> None:
     )
     assert preservation["passed"] is True
     assert preservation["tail_owned_cell_count"] == 20
+    fact = stacked_spine_module.EDUCATION_FACTS[0]
+    changed = result.frame.table("person").copy()
+    changed[fact] = False
+    changed.loc[changed["person_id"].eq(tail["records"][0]["tail_person_id"]), fact] = (
+        True
+    )
+    with pytest.raises(ValueError, match=fact):
+        stacked_spine_module.assert_stacked_tail_cells_preserved(
+            result.frame.replace_tables(person=changed), tail
+        )
     for column in tail_module.PUF_CAPITAL_GAINS_TAIL_GIFT_COLUMNS:
         changed = result.frame.table("person").copy()
         changed.loc[

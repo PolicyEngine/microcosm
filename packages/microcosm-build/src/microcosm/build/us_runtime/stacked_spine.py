@@ -5504,6 +5504,24 @@ def validate_stacked_post_puf_transfer_receipt(
                 "the retirement draws cleared on ACS records; production "
                 "manifest emission is forbidden."
             )
+        # Workplace draws and Roth contributions are cleared independently.
+        # A positive count can have zero dollars when the weights are zero.
+        for count_key, dollars_key in (
+            ("people", "weighted_dollars"),
+            ("roth_ira_returns", "roth_ira_weighted_dollars"),
+        ):
+            count, dollars = removals[count_key], removals[dollars_key]
+            if (
+                type(count) is not int
+                or count < 0
+                or type(dollars) not in (int, float)
+                or not 0 <= dollars < float("inf")
+                or (count == 0 and dollars != 0)
+            ):
+                raise ValueError(
+                    f"{boundary}: invalid ACS retirement removals for "
+                    f"{count_key} and {dollars_key}."
+                )
     expected_groups = {group.name: group for group in transfer_groups}
     groups = receipt.get("groups")
     if not isinstance(groups, Mapping) or set(groups) != set(expected_groups):
@@ -13553,7 +13571,7 @@ def assert_stacked_tail_cells_preserved(
         (
             "person",
             frozenset(PUF_CAPITAL_GAINS_TAIL_PERSON_COLUMNS),
-            PUF_TAX_DETAIL_PERSON_LEAVES,
+            (*PUF_TAX_DETAIL_PERSON_LEAVES, *EDUCATION_FACTS),
         ),
         (
             "tax_unit",
@@ -14242,7 +14260,7 @@ class OriginBatterySpec:
     """Test-seam grouping for per-column battery metrics.
 
     Production never accepts these specs from a caller: it consumes the
-    immutable 145-column canonical registry. The explicit test-authority seam
+    immutable 147-column canonical registry. The explicit test-authority seam
     groups its digested registry into specs so the comparison engine can reuse
     the same loop. ``clone_index`` scopes a fixture comparison to one clone
     role: 0 compares native rows and 1 compares a PUF arm.
@@ -14296,7 +14314,7 @@ def by_origin_battery(
     *,
     tail_manifest: Mapping[str, object] | None = None,
 ) -> GateResult:
-    """Run the canonical 145-target plus joint by-origin battery."""
+    """Run the canonical 147-target plus joint by-origin battery."""
 
     return _by_origin_battery_evaluate(
         frame,

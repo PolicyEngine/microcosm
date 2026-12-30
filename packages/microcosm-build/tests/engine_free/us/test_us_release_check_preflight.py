@@ -111,12 +111,16 @@ def _load_preflight_cli():
 _POOL = (
     (1, 2024, 11, "asec", 0, 500.0, 1.0, None),
     (2, 2024, 22, "asec", 0, 0.0, 0.0, None),
-    (3, 2023, 11, "puf_tax_detail", 1, 700.0, 1.0, 9001),
+    (3, 2023, 11, "puf_tax_detail", 2, 700.0, 1.0, 9001),
     (4, 2023, 44, "asec", 0, 0.0, 0.0, None),
 )
 
 
-def _frame(*, with_capital_gains_tail: bool = True) -> Frame:
+def _frame(
+    *,
+    with_capital_gains_tail: bool = True,
+    version: int = PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
+) -> Frame:
     """A four-household pool with an adult in every SPM unit."""
 
     households = range(len(_POOL))
@@ -148,7 +152,9 @@ def _frame(*, with_capital_gains_tail: bool = True) -> Frame:
             "state_return_count": [row[6] for row in _POOL],
         }
     )
-    tax_unit = pd.DataFrame({"tax_unit_id": ids})
+    tax_unit = pd.DataFrame(
+        {"tax_unit_id": ids, "tax_unit_support_clone_index": [row[4] for row in _POOL]}
+    )
     if with_capital_gains_tail:
         tax_unit["puf_capital_gains_tail_transfer_applied"] = [
             _POOL[index][7] is not None for index in households
@@ -156,8 +162,8 @@ def _frame(*, with_capital_gains_tail: bool = True) -> Frame:
         tax_unit["puf_capital_gains_tail_donor_source_id"] = [
             -1 if _POOL[index][7] is None else _POOL[index][7] for index in households
         ]
-        tax_unit[PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN] = (
-            PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION
+        tax_unit[PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN] = np.where(
+            tax_unit["puf_capital_gains_tail_transfer_applied"], version, 0
         )
     return Frame(
         {
@@ -171,6 +177,23 @@ def _frame(*, with_capital_gains_tail: bool = True) -> Frame:
         US_SCHEMA,
         {"household": Weights(np.full(len(_POOL), 100.0), WeightKind.CALIBRATED)},
     )
+
+
+def test_tail_versions_mark_only_clone_two():
+    frame = _frame()
+    versions = frame.table("tax_unit")[PUF_CAPITAL_GAINS_TAIL_VERSION_COLUMN]
+    assert versions.tolist() == [
+        0,
+        0,
+        PUF_CAPITAL_GAINS_TAIL_MANIFEST_SCHEMA_VERSION,
+        0,
+    ]
+    assert frame.table("household")["household_support_clone_index"].tolist() == [
+        0,
+        0,
+        2,
+        0,
+    ]
 
 
 def _keogh_probe() -> ReformCoverageProbe:
@@ -334,6 +357,12 @@ def _run_cli(monkeypatch, tmp_path: Path, case: str) -> tuple[int, dict]:
     exit_code = _load_preflight_cli().main(argv)
     report = json.loads((tmp_path / "preflight-base.json").read_text())
     return exit_code, report
+
+
+_CASES["obsolete_tail"] = (
+    lambda: _frame(version=3),
+    *_CASES["no_capital_gains_tail"][1:],
+)
 
 
 @pytest.mark.parametrize("case", sorted(_CASES))

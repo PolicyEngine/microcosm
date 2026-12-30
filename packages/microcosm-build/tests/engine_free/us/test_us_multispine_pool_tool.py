@@ -259,6 +259,28 @@ def test_late_dag_validator_rejects_forged_execution_row(
 
 
 @pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("people", -1),
+        ("people", ""),
+        ("roth_ira_returns", True),
+        ("roth_ira_returns", 0.5),
+        ("weighted_dollars", -1),
+        ("weighted_dollars", float("nan")),
+        ("roth_ira_weighted_dollars", float("inf")),
+        ("roth_ira_weighted_dollars", 1.0),
+    ],
+)
+def test_invalid_retirement_removals(pool_tool, field, value):
+    receipt = _canonical_late_transfer_receipt(pool_tool)
+    receipt["acs_retirement_removals"][field] = value
+    with pytest.raises(ValueError, match="retirement"):
+        stacked_spine_module.validate_stacked_post_puf_transfer_receipt(
+            receipt, boundary="retirement check"
+        )
+
+
+@pytest.mark.parametrize(
     ("mutation", "error_match"),
     (
         (

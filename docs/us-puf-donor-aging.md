@@ -370,10 +370,11 @@ dependents' own gains and every other column stay as they are. The tail scales
 by households and the donor counts returns, so the copies hold less than the
 donor's gains above the cutoff; this step doesn't change that.
 
-Losses follow the same rule, and with it the file holds less of them than the
-donor does. The survey half holds none, because the ASEC amount behind its gains
-(`CAP_VAL`) is never negative. The step also takes the copied returns' losses off
-the ordinary copies, so the file's losses end lower than under `whole_tax_file`.
+Losses follow the same rule. The ordinary copies' reference excludes only the
+returns the tail actually copied. Returns skipped for lack of recipients stay
+in the reference. Whether losses rise or fall compared with `whole_tax_file`
+depends on which returns leave. The survey half holds no losses because its
+ASEC gains amount (`CAP_VAL`) is never negative.
 Under the cutoff, a loss of one term gives a gain of the other that much more
 room.
 
