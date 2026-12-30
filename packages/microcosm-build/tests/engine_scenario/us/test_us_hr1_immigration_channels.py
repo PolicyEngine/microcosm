@@ -180,3 +180,26 @@ def test_probe_magnitude_floors_sit_far_below_plausible_scale(hr1_probes) -> Non
         assert probe.expected_sign == "positive"
         assert probe.binding_inputs == ("immigration_status_str",)
         assert probe.issue == "PolicyEngine/microcosm#767"
+
+
+def test_chip_restoration_reenrolls_refugee_child(hr1_probes) -> None:
+    # CHIP shares Medicaid's §71109 status list. In Indiana this child is
+    # above the Medicaid income limit and below the separate CHIP limit.
+    probe = hr1_probes["hr1_medicaid_humanitarian_eligibility_restoration"]
+    year = 2027
+    situation = _household(
+        "REFUGEE",
+        45_000.0,
+        year,
+        state_name="IN",
+        person={"takes_up_chip_if_eligible": {year: True}},
+    )
+    baseline = Simulation(situation=situation)
+    restored = Simulation(situation=situation, reform=_build_reform(probe))
+    child = 1  # _household places the parent first.
+    for simulation in (baseline, restored):
+        assert not simulation.calculate("is_medicaid_eligible", year)[child]
+    assert not baseline.calculate("chip_enrolled", year)[child]
+    assert baseline.calculate("chip", year)[child] == 0.0000
+    assert restored.calculate("chip_enrolled", year)[child]
+    assert restored.calculate("chip", year)[child] > 0.0000
