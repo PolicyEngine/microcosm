@@ -487,7 +487,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # the sparse transpose with SciPy, in microcosm.calibrate.solve
             # (microcosm#2431) moves it again through its attested bytes; no
             # draw or solve changes.
-            "spec_sha256": "5e9462b78c71f95aae5368af8301f5a05e743b069232adb0558805d926647217",
+            "spec_sha256": "7fa1d7fcecf7494e8440c902a58ef51c16cbd415bfe494eeb576133bc901b488",
         },
     }
 
