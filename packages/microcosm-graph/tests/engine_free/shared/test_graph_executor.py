@@ -2371,7 +2371,7 @@ def test_corrupt_cache_and_unavailable_codec_abort_before_recompute(
     store = ContentStore(tmp_path / "store")
     manifest = _run(_graph(), source, store, _registry())
     artifact = manifest.nodes["a"].artifacts[("person", "a")]
-    payload = store.object_path(artifact) / "values.npy"
+    payload = store.payload_path(artifact, "values.npy")
     damaged = bytearray(payload.read_bytes())
     damaged[-1] ^= 1
     payload.write_bytes(damaged)

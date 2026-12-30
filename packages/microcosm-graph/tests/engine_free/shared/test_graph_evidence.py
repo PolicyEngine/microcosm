@@ -299,7 +299,7 @@ def test_corrupt_evidence_and_store_payloads_fail_closed(fresh, tmp_path):
     )
     artifact = next(iter(fresh.manifest.nodes["resources"].artifacts.values()))
     metadata = fresh.store.metadata(artifact)
-    payload = fresh.store.object_path(artifact) / next(iter(metadata["payloads"]))
+    payload = fresh.store.payload_path(artifact, next(iter(metadata["payloads"])))
     payload.write_bytes(b"corrupt")
     with pytest.raises(StoreCorrupt):
         collect_execution_evidence(

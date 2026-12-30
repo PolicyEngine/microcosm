@@ -813,11 +813,27 @@ def test_a_structural_hit_still_refuses_a_damaged_or_repeated_column(
     with pytest.raises(StoreCorrupt, match=r"repeats column benunit\.aa"):
         graph_executor._load_cached_result(store, node, None, repeated)
 
-    payload = store.object_path(artifacts[("person", "zeta")]) / "values.npy"
-    damaged = bytearray(payload.read_bytes())
+    # The column object and the frame share their payload files, and a
+    # damaged shared file fails at the frame. So the damage goes into a file
+    # only the column names: other bytes under a SHA-256 the frame lacks.
+    column_key = artifacts[("person", "zeta")]
+    original = store.payload_path(column_key, "values.npy").read_bytes()
+    damaged = bytearray(original)
     damaged[-1] ^= 1
+    other_name = hashlib.sha256(original + b"only the column names it").hexdigest()
+    frame_digests = {
+        entry["sha256"]
+        for entry in store.metadata(str(record["frame_key"]))["payloads"].values()
+    }
+    assert other_name not in frame_digests
+    payload = store.root / "payloads" / other_name[:2] / other_name
+    payload.parent.mkdir(parents=True, exist_ok=True)
     payload.write_bytes(damaged)
-    failed = f"{payload.parent.name}: payload 'values.npy' failed"
+    meta_path = store.object_path(column_key) / "meta.json"
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+    metadata["payloads"]["values.npy"]["sha256"] = other_name
+    meta_path.write_text(json.dumps(metadata), encoding="utf-8")
+    failed = f"{column_key}: payload 'values.npy' failed"
     with pytest.raises(StoreCorrupt, match=re.escape(failed)):
         graph_executor._load_cached_result(store, node, None, record)
     # The frame still loads, so the refusal is the damaged column's.
