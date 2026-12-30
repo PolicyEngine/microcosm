@@ -10899,3 +10899,60 @@ def test_table_1_4_entity_legs_bind_their_own_leaves() -> None:
         "s_corp_income": "s_corp_income",
         "s_corp_losses": "s_corp_income",
     }
+
+
+def test_scorer_cache_tracks_loader_and_state_order(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    from test_support.paths import paths_for
+
+    monkeypatch.syspath_prepend(str(paths_for("microcosm-build").repository / "tools"))
+    import score_us_fiscal_targets as fiscal
+    import score_us_state_files as states
+
+    release = Mock()
+    release._sha256.return_value = "a" * 64
+    release._with_base_population_mass_repair.side_effect = lambda frame: (frame, {})
+    monkeypatch.setattr(fiscal, "release", release)
+    monkeypatch.setattr(fiscal, "_load_legacy_pe_flat_frame", lambda path: (Mock(), {}))
+    monkeypatch.setattr(fiscal, "_check_legacy_aca_inputs", Mock())
+    monkeypatch.setattr(states, "_load_runtime", lambda: (release, fiscal, None, None))
+    monkeypatch.setattr(states, "assert_required_state_files_present", Mock())
+    files = [{"state": "CA", "sha256": "a" * 64}, {"state": "NY", "sha256": "b" * 64}]
+    monkeypatch.setattr(
+        states,
+        "_load_state_collection",
+        lambda *args, **kwargs: (Mock(), files, states._collection_sha256(files)),
+    )
+    materialize = release._materialize_target_frame_and_rows
+    materialize.side_effect = StopIteration
+
+    def identity(scorer, legacy, **kwargs):
+        with pytest.raises(StopIteration):
+            scorer(
+                ledger_facts=tmp_path,
+                target_materialization_cache_dir=tmp_path,
+                legacy_pe_flat_h5=legacy,
+                **kwargs,
+            )
+        context = materialize.call_args.kwargs["target_materialization_cache_context"]
+        return context["target_frame_materializer_identity_sha256"]
+
+    def national(legacy):
+        return identity(
+            fiscal.score_frame,
+            legacy,
+            h5=tmp_path,
+            congressional_district_vintage_crosswalk=tmp_path,
+        )
+
+    def collection(legacy):
+        return identity(states.score_state_files, legacy, state_h5_dir=tmp_path)
+
+    assert national(False) != national(True)
+    forward = collection(False)
+    assert forward != collection(True)
+    files.reverse()
+    assert forward != collection(False)
+    files.reverse()
+    assert forward == collection(False)

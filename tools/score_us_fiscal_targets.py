@@ -10,6 +10,7 @@ target surface before deciding whether a rebuild is actually better.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -434,6 +435,26 @@ def _assert_legacy_cd_provenance_options(
         )
 
 
+def _scorer_identity(
+    *,
+    legacy_pe_flat_h5: bool,
+    allow_legacy_formula_owned_inputs: bool,
+    state_files: list[dict[str, object]] | None = None,
+) -> str:
+    """Bind positional vectors to the scorer's loader and concatenation order."""
+    identity = {
+        "scorer": "us_fiscal_targets",
+        "loader": "legacy_pe_flat" if legacy_pe_flat_h5 else "entity",
+        "drop_formula_owned_inputs": allow_legacy_formula_owned_inputs,
+        "states": (
+            [(item["state"], item["sha256"]) for item in state_files]
+            if state_files is not None
+            else None
+        ),
+    }
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
 def score_frame(
     *,
     h5: Path,
@@ -526,10 +547,10 @@ def score_frame(
             "seed": 0,
             "target_period": release.PERIOD,
             "target_registry_version": target_registry.version,
-            # Scorer vectors declare no release materializer identity: the
-            # explicit None is identity-distinct from every release digest,
-            # so scorer and release vectors can never mix (PR #557).
-            "target_frame_materializer_identity_sha256": None,
+            "target_frame_materializer_identity_sha256": _scorer_identity(
+                legacy_pe_flat_h5=legacy_pe_flat_h5,
+                allow_legacy_formula_owned_inputs=allow_legacy_formula_owned_inputs,
+            ),
             "congressional_district_vintage_crosswalk_sha256": (
                 congressional_district_vintage_crosswalk_metadata or {}
             ).get("sha256"),
