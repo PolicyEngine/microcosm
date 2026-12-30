@@ -814,8 +814,8 @@ lock unchanged:
     population, within the declared column. B4's comparison rejects that
     node before its result is applied or stored and the run stops: the
     store is unchanged, the failed run's in-memory population is not. The
-    comparison now also hashes the raw bytes of a NumPy bool column, whose
-    value stream reads every non-zero byte as `True`. Writes through private
+    comparison hashes the memory each NumPy or masked column stores, so a
+    bool byte that such a write sets to 2 counts as a change. Writes through private
     attributes (`_data`, `_ndarray`, `_mgr`, the view object's `_owner`),
     raw pointers and pyarrow `Buffer` memoryviews are not guarded and can
     reach undeclared columns; the pyarrow case predates this change. A

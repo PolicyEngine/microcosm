@@ -483,21 +483,39 @@ def _update_memory(digest: hashlib._Hash, array: np.ndarray) -> None:
         )
 
 
+def _update_dtype(digest: hashlib._Hash, dtype: object) -> None:
+    """Add a column's dtype: its ``repr``, or a categorical's parts.
+
+    A dtype's ``repr`` names what its ``str`` leaves out, such as a
+    ``StringDtype``'s storage. A categorical dtype's ``repr`` is pandas
+    display text instead, which wraps at ``display.width`` and leaves out
+    categories past ``display.max_seq_items``, so a kernel that sets either
+    option would change it. That dtype adds whether it is ordered, its
+    categories' dtype and every category.
+    """
+
+    if isinstance(dtype, pd.CategoricalDtype):
+        _update_framed(digest, f"category ordered={dtype.ordered}".encode())
+        if dtype.categories is not None:
+            _update_framed(digest, repr(dtype.categories.dtype).encode("utf-8"))
+            _update_array(digest, dtype.categories.to_numpy(copy=False))
+        return
+    _update_framed(digest, repr(dtype).encode("utf-8"))
+
+
 def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
     """Add one column's dtype, its length and its values, but not its index.
 
-    The dtype's ``repr`` names what its ``str`` leaves out, such as a
-    ``StringDtype``'s storage and missing-value marker, and with the length it
-    fixes how many bytes follow. A column of a NumPy dtype other than object
-    adds the memory it stores, and a masked column (``Int64``, ``boolean``,
-    ``Float64``) the memories of its values and its mask, so a NaN's payload,
-    the sign of a zero, a value under a null and a bool byte other than 0 or 1
-    all enter. Every other column (object, string, categorical, a datetime with
+    ``_update_dtype`` adds the dtype, which with the length fixes how many
+    bytes follow. A column of a NumPy dtype other than object adds the memory
+    it stores, and a masked column (``Int64``, ``boolean``, ``Float64``) the
+    memories of its values and its mask, so a NaN's payload, the sign of a
+    zero, a value under a null and a bool byte other than 0 or 1 all enter. Every other column (object, string, categorical, a datetime with
     a time zone) adds its values one at a time through ``_update_scalar``.
     ``_context_digest`` adds each table's index once, before its columns.
     """
 
-    _update_framed(digest, repr(series.dtype).encode("utf-8"))
+    _update_dtype(digest, series.dtype)
     digest.update(len(series).to_bytes(8, "little"))
     extension = series.array
     data = getattr(extension, "_data", None)
@@ -512,14 +530,17 @@ def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
 
 
 def _context_digest(context: KernelContext) -> bytes:
-    """Hash everything a kernel may read, to compare before and after its run.
+    """Hash a kernel's input data, to compare before and after its run.
 
-    A kernel input shares the population's memory (amendment 31), and
-    ``np.add.at`` writes even into a read-only array, so the executor compares
-    this digest before and after each step's ``run`` and refuses the step when
-    they differ. Each entity name and column name is added after its length,
-    each table's column count and row index before its columns, and each
-    column through ``_update_series``.
+    The digest covers the context's tables, weights, strata, artifacts, frame
+    metadata, frame column order and frame mass log; not its node, params,
+    random generator, source paths, tolerances or numeric scopes. A kernel
+    input shares the population's memory (amendment 31), and ``np.add.at``
+    writes even into a read-only array, so the executor compares this digest
+    before and after each step's ``run`` and refuses the step when they
+    differ. Each entity name and column name is added after its length, each
+    table's column count and row index before its columns, and each column
+    through ``_update_series``.
     """
 
     digest = hashlib.sha256(b"microcosm-graph/kernel-context/2\0")
