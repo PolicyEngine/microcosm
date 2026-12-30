@@ -689,6 +689,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "support_half_levels.py",
         # Audits who holds income on each half and on ACS records.
         "dependent_drawn_income.py",
+        # The options for counting dependents' own returns; reads no frame.
+        "dependent_filing.py",
+        # Dependents' own returns on transient copies, for IRS targets and
+        # their report; the release population stays as it is.
+        "dependent_returns.py",
         # d2283's one-population selection over support_mix's order: unit
         # keys, eligibility flags, the nested plan, starting weights and a
         # manifest. Reads no frame and treats no population itself.
