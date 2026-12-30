@@ -2745,3 +2745,23 @@ def test__cli__a_release_manifest_without_build_details_is_refused(
         cli._load_release_base_pool_receipt(release_manifest)
     with pytest.raises(ValueError, match="no build details"):
         cli._require_release_without_selection_source(release_manifest)
+
+
+def test_preflight_counts_are_distinct_from_exit_codes() -> None:
+    from microcosm.build.us_runtime.release_gate_preflight import CheckResult
+
+    report = PreflightReport(
+        checks=tuple(
+            CheckResult(name=name, status=status, summary="")
+            for name, status in (
+                ("selection_carryover", "PASS"),
+                ("zero_support_preview", "PASS"),
+                ("export_mass_parity_risk", "AT_RISK"),
+                ("smoke_probe_support", "PASS"),
+            )
+        )
+    )
+    table = report.human_table()
+    assert "Checks: PASS=3, FAIL=0, AT-RISK=1, SKIPPED=0" in table
+    assert "Exit codes: FAIL=1, AT-RISK=2, clean=0" in table
+    assert report.exit_code == 2

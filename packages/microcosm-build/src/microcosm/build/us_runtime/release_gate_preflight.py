@@ -111,6 +111,7 @@ from __future__ import annotations
 import hashlib
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
@@ -348,9 +349,16 @@ class PreflightReport:
             for at_risk in check.at_risks:
                 lines.append(f"    RISK: {at_risk}")
         lines.append("-" * 72)
+        counts = Counter(check.status for check in self.checks)
+        lines.append(
+            "Checks: "
+            + ", ".join(
+                f"{label.strip()}={counts[status]}" for status, label in badge.items()
+            )
+        )
         lines.append(
             f"Overall: {self.status} (exit {self.exit_code})  "
-            f"[FAIL=1, AT-RISK=2, clean=0]"
+            "[Exit codes: FAIL=1, AT-RISK=2, clean=0]"
         )
         return "\n".join(lines)
 
