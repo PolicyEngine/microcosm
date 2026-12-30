@@ -3544,7 +3544,7 @@ class _MaterializeChunks:
                 self._worker_setup,
                 self._fills,
                 self._engine_version,
-                self._dependent_share,
+                None,
             ),
             describe_unit=lambda _position, chunk_index: (
                 f"materialize chunk {chunk_index + 1}/{n_chunks}"
