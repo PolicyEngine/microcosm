@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py
+# rule: the staging command of a packaged file names the student rule
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -783,7 +783,7 @@
+         recipe += f" --hours-under15-policy {shlex.quote(hours['policy'])}"
+     # Without these flags a refresh would drop the rules and say nothing.
+     rules = staging_summary.get("acs_family_rules") or {}
+-    if rules.get("student_rule"):
++    if rules.get("student_rules"):
+         recipe += " --acs-student-rule"
+     if rules.get("own_children_from_relationship"):
+         recipe += " --acs-own-children"

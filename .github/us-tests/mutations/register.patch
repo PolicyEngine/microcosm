@@ -1,0 +1,8 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_spine_blindness.py
+# rule: a new module that nobody reviewed is noticed
+--- a/packages/microcosm-build/tests/engine_free/us/test_us_spine_blindness.py
++++ b/packages/microcosm-build/tests/engine_free/us/test_us_spine_blindness.py
+@@ -389,3 +389,2 @@
+         # ACS-only post-transfer school and household roster inputs.
+-        "acs_local_student_flag.py",
+         # Legacy local-lane Head Start take-up fill, ACS VEH availability
