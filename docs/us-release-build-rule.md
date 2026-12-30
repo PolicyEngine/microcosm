@@ -1042,15 +1042,22 @@ stops certification.
   whole-file batch or a size not recorded. The planner plans a measured
   figure 25% above it (Anthony, 7 December). For batches of up to 2,000
   households, P is 5.4 GiB and W is 4.0 GiB, from the 4.30 GiB and 3.21 GiB
-  that the certification of 16 December 2026 measured. No full-size
+  that the certification of 16 December 2026 of a dense build, of 345,942
+  households, measured. A sparse build's certification reads the same
+  entry, since the model keeps its entries apart by batch size, not by
+  household count, and is planned with them. No full-size
   certification has run larger batches, so those keep the stage's interim
   figures, tracker decision 1.4 · 6's with the memory figures Anthony set on
   30 November and 1 December: P is 6 GiB and W is 8 GiB.
   - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
-    min(cores − 1, ⌊(budget − P) ÷ W⌋) workers, at least one. At 2,000
-    that is 4 workers on a 32 GiB machine and 17 on the 18-core, 128 GiB
-    build Mac; at the release tool's default 5,000, with the interim
-    figures, 2 and 11.
+    min(cores − 1, ⌊(budget − P) ÷ W⌋) workers, held to the room beside the
+    comparison's two processes (microcosm#2355):
+    ⌊(budget − 10.5 GiB) ÷ W′⌋, where 10.5 GiB is the two processes'
+    planned peak and W′ is a comparison worker's 5.3 GiB, or W where W is
+    larger; at least one. "Workers for the comparison" below gives the
+    figures. At 2,000 that is 2 workers on a 32 GiB machine and 16 on the
+    18-core, 128 GiB build Mac; at the release tool's default 5,000, with
+    the interim figures, 1 and 10.
     Cores are the CPUs the process may run on, limited by a cgroup CPU
     quota and by `--max-cores` (`MICROCOSM_MAX_CORES`); the budget is
     `--memory-budget` (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by
@@ -1061,14 +1068,12 @@ stops certification.
     places the build or loads the H5. With the default budget, that is a
     machine under about 12.5 GiB (batches of up to 2,000 households) or
     18.7 GiB (larger batches). The smallest machine for certification is
-    still 16 GiB. The planner counts one large process beside the workers,
-    and the comparison runs two: the certifying process, and the scoring
-    tool's own, which loads each build. On 16 December the two held 9.2 GiB
-    at the last reading before the comparison's workers started. A 12.5 GiB
-    machine's budget is 9.4 GiB, so there the first worker would take
-    certification past it, and Route A would stop certification hours in.
-    "Workers for the comparison" below gives the count that a larger machine
-    has room for.
+    still 16 GiB. The comparison runs two large processes: the certifying
+    process, and the scoring tool's own, which loads each build. On
+    16 December the two held 9.2 GiB at the last reading before the
+    comparison's workers started. A 12.5 GiB machine's budget is 9.4 GiB, so
+    there the first worker would take certification past it, and Route A
+    would stop certification hours in.
   - A positive whole number: that many workers (`1` is one worker, a process
     of its own), whatever the planner gives, even when they do not fit
     within the budget; `serial`: every pass in the certifying process, as
@@ -1076,8 +1081,11 @@ stops certification.
     whatever the setting, does a cost model entry for post-export scoring
     that is not a pooled stage's or that records a peak of 0 bytes.
   - Each worker is replaced after 2 units and capped at
-    max(W, (budget − P) ÷ workers) of memory footprint; a
-    worker over its cap is killed and its unit runs again in a fresh worker.
+    max(W′, (budget − the larger of P and 10.5 GiB) ÷ workers) of memory
+    footprint, where W′ is the larger of W and 5.3 GiB, for the planner's
+    count and for a count set by hand, since the comparison runs on the same
+    caps; a worker over its cap is killed and its unit runs again in a fresh
+    worker.
     No more workers start than a pool run has units.
   - New units and worker starts wait while the machine's free memory is
     too low (tracker task 2.6 · 3, Anthony's decisions of 7 and 8
@@ -1100,10 +1108,12 @@ stops certification.
     holds, the seconds held, the lowest free-memory reading and the units
     sent while held.
   - Certification prints the plan: the workers, the batch size, P and W and
-    where each came from, the planned peak beside the budget, and each
-    worker's cap. Both manifests
+    where each came from, the planned peak beside the budget, the
+    comparison's two figures and its planned peak with the same number of
+    workers beside the budget, and each worker's cap. Both manifests
     hold the same in certification's resource plan
-    (`resource_plan.certification.post_export_workers`, with the machine,
+    (`resource_plan.certification.post_export_workers`, whose `comparison`
+    block holds the comparison's two figures, with the machine,
     the budget and the core limit beside it, tracker task 1.8 · 4), and the
     `execution` record holds what the pool did. `tools/probe_us_post_export.py`
     reads the same setting the same way, with W for its `--batch-size`, and
@@ -1225,25 +1235,36 @@ stops certification.
     (worker starts, failed attempts, peak worker memory). That record is run
     metadata, outside every output comparison (decision 1.1 · 1).
   - Workers for the comparison: once a build's household files are written,
-    the comparison's two large processes hold about 8.4 GiB (16 and 17
-    December), and the planner plans 5.4 GiB for one. So on some machines the
-    planned workers can take the comparison past the budget, and Route A then
-    stops certification. The count that fits is ⌊(budget − 8.4 GiB) ÷ w⌋, at
-    least one, where w is the most memory a comparison worker needs: 3.7 GiB
-    on a Mac (3.68 GiB is the largest measured), and 4.4 GiB on Linux (see
-    the next point). Where the plan has more workers, set
-    `MICROCOSM_POST_EXPORT_WORKERS` to this count. With batches of 2,000
-    households and the default budget:
+    the comparison runs the post-export workers beside two large processes,
+    the certifying process and the scoring tool's. The two held about 8.4 GiB
+    together in the certification of 16 December 2026 of a dense build, of
+    345,942 households. A comparison worker needs up to 3.7 GiB on a Mac
+    (3.68 GiB is the largest measured, scoring two 2,000-household slices of
+    the national release's current build, which a sparse build's comparison
+    scores as well) and 4.4 GiB on Linux (see the next point). A sparse
+    build's two processes have not been measured. The planner plans the two
+    processes at 10.5 GiB and a comparison worker at 5.3 GiB, each 25% above
+    its measured figure, with the 0.7 GiB for Linux added as it is
+    (`POST_EXPORT_SCORING` in `microcosm.build.pool_planner`,
+    microcosm#2355), and plans no more workers than fit beside the two
+    processes. The count that fits is ⌊(budget − 8.4 GiB) ÷ w⌋, at least
+    one, where w is 3.7 GiB on a Mac and 4.4 GiB on Linux. With batches of
+    2,000 households and the default budget:
 
     | Machine | Planned | Fits on a Mac | Fits on Linux |
     |---|---|---|---|
     | 16 GiB | 1 | 1 | 1, which can be 0.8 GiB over |
-    | 18 GiB | 2 | 1 | 1 |
-    | 24 GiB | 3 | 2 | 2 |
-    | 32 GiB | 4 | 4 | 3 |
-    | 64 GiB, 16 cores | 10 | 10 | 9 |
-    | 128 GiB, 18 cores | 17 | 17 | 17 |
-    | 128 GiB, 32 cores | 22 | 22 | 19 |
+    | 18 GiB | 1 | 1 | 1 |
+    | 24 GiB | 1 | 2 | 2 |
+    | 32 GiB | 2 | 4 | 3 |
+    | 64 GiB, 16 cores | 7 | 10 | 9 |
+    | 128 GiB, 18 cores | 16 | 17 | 17 |
+    | 128 GiB, 32 cores | 16 | 22 | 19 |
+
+    A build made before the planner counted the comparison's two processes
+    (microcosm#2355) is certified at its own commit, whose planner counts
+    only the certifying process beside the workers: set
+    `MICROCOSM_POST_EXPORT_WORKERS` as that commit's copy of this rule says.
 
     The count is cautious: it puts every worker at its largest at the same
     time. In the December comparison, 8 workers and the two processes held at
@@ -1261,12 +1282,12 @@ stops certification.
     needs a cap of its measured figure plus 0.7 GiB. Check a count set by hand
     as well, if it was chosen for a build commit without the December 2026
     figures: there each worker's cap was at least 6 GiB at batches of 2,000
-    households, and it now follows the measured figures, such as 4.26 GiB for
-    10 certification workers on 64 GiB.
+    households, and it now follows the measured figures, such as 5.36 GiB for
+    7 certification workers on 64 GiB.
     - Certification needs about 4.4 GiB per worker, because its largest
       measured worker is the comparison's, 3.68 GiB (a reform pass reached
-      3.21 GiB in December). The Linux counts above give each worker at
-      least that.
+      3.21 GiB in December). The planner caps each certification worker at no
+      less than 5.3 GiB, the comparison worker's planned figure.
     - Target compilation's cap is never below 6.4 GiB, above the 5.8 GiB it
       needs.
     - An input run can get too little on a machine with many cores for its
