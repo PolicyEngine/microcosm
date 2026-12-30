@@ -252,3 +252,30 @@ def test_conflicting_membership_and_output_guard(tmp_path, capfd):
         assert main([str(path), str(path), "--json-out", str(output)]) == 2
         error = "".join(capfd.readouterr())
         assert message in error and "7348291" not in error
+
+
+def test_a_smaller_file_with_the_same_totals_has_nothing_to_look_at(tmp_path):
+    a, b = population(), population()
+    row = np.arange(96)
+    for file, rows in ((a, row), (b, row[::2])):
+        ids = rows + 7348291
+        file["household"] = pd.DataFrame(
+            {"household_id": ids, "household_weight": 1000.0 * (96 // len(rows))}
+        )
+        file["person"] = pd.DataFrame(
+            {
+                "person_id": ids + 5,
+                "person_household_id": ids,
+                "income": np.where(rows < 48, 1000.0, -1000.0),
+            }
+        )
+        del file["tax_unit"]
+    report, _ = run(tmp_path, a, b)
+    income = report["columns"]["person.income"]["all"]
+    assert income["ratios"]["positive_records"] == 0.5
+    assert income["ratios"]["positive_weighted"] == 1.0
+    assert income["ratios"]["negative_total"] == 1.0
+    assert report["to look at"] == []
+    assert "person.person_id" in report["first"]["omitted"]
+    assert "household.household_weight" in report["first"]["omitted"]
+    assert list(report["columns"]) == ["person.income"]

@@ -177,7 +177,13 @@ def scan(path):
                     groups.update(
                         asec=~copies[positions], puf_tax_detail=copies[positions]
                     )
-                numeric = [name for name in schema if schema[name].dtype.kind in "biuf"]
+                # The total of an identifier or of a weight says nothing.
+                numeric = [
+                    name
+                    for name in schema
+                    if schema[name].dtype.kind in "biuf"
+                    and not name.endswith(("_id", "_weight"))
+                ]
                 skipped.extend(
                     f"{entity}.{name}" for name in schema if name not in numeric
                 )
@@ -247,10 +253,11 @@ def compare_group(first, second, args):
         for side in SIDES:
             if first[side + "_records"] and not second[side + "_records"]:
                 reasons.append(f"lost all {side} holders")
+            # A smaller file has fewer records in every column, so only the
+            # weighted holders count here. The record counts are reported.
             for metric, limit in (
                 ("total", args.total_change),
                 ("weighted", args.holder_change),
-                ("records", args.holder_change),
             ):
                 key = f"{side}_{metric}"
                 if moved(first[key], second[key], limit):
