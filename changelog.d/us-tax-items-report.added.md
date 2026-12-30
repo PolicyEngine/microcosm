@@ -1,0 +1,1 @@
+Compare filing tax units in a finished US H5 with national IRS deductions and return counts using `tools/report_us_tax_items.py`. The local JSON includes individual cash and non-cash gifts in the highest income band. Keep it private.
