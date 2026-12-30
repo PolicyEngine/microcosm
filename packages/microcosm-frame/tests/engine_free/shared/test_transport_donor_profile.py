@@ -10,6 +10,8 @@ Version 3 counts each housing cost's zeros in its paying tenures and can
 fill a zero rent from the rented households that pay one.
 Version 4 is version 2 plus weeks looking for work and labour force status,
 both read from raw survey codes and never from a US benefit.
+Version 5 is version 4 plus the two rank-only concepts that
+``test_transport_us_pension.py`` tests.
 """
 
 import itertools
@@ -114,8 +116,8 @@ def _document(donor_sha256: str, *, version=VERSION, **choices) -> dict:
         "donor_sha256": donor_sha256,
         "choices": {
             **CHOICES,
-            **(SCHOOL_CHOICES if version in (2, 4) else {}),
-            **(WEEKS_CHOICES if version == 4 else {}),
+            **(SCHOOL_CHOICES if version in (2, 4, 5) else {}),
+            **(WEEKS_CHOICES if version in (4, 5) else {}),
             **choices,
         },
     }
@@ -183,9 +185,15 @@ def test_the_value_sets_live_in_one_place_and_name_the_donor_family():
         (NAME, 2): {**OFFERED, **SCHOOL_OFFERED},
         (NAME, 3): {**OFFERED, **RENT_ZERO_OFFERED},
         (NAME, 4): {**OFFERED, **SCHOOL_OFFERED, **WEEKS_OFFERED},
+        (NAME, 5): {**OFFERED, **SCHOOL_OFFERED, **WEEKS_OFFERED},
     }
     # Every tenure a choice can write is a schema tenure.
     assert set(OFFERED["assisted_renter_tenure"]) <= set(TENURE_DOMAIN)
+
+
+def test_version_5_document_includes_the_school_and_job_search_choices():
+    profile = _profile("a" * 64, version=5)
+    assert dict(profile.choices) == {**CHOICES, **SCHOOL_CHOICES, **WEEKS_CHOICES}
 
 
 def test_the_document_parses_once_into_its_canonical_text_and_digest():
@@ -252,7 +260,7 @@ BASE = _document("c" * 64)
             "Unknown donor profile format",
         ),
         (_with(BASE, "populace-us", "profile"), "Unknown donor profile"),
-        (_with(BASE, 5, "version"), "Unknown donor profile"),
+        (_with(BASE, 99, "version"), "Unknown donor profile"),
         (_with(BASE, "1", "version"), "int version"),
         (_with(BASE, True, "version"), "int version"),
         (_with(BASE, 1.0, "version"), "int version"),
@@ -2322,13 +2330,14 @@ def test_version_3_parses_each_offered_value_and_is_built_on_version_1():
             "zero_rent_in_rented_tenure": value,
         }
     # The unknown-version and unknown-name refusals list every declared pair,
-    # versions 3 and 4 now among them, in full.
+    # versions 3, 4 and 5 now among them, in full.
     declared = (
         "declared: [('populace-us-cps-asec', 1), ('populace-us-cps-asec', 2), "
-        "('populace-us-cps-asec', 3), ('populace-us-cps-asec', 4)]."
+        "('populace-us-cps-asec', 3), ('populace-us-cps-asec', 4), "
+        "('populace-us-cps-asec', 5)]."
     )
     for document, unknown in (
-        (_with(BASE, 5, "version"), "'populace-us-cps-asec' version 5"),
+        (_with(BASE, 99, "version"), "'populace-us-cps-asec' version 99"),
         (_with(BASE, "populace-us", "profile"), "'populace-us' version 1"),
     ):
         with pytest.raises(ValueError) as refusal:
@@ -2366,7 +2375,7 @@ def test_version_3_parses_each_offered_value_and_is_built_on_version_1():
         (_with(BASE_3, "impute", "choices", "zero_rent_in_rented_tenure"), "one of"),
         (_with(BASE_3, "refuse", "choices", "zero_rent_in_rented_tenure"), "one of"),
         (_with(BASE_3, None, "choices", "zero_rent_in_rented_tenure"), "one of"),
-        (_with(BASE_3, 5, "version"), "Unknown donor profile"),
+        (_with(BASE_3, 99, "version"), "Unknown donor profile"),
     ],
 )
 def test_the_rent_zero_choice_is_closed_and_requires_version_3(document, message):

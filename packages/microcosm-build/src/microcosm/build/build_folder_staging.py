@@ -664,3 +664,7 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps(delivery, indent=2, sort_keys=True))
     landed = delivery["status"] in ("uploaded", "already_staged")
     return 0 if landed or delivery["mode"] == "local_only" else 1
+
+
+if __name__ == "__main__":  # pragma: no cover - the console script calls main
+    raise SystemExit(main())

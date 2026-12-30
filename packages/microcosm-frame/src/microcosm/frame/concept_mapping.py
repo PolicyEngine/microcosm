@@ -54,6 +54,7 @@ from microcosm.frame.concepts import (
     Concept,
     ConceptAlignment,
     TemporalBasis,
+    TransportRule,
     Unit,
     _exceeds_int64,
     _parsing,
@@ -61,6 +62,7 @@ from microcosm.frame.concepts import (
     _require_int64_ids,
     _text_fields,
     concept,
+    concept_for_column,
     concept_schema_sha256,
     derive_take_up_draws,
 )
@@ -1566,6 +1568,17 @@ class ConceptMapping:
         )
 
     def _check_binding(self, binding: InputBinding) -> None:
+        rank_only = [
+            concept_id
+            for concept_id in binding.reads
+            if concept(concept_id).transport is TransportRule.RANK_ONLY
+        ]
+        if rank_only:
+            raise ValueError(
+                f"{self.engine}: {binding.engine_input!r} reads {rank_only}, "
+                "which is kept only to choose and order people; no rules input "
+                "may be bound to it."
+            )
         person = self.entity_correspondence["person"]
         household = self.entity_correspondence["household"]
         is_axiom = self.input_declaration is InputDeclaration.USAGE_INFERRED
@@ -2451,12 +2464,22 @@ def _coresident_adult_flags(context: _Context, min_age: int) -> np.ndarray:
 
 
 def _state_column(column: str) -> tuple[str, str]:
-    """``<entity>.<column>`` split, for a person or household column."""
+    """``<entity>.<column>`` split, for a person or household column.
+
+    Every state column passes here: a state binding's, a knob's replacement
+    and the one an encoding reads. So a rank-only concept is refused in all.
+    """
     entity, _, name = column.partition(".") if isinstance(column, str) else ("", "", "")
     if entity not in CONCEPT_ENTITIES or not name or "." in name:
         raise ValueError(
             f"A state column is 'person.<column>' or 'household.<column>', "
             f"not {column!r}."
+        )
+    item = concept_for_column(entity, name)
+    if item is not None and item.transport is TransportRule.RANK_ONLY:
+        raise ValueError(
+            f"State column {column!r} is kept only to choose and order people; "
+            "no rules input may read it."
         )
     return entity, name
 

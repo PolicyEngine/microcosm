@@ -226,8 +226,8 @@ class TestCachedTranspose:
         JUnit report records how far apart they are.
         """
         plain = _CSR_CASES[case_id]()
-        cached = _CachedTransposeCSR(plain)
         transpose = _scipy_transpose(plain)
+        cached = _CachedTransposeCSR(plain, transpose)
         rng = np.random.default_rng(5)
         start = rng.uniform(0.1, 3.0, plain.shape[1])
         pull = torch.tensor(rng.normal(size=plain.shape[0]), dtype=torch.float32)
@@ -263,15 +263,68 @@ class TestCachedTranspose:
                 else:
                     assert cached_value.tobytes() == plain_value.tobytes(), label
 
+    @pytest.mark.parametrize("case_id", sorted(_CSR_CASES))
+    def test_the_transpose_is_built_by_scipy_with_torch_s_bytes(
+        self, case_id, monkeypatch
+    ) -> None:
+        """The operator's transpose comes from SciPy, not from torch.
+
+        Torch's conversion to CSR is made to fail while the operator is built,
+        and the transpose SciPy builds must have the row pointers, column
+        indices and values that torch's own conversion gives, byte for byte.
+        Its arrays are NumPy's memory rather than torch's, so the backward
+        product it gives (``torch.mv``, at one thread and at four) must also
+        equal the product with torch's conversion, byte for byte: where torch
+        multiplies through MKL (Linux x86_64), this checks that the product
+        doesn't depend on where the arrays were allocated.
+        """
+        plain = _CSR_CASES[case_id]()
+        scipy_matrix = sparse.csr_array(
+            (
+                plain.values().numpy(),
+                plain.col_indices().numpy(),
+                plain.crow_indices().numpy(),
+            ),
+            shape=tuple(plain.shape),
+        )
+        monkeypatch.setattr(solve_module, "_SPARSE_MIN_CELLS", 0)
+        monkeypatch.setattr(solve_module, "_SPARSE_DENSITY_CUTOFF", 1.0)
+
+        def refuse_torch_conversion(*args, **kwargs):
+            raise AssertionError("torch built the transpose")
+
+        with monkeypatch.context() as during_build:
+            during_build.setattr(torch.Tensor, "to_sparse_csr", refuse_torch_conversion)
+            operator = _torch_constraint_matrix(scipy_matrix)
+        torch_transpose = operator.matrix.t().to_sparse_csr()
+        for part in ("crow_indices", "col_indices", "values"):
+            built = getattr(operator.transpose, part)()
+            expected = getattr(torch_transpose, part)()
+            assert built.dtype == expected.dtype, part
+            assert built.numpy().tobytes() == expected.numpy().tobytes(), part
+        assert operator.transpose.shape == torch_transpose.shape
+        pull = torch.tensor(
+            np.random.default_rng(6).normal(size=plain.shape[0]), dtype=torch.float32
+        )
+        for thread_count in (1, 4):
+            with _torch_thread_count(thread_count):
+                built_product = torch.mv(operator.transpose, pull)
+                torch_product = torch.mv(torch_transpose, pull)
+            assert built_product.numpy().tobytes() == torch_product.numpy().tobytes(), (
+                f"backward product, {thread_count} threads"
+            )
+
     def test_backward_multiplies_by_the_stored_transpose(self) -> None:
-        cached = _CachedTransposeCSR(_CSR_CASES["empty_row_and_columns"]())
+        plain = _CSR_CASES["empty_row_and_columns"]()
+        cached = _CachedTransposeCSR(plain, _scipy_transpose(plain))
         cached.transpose = 2.0 * cached.transpose
         w = torch.ones(4, requires_grad=True)
         _apply_constraint(cached, w).sum().backward()
         assert w.grad.tolist() == [0.0, 3.0, 2.0, 0.0]
 
     def test_gradients_accumulate_and_a_no_grad_product_records_none(self) -> None:
-        cached = _CachedTransposeCSR(_CSR_CASES["empty_row_and_columns"]())
+        plain = _CSR_CASES["empty_row_and_columns"]()
+        cached = _CachedTransposeCSR(plain, _scipy_transpose(plain))
         w = torch.ones(4, requires_grad=True)
         with torch.no_grad():
             assert not _apply_constraint(cached, w).requires_grad
@@ -305,12 +358,12 @@ class TestCachedTranspose:
         monkeypatch.setattr(solve_module, "_SPARSE_DENSITY_CUTOFF", 1.0)
         built = []
 
-        def build(matrix):
-            built.append(_CachedTransposeCSR(matrix))
+        def build(matrix, transpose):
+            built.append(_CachedTransposeCSR(matrix, transpose))
             return built[-1]
 
         results = []
-        for operator in (build, lambda matrix: matrix):
+        for operator in (build, lambda matrix, transpose: matrix):
             monkeypatch.setattr(solve_module, "_CachedTransposeCSR", operator)
             results.append(calibrate(frame, targets, epochs=40, seed=0, **options))
         cached, plain = results

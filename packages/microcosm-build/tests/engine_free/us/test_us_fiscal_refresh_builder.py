@@ -7338,6 +7338,71 @@ def test_the_record_names_check_reports_of_the_contract_s_us_set() -> None:
     )
 
 
+def _certify_a_failed_build_in_report_mode(
+    builder, monkeypatch, *, captured, out: Path, release_id: str, failure: str
+) -> None:
+    """A failed build, certified in report mode into the national release
+    (tracker task 3.1 · 6), so Route A verifies it and stages it with its
+    failed report.
+
+    The build records its one release-gate failure and its #568 weight
+    evidence and exits with its refusal; certification in enforce mode
+    refuses it before scoring anything. ``--checks report`` certifies it
+    into the national release under its own build ID: certification's
+    ``national_release`` part runs in report mode, and the release contract,
+    which refuses the failed gate, is recorded in the build's
+    ``certification_failures.json`` while certification finishes. Both
+    manifests stay, without the record that the build's checks ran, and the
+    weight evidence stays with the build.
+    """
+    from microcosm.data import contract
+
+    with pytest.raises(builder._BuildFailedReleaseGatesError, match=re.escape(failure)):
+        builder.main()
+    record = json.loads((out / builder.US_BUILD_RECORD_FILENAME).read_text())
+    assert record["terminal_gate_failures"] == [failure]
+    build_dir = out / builder.US_BUILD_FILES_DIRECTORY
+    assert (build_dir / builder.FINAL_HOUSEHOLD_WEIGHTS_FILENAME).is_file()
+    with pytest.raises(SystemExit, match="cannot be certified at the certified tier"):
+        builder.certify_main([str(out)])
+    assert "scorer_opened_on" not in captured
+    with pytest.raises(SystemExit):
+        builder.certify_main([str(out), "--checks", "skip"])
+
+    def refusing_contract(directory, *, artifact_root=None):
+        raise contract.ReleaseContractError(
+            Path(directory), ["gate.passed is false: the build failed a release gate"]
+        )
+
+    monkeypatch.setattr(contract, "validate_release_dir", refusing_contract)
+    builder.certify_main(
+        [str(out), "--checks", "report", "--allow-incomplete-reform-validation"]
+    )
+
+    release_dir = out / "releases" / builder.US_NATIONAL_RELEASE_ID
+    assert captured["scorer_opened_on"] == captured["written_dataset"]
+    build_manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    for manifest in (build_manifest, release_manifest):
+        assert manifest["release"] == builder.US_NATIONAL_RELEASE_ID
+        assert manifest["build"] == release_id
+    assert "build_checks" not in build_manifest
+    (part,) = json.loads(
+        (release_dir / f"national_release.{builder.CHECK_RESULTS_FILENAME}").read_text()
+    )["parts"]
+    assert part["run"]["mode"] == "report"
+    certification = json.loads((release_dir / "release_certification.json").read_text())
+    assert certification["tier"] == "certified"
+    attempts = json.loads(
+        (out / builder.US_CERTIFICATION_FAILURES_FILENAME).read_text()
+    )["attempts"]
+    assert attempts[-1]["step"] == "build_checks"
+    assert attempts[-1]["failures"] == [
+        "gate.passed is false: the build failed a release gate"
+    ]
+    assert (build_dir / builder.FINAL_HOUSEHOLD_WEIGHTS_FILENAME).is_file()
+
+
 def _certify_a_failed_build_as_evidence(
     builder, *, captured, out: Path, release_id: str, failure: str
 ) -> None:
@@ -7821,6 +7886,7 @@ def _run_green_register_release(
     evidence_failure: str | None = None,
     infant_support_sample: bool = False,
     checks_refused: bool = False,
+    report_certification: bool = False,
 ) -> None:
     """Drive the harness's green register run through main() and check that
     both manifests bind the run's gate evidence (route A remediation PR-3).
@@ -7831,7 +7897,10 @@ def _run_green_register_release(
     evidence-tier certification ships; see
     :func:`_certify_a_failed_build_as_evidence`. ``checks_refused`` has
     certification's final checks refuse the scored build; see
-    :func:`_assert_a_refused_certification_keeps_its_manifests`.
+    :func:`_assert_a_refused_certification_keeps_its_manifests`. With
+    ``report_certification`` the failed build is certified in report mode
+    into the national release instead; see
+    :func:`_certify_a_failed_build_in_report_mode`.
     """
     from microcosm.data.contract import (
         _check_build_manifest,
@@ -8117,6 +8186,19 @@ def _run_green_register_release(
         lambda directory: evidence_validated.append(Path(directory)),
     )
     compared = _stub_certification_comparison(builder, monkeypatch)
+
+    if report_certification:
+        assert evidence_failure is not None
+        _certify_a_failed_build_in_report_mode(
+            builder,
+            monkeypatch,
+            captured=captured,
+            out=out,
+            release_id=release_id,
+            failure=evidence_failure,
+        )
+        assert evidence_validated == []
+        return
 
     if evidence_failure is not None:
         _certify_a_failed_build_as_evidence(
@@ -8512,6 +8594,19 @@ def _run_green_register_release(
     assert not list(release_dir.glob("final_household_weight*"))
 
 
+def test_checks_report_certifies_a_failed_build_into_the_national_release(
+    monkeypatch, tmp_path
+) -> None:
+    """``--checks report`` certifies a build whose release gates failed into
+    the national release (tracker task 3.1 · 6): the harness's green run with
+    one release-gate failure, certified as
+    :func:`_certify_a_failed_build_in_report_mode` describes."""
+
+    test_main_writes_diagnostics_before_post_calibration_gate_failure(
+        monkeypatch, tmp_path, "report_certification"
+    )
+
+
 @pytest.mark.parametrize(
     "terminal_mode",
     [
@@ -8648,6 +8743,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     green_modes = {
         "qrf_tail_register_green",
         "evidence_certification",
+        "report_certification",
         "infant_support",
         "infant_support_sample",
         "certification_checks_refused",
@@ -11113,7 +11209,7 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
     )
 
     def fake_release_gate_failures(*args, **kwargs):
-        if terminal_mode == "evidence_certification":
+        if terminal_mode in {"evidence_certification", "report_certification"}:
             return [EVIDENCE_OWNED_FAILURE]
         if clean_run:
             return []
@@ -11225,10 +11321,12 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
             ),
             evidence_failure={
                 "evidence_certification": EVIDENCE_OWNED_FAILURE,
+                "report_certification": EVIDENCE_OWNED_FAILURE,
                 "infant_support": INFANT_SUPPORT_FAILURE,
             }.get(terminal_mode),
             infant_support_sample=infant_support_sample,
             checks_refused=terminal_mode == "certification_checks_refused",
+            report_certification=terminal_mode == "report_certification",
         )
         (call,) = captured["infant_support_signal_gate_calls"]
         # A sample filters the registry after materialization.
@@ -22073,7 +22171,9 @@ def test_evidence_mode_conversion_is_pinned_structurally() -> None:
     A build has no tier: no branch of _main() (the build body under the #563
     telemetry wrapper) tests --evidence-release, and no owner is resolved
     there. In certification, every 'Release gates failed' raise must be
-    conditioned on the certified tier (the conversion sites), the all-green
+    conditioned on the certified tier in enforce mode (the conversion sites:
+    report mode records the failures and certifies the build, tracker task
+    3.1 · 6), the all-green
     evidence refusal must sit before the manifest write, and _build_manifests
     must receive the owned failure record."""
     import ast
@@ -22117,7 +22217,20 @@ def test_evidence_mode_conversion_is_pinned_structurally() -> None:
     # and each of its release-gate raises is a conversion site.
     certify_fn = _builder_function(builder, "_certify_us_build")
     parents = _parents(certify_fn)
-    certified_guard_tests = {"not args.evidence_release"}
+    certified_guard_tests = {
+        ast.unparse(ast.parse("not args.evidence_release and not report_mode").body[0])
+    }
+    # Report mode is certification's --checks report, and never the evidence
+    # tier's.
+    [report_mode_assignment] = [
+        node
+        for node in ast.walk(certify_fn)
+        if isinstance(node, ast.Assign)
+        and ast.unparse(node.targets[0]) == "report_mode"
+    ]
+    assert ast.unparse(report_mode_assignment.value) == (
+        "certification.checks == 'report' and (not args.evidence_release)"
+    )
     certify_raises = [
         node
         for node in ast.walk(certify_fn)
@@ -25190,8 +25303,10 @@ def test_the_build_marks_its_out_incomplete_until_its_record_is_written() -> Non
 
 def test_certification_records_each_gate_failure_before_its_tier_decides() -> None:
     """Every failure certification finds is added to the build's register
-    before the certified tier refuses it or the evidence tier checks its
-    owner, and the certified tier refuses a failed source-coverage gate
+    before the certified tier refuses it, in enforce mode, or the evidence
+    tier checks its owner; in report mode the certified tier records it and
+    certifies the build (tracker task 3.1 · 6). The certified tier refuses a
+    failed source-coverage gate
     before either manifest is written (review of #1681); the smoke is a
     diagnostic and refuses nothing (microcosm#2088). Read by structure, not line numbers, so a refusal moved out of
     its tier's branch fails here (review of #1676)."""
@@ -25206,6 +25321,9 @@ def test_certification_records_each_gate_failure_before_its_tier_decides() -> No
             ast.get_source_segment(source, node) or ""
         )
 
+    enforcing_certified_tier = ast.unparse(
+        ast.parse("not args.evidence_release and not report_mode").body[0]
+    )
     branches = [
         (block, index, statement)
         for node in ast.walk(certify_fn)
@@ -25213,7 +25331,7 @@ def test_certification_records_each_gate_failure_before_its_tier_decides() -> No
         if isinstance(block := getattr(node, field, None), list)
         for index, statement in enumerate(block)
         if isinstance(statement, ast.If)
-        and ast.unparse(statement.test) == "not args.evidence_release"
+        and ast.unparse(statement.test) == enforcing_certified_tier
         and any(refuses(child) for child in statement.body)
     ]
     # Source coverage and a stale count-calibrated take-up column. The smoke
