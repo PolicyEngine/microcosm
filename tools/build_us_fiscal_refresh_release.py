@@ -12566,6 +12566,68 @@ def _target_spec_is_materialized(spec, household_measures: frozenset[str]) -> bo
     return measure_ready and filter_ready
 
 
+def _common_solver_options(args: argparse.Namespace) -> dict[str, object]:
+    """Use the same options for the solve and its identity."""
+    return {
+        "seed": args.seed,
+        "epochs": args.epochs,
+        "learning_rate": args.learning_rate,
+        "max_weight_ratio": args.max_weight_ratio,
+        "mass": "conserve",
+        "l2_anchor": "initial",
+        "l2_lambda": args.l2_lambda,
+        "target_loss_cap": US_FISCAL_TARGET_LOSS_CAP,
+    }
+
+
+def _solver_record(
+    args: argparse.Namespace,
+    *,
+    method: str,
+    l0_lambda: float | None,
+    target_loss_weights: np.ndarray,
+    warm_start: Mapping[str, object] | None,
+) -> dict[str, object]:
+    """Record inputs at solve time, before certification in another process."""
+    config = {
+        "method": method,
+        **_common_solver_options(args),
+        "target_loss_weights_sha256": hashlib.sha256(
+            _strict_json_bytes(target_loss_weights.tolist())
+        ).hexdigest(),
+        "warm_start_sha256": warm_start["sha256"] if warm_start else None,
+    }
+    if args.exact_k is not None:
+        config["exact_k"] = args.exact_k
+        if l0_lambda is not None:
+            config["pi_hi"] = args.exact_k_pi_hi
+    if not args.dense_default_dataset:
+        refit = args.l2_lambda if args.refit_l2_lambda is None else args.refit_l2_lambda
+        if l0_lambda is None:
+            # Full-pool exact-k only runs the refit.
+            config["l2_lambda"] = refit
+        else:
+            config.update(
+                l0_refit_lambda_share=args.l0_refit_lambda_share,
+                l0_lambda=l0_lambda,
+                refit_epochs=args.epochs,
+                refit_learning_rate=args.learning_rate,
+                refit_l2_lambda=refit,
+                refit_l2_anchor=config["l2_anchor"],
+                init_mean=0.999,
+                temperature=0.25,
+            )
+            if args.l0_target_records is not None:
+                config.update(
+                    target_records=args.l0_target_records,
+                    budget_iters=L0_TARGET_RECORDS_BUDGET_ITERS,
+                )
+    return {
+        "solver_config": config,
+        "solver_config_sha256": hashlib.sha256(_strict_json_bytes(config)).hexdigest(),
+    }
+
+
 def _full_pool_calibration(args: argparse.Namespace, candidate_households: int) -> bool:
     """Whether the solve weights every staged household (no L0 selection).
 
@@ -16554,6 +16616,12 @@ def _build_manifests(
     default_dataset_payload = (
         dict(default_dataset) if default_dataset is not None else None
     )
+    # Older build records have no solver identity. Never infer one at certify.
+    solver_identity = {}
+    if default_dataset_payload and "solver_config_sha256" in default_dataset_payload:
+        solver_identity["solver_config_sha256"] = default_dataset_payload[
+            "solver_config_sha256"
+        ]
     manifest = {
         "build_id": release_id,
         "build_sha": commit[:7],
@@ -16603,6 +16671,7 @@ def _build_manifests(
         "calibration": {
             "filename": calibration_filename,
             "sha256": calibration_sha,
+            **solver_identity,
             "warm_start": warm_start_payload,
             "selection_source": selection_source_payload,
             # Present only when --target-surface narrows the calibrated
@@ -16875,6 +16944,7 @@ def _build_manifests(
             ),
             **evidence_bindings,
             "warm_start_calibration": warm_start_payload,
+            **solver_identity,
             "selection_source": selection_source_payload,
             # Present only when --target-surface narrows the calibrated
             # surface, so a default manifest is unchanged.
@@ -24301,17 +24371,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             target_rows=target_rows,
             k=args.exact_k,
             pi_hi=args.exact_k_pi_hi,
-            seed=args.seed,
-            epochs=args.epochs,
+            **_common_solver_options(args),
             refit_epochs=args.epochs,
-            learning_rate=args.learning_rate,
-            max_weight_ratio=args.max_weight_ratio,
-            mass="conserve",
             l0_lambda=ladder_l0_lambda,
-            l2_lambda=args.l2_lambda,
             refit_l2_lambda=args.refit_l2_lambda,
             target_loss_weights=target_loss_weights,
-            target_loss_cap=US_FISCAL_TARGET_LOSS_CAP,
             warm_start_weights=warm_start_weights,
             progress_callback=(
                 telemetry.calibration_progress if telemetry is not None else None
@@ -24383,14 +24447,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             target_frame,
             registry.to_target_set(),
             target_rows=target_rows,
-            epochs=args.epochs,
-            learning_rate=args.learning_rate,
-            max_weight_ratio=args.max_weight_ratio,
-            seed=args.seed,
-            mass="conserve",
-            l2_lambda=args.l2_lambda,
+            **_common_solver_options(args),
             target_loss_weights=target_loss_weights,
-            target_loss_cap=US_FISCAL_TARGET_LOSS_CAP,
             warm_start_weights=warm_start_weights,
             progress_callback=(
                 telemetry.calibration_progress if telemetry is not None else None
@@ -24413,21 +24471,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             target_frame,
             registry.to_target_set(),
             target_rows=target_rows,
-            epochs=args.epochs,
+            **_common_solver_options(args),
             refit_epochs=args.epochs,
-            learning_rate=args.learning_rate,
-            max_weight_ratio=args.max_weight_ratio,
-            seed=args.seed,
-            mass="conserve",
             # With --l0-target-records this fixed penalty is the household-
             # count search's first try, and the search settles the penalty.
             l0_lambda=float(l0_refit_lambda),
             target_records=args.l0_target_records,
             budget_iters=L0_TARGET_RECORDS_BUDGET_ITERS,
-            l2_lambda=args.l2_lambda,
             refit_l2_lambda=args.refit_l2_lambda,
             target_loss_weights=target_loss_weights,
-            target_loss_cap=US_FISCAL_TARGET_LOSS_CAP,
             warm_start_weights=warm_start_weights,
             progress_callback=(
                 telemetry.calibration_progress if telemetry is not None else None
@@ -25593,7 +25645,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             selection_source=selection_source_payload,
             target_surface_selection=target_surface_selection,
             ledger_artifact=ledger_artifact.provenance(),
-            default_dataset=default_dataset,
+            default_dataset={
+                **default_dataset,
+                **_solver_record(
+                    args,
+                    method=default_dataset["method"],
+                    l0_lambda=l0_refit_lambda,
+                    target_loss_weights=target_loss_weights,
+                    warm_start=warm_start_calibration,
+                ),
+            },
             medicaid_enrollment_substitutions=medicaid_enrollment_substitutions,
             exact_k_ladder=exact_k_ladder_provenance,
             base_pool=base_pool_receipt,

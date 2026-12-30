@@ -189,8 +189,15 @@ deterministic (base `household_id` ascending), so an aligned warm-start weight
 vector for the *reduced* frame can still be supplied the existing way. The
 certified pattern is: (1) frozen-support reduction → 57,240 frame, (2) optional
 positional warm-start of those 57,240 weights, (3) dense polish. This design adds
-step (1) as committed machinery; steps (2)–(3) already exist. The `solver_config`
-identity omission (#326) is orthogonal and not blocking here.
+step (1) as committed machinery; steps (2)–(3) already exist.
+
+The build manifest's `calibration` and release manifest's `build` both carry
+`solver_config_sha256` (#326). It hashes the default dataset's `solver_config`
+as compact JSON with sorted keys. This includes the mass policy, effective
+penalties and anchors, the ordered loss weights' digest and the warm-start
+NPZ's content digest. Moving the NPZ preserves the identity. The pre-solve
+target frame still keys on the staged inputs and registry version, independently
+of solver options and feed location.
 
 ## Testing (synthetic fixtures + refusal)
 
@@ -228,7 +235,6 @@ quality, the sparse default is once again buildable from `main`.
 
 - Informed-init mode's calibrate-library parameter (implemented when a rebuild
   first yields `n_unmapped > 0`).
-- `solver_config_sha256` (#326) — orthogonal identity hardening.
 - The export mass-parity gate reference fix (#327) — separate one-line reference
   change; the mortgage residual it exposes is resolved by *this* work (the frozen
   support fits the mortgage tax-expenditure tighter than cold dense).

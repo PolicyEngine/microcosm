@@ -27480,3 +27480,131 @@ def test_medicaid_and_qrf_lines_are_entries(tmp_path: Path, sample) -> None:
             "us_national_medicaid_final_diagnostics_not_evaluated",
         ):
             assert check_run.outcome(entry_id).status.value == "passed"
+
+
+def test_solver_record_tracks_effective_options_and_warm_start():
+    builder = _load_builder_module()
+    args = builder._parse_args(_l0_builder_argv())
+
+    def record(path="first", sha="a", weights=(1.0,), **changes):
+        return builder._solver_record(
+            SimpleNamespace(**(vars(args) | changes)),
+            method="l0_refit",
+            l0_lambda=0.001,
+            target_loss_weights=np.array(weights),
+            warm_start={"path": path, "sha256": sha * 64},
+        )
+
+    original = record()
+    config = original["solver_config"]
+    assert config["mass"] == "conserve"
+    assert config["l2_anchor"] == config["refit_l2_anchor"] == "initial"
+    canonical = json.dumps(config, separators=(",", ":"), sort_keys=True).encode()
+    digest = hashlib.sha256(canonical).hexdigest()
+    assert original["solver_config_sha256"] == digest
+    assert record(path="moved", refit_l2_lambda=args.l2_lambda) == original
+    for change in (
+        {"sha": "b"},
+        {"weights": (2.0,)},
+        {"l2_lambda": 0.08},
+        {"refit_l2_lambda": 0.07},
+        {"epochs": args.epochs + 1},
+        {"learning_rate": args.learning_rate * 2},
+        {"l0_refit_lambda_share": args.l0_refit_lambda_share * 2},
+        {"max_weight_ratio": 3.5},
+        {"l0_target_records": 15},
+        {"seed": args.seed + 1},
+    ):
+        assert record(**change)["solver_config_sha256"] != digest, change
+
+
+def test_solver_record_reaches_both_manifests(tmp_path):
+    builder = _load_builder_module()
+    for name in (
+        builder.DATASET_FILENAME,
+        builder.CALIBRATION_FILENAME,
+        "us_source_coverage.json",
+        "us_ssi_take_up.json",
+    ):
+        (tmp_path / name).write_text("{}")
+    kwargs = _minimal_manifest_kwargs(builder, "test-release", tmp_path, tmp_path)
+    record = builder._solver_record(
+        builder._parse_args(_l0_builder_argv("--dense-default-dataset")),
+        method="dense_no_l0",
+        l0_lambda=None,
+        target_loss_weights=np.array([1.0]),
+        warm_start=None,
+    )
+    kwargs["default_dataset"].update(record)
+    builder._build_manifests(
+        **kwargs,
+        git_commit="a" * 40,
+        runtime_versions={
+            "python": "3.14.0",
+            "microcosm-data": "0.1.0",
+            "policyengine-core": "3.32.5",
+            "policyengine-us": "2.2.1",
+        },
+        diagnostics_outcome=SimpleNamespace(
+            status="failed",
+            expected_schema_version=8,
+            error_code="validation_error",
+            message="Target hierarchy is incomplete.",
+        ),
+    )
+    build = json.loads((tmp_path / "build_manifest.json").read_text())
+    release = json.loads((tmp_path / "release_manifest.json").read_text())
+    for section in (build["calibration"], release["build"]):
+        assert section["solver_config_sha256"] == record["solver_config_sha256"]
+
+
+def test_target_frame_identity_accepts_registry_but_no_feed_or_solver_options():
+    builder = _load_builder_module()
+    identity = builder._target_frame_checkpoint_identity
+    inputs = dict(
+        base_dataset_sha256="base",
+        policyengine_us_version="1",
+        seed=0,
+        target_period=2024,
+        target_registry_version="registry",
+        weeks_unemployed_source_sha256="weeks",
+        congressional_district_vintage_crosswalk_sha256=None,
+        ssi_take_up_assignment_sha256="ssi",
+        selection_identities_sha256=None,
+        staged_frame_sha256="frame",
+        selection_mass_protections=(),
+        ssi_take_up_prior_weight_basis_sha256=None,
+    )
+    assert set(inspect.signature(identity).parameters) == set(inputs)
+    assert set(identity(**inputs)) == (set(inputs) - {"selection_mass_protections"}) | {
+        "schema_version",
+        "materializer_version",
+        "soi_population",
+        "kind",
+        "country",
+    }
+    digest = builder._target_frame_checkpoint_digest
+    first = digest(identity(**inputs))
+    inputs["target_registry_version"] = "changed"
+    assert digest(identity(**inputs)) != first
+
+
+def test_solver_record_distinguishes_exact_k_selection_from_full_pool():
+    builder = _load_builder_module()
+    args = builder._parse_args(_exact_k_builder_argv("20000"))
+
+    def config(full_pool):
+        return builder._solver_record(
+            args,
+            method="full_pool_refit" if full_pool else "exact_k_sampford_refit",
+            l0_lambda=None if full_pool else 0.001,
+            target_loss_weights=np.array([1.0]),
+            warm_start=None,
+        )["solver_config"]
+
+    sparse = config(False)
+    full = config(True)
+    assert sparse["exact_k"] == full["exact_k"] == 20_000
+    args.exact_k_pi_hi = 0.85
+    assert config(False) != sparse
+    assert config(True) == full
