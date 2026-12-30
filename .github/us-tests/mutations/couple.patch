@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine.py -k family_links
+# rule: the relationship rule writes the reference couple only
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_student_flag.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_local_student_flag.py
+@@ -102,7 +102,7 @@
+         .transform("sum")
+     )
+     before = rows["own_children_in_household"]
+-    after = before.mask(relationship.isin([20, 21, 23]), counts)
++    after = before.mask(relationship.isin([20, 21, 23, 25]), counts)
+     changed = before.ne(after)
+     transitions = pd.DataFrame({"old": before[changed], "new": after[changed]})
+     receipt = {

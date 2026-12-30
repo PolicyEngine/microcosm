@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_multispine.py packages/microcosm-build/tests/engine_free/us/test_acs_family_links.py
+# rule: turning the links on leaves the student rule on
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_multispine.py
+@@ -430,7 +430,7 @@
+     family_link_tables: dict[str, pd.DataFrame] = {}
+     loader_rules: dict[str, Any] = {}
+     if student_rule:
+-        loader_rules["student_rule"] = True
++        loader_rules["student_rule"] = not family_links
+     if family_links:
+         loader_rules.update(family_links=True, family_link_tables=family_link_tables)
+     raw_acs, loader_metadata = build_acs_pums_unit_frame(

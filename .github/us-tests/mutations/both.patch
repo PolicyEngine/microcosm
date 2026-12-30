@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_acs_family_links.py
+# rule: both rules read their own ACS items
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/acs_pums.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/acs_pums.py
+@@ -317,7 +317,7 @@
+         required=(
+             *_PERSON_REQUIRED,
+             *(("SCHG",) if require_school else ()),
+-            *(("SFN", "SFR") if family_links else ()),
++            *(("SFN", "SFR") if family_links and not require_school else ()),
+         ),
+         optional=tuple(
+             c for c in _PERSON_OPTIONAL if not require_school or c != "SCHG"

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py -k staging_command
+# rule: a refresh names the family links
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -787,7 +787,7 @@
+         recipe += " --acs-student-rule"
+     if rules.get("own_children_from_relationship"):
+         recipe += " --acs-own-children"
+-    if _family_links(staging_summary).get("enabled"):
++    if _family_links(staging_summary).get("links"):
+         recipe += " --acs-family-links"
+     if staging_household_location(staging_summary) is None:
+         return recipe
