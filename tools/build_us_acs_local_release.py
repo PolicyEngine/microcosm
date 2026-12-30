@@ -7415,7 +7415,11 @@ def do_materialize(
     try:
         surface = state_admin_surface(
             args.feed,
-            families,
+            [
+                name
+                for name in families
+                if name != county_surface.NY_PLACE_SHARES_FAMILY
+            ],
             soi_mode=args.soi_mode,
             county_facts=county_facts,
             population_ladder=population_ladder,
@@ -7828,6 +7832,7 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
         return {}
     # microcosm#1661: before hashing the staging file or any later work.
     county_surface.refuse_dropped_soi_rows(identity)
+    county_surface.check_place_share_checkpoint(args, identity)
     # microcosm#1731: older code gave no scored-only roles, so its district
     # rows of those measures would train.
     if (
@@ -15550,6 +15555,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "each state, the counts the ACA take-up stage aims at; "
             "microcosm#1994) by default, and "
             f"{SSA_FAMILY} (SSA's state SSI rows; microcosm#1973) when asked for. "
+            "ny_place_shares adds New York DTF place shares with state_county and soi. "
             "The state population targets are the Vintage 2025 age groups' "
             "totals whatever the families (microcosm#1760)."
         ),

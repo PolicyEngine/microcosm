@@ -211,6 +211,27 @@ fixed error, raising ESS cannot worsen a grade.
 These are report-only evidence grades;
 Kish ESS is not a county standard error or a guarantee of unbiased estimates.
 
+## Experimental New York place shares
+
+For a matched experiment, include `ny_place_shares` alongside `soi` in
+`--families` on a state and county run with `--soi-mode state_county`.
+Materialization needs `--ny-place-share-facts PATH` in addition to the
+ordinary county facts. Use `--target-weight-rule concept_budget`. The
+default family list leaves the split off.
+
+The TY2024 full-year resident shares by New York AGI proxy TY2023 federal
+AGI bands starting at $200,000, $500,000 and $1 million. The five boroughs
+and their complement divide each New York state return count and AGI
+control into two rows. Each pair shares a budget and follows the New York
+county holdout draw for its measure.
+
+Keep these runs experimental. The reliability report currently attributes
+group errors to member counties, so its grades cannot establish county fit.
+Before considering a default change, compare matched runs on the twelve
+regional rows, six parents, other states and counties, independent county
+income checks, source household ESS and grades. Keep inputs, weight limits,
+holdout salt and fraction fixed within each pair.
+
 ## ACS county families (microcosm#922)
 
 A `state_county` run reads the ACS 2020-2024 5-year county tables from the

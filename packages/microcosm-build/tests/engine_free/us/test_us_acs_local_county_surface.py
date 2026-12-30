@@ -2122,3 +2122,75 @@ def test_the_frame_with_a_replaced_household_table_is_unchanged() -> None:
     replaced = _county().with_household_table(frame, moved)
 
     assert frame_contents_sha256(replaced) == _HOUSEHOLD_REPLACED_SHA256
+
+
+@pytest.mark.parametrize(
+    ("families", "mode", "supply_path", "message"),
+    [
+        ("soi,ny_place_shares", "state", True, "requires --soi-mode state_county"),
+        ("ny_place_shares", "state_county", True, "soi in --families"),
+        ("soi", "state_county", True, "needs ny_place_shares in --families"),
+        ("soi,ny_place_shares", "state_county", False, "needs --ny-place-share-facts"),
+    ],
+)
+def test_ny_place_facts_arguments(
+    tmp_path, capsys, families, mode, supply_path, message
+):
+    extra = ["--families", families]
+    if supply_path:
+        extra += ["--ny-place-share-facts", str(tmp_path / "ny-dtf.jsonl")]
+    with pytest.raises(SystemExit):
+        _release()._parse_args(_county_argv(tmp_path, *extra, soi_mode=mode))
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("stage", ["calibrate", "qa", "finalize", "package"])
+def test_later_stages_refuse_unmaterialized_ny_place_shares(
+    monkeypatch, tmp_path, stage
+):
+    module = _release()
+    argv = _county_argv(
+        tmp_path,
+        "--families",
+        "soi, ny_place_shares",
+        "--out-h5",
+        str(tmp_path / "calibrated.h5"),
+        "--out",
+        str(tmp_path / "release"),
+    )
+    argv[1] = stage
+    args = module._parse_args(argv)
+    args.checkpoint_dir.mkdir()
+    (args.checkpoint_dir / "run_identity.json").write_text(
+        json.dumps({"staging_sha256": module._sha256(args.staging_h5)})
+    )
+    (args.checkpoint_dir / "calibration_summary.json").write_text(
+        json.dumps({"calibration_diagnostics": {"status": "available"}})
+    )
+    monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda *_: None)
+    with pytest.raises(
+        SystemExit, match="checkpoint was materialized without ny_place_shares"
+    ):
+        getattr(module, f"do_{stage}")(args)
+
+
+def test_ny_place_shares_refuse_equal_family_even_on_resume(tmp_path, capsys):
+    argv = _county_argv(
+        tmp_path,
+        "--families",
+        "soi,ny_place_shares",
+        "--ny-place-share-facts",
+        str(tmp_path / "ny.jsonl"),
+        "--target-weight-rule",
+        "level_family_equal_sqrt_count",
+    )
+    with pytest.raises(SystemExit):
+        _release()._parse_args(argv)
+    assert "requires --target-weight-rule concept_budget" in capsys.readouterr().err
+    args = SimpleNamespace(families="soi", target_weight_rule=argv[-1])
+    with pytest.raises(
+        SystemExit, match="requires --target-weight-rule concept_budget"
+    ):
+        _county().check_place_share_checkpoint(
+            args, {"ny_place_share_facts": {"facts_sha256": "fixture"}}
+        )

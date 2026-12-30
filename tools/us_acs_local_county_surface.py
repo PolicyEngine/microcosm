@@ -40,6 +40,7 @@ from microcosm.build.us_runtime.local_target_construction import (
     us_holdout_scoring,
     us_target_holdouts,
 )
+from microcosm.build.us_runtime.ny_place_shares import NY_PLACE_SHARES_FAMILY
 
 COUNTY_COLUMN = "county_fips"
 #: The county hold-out pass, declared in ``us/local_target_construction.json``
@@ -2123,6 +2124,11 @@ def add_arguments(parser):
     )
     parser.add_argument("--county-holdout-salt", default=COUNTY_HOLDOUT_SALT)
     parser.add_argument(
+        "--ny-place-share-facts",
+        type=Path,
+        help="Pinned NY DTF facts for materializing ny_place_shares.",
+    )
+    parser.add_argument(
         "--county-facts",
         type=Path,
         help=(
@@ -2222,6 +2228,27 @@ def _load_county_facts(args):
     return facts
 
 
+def _families(args):
+    return [
+        item.strip()
+        for item in getattr(args, "families", "").split(",")
+        if item.strip()
+    ]
+
+
+def check_place_share_checkpoint(args, identity):
+    if identity.get("ny_place_share_facts"):
+        if getattr(args, "target_weight_rule", None) == "level_family_equal_sqrt_count":
+            raise SystemExit(
+                "ny_place_shares requires --target-weight-rule concept_budget."
+            )
+    elif NY_PLACE_SHARES_FAMILY in _families(args):
+        raise SystemExit(
+            "The checkpoint was materialized without ny_place_shares. "
+            "Re-run materialize with the family and --ny-place-share-facts."
+        )
+
+
 def validate_arguments(args, parser):
     geographies = [item.strip() for item in args.geographies.split(",") if item.strip()]
     if len(set(geographies)) != len(geographies) or set(geographies) - {
@@ -2240,6 +2267,26 @@ def validate_arguments(args, parser):
         parser.error("--county-holdout-salt must be a non-empty string.")
     if not 0 <= args.county_min_support <= MAX_COUNTY_MIN_SUPPORT:
         parser.error(f"--county-min-support must be in [0, {MAX_COUNTY_MIN_SUPPORT}].")
+    families = _families(args)
+    place_facts = getattr(args, "ny_place_share_facts", None)
+    if NY_PLACE_SHARES_FAMILY in families:
+        if (
+            args.soi_mode != SOI_MODE
+            or "soi" not in families
+            or not {"state", "county"}.issubset(geographies)
+        ):
+            parser.error(
+                "ny_place_shares requires --soi-mode state_county, state and county "
+                "in --geographies, and soi in --families."
+            )
+        if args.target_weight_rule == "level_family_equal_sqrt_count":
+            parser.error(
+                "ny_place_shares requires --target-weight-rule concept_budget."
+            )
+        if "materialize" in args.stages and place_facts is None:
+            parser.error("Materializing ny_place_shares needs --ny-place-share-facts.")
+    elif place_facts is not None:
+        parser.error("--ny-place-share-facts needs ny_place_shares in --families.")
     _validate_county_facts(args, parser, geographies)
 
 
@@ -2295,9 +2342,8 @@ def prepare_run(args, geographies, populations, *, surface=None):
         raise SystemExit(
             "--soi-mode state_county requires --geographies state,county (cd is optional)."
         )
-    if args.soi_mode == SOI_MODE and "soi" not in {
-        item.strip() for item in args.families.split(",")
-    }:
+    families = _families(args)
+    if args.soi_mode == SOI_MODE and "soi" not in families:
         raise SystemExit("--soi-mode state_county requires soi in --families.")
     if args.soi_mode == SOI_MODE and surface is not None:
         facts = getattr(surface, "county_facts", None)
@@ -2314,6 +2360,19 @@ def prepare_run(args, geographies, populations, *, surface=None):
             surface.county_validation_design = county_validation_design(
                 facts.rows, populations["county"]
             )
+            if NY_PLACE_SHARES_FAMILY in families:
+                from microcosm.build.us_runtime.ny_place_share_facts import (
+                    load_ny_place_share_facts,
+                )
+                from microcosm.build.us_runtime.ny_place_shares import (
+                    ny_place_share_surface,
+                )
+
+                rows, receipt = load_ny_place_share_facts(args.ny_place_share_facts)
+                surface.ny_place_shares = ny_place_share_surface(
+                    surface.registry.specs, rows, populations["county"]
+                )
+                args.ny_place_share_facts_receipt = receipt
         except (ValueError, OSError) as error:
             refuse_run(args, str(error), error)
 
@@ -2503,6 +2562,9 @@ def attach_surface(surface, materialized, frame, populations, args):
         )
     _engine, county_rows = engine_and_county_specs(surface.registry.specs)
     soi_specs = [spec for spec in county_rows if spec.family != ACS_HOUSEHOLDS_FAMILY]
+    place_shares = getattr(surface, "ny_place_shares", None)
+    if place_shares is not None:
+        soi_specs.extend(place_shares.specs)
     acs_specs = [spec for spec in county_rows if spec.family == ACS_HOUSEHOLDS_FAMILY]
     county_receipts = getattr(surface, "county_receipts", None) or {}
     soi_receipt = county_receipts.get("soi")
@@ -2538,6 +2600,9 @@ def attach_surface(surface, materialized, frame, populations, args):
         "acs_households": acs_receipt,
         "unsupported_targets": empty,
     }
+    if place_shares is not None:
+        receipt[NY_PLACE_SHARES_FAMILY] = place_shares.receipt
+        surface.soi_receipt[NY_PLACE_SHARES_FAMILY] = place_shares.receipt
     (args.checkpoint_dir / SURFACE_FILENAME).write_text(json.dumps(receipt, indent=2))
     require_support(
         empty,
@@ -2602,6 +2667,7 @@ def run_metadata(args, county_holdout):
     # records them, so a no-county run identity keeps its pre-county bytes.
     for key, attribute in (
         ("county_facts", "county_facts_receipt"),
+        ("ny_place_share_facts", "ny_place_share_facts_receipt"),
         ("county_support", "county_support_receipt"),
         ("county_acs_households", "county_acs_households_receipt"),
         ("county_validation", "county_validation_receipt"),
@@ -2880,6 +2946,8 @@ def refresh_recipe(command, materialize_rss):
             " --county-facts <county-facts.jsonl>"
             f" --county-facts-sha256 {facts['facts_sha256']}"
         )
+    if materialize_rss.get("ny_place_share_facts"):
+        command += " --ny-place-share-facts <ny-place-share-facts.jsonl>"
     # A run without a support receipt moved no household (the step was off,
     # or the run predates it), so its replay must turn the step off too.
     support = materialize_rss.get("county_support") or {}
