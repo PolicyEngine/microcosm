@@ -431,6 +431,12 @@ def test_the_second_copy_of_the_own_total_stops_binding_too() -> None:
     ids=["no-control", "older-control", "no-row-of-the-own-file"],
 )
 def test_a_pair_with_no_newer_control_or_no_own_file_stays_as_it_is(specs) -> None:
+    if any(
+        s.name == "control" and s.metadata["source_period"] == "2021" for s in specs
+    ):
+        with pytest.raises(ValueError, match="older than its distribution"):
+            _nest(specs)
+        return
     nested = _nest(specs)
     assert {name: spec.value for name, spec in nested.items()} == {
         spec.name: spec.value for spec in specs
@@ -492,6 +498,10 @@ def test_each_layout_of_a_pair_has_one_shape(specs, shape, states) -> None:
     district row is not in a pair's plan: it takes its level from its state
     row, in the district tier of the same call."""
 
+    if shape == "OLDER_CONTROL":
+        with pytest.raises(ValueError, match="older than its distribution"):
+            _plan(specs)
+        return
     plan = _plan(specs)
     assert plan.shape.name == shape
     assert len(plan.states) == states
@@ -580,7 +590,7 @@ def test_every_state_row_below_a_scaled_control_takes_the_pair_factor() -> None:
             return left
         lower = rows_year if states else own_year
         if control_year < lower:
-            return left
+            return "drop" if pair.drops_without_control else "refuse"
         if states and own_year != rows_year:
             return "refuse"
         return "scale"
@@ -1687,9 +1697,11 @@ def test_the_call_records_what_it_did_where_a_stage_keeps_the_receipts() -> None
             "metadata": {**older[0].metadata, "source_period": "2021"},
         }
     )
+    with pytest.raises(ValueError, match="wages_salaries_amount.*older than"):
+        _nest([*_registry(*_block("01", 10.0, 15.0)), *older])
     receipts = target_nesting.start_nesting_receipts()
     try:
-        _nest([*_registry(*_block("01", 10.0, 15.0)), *older])
+        _nest([*_registry(*_block("01", 10.0, 15.0)), *older[1:]])
     finally:
         target_nesting.stop_nesting_receipts()
     # The operator's receipt of the one call, then the receipt of each tier
@@ -1718,7 +1730,7 @@ def test_the_call_records_what_it_did_where_a_stage_keeps_the_receipts() -> None
     assert block["lower_rows"] == 3
     (left,) = own["left_as_they_are"]
     assert left["measure"] == "wages_salaries_amount"
-    assert "older than the state rows' own file" in left["reason"]
+    assert left["reason"] == "no control row"
     district = receipts[2]["pass_receipt"]["counts"]
     assert district["congressional_district_by_parent_basis"] == {"historic_table_2": 2}
     # No state row of this registry is divided into AGI bands.

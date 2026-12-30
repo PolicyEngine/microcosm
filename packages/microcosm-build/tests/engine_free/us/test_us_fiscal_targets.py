@@ -10899,3 +10899,76 @@ def test_table_1_4_entity_legs_bind_their_own_leaves() -> None:
         "s_corp_income": "s_corp_income",
         "s_corp_losses": "s_corp_income",
     }
+
+
+@pytest.mark.parametrize(
+    "year, control_year", [(2022, 2022), (2023, 2022), (2023, 2023)]
+)
+def test_interest_districts_share_one_compiled_national_level(year, control_year):
+    measure = "taxable_interest_amount"
+    table = f"irs_soi.ty{control_year}.table_1_4"
+    bridge = "irs_soi.ty2023.table_4_3.all_returns_excluding_dependents"
+    ht2 = f"irs_soi.ty{year}.historic_table_2"
+    facts = [
+        *packaged_reference_facts(),
+        *_hawaii_district_file_rows(measure, 30, 60),
+        _soi_taxable_interest_fact(
+            year,
+            source_record_id=f"{ht2}.state_broad.hi.all.{measure}",
+            layout_record_set_id=f"{ht2}.state_broad.hi",
+            geography_level="state",
+            geography_id="0400000US15",
+            value=100,
+        ),
+        *(
+            _soi_taxable_interest_fact(
+                period,
+                source_record_id=f"{record_set}.all.{measure}",
+                layout_record_set_id=record_set,
+                value=value,
+            )
+            for period, record_set, value in (
+                (control_year, table, 120),
+                (2023, bridge, 260),
+                (year, f"{ht2}.us", 100),
+            )
+        ),
+    ]
+
+    def compile_registry():
+        return compile_us_fiscal_target_registry(
+            facts,
+            congressional_district_vintage_crosswalk=_HI_CROSSWALK,
+            allow_unaged_dollar_targets=True,
+        )
+
+    if year == 2022:
+        with pytest.raises(
+            ValueError, match="a child holds a share of its parent's period"
+        ):
+            compile_registry()
+        return
+    if control_year < year:
+        with pytest.raises(ValueError, match="taxable_interest_amount.*older than"):
+            compile_registry()
+        # Without HT2's US row even the duplicate-cell guard cannot catch
+        # a state distribution left at its own level.
+        facts.pop()
+        with pytest.raises(ValueError, match="taxable_interest_amount.*older than"):
+            compile_registry()
+        return
+    rows = [
+        s
+        for s in compile_registry().specs
+        if s.metadata.get("source_measure_id") == measure
+    ]
+    (national,) = [s for s in rows if s.metadata["ledger_geography_level"] == "country"]
+    assert national.metadata["ledger_source_record_id"] == f"{table}.all.{measure}"
+    assert national.value == 120
+    for level in ("state", "congressional_district"):
+        children = [s for s in rows if s.metadata["ledger_geography_level"] == level]
+        assert sum(s.value for s in children) == pytest.approx(national.value)
+        for child in children:
+            assert child.metadata["uprating_index_source_record_id"] in {
+                s.metadata["ledger_source_record_id"] for s in rows
+            }

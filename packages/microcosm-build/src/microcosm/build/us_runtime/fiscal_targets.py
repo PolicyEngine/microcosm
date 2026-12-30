@@ -2963,7 +2963,7 @@ class _NationalSoiShape(enum.Enum):
     #: The newer national row, and no row of the state rows' own file:
     #: nothing to scale.
     CONTROL_ONLY = "no row of the state rows' own file"
-    #: A control older than the state rows' own file: left as they are.
+    #: An older control where the declaration drops the unsupported shares.
     OLDER_CONTROL = "older control"
     #: The control and the US total of the own file: the total stops binding,
     #: and every other row of the own file takes the pair's factor.
@@ -3086,8 +3086,8 @@ def _nest_soi_levels(
     One call of the shared operator does every tier, top down
     (:func:`target_nesting.nest_soi_levels`). First the pass plans each pair
     into one shape (:class:`_NationalSoiShape`). A pair is left as it is when
-    the registry holds no control for it, no row of its own file, or a
-    control older than the state rows' own file; a pair that declares
+    the registry holds no control for it or no row of its own file. An older
+    control cannot bind beside a newer distribution. A pair that declares
     ``without_control: drop`` then drops every row of its concept. Where the
     control binds beside rows of the own file, the pass needs the US total of
     that file and tax year: it refuses without one, because those rows would
@@ -3421,6 +3421,11 @@ def _plan_national_soi_pair(
         _period_key_from_value(control_period),
         _period_key_from_value(lower_period),
     ):
+        if not pair.drops_without_control:
+            raise ValueError(
+                f"SOI measure {measure!r}: national control {control_spec.name} "
+                f"of {control_period} is older than its distribution ({lower_period})"
+            )
         return _NationalSoiPlan(
             pair,
             _NationalSoiShape.OLDER_CONTROL,
