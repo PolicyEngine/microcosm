@@ -161,8 +161,8 @@ def test_the_draw_queries_the_library_in_sorted_row_order(
     """The library receives the rows sorted by the fitted columns, in turn.
 
     The first fitted column is the first sort key and each later one breaks
-    ties, so rows that reach the same leaves are read one after another. The
-    coarse recipients tie often, and tied rows keep their given order.
+    ties, so rows that share their leading values are queried one after
+    another. The coarse recipients tie often, so every column takes part.
     """
     forest = _fitted_forest()
     library_predict = forest.model.predict
@@ -229,16 +229,21 @@ def test_sorted_queries_keep_every_draw_and_position(
 def test_the_sorted_query_refuses_rows_as_the_library_refuses_them(
     fault: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rows the library refuses are refused with its own message, after sorting."""
+    """Rows the library refuses are refused with its own message, after sorting.
+
+    The library's message for rows that are not a table with columns names
+    their shape or values, so those faults use one row: the draw's one chunk
+    and the whole table are then the same rows.
+    """
     monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
     forest = _fitted_forest()
     features = _recipients().to_numpy(copy=True)
     if fault == "columns":
         features = features[:, :-1]
     elif fault == "no_columns":
-        features = features[:, :0]
+        features = features[:1, :0]
     elif fault == "one_dimensional":
-        features = features[:, 0]
+        features = features[:1, 0]
     else:
         features[-1, 0] = np.inf if fault == "infinite" else 1e300
 
