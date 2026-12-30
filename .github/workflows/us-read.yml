@@ -1,0 +1,67 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  surveys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+      - run: uv venv --quiet "$RUNNER_TEMP/venv" && VIRTUAL_ENV="$RUNNER_TEMP/venv" uv pip install --quiet pytest "pandas==2.3.3" "numpy==2.3.4" && echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Fetch the household file
+        run: |
+          mkdir -p "$RUNNER_TEMP/acs" && cd "$RUNNER_TEMP/acs"
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" -o hus.zip https://www2.census.gov/programs-surveys/acs/data/pums/2024/1-Year/csv_hus.zip
+          sha256sum hus.zip && unzip -q hus.zip && rm hus.zip && ls -la
+      - name: Fetch the CPS files
+        run: |
+          mkdir -p "$RUNNER_TEMP/cps" && cd "$RUNNER_TEMP/cps"
+          for y in 24 25 26; do
+            curl -sSfL --retry 3 -A "microcosm-research/1.0" -o cps.zip "https://www2.census.gov/programs-surveys/cps/datasets/20$y/march/asecpub${y}csv.zip"
+            sha256sum cps.zip && unzip -q -j cps.zip "hhpub$y.csv" "pppub$y.csv" && rm cps.zip; sleep 1
+          done
+          ls -la
+      - name: Each program's own tests, and random surveys through both
+        run: |
+          cd .github/us-read
+          for n in one two; do (cd $n && python -B -m pytest -q -p no:cacheprovider test_program.py 2>&1 | tail -2); done
+          for k in 0 1 2 3; do python -B fuzz.py "$RUNNER_TEMP/f$k" $((2000 + k * 60)) $((2060 + k * 60)) > "$RUNNER_TEMP/fuzz$k.txt" 2>&1 & done; wait; cat "$RUNNER_TEMP"/fuzz?.txt | cut -c1-400
+      - name: Both programs at once on the full files
+        run: |
+          cd .github/us-read
+          for n in one two; do mkdir "$RUNNER_TEMP/$n"
+            (/usr/bin/time -v python -B $n/program.py "$RUNNER_TEMP/acs" "$RUNNER_TEMP/cps" "$RUNNER_TEMP/$n/homes.csv" > "$RUNNER_TEMP/$n.txt" 2>&1; echo "rc $?" >> "$RUNNER_TEMP/$n.txt") &
+          done; wait
+          for f in one two; do echo "== $f"; grep -v -E "Page size|Swaps|Socket|Signals|Average|swapped" "$RUNNER_TEMP/$f.txt"; done
+      - name: Compare
+        run: python -B .github/us-read/compare5.py "$RUNNER_TEMP/one" "$RUNNER_TEMP/two" 2>&1 | tee "$RUNNER_TEMP/compare.txt"; exit "${PIPESTATUS[0]}"
+      - name: The pilot, whose homes have to be the same file
+        run: |
+          cd .github/us-read/pilot
+          /usr/bin/time -v python -B side_by_side.py "$RUNNER_TEMP/acs" "$RUNNER_TEMP/cps" "$RUNNER_TEMP/pilot.csv" "$RUNNER_TEMP/side.json" > "$RUNNER_TEMP/side.txt" 2>&1 || { tail -5 "$RUNNER_TEMP/side.txt"; exit 1; }
+          grep -E "Maximum resident|Elapsed" "$RUNNER_TEMP/side.txt"
+          sha256sum "$RUNNER_TEMP/pilot.csv" "$RUNNER_TEMP/one/homes.csv" "$RUNNER_TEMP/two/homes.csv"
+          cmp "$RUNNER_TEMP/pilot.csv" "$RUNNER_TEMP/one/homes.csv" && echo "PILOT SAME AS THE PROGRAMS"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: both
+          path: |
+            ${{ runner.temp }}/one.txt
+            ${{ runner.temp }}/two.txt
+            ${{ runner.temp }}/compare.txt
+            ${{ runner.temp }}/fuzz*.txt
+            ${{ runner.temp }}/one/counts.csv
+            ${{ runner.temp }}/one/factors.csv
+            ${{ runner.temp }}/side.json
+            ${{ runner.temp }}/side.txt
+          retention-days: 30
