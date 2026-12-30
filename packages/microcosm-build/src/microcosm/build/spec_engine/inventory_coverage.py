@@ -562,8 +562,11 @@ EXPECTED_HASHES = {
     # Anthony accepted on 2026-12-22.
     # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
     # module, which moves both again. No seed changes.
-    "seed_map": "74496c841de9772572db4857dc2819583802891d27037d547856ac4d33245b78",
-    "seed_protocol": "3584196c4aad22365fcd488e4ed37325c6bc10dbf94a11ac0f3cfd48e7888112",
+    # Taking the log of the weight caps once per solve, and building the sparse
+    # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
+    # both again through its attested bytes; no draw or solve changes.
+    "seed_map": "e888a05d632586bded9bd7f3b7281b49b19a302de872bacbbcd63b7b1f6a4918",
+    "seed_protocol": "459d7afdbfc747efec34ac4e1702e5993e06ea9d207d4d0272d9c6362455ccff",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
