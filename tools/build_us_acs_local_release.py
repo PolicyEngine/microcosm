@@ -8689,6 +8689,7 @@ def do_calibrate(args) -> None:
     # pre-#1022 (income or SSI disability) staging run: the consumer export at
     # the end of this stage would refuse its summary.
     staging_summary = _stage_record(_staging_summary_path(args), "staging")
+    family_rules = _family_rules(staging_summary)
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
@@ -8896,6 +8897,7 @@ def do_calibrate(args) -> None:
     caps_receipt = target_loss_caps_receipt(solver_loss, result)
     summary = {
         "engine_versions": _stage_versions("calibrate"),
+        "acs_family_rules": family_rules,
         "run_identity_sha256": stamp,
         "solver_settings": settings,
         "weights_sha256": _weights_digest(result.weights),
@@ -13172,6 +13174,61 @@ def _require_summary_of_staging(staging_summary: dict, staging_sha256: str) -> N
             "Use the summary the staging builder wrote with this file, or re-run "
             "staging (tools/build_us_acs_multispine_base.py)."
         )
+
+
+def _family_rules(staging_summary: dict) -> dict:
+    """Keep older staging usable and require receipts for every enabled rule."""
+    from microcosm.build.us_runtime.acs_local_student_flag import AGES, WORK
+
+    if "acs_family_rules" not in staging_summary:
+        return {
+            "student_rule": False,
+            "own_children_from_relationship": False,
+            "status": "not recorded",
+        }
+    record = staging_summary["acs_family_rules"]
+
+    def require(row, *fields):
+        if not isinstance(row, dict) or any(row.get(k) is None for k in fields):
+            raise ValueError
+
+    try:
+        for key in ("student_rule", "own_children_from_relationship"):
+            if not isinstance(record[key], bool):
+                raise ValueError
+        if record["student_rule"]:
+            units, flag = record["units"], record["flag"]
+            require(units, "rule", "claimed", "unclaimed_19_23", "married_excluded")
+            require(units["married_excluded"], "records", "people")
+            for counts in units["unclaimed_19_23"].values():
+                require(counts, "records", "people")
+            for levels in units["claimed"].values():
+                for level in ("1", "2"):
+                    require(levels[level], "records", "people")
+            require(flag, "channel", "agreement", "cells", "by_age")
+            require(flag["agreement"], "matches", "records")
+            for age in AGES:
+                require(flag["by_age"][age], "before", "after", "records")
+                for work in WORK:
+                    cell = flag["cells"][age][work]
+                    require(cell, "share", "source", "records", "cell_records")
+                    if not 0 <= cell["share"] <= 1 or cell["records"] <= 0:
+                        raise ValueError
+        if record["own_children_from_relationship"]:
+            children = record["children"]
+            require(children, "changed", "transitions")
+            changes = children["transitions"]
+            if not isinstance(changes, list):
+                raise ValueError
+            for change in changes:
+                require(change, "old", "new", "records")
+            if sum(c["records"] for c in changes) != children["changed"]:
+                raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(
+            "Incomplete acs_family_rules receipt. Re-run staging."
+        ) from exc
+    return record
 
 
 def _require_local_dependent_income(staging_summary: dict) -> dict:
