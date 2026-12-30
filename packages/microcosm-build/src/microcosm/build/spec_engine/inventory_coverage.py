@@ -562,11 +562,14 @@ EXPECTED_HASHES = {
     # Anthony accepted on 2026-12-22.
     # microcosm#2285 removes the relaxed SSI fences from ssi_take_up, an attested
     # module, which moves both again. No seed changes.
+    # Taking the log of the weight caps once per solve, and building the sparse
+    # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
+    # both again through its attested bytes; no draw or solve changes.
     # The SSI screen in ssi_disability_criteria, an attested module, reads
     # policyengine-us's own current-law system in place of building one
     # (tracker task 6.2 · 3), which moves both again. No seed or draw changes.
-    "seed_map": "981db1079e722f99955019fdd3349fd1b3e8a060108da5f23853b108cccc9ac2",
-    "seed_protocol": "d24d27c9378472372ae4487f727537b32e48d27666683b6272a9de684b5b4d4f",
+    "seed_map": "e888a05d632586bded9bd7f3b7281b49b19a302de872bacbbcd63b7b1f6a4918",
+    "seed_protocol": "459d7afdbfc747efec34ac4e1702e5993e06ea9d207d4d0272d9c6362455ccff",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

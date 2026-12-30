@@ -680,6 +680,20 @@ POLICYENGINE_US_CONCEPT_MAPPING = ConceptMapping(
             "interview. Its work inputs are hours, weeks and past-year work, "
             "which other concepts feed. The donor profile reads raw CPS PEMLR."
         ),
+        "fact:person.us_pension_record": (
+            "policyengine-us holds Social Security as four amounts "
+            "(social_security_retirement, social_security_disability, "
+            "social_security_survivors and social_security_dependents) and has "
+            "no input for the reason. The concept only chooses and orders "
+            "people, so no input may be bound to it and decoding never fills "
+            "it. The donor profile reads raw CPS SS_VAL, RESNSS1 and RESNSS2."
+        ),
+        "fact:person.us_pension_rank": (
+            "policyengine-us has no input for a person's place among "
+            "recipients. The concept only orders people, so no input may be "
+            "bound to it and decoding never fills it. The donor profile works "
+            "it out from raw CPS SS_VAL."
+        ),
     },
     structural_inputs=(
         "household_id",

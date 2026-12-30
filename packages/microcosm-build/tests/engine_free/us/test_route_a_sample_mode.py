@@ -95,7 +95,7 @@ def test_the_sample_mode_is_a_mode_of_its_own(tmp_path: Path) -> None:
     assert known.returncode == 64
     assert b"missing settings" in known.stderr
     both = subprocess.run(
-        ["bash", str(script), "--sample", "--certify"],
+        ["bash", str(script), "--sample", "--probe"],
         capture_output=True,
         env=env,
         timeout=20,
@@ -124,7 +124,9 @@ def test_the_sample_mode_is_a_mode_of_its_own(tmp_path: Path) -> None:
         ({"SAMPLE_SEED": "zero"}, "SAMPLE_SEED"),
         # The free memory a sample run waited for is no longer a setting.
         ({"SAMPLE_RAM_GIB": "8"}, "SAMPLE_RAM_GIB"),
-        ({"ROUTE_A_CERTIFY": "1"}, "certifies nothing"),
+        # Every run's certification follows its build mode (tracker task
+        # 3.1 · 6); a sample run stops at its build record.
+        ({"ROUTE_A_CERTIFY": "1"}, "ROUTE_A_CERTIFY is refused"),
     ],
 )
 def test_the_sample_mode_refuses_settings_it_cannot_use(
@@ -732,10 +734,7 @@ def _after_the_sample_release(
         "SAMPLE_RECEIPT": str(receipt),
         "PF_BLOCKED": "0",
         "BUILT_FAILED_GATES_RC": "3",
-        "ROUTE_A_CERTIFY": "0",
         "ROUTE_A_DRY_RUN": dry_run,
-        "ROUTE_A_CERTIFY_TIER": "certified",
-        "ROUTE_A_EVIDENCE_FAILURE_OWNERS": "",
         "LOG": str(run_root / "route_a.log"),
     }
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()
@@ -838,7 +837,9 @@ def _release_start(
         "LOG": str(run.parent / "route_a.log"),
         "RELEASE_PENDING": pending,
         "ROUTE_A_DRY_RUN": dry_run,
-        "ROUTE_A_CHECKS": "enforce",
+        # The build mode the driver reads from ROUTE_A_CHECKS before this
+        # section runs (tracker task 3.1 · 6).
+        "ROUTE_A_BUILD_CHECKS": "enforce",
         "BUILT_FAILED_GATES_RC": "3",
     }
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()

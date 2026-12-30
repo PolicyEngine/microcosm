@@ -1,0 +1,24 @@
+{
+  "base_commit": "70afd1715ba539f65f79d0a3f30648285d6a6f61",
+  "capture_command": "python -m test_support.microcosm_build.transport_nz_maps_baseline 70afd1715ba539f65f79d0a3f30648285d6a6f61",
+  "capture_module": "test_support/microcosm_build/transport_nz_maps_baseline.py",
+  "capture_module_sha256": "ba04f8ea255a4286d97274d4c3d4ad74c7ab3aa8fb1441982850ec4425cc5107",
+  "captured": "2026-12-26",
+  "cases": {
+    "amounts_in_top_band": 5,
+    "fewest_shared_rents": 9
+  },
+  "environment": {
+    "numpy": "2.4.6",
+    "pandas": "3.0.3",
+    "pyarrow": "25.0.0",
+    "python": "3.14.7"
+  },
+  "files": {
+    "nz_maps.json": "54109e3645cca9dd8a1b0ddb242f5c2dd483e669d97f7b73a7a3fa34b768ffcd"
+  },
+  "kind": "transport_nz_maps_baseline",
+  "reproduction": "The capture module with this SHA-256, copied to the base commit and run there, writes the values file byte for byte. After donor-profile version 5 lands, both quantile maps must still give these values to these ids.",
+  "schema_version": 1,
+  "scope": "Every value with its id, and the receipt, of nz.earnings.map and nz.rent.map, at New Zealand's packaged parameters, on made-up people, households and band counts."
+}

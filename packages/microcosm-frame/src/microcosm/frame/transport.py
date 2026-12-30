@@ -26,6 +26,9 @@ from microcosm.frame.concepts import (
     RENTED_TENURES,
     SOURCE_HOUSEHOLD_ID_COLUMN,
     TENURE_DOMAIN,
+    US_PENSION_FIRST_AGE,
+    US_PENSION_RANKED_RECORDS,
+    US_PENSION_RECORD_DOMAIN,
     ContentBasis,
     Unit,
     concept_for_column,
@@ -780,6 +783,12 @@ _ASEC_PROFILE_V2_CHOICES = MappingProxyType(
 #: Version 4's choice field: whether a country accepts weeks looking for work
 #: that may mean "not asked", which a raw -1 says and a raw 0 can hide.
 _WEEKS_NOT_ASKED_FIELD = "weeks_looking_not_asked"
+_ASEC_PROFILE_V4_CHOICES = MappingProxyType(
+    {
+        **_ASEC_PROFILE_V2_CHOICES,
+        _WEEKS_NOT_ASKED_FIELD: ("read_zero", "refuse"),
+    }
+)
 #: Version 3's choice field: what an exact zero rent means in a household
 #: staged in a rented tenure.
 _RENT_ZERO_FIELD = "zero_rent_in_rented_tenure"
@@ -886,6 +895,32 @@ _PAYER_ZERO_MAP_TAG = "microcosm.donor-profile.payer-zero-fill-map/1"
 #: both counts read ``not_measured``.
 #: Neither new concept reads a US benefit or ``weeks_unemployed``: the US build
 #: imputes that column on part of the donor from a US benefit.
+#:
+#: Version 5 declares version 4's seven choices and no other. It stages what
+#: version 4 stages, and two more person concepts from the raw answers on
+#: Social Security, ``SS_VAL``, ``RESNSS1`` and ``RESNSS2``. Both have the
+#: transport rule ``rank_only``: they choose and order people, and no rules
+#: input may be bound to them. The US build's own split of Social Security, in
+#: four amounts, never reaches the mapping that decodes the donor, so version 5
+#: has no ``public_pension_income`` even before transport drops that concept.
+#:
+#: - ``us_pension_record``: the first of these that either reason gives. 1 is
+#:   ``retirement``, 3 and 5 ``survivor``, 4, 6 and 7 ``dependent``, 8
+#:   ``no_reason``. Code 2, disability, is skipped, so a person with only that
+#:   code is ``none``, like a person without a reason.
+#: - ``us_pension_rank``: the weighted mid-rank of ``SS_VAL`` among people of
+#:   the same source year, sex and five-year age band, for people aged 60 or
+#:   over with ``retirement``, ``survivor`` or ``no_reason``. 85 and over is
+#:   one band. Everyone else has 0. The weights are the donor's design weights.
+#:   Only the order of the amounts within a band matters.
+#:
+#: A blank, a reason outside 0 to 8, a negative amount, a reason without an
+#: amount and an amount without a reason refuse, for everybody and at any age.
+#: So does a group to be ranked that has no weight at all. Copies of one source
+#: person, by source year, household and person, must agree on sex and age band
+#: if their record is one that is ranked. They must get one record and one rank.
+#: The record counts people and groups. No amount reaches a column, a
+#: message or the record.
 DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] = (
     MappingProxyType(
         {
@@ -897,12 +932,8 @@ DONOR_PROFILE_CHOICES: Mapping[tuple[str, int], Mapping[str, tuple[str, ...]]] =
                     _RENT_ZERO_FIELD: ("keep_zero", "draw_from_paying_renters"),
                 }
             ),
-            (_ASEC_PROFILE_NAME, 4): MappingProxyType(
-                {
-                    **_ASEC_PROFILE_V2_CHOICES,
-                    _WEEKS_NOT_ASKED_FIELD: ("read_zero", "refuse"),
-                }
-            ),
+            (_ASEC_PROFILE_NAME, 4): _ASEC_PROFILE_V4_CHOICES,
+            (_ASEC_PROFILE_NAME, 5): _ASEC_PROFILE_V4_CHOICES,
         }
     )
 )
@@ -1121,6 +1152,32 @@ _PEMLR = MappingProxyType(
 #: the column may be absent.
 _USUAL_HOURS_SOURCE = "HRSWK"
 _USUAL_HOURS_CODES = tuple(range(100))
+#: The profiles that stage the two rank-only concepts from the raw answers on
+#: Social Security. Version 5 adds no choice field, so its number says it.
+_US_PENSION_PROFILES = frozenset({(_ASEC_PROFILE_NAME, 5)})
+#: CPS ASEC ``SS_VAL`` (Social Security received last year). Only its order is
+#: ever used, and whether it is above zero.
+_US_PENSION_AMOUNT_SOURCE = "SS_VAL"
+#: CPS ASEC ``RESNSS1`` and ``RESNSS2`` (first and second reason for Social
+#: Security): 0 not in universe or no second reason, 1 retired, 2 disabled, 3
+#: widowed, 4 spouse, 5 surviving child, 6 dependent child, 7 on behalf of a
+#: child, 8 other.
+_US_PENSION_REASON_SOURCES = ("RESNSS1", "RESNSS2")
+_US_PENSION_REASON_CODES = frozenset(range(9))
+#: Each record with the reasons that give it, in the order that decides. Code
+#: 2 is in none of them.
+_US_PENSION_REASONS = (
+    ("retirement", (1,)),
+    ("survivor", (3, 5)),
+    ("dependent", (4, 6, 7)),
+    ("no_reason", (8,)),
+)
+#: The columns that say which survey person a row is a copy of.
+_SOURCE_PERSON_COLUMNS = ("source_year", "source_household_id", "source_person_id")
+#: The donor column that decodes to ``sex``. A rank is within one sex.
+_SEX_SOURCE = "is_female"
+#: The width of an age band in years and the age from which all share a band.
+_US_PENSION_BAND, _US_PENSION_LAST_BAND = 5, 85
 #: What a count says when the donor lacks the column it needs.
 _NOT_MEASURED = "not_measured"
 #: The raw columns the profile reads, by donor table.
@@ -1307,6 +1364,171 @@ def _job_search(
     )
 
 
+def _us_pension_amounts(values: pd.Series) -> np.ndarray:
+    """The raw amounts as float64. No message gives an amount."""
+    if values.dtype.kind not in "iuf":
+        raise ValueError(
+            f"Donor {values.name} must hold amounts in real integer or float "
+            f"storage, found dtype {values.dtype}."
+        )
+    blank = values.isna().to_numpy(dtype=bool)
+    if blank.any():
+        raise ValueError(
+            f"Donor {values.name} has {int(blank.sum())} blank values, which this "
+            "donor profile refuses."
+        )
+    amounts = values.to_numpy(dtype=np.float64)
+    bad = ~np.isfinite(amounts) | (amounts < 0)
+    if bad.any():
+        raise ValueError(
+            f"Donor {values.name} is negative or not finite for {int(bad.sum())} "
+            "persons, which this donor profile refuses."
+        )
+    return amounts
+
+
+def _source_person_groups(person: pd.DataFrame, years: np.ndarray) -> np.ndarray:
+    """A number for each source person; every copy of one person shares it."""
+    parts = {"year": years}
+    for column in _SOURCE_PERSON_COLUMNS[1:]:
+        payloads = _source_id_payloads(person[column])
+        parts[column] = [f"{kind}:{text}" for kind, text in payloads]
+    return pd.DataFrame(parts).groupby(list(parts), sort=False).ngroup().to_numpy()
+
+
+def _unlike_copies(rows: pd.DataFrame) -> int:
+    """How many source persons (``person``) have rows that differ."""
+    return int((rows.drop_duplicates()["person"].value_counts() > 1).sum())
+
+
+def _us_pension_records(
+    person: pd.DataFrame, years: np.ndarray
+) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
+    """Version 5's record, what its rank needs, and the counts, in raw order.
+
+    Reads the raw ``SS_VAL``, ``RESNSS1`` and ``RESNSS2`` and the columns that
+    name the source person, and checks every value. The amounts it returns are
+    for :func:`_us_pension_ranks` alone.
+    """
+    amounts = _us_pension_amounts(person[_US_PENSION_AMOUNT_SOURCE])
+    reasons = [
+        _profile_codes(person[column], _US_PENSION_REASON_CODES)[0]
+        for column in _US_PENSION_REASON_SOURCES
+    ]
+    paid = amounts > 0
+    given = (reasons[0] > 0) | (reasons[1] > 0)
+    if (paid != given).any():
+        raise ValueError(
+            f"Donor {' and '.join(_US_PENSION_REASON_SOURCES)} give a reason, but "
+            f"{_US_PENSION_AMOUNT_SOURCE} no amount, for persons by source year "
+            f"{_by_source_year(years, given & ~paid)}, and "
+            f"{_US_PENSION_AMOUNT_SOURCE} an amount without a reason for persons "
+            f"by source year {_by_source_year(years, paid & ~given)}, which this "
+            "donor profile refuses."
+        )
+    record = np.full(len(person), "none", dtype=object)
+    # The last to write wins, so the first in the list decides.
+    for value, codes in reversed(_US_PENSION_REASONS):
+        record[np.isin(reasons[0], codes) | np.isin(reasons[1], codes)] = value
+    return (
+        {
+            "record": record,
+            "amounts": amounts,
+            "years": years,
+            "people": _source_person_groups(person, years),
+        },
+        {
+            "us_pension_record": {
+                "source_columns": [
+                    *_US_PENSION_REASON_SOURCES,
+                    _US_PENSION_AMOUNT_SOURCE,
+                ],
+                "by_source_year": {
+                    value: _by_source_year(years, record == value)
+                    for value in US_PENSION_RECORD_DOMAIN
+                },
+            },
+        },
+    )
+
+
+def _us_pension_ranks(
+    staged: Mapping[str, np.ndarray],
+    ages: np.ndarray,
+    sexes: np.ndarray,
+    weights: np.ndarray,
+) -> tuple[np.ndarray, dict]:
+    """Each person's weighted mid-rank by amount, and the counts behind it.
+
+    ``staged`` holds :func:`_us_pension_records`' arrays in the row order of
+    the other three. A rank is above 0 and below 1. The mass of each amount is
+    summed exactly, so no order of the rows changes a rank, and a rank reads
+    nothing of an amount but its place.
+
+    Copies of one source person must stand in one group. Two copies alone in two
+    groups would both get 0.5, so the ranks can't show it: sex and age band are
+    compared first, for every record that is ranked. The younger ages count as
+    one band, because nobody there is ranked.
+    """
+    record, amounts, years = staged["record"], staged["amounts"], staged["years"]
+    ranked = np.isin(record, US_PENSION_RANKED_RECORDS)
+    old_enough = ages >= US_PENSION_FIRST_AGE
+    bands = np.where(
+        old_enough, np.minimum(ages, _US_PENSION_LAST_BAND) // _US_PENSION_BAND, 0
+    )
+    apart = _unlike_copies(
+        pd.DataFrame({"person": staged["people"], "sex": sexes, "band": bands})[ranked]
+    )
+    if apart:
+        raise ValueError(
+            f"Copies of {apart} source persons with a Social Security record to be "
+            "ranked differ in sex or in five-year age band, which this donor "
+            "profile refuses."
+        )
+    ranked &= old_enough
+    ranks = np.zeros(len(record), dtype=np.float64)
+    rows = np.flatnonzero(ranked)
+    groups = pd.DataFrame(
+        {"year": years[rows], "sex": sexes[rows], "band": bands[rows]}
+    )
+    numbers = groups.groupby(["year", "sex", "band"], sort=True).ngroup().to_numpy()
+    sizes = np.bincount(numbers) if len(rows) else np.zeros(0, dtype=np.int64)
+    for number in range(len(sizes)):
+        group = rows[numbers == number]
+        # One place for each distinct amount: equal amounts share a rank.
+        _, place = np.unique(amounts[group], return_inverse=True)
+        order = np.argsort(place, kind="stable")
+        starts = np.flatnonzero(np.diff(place[order])) + 1
+        masses = np.array(
+            [fsum(part) for part in np.split(weights[group][order], starts)]
+        )
+        total = fsum(masses)
+        if not total > 0:
+            raise ValueError(
+                f"A group of {len(group)} donor persons to be ranked by Social "
+                "Security has no weight, which this donor profile refuses."
+            )
+        middles = (np.cumsum(masses) - masses / 2) / total
+        inside = np.clip(middles, np.nextafter(0.0, 1.0), np.nextafter(1.0, 0.0))
+        ranks[group] = inside[place]
+    unlike = _unlike_copies(
+        pd.DataFrame({"person": staged["people"], "record": record, "rank": ranks})
+    )
+    if unlike:
+        raise ValueError(
+            f"Copies of {unlike} source persons differ in their Social "
+            "Security record or rank, which this donor profile refuses."
+        )
+    return ranks, {
+        "source_column": _US_PENSION_AMOUNT_SOURCE,
+        "ranked_records": list(US_PENSION_RANKED_RECORDS),
+        "first_age": US_PENSION_FIRST_AGE,
+        "ranked_by_source_year": _by_source_year(years, ranked),
+        "groups": len(sizes),
+        "smallest_group": int(sizes.min()) if len(sizes) else 0,
+    }
+
+
 def _donor_spm_unit(store: pd.HDFStore, profile: DonorProfile) -> pd.DataFrame:
     if "/spm_unit" not in store.keys():
         raise ValueError(
@@ -1337,6 +1559,14 @@ def _stage_donor_profile(
     if job_search:
         # HRSWK only feeds two counts, so a donor may lack it.
         columns_by_table["person"] += (_WEEKS_LOOKING_SOURCE, _LABOUR_FORCE_SOURCE)
+    us_pension = (profile.name, profile.version) in _US_PENSION_PROFILES
+    if us_pension:
+        columns_by_table["person"] += (
+            _US_PENSION_AMOUNT_SOURCE,
+            *_US_PENSION_REASON_SOURCES,
+            *_SOURCE_PERSON_COLUMNS,
+            _SEX_SOURCE,
+        )
     absent = sorted(
         f"{table}.{column}"
         for table, columns in columns_by_table.items()
@@ -1383,6 +1613,9 @@ def _stage_donor_profile(
         )
     job_values, job_record = (
         _job_search(person, years, choices) if job_search else ({}, {})
+    )
+    pension_values, pension_record = (
+        _us_pension_records(person, years) if us_pension else (None, {})
     )
     unit_ids = pd.Index(_profile_ids(spm_unit["spm_unit_id"]))
     member_ids = _profile_ids(person["person_spm_unit_id"])
@@ -1477,6 +1710,7 @@ def _stage_donor_profile(
         "enrolled_full_time": (enrolled == 1) & (full_time == 1),
         "school_codes": school_codes,
         "job_search": job_values,
+        "us_pension": pension_values,
         # Renters whose SPM unit says owner, in raw household order: the
         # households the record counts below, which version 3 never fills.
         "renter_spm_owner": renter & (spm_household != "RENTER"),
@@ -1511,6 +1745,7 @@ def _stage_donor_profile(
                 value: int((statuses == value).sum()) for value in MARITAL_STATUS_DOMAIN
             },
             **job_record,
+            **pension_record,
         },
     }
 
@@ -1725,6 +1960,9 @@ def _attach_donor_profile(
     if school_codes is not None:
         concepts_by_table["person"] += ("education_enrollment",)
     concepts_by_table["person"] += tuple(staged["job_search"])
+    us_pension = staged["us_pension"]
+    if us_pension is not None:
+        concepts_by_table["person"] += ("us_pension_record", "us_pension_rank")
     present = sorted(
         f"{entity}.{column}"
         for entity, columns in concepts_by_table.items()
@@ -1755,6 +1993,8 @@ def _attach_donor_profile(
     person_inputs = [PERSON_ID_COLUMN, PERSON_HOUSEHOLD_ID_COLUMN]
     if school_codes is not None:
         person_inputs.append("age")
+    if us_pension is not None:
+        person_inputs.append("sex")
     violations = validate_concept_tables(
         {
             "person": person_table[person_inputs],
@@ -1832,6 +2072,21 @@ def _attach_donor_profile(
         }
     for column, values in staged["job_search"].items():
         person_table[column] = values[person_rows]
+    if us_pension is not None:
+        aligned = {name: values[person_rows] for name, values in us_pension.items()}
+        # Validation above matched every person to a household.
+        homes = pd.Index(staged["household_ids"]).get_indexer(
+            person_table[PERSON_HOUSEHOLD_ID_COLUMN].to_numpy(dtype=np.int64)
+        )
+        ranks, rank_record = _us_pension_ranks(
+            aligned,
+            person_table["age"].to_numpy(dtype=np.int64),
+            person_table["sex"].to_numpy(dtype=object),
+            np.asarray(weights, dtype=np.float64)[homes],
+        )
+        person_table["us_pension_record"] = aligned["record"]
+        person_table["us_pension_rank"] = ranks
+        record = {**record, "us_pension_rank": rank_record}
     # The reader's final concept validation refuses full time with not_enrolled.
     return {
         "profile": profile.name,
@@ -1980,6 +2235,8 @@ def read_populace_us_donor(
     table, stage the profile's concepts from the raw survey answers, and
     reconcile housing costs with tenure before validation, which it never
     relaxes. The bank's ``donor_profile`` records the choices and counts.
+    Version 5 also leaves the US build's split of Social Security out of the
+    table it decodes, so no split amount reaches the bank.
     Without a profile, the reader reads and returns exactly what it did
     before profiles existed.
     """
@@ -2008,7 +2265,10 @@ def read_populace_us_donor(
     # A US release stores the four Social Security amounts under their
     # ``_reported`` names; the donor steps and the concept mapping read the
     # build names (``microcosm.data.us_stored_names``).
-    from microcosm.data.us_stored_names import build_tables
+    from microcosm.data.us_stored_names import (
+        REPORTED_SOCIAL_SECURITY_NAMES,
+        build_tables,
+    )
 
     with pd.HDFStore(path, mode="r") as store:
         raw = build_tables(
@@ -2025,6 +2285,12 @@ def read_populace_us_donor(
         if profile is None
         else _stage_donor_profile(profile, raw["person"], raw["household"], spm_unit)
     )
+    if profile is not None and (profile.name, profile.version) in _US_PENSION_PROFILES:
+        # Remove all four amounts before the mapping can decode the retirement
+        # split as ``public_pension_income``. The keys are the build names.
+        raw["person"] = raw["person"].drop(
+            columns=list(REPORTED_SOCIAL_SECURITY_NAMES), errors="ignore"
+        )
     tables = POLICYENGINE_US_CONCEPT_MAPPING.decode(raw)
     del raw, spm_unit
     for name, values in staged["pointers"].items():

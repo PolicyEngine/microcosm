@@ -571,7 +571,7 @@ def test_demography_fixture_matches_provenance(demography_fixture_provenance):
         entry["sha256"] for entry in provenance["lines"]
     ]
     assert [entry["artifact_line"] for entry in provenance["lines"]] == list(
-        range(83122, 83140)
+        range(87909, 87927)
     )
     feed = _document("chronicle_feed.json")
     assert provenance["source"]["facts_sha256"] == feed["facts_sha256"]

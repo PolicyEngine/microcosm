@@ -44,12 +44,15 @@ def test_every_other_concept_reaches_the_us_engine() -> None:
     # The engine splits liquid financial assets across three person inputs,
     # and no transform splits one amount three ways. Original donor lineage
     # stays build provenance rather than becoming a policy input. The two
-    # job-search concepts have no input the donor could be read back from.
+    # job-search concepts have no input the donor could be read back from. The
+    # two US pension concepts are rank-only, so no input may be bound to them.
     assert set(MAPPING.unmapped) == {
         "fact:person.liquid_financial_assets",
         "fact:household.source_household_id",
         "fact:person.weeks_looking_for_work",
         "fact:person.labour_force_status",
+        "fact:person.us_pension_record",
+        "fact:person.us_pension_rank",
     }
     reason = MAPPING.unmapped["fact:person.liquid_financial_assets"]
     for name in ("bank_account_assets", "stock_assets", "bond_assets"):

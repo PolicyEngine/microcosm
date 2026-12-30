@@ -20,6 +20,8 @@ from microcosm.frame.concepts import (
     CONCEPT_ENTITIES,
     CONCEPT_SCHEMA_VERSION,
     CONCEPTS,
+    US_PENSION_RANKED_RECORDS,
+    US_PENSION_RECORD_DOMAIN,
     AlignmentRelation,
     CanonicalConceptKind,
     ConceptAlignment,
@@ -83,7 +85,7 @@ CHRONICLE_FEED = (
 
 #: Pinned schema digest. A change to any concept's declared contract moves it:
 #: bump CONCEPT_SCHEMA_VERSION when the change is deliberate, then re-pin.
-SCHEMA_SHA256 = "b65f240341b8d239a826719f7771aea3c9fc0f5761bea99296ebca6873cab51b"
+SCHEMA_SHA256 = "1e56cadf77922e2995e6a7890695bd419fcb75c5906b715fe9127162bb672f6a"
 
 
 class TestDeclaredSchema:
@@ -108,6 +110,8 @@ class TestDeclaredSchema:
             "fact:person.weeks_worked",
             "fact:person.weeks_looking_for_work",
             "fact:person.labour_force_status",
+            "fact:person.us_pension_record",
+            "fact:person.us_pension_rank",
             "fact:household.tenure",
             "fact:household.rent",
             "fact:household.mortgage_interest",
@@ -161,6 +165,13 @@ class TestDeclaredSchema:
     def test_transport_rules(self) -> None:
         dropped = {item.id for item in CONCEPTS if item.transport is TransportRule.DROP}
         assert dropped == {"fact:person.public_pension_income"}
+        rank_only = {
+            item.id for item in CONCEPTS if item.transport is TransportRule.RANK_ONLY
+        }
+        assert rank_only == {
+            "fact:person.us_pension_record",
+            "fact:person.us_pension_rank",
+        }
         for item in CONCEPTS:
             if item.transport is TransportRule.QUANTILE_MAP:
                 assert item.monetary is not None
@@ -238,6 +249,44 @@ class TestDeclaredSchema:
             "not_classified",
         )
 
+    def test_the_us_pension_record_is_a_closed_set_without_disability(self) -> None:
+        item = concept("fact:person.us_pension_record")
+        assert (item.entity, item.dtype, item.unit) == (
+            "person",
+            "str",
+            Unit.CATEGORY,
+        )
+        assert (item.period, item.temporal_basis) == (
+            "year",
+            TemporalBasis.REFERENCE_STATE,
+        )
+        assert item.provenance is ProvenanceClass.DERIVED
+        assert item.nullable is False
+        assert item.domain == US_PENSION_RECORD_DOMAIN
+        assert US_PENSION_RECORD_DOMAIN == (
+            "none",
+            "retirement",
+            "survivor",
+            "dependent",
+            "no_reason",
+        )
+        assert US_PENSION_RANKED_RECORDS == ("retirement", "survivor", "no_reason")
+        assert "a person whose only reason is disability is among them" in (
+            item.definition
+        )
+
+    def test_the_us_pension_rank_is_a_place_and_never_an_amount(self) -> None:
+        item = concept("fact:person.us_pension_rank")
+        assert (item.entity, item.dtype, item.unit) == (
+            "person",
+            "float",
+            Unit.UNIT_INTERVAL,
+        )
+        assert item.temporal_basis is TemporalBasis.REFERENCE_STATE
+        assert (item.lower, item.upper, item.upper_inclusive) == (0.0, 1.0, True)
+        assert (item.nullable, item.monetary) == (False, None)
+        assert "It holds no amount" in item.definition
+
     def test_the_take_up_seed_is_generated_persistent_state(self) -> None:
         seed = concept("fact:person.take_up_seed")
         assert seed.provenance is ProvenanceClass.GENERATED
@@ -256,7 +305,7 @@ class TestDeclaredSchema:
             concepts_for_entity("tax_unit")
 
     def test_schema_digest_is_pinned(self) -> None:
-        assert CONCEPT_SCHEMA_VERSION == 4
+        assert CONCEPT_SCHEMA_VERSION == 5
         assert concept_schema_sha256() == SCHEMA_SHA256
 
     def test_schema_digest_ignores_alignments(self) -> None:
@@ -329,6 +378,13 @@ class TestConceptValidation:
     def test_generated_concepts_must_carry(self) -> None:
         with pytest.raises(ValueError, match="persistence"):
             replace(concept("fact:person.take_up_seed"), transport=TransportRule.DROP)
+
+    def test_a_rank_only_concept_holds_no_amount(self) -> None:
+        with pytest.raises(ValueError, match="holds no amount"):
+            replace(
+                concept("fact:person.employment_income"),
+                transport=TransportRule.RANK_ONLY,
+            )
 
     def test_signed_amounts_are_unbounded_below(self) -> None:
         with pytest.raises(ValueError, match="Signed"):
@@ -553,6 +609,7 @@ class TestFrameValidation:
                     "legal_marital_status",
                     "education_enrollment",
                     "labour_force_status",
+                    "us_pension_record",
                 ]
             )
         )
@@ -571,6 +628,8 @@ class TestFrameValidation:
                     ("weeks_worked", 54),
                     ("weeks_looking_for_work", 53),
                     ("take_up_seed", 1.0),
+                    ("us_pension_rank", -0.01),
+                    ("us_pension_rank", 1.01),
                     ("employment_income", -0.01),
                     ("liquid_financial_assets", -0.01),
                 ]
@@ -589,6 +648,43 @@ class TestFrameValidation:
         person.loc[person.index[0], "employment_income"] = np.nan
         tables["person"] = person
         assert ("employment_income", "null") in _violations(tables)
+
+    @PROPERTY
+    @given(
+        tables=concept_frames(),
+        record=st.sampled_from(US_PENSION_RECORD_DOMAIN),
+        rank=st.floats(min_value=0.0, max_value=1.0, allow_nan=False),
+    )
+    def test_only_a_ranked_record_has_a_rank_above_zero(
+        self, tables, record, rank
+    ) -> None:
+        person = tables["person"]
+        row = _person_row(tables)
+        person.loc[row, "us_pension_record"] = record
+        person.loc[row, "us_pension_rank"] = rank
+        ranked = person.loc[row, "age"] >= 60 and record not in ("none", "dependent")
+        wrong = (rank > 0) != ranked
+        found = _violations(tables)
+        assert found == ({("us_pension_rank", "inconsistent")} if wrong else set())
+
+    def test_pension_rank_needs_age_and_record_to_qualify(self) -> None:
+        tables = _two_person_frame()
+        person = tables["person"]
+        person["age"] = [59, 65]
+        person["us_pension_record"] = ["survivor", "retirement"]
+        person["us_pension_rank"] = [0.5, 0.0]
+        (violation,) = validate_concept_tables(tables)
+        assert (violation.column, violation.code, violation.rows) == (
+            "us_pension_rank",
+            "inconsistent",
+            2,
+        )
+        person["age"] = [60, 59]
+        assert validate_concept_tables(tables) == ()
+        del person["age"]
+        assert validate_concept_tables(tables) == ()
+        person["us_pension_record"] = ["dependent", "retirement"]
+        assert _violations(tables) == {("us_pension_rank", "inconsistent")}
 
     def test_wrong_dtypes_are_caught(self) -> None:
         tables = _two_person_frame()
@@ -1014,6 +1110,7 @@ class TestTransportSplit:
         assert "public_pension_income" in dropped["person"]
         assert "receives_snap" in dropped["person"]
         assert "liquid_financial_assets" in kept["person"].columns
+        assert {"us_pension_record", "us_pension_rank"} <= set(kept["person"].columns)
         assert dropped["household"] == ("state_fips",)
         for entity in CONCEPT_ENTITIES:
             for column in kept[entity].columns:

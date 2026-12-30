@@ -569,6 +569,41 @@ def test_a_read_only_credential_is_refused_before_the_build_stages(
     assert stand_in_hub.statuses("whoami") == [200]
 
 
+def test_a_write_token_of_a_read_member_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    stand_in_hub: StandInHub,
+    installed_emitter: InstalledEmitter,
+) -> None:
+    """The drivers' start check proves write access: a token the Hub
+    describes as ``write`` is refused when its account's role in the
+    organisation that owns the repository is ``read``, as the emitter's check
+    reads it (from microcosm-emitter 0.25.0). The release is one whose
+    repositories are the stand-in's, with staging switched off."""
+    from dataclasses import replace
+
+    from microcosm.build.release_publication import release_write_access_checks
+    from microcosm.data import registry
+
+    owner = REPOSITORY.split("/", 1)[0]
+    stand_in_hub.set_organisation_role(owner, "read")
+    national = registry.spec_for_release("microcosm-us-2024-national")
+    monkeypatch.setattr(
+        registry,
+        "spec_for_release",
+        lambda release: replace(national, hf_repo=REPOSITORY),
+    )
+
+    (check,) = release_write_access_checks(
+        ("microcosm-us-2024-national",), staging=False, upload=True
+    )
+
+    assert check.name == f"write {REPOSITORY}"
+    assert not check.ok
+    assert f"no write or admin role in {owner}" in check.detail
+    assert stand_in_hub.statuses("whoami") == [200]
+    assert stand_in_hub.commits(REPOSITORY) == []
+
+
 def test_a_refused_commit_is_recorded_and_the_build_continues(
     tmp_path: Path, stand_in_hub: StandInHub, installed_emitter: InstalledEmitter
 ) -> None:

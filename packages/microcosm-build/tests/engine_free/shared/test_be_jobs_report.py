@@ -746,6 +746,16 @@ def test_the_control_runs_stand_beside_the_main_run():
         assert found["runs"]["main"] == result["marks"][mark]["runs"]["main"]
 
 
+def test_the_report_names_the_weights_used_with_unemployment_on():
+    given = _given(_three_runs(G=("random_in_cell",)), controls=True)
+    for table in (given["person"], *given["controls"].values()):
+        table["receives_unemployment_benefit"] = False
+    result = report.jobs_report(**given)
+    text = " ".join(result["limits_of_the_count"])
+    assert "the main run's starting and calibrated weights for both controls" in text
+    assert "the controls' own calibrated weights can differ" in text
+
+
 # ---------------------------------------------------------------------------
 # What the report always says
 # ---------------------------------------------------------------------------

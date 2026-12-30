@@ -38,7 +38,9 @@ from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surfac
 from microcosm.frame.concept_mapping import GroupRule, Predicate
 from microcosm.frame.concepts import AlignmentRelation, ContentBasis
 from microcosm.frame.input_closure import ClosureClass, EncodedBy, InputClosure
+from test_support.microcosm_build.be_pensions_on import turn_pensions_on
 from test_support.paths import paths_for
+from tools import build_be_transport_graph as builder
 
 _BUILD = paths_for("microcosm-build")
 _FRAME = paths_for("microcosm-frame")
@@ -703,3 +705,34 @@ class TestGate:
         assert gate["criticality"] == "release_blocking"
         assert gate["parameters"] == {"allow_engine_optional": False}
         assert gate["evidence_absent_blocks"] is True
+
+
+def test_the_pension_step_leaves_the_packaged_closure_alone(monkeypatch, tmp_path):
+    """Its entries come on top, and only four reasons change."""
+    turn_pensions_on(monkeypatch, tmp_path, amounts=True)
+    packaged = _closure_payload()
+    closure = builder.documents()["axiom_input_closure.json"]
+    entries = closure["entries"]
+    kept = entries[: len(packaged["entries"])]
+    reworded = {
+        old["input"]
+        for old, new in zip(packaged["entries"], kept, strict=True)
+        if old != new
+    }
+    assert reworded == {
+        "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+        "belgium_self_employed_receives_retirement_or_survivor_pension",
+        # Nobody with a pension gets the low-income credit.
+        "belgium_pit_article_289ter_low_activity_credit_conditions_met",
+        "belgium_pit_article_289ter_total_net_income",
+    }
+    added = entries[len(kept) :]
+    assert Counter(row.get("encoded_by", "default") for row in added) == {
+        "graph_node": 9,
+        "concept_binding": 4,
+        "default": 73,
+    }
+    assert {row["rulespec_path"] for row in added} == {builder.PENSIONER_FILE}
+    assert set(closure["rulespec_paths"]) - set(packaged["rulespec_paths"]) == {
+        builder.PENSIONER_FILE
+    }

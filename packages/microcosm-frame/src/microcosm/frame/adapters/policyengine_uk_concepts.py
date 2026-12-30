@@ -1065,6 +1065,15 @@ POLICYENGINE_UK_CONCEPT_MAPPING = ConceptMapping(
             "separates. The UK build writes employment_status from the FRS "
             "(frs_employment.py)."
         ),
+        "fact:person.us_pension_record": (
+            "policyengine-uk has no input for a US benefit. The concept only "
+            "chooses and orders people, so no input may be bound to it."
+        ),
+        "fact:person.us_pension_rank": (
+            "policyengine-uk has no input for a place among recipients of a US "
+            "benefit. The concept only orders people, so no input may be bound "
+            "to it."
+        ),
     },
     structural_inputs=(
         "person_id",
