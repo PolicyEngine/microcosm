@@ -30,6 +30,7 @@ from microcosm.build.us_runtime.district_income_poverty_holdout import (
     DISTRICT_MEASURES,
     MEDIAN_INCOME,
     POVERTY,
+    _deviations,
     acs_district_reference,
     district_code,
     district_comparison,
@@ -314,11 +315,12 @@ def test_a_constant_or_missing_side_has_no_correlation(value) -> None:
     result = district_comparison(last, acs)["measures"][POVERTY]
     assert result["pearson"] == pytest.approx(9 / 84**0.5)
     assert result["within_state_pearson"] == pytest.approx(9 / 84**0.5)
-    # Nor does their type or their size: whole numbers whose differences don't
-    # fit their own type or whose last digits don't fit a float, and deviations
-    # whose squares don't fit a float.
+    # Nor does their type or their size: numbers whose differences don't fit
+    # their own type, whole ones whose last digits don't fit a float, and
+    # deviations whose squares don't fit a float.
     for rising in (
         np.array([-20_000, 0, 20_000], dtype=np.int16),
+        np.array([-20_000, 20_000, 60_000], dtype=np.float16),
         np.array([-(2**62), 0, 2**62], dtype=np.int64),
         np.array([2**53, 2**53 + 1, 2**53 + 2], dtype=np.int64),
         np.array([2**60, 2**60 + 1, 2**60 + 2], dtype=np.uint64),
@@ -328,6 +330,12 @@ def test_a_constant_or_missing_side_has_no_correlation(value) -> None:
         result = district_comparison(_measures(codes, rising), acs)["measures"][POVERTY]
         assert result["pearson"] == pytest.approx(1.0)
         assert result["within_state_pearson"] == pytest.approx(1.0)
+    for flags in (np.array([False, True, True]), pd.array([False, True, True])):
+        result = district_comparison(_measures(codes, flags), acs)["measures"][POVERTY]
+        assert result["pearson"] == pytest.approx(3**0.5 / 2)
+    # A value that ACS lacks stays missing, in whole numbers too.
+    gap = _measures(codes, pd.array([2**60, 2**60 + 1, None], dtype="Int64"))
+    np.testing.assert_array_equal(_deviations(gap[POVERTY]), [-0.5, 0.5, np.nan])
     short = district_comparison(_measures(codes, [0.1, 0.2, np.nan]), acs)["measures"]
     assert short[POVERTY]["districts"] == 2
     assert short[POVERTY]["pearson"] is None
