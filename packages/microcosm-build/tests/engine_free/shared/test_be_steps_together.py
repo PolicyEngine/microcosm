@@ -192,7 +192,7 @@ def surface(made):
         for row in document["target_references"]
         if row["metadata"].get("precal_use") in uses
     ]
-    assert len(rows) == 72 + 21
+    assert len(rows) == 138 + 21
     document = {
         "country": "be",
         "schema_version": 2,
@@ -246,6 +246,12 @@ def crowd():
         person_id=ids,
         person_household_id=ids,
         take_up_seed=derive_transport_seed(ids, "be:takeup:v0"),
+        legal_marital_status=pd.array(
+            np.resize(
+                ["married", "widowed", "never_married", "divorced", "separated"], size
+            ),
+            dtype=text,
+        ),
         has_belgian_job=job,
         labour_force_status=pd.array(
             np.where(job, "employed", "other_inactive"), dtype=text

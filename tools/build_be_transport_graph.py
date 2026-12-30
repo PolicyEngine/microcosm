@@ -38,6 +38,7 @@ from microcosm.build.transport.reference_selection import selection_resources
 from microcosm.build.transport.terminal_kernels import EXPORT_SOURCE_CODEC
 from microcosm.frame.concepts import (
     CONCEPTS,
+    MARITAL_STATUS_DOMAIN,
     SOURCE_HOUSEHOLD_ID_COLUMN,
     Unit,
     concept,
@@ -61,13 +62,18 @@ from tools.generate_be_target_references import (
     MAIN_WORK_RESIDENTS_USE,
     MAIN_WORK_USE,
     ONEM_AREAS,
-    PENSION_AGES,
+    PENSION_AIMS,
     PENSION_BAND_CONTRACT,
     PENSION_BAND_SEXES,
     PENSION_BAND_USE,
     PENSION_CONTRACT,
+    PENSION_DECISION,
+    PENSION_LIMITS,
     PENSION_RATE_USE,
+    PENSION_RESIDENT_SET,
+    PENSION_RESIDENT_STATUS,
     PENSION_RESIDENTS_CONTRACT,
+    PENSION_STEP_STATUS,
     PENSION_TARGET_BANDS,
     PENSIONER_AGE_CLASS,
     PENSIONER_HOME,
@@ -78,6 +84,7 @@ from tools.generate_be_target_references import (
     PENSIONER_ROSTERS,
     PENSIONER_SEX,
     PENSIONER_SEXES,
+    PENSIONER_STATUS,
     PENSIONERS_CONTRACT,
     POLICY_YEAR,
     SELF_INCOME_BANDS,
@@ -102,8 +109,11 @@ from tools.generate_be_target_references import (
     main_work_residents_name,
     pension_band_constants,
     pension_band_name,
+    pension_cell_name,
+    pension_groups,
     pension_map_bands,
     pension_residents_name,
+    pension_row_pairs,
     pensioners_name,
     selector_digest,
     self_income_name,
@@ -178,7 +188,7 @@ CREDIT_INPUT_NODE = "be.work.credit_input"
 BEFORE_CORRECTIONS_NODE = "be.work.before_corrections"
 # A labelled assumption. No legal basis found.
 REFERENCE_DAYS = 260
-# The pension step. Version 5 of the donor profile will write the two US columns. The
+# The pension step. Version 5 of the donor profile writes the two US columns. The
 # 26 parked rows are the amount bands of all careers and both sexes, which nothing reads.
 PENSION_PROFILE_VERSION, PENSION_PARKED_ROWS = 5, 26
 TAX_HOLDOUT = "eurostat_d51a_c1_individual_income_tax"
@@ -288,7 +298,8 @@ NAMED_VARIABLE_READERS = {
 }
 # What the graph's pending list says of pensions. The first line is for either switch.
 PENSIONS_PENDING = (
-    "Legal pensions are a stand-in ordered by US records, for test builds."
+    "Legal pensions are a stand-in ordered by US records, for test builds. "
+    f"{PENSION_AIMS} {PENSION_LIMITS}"
 )
 PENSION_AMOUNTS_PENDING = "Their amounts and tax are off."
 # The closure records a graph_node input's node, not its type.
@@ -2667,6 +2678,7 @@ def _switch_rows(references, selection, use, contracts):
         for row in references["target_references"]
         if row["metadata"].get("precal_use") == use
         or row["metadata"].get("contract_target_id") in contracts
+        or row["name"].partition("__")[0] in contracts
     ]
     if unstated := [
         row["name"] for row in rows if not row["metadata"].get("activation_status")
@@ -2699,11 +2711,7 @@ def _rows_released(rows, states, expected, what):
 
 
 def pension_receipt_released(references, selection):
-    """True only when all 72 rate rows are active and none is exempt.
-
-    The rows are the switch, so there is no flag to forget. The package holds none of
-    them: the generator doesn't write them yet, although the pinned feed has the facts.
-    """
+    """The complete set of rate rows switches together. No rows means off."""
     rows, states = _switch_rows(
         references,
         selection,
@@ -2717,7 +2725,23 @@ def pension_receipt_released(references, selection):
         for cell in pension_cells()
         for name in (*cell["numerator"], *cell["denominator"])
     ]
-    return _rows_released(rows, states, expected, "rate")
+    released = _rows_released(rows, states, expected, "rate")
+    if not released:
+        exemptions = {
+            item["name"]: item
+            for item in selection_resources(selection)["precal_references"]["exempt"]
+        }
+        for row in rows:
+            meta = row["metadata"]
+            held = exemptions[row["name"]]
+            if (
+                meta["activation_status"] != PENSION_STEP_STATUS
+                or meta.get("method_card_status") != PENSION_DECISION
+                or held["activation_status"] != PENSION_STEP_STATUS
+                or held["reason"] != meta.get("parking_reason")
+            ):
+                raise ValueError(f"{row['name']} must be parked with its own reason.")
+    return released
 
 
 def _is_number(value):
@@ -2753,7 +2777,7 @@ def pension_amounts_released(
         return False
     if not receipt:
         raise ValueError(
-            "Pension amounts need the step that says who receives one: its 72 rate "
+            "Pension amounts need the step that says who receives one: its rate "
             "rows must be active too."
         )
     constants = parked["constants"]
@@ -2888,23 +2912,36 @@ def pension_pool_expression(main_work=False):
 
 
 def pension_cells():
-    """The 36 cells, each with the two rows that give its rate."""
-    return [
-        {
-            "name": f"{region.lower()}__{sex}__{band}",
-            "predicates": [
-                predicate("region_nuts1", "eq", region),
-                predicate("sex", "eq", sex),
-                predicate("age", "ge", lower),
-                *([] if upper is None else [predicate("age", "lt", upper)]),
-            ],
-            "numerator": [pensioners_name(region, sex, band)],
-            "denominator": [pension_residents_name(region, sex, band)],
-        }
-        for region in REGIONS
-        for sex in PENSIONER_SEXES
-        for band, _, lower, upper in PENSION_AGES
-    ]
+    """Pool never married women from 65 across regions, separately in each band."""
+    cells = []
+    for sex, (band, _, lower, upper), group in pension_groups():
+        for place in ("belgium",) if group.national else REGIONS:
+            regions = REGIONS if group.national else (place,)
+            predicates = []
+            if not group.national:
+                predicates.append(predicate("region_nuts1", "eq", place))
+            predicates.extend(
+                [predicate("sex", "eq", sex), predicate("age", "ge", lower)]
+            )
+            if upper is not None:
+                predicates.append(predicate("age", "lt", upper))
+            if group.name:
+                predicates.append(predicate("legal_marital_status", "in", group.values))
+            cells.append(
+                {
+                    "name": pension_cell_name(place, sex, band, group.name),
+                    "predicates": predicates,
+                    "numerator": [
+                        pensioners_name(region, sex, band, group.name)
+                        for region in regions
+                    ],
+                    "denominator": [
+                        pension_residents_name(region, sex, band, group.name)
+                        for region in regions
+                    ],
+                }
+            )
+    return cells
 
 
 def pension_assignment():
@@ -2919,6 +2956,7 @@ def pension_assignment():
             "age": {"kind": "nonnegative_integer"},
             "region_nuts1": {"values": list(REGIONS)},
             "sex": {"values": ["female", "male"]},
+            "legal_marital_status": {"values": list(MARITAL_STATUS_DOMAIN)},
         },
         "eligible": [predicate("age", "ge", PENSION_FIRST_AGE)],
         "cells": pension_cells(),
@@ -2987,7 +3025,14 @@ def pension_receipt_nodes(parked, main_work=False):
             inputs=[
                 slice_(
                     "person",
-                    ("age", "sex", "region_nuts1", "take_up_seed", PENSION_CLASS),
+                    (
+                        "age",
+                        "sex",
+                        "region_nuts1",
+                        "legal_marital_status",
+                        "take_up_seed",
+                        PENSION_CLASS,
+                    ),
                 )
             ],
             outputs=[
@@ -3308,7 +3353,7 @@ def check_pension_reads(graph):
 
 
 def pension_row_selectors():
-    """What each of the 72 rows must read, by name.
+    """What each rate row must read, by name.
 
     PensionStat's source name and concept come from the feed, as fact keys do.
     """
@@ -3317,16 +3362,15 @@ def pension_row_selectors():
         return sorted(values) if len(values) > 1 else values[0]
 
     selectors = {}
-    for region, sex, (band, classes, *_) in product(
-        REGIONS, PENSIONER_SEXES, PENSION_AGES
-    ):
+    for region, sex, (band, classes, *_), group in pension_row_pairs():
         values = {
             PENSIONER_SEX: PENSIONER_SEXES[sex],
             PENSIONER_HOME: PENSIONER_HOMES[region],
             PENSIONER_AGE_CLASS: roster(classes),
             **{name: roster(labels) for name, labels in PENSIONER_ROSTERS.items()},
+            PENSIONER_STATUS: roster(group.labels),
         }
-        selectors[pensioners_name(region, sex, band)] = {
+        selectors[pensioners_name(region, sex, band, group.name)] = {
             "record_set_id": PENSIONER_RECORD_SET,
             "source_measure_id": PENSIONER_MEASURE,
             "entity_name": "person",
@@ -3338,7 +3382,15 @@ def pension_row_selectors():
             "dimensions": sorted(values),
             "dimension_values": values,
         }
-        selectors[pension_residents_name(region, sex, band)] = {
+        values = {
+            "person.age_band": band,
+            "person.sex": sex,
+            PENSION_RESIDENT_STATUS: roster(group.codes),
+        }
+        selectors[pension_residents_name(region, sex, band, group.name)] = {
+            "record_set_id": (
+                [PENSION_RESIDENT_SET] if len(group.codes) > 1 else PENSION_RESIDENT_SET
+            ),
             "source_name": "statbel_population_structure",
             "source_measure_id": "people",
             "source_concept": "statbel.population_structure.population",
@@ -3348,8 +3400,8 @@ def pension_row_selectors():
             "geography_level": "nuts1",
             "geography_id": region,
             "geography_vintage": "NUTS_2024",
-            "dimensions": ["person.age_band", "person.sex"],
-            "dimension_values": {"person.age_band": band, "person.sex": sex},
+            "dimensions": sorted(values),
+            "dimension_values": values,
         }
     return selectors
 
@@ -3361,12 +3413,17 @@ def check_pension_rows(references, inventory):
     of members must be the number of facts that the reviewed inventory lists.
     """
     rows = {row["name"]: row for row in references["target_references"]}
+    selectors = pension_row_selectors()
+    if rows.keys().isdisjoint(selectors):
+        return
     listed = {
-        entry["name"]: len(entry["base_facts"])
+        entry["name"]: entry
         for entry in inventory["resolved_reads"]
         if entry["reference_set"] == references["reference_set"]
     }
-    for name, expected in pension_row_selectors().items():
+    for name, expected in selectors.items():
+        if name not in rows:
+            raise ValueError(f"Missing pension row {name}.")
         row = rows[name]
         # What the feed alone can say is left out, as in job_row_selectors.
         unsaid = {
@@ -3381,21 +3438,46 @@ def check_pension_rows(references, inventory):
             if field not in unsaid - expected.keys()
         }
         counted = name.startswith(PENSIONERS_CONTRACT)
+        entry = listed.get(name, {})
+        facts = entry.get("base_facts", [])
+        members = len(facts)
+        if not counted:
+            codes = expected["dimension_values"][PENSION_RESIDENT_STATUS]
+            members = len(codes) if isinstance(codes, list) else 1
         reads = (
-            {"value_operation": "sum", "expected_member_count": listed.get(name)}
-            if counted
+            {"value_operation": "sum", "expected_member_count": members}
+            if members > 1
             else {}
         )
         wrong = sorted(
             field
             for field in {*selector, *expected}
-            if selector.get(field) != expected.get(field)
+            if canonical_json(selector.get(field))
+            != canonical_json(expected.get(field))
         ) + sorted(
             field
             for field in ("value_operation", "expected_member_count", "value_operands")
             if row.get(field) != reads.get(field)
         )
-        if wrong or (counted and not listed.get(name)):
+        meta = row["metadata"]
+        if (
+            meta.get("precal_use") != PENSION_RATE_USE
+            or meta.get("contract_target_id") != name.partition("__")[0]
+        ):
+            wrong.append("metadata")
+        if (
+            not members
+            or members != len(facts)
+            or entry.get("selector_sha256") != selector_digest(row)
+        ):
+            wrong.append("inventory")
+        key = row["ledger_selector"].get("aggregate_fact_key")
+        if not counted and members == 1:
+            if facts != [{"aggregate_fact_key": key}]:
+                wrong.append("aggregate_fact_key")
+        elif key is not None:
+            wrong.append("aggregate_fact_key")
+        if wrong:
             raise ValueError(
                 f"{name} doesn't read its own cell. It differs in {wrong}."
             )
@@ -4617,8 +4699,8 @@ def run_documents(name):
     file's facts before calibration: geography support, which resolves only the
     commune rows, and be.jobs.choose while the job step is on, which resolves only
     the job rows. With the pension step on there is a third, be.pensions.choose, which
-    resolves only the 72 rate rows. The unemployment step's two draws read its own rows
-    in the same way.
+    resolves only the pension rate rows. The unemployment step's two draws read its
+    own rows in the same way.
 
     Two runs need the pension step. receipt_by_age gives everyone past pension age a
     pension for the contribution rules, as the main run does while the step is off.
@@ -5432,6 +5514,7 @@ def documents():
     if main_work_rows(precal, selection) is not None or closure != packaged:
         merged[f"{CLOSURE}.json"] = closure
     receipt = pension_receipt_released(precal, selection)
+    check_pension_rows(precal, read("reference_inventory"))
     amounts = pension_amounts_released(precal, selection, receipt, parked)
     if receipt:
         if not (released and jobs):
@@ -5440,7 +5523,6 @@ def documents():
                 "has a Belgian job."
             )
         check_pension_profile(read("donor_profile"))
-        check_pension_rows(precal, read("reference_inventory"))
         closure = merge_pension_receipt(parked, closure)
         merged[f"{CLOSURE}.json"] = closure
     if amounts:

@@ -6,10 +6,10 @@ were fixed before any build, and the figures behind them. It fits nothing and ch
 no figure. ``main`` reads the files named on its command line and writes one JSON file.
 It finds no build by itself.
 
-Every mark uses calibrated weights. Each figure is printed at starting weights too,
-without a verdict. A mark whose columns or files are missing is ``not measured``.
-Figures for fewer than ``SMALLEST_GROUP`` surveyed people are withheld, unless
-``--internal`` asks for everything. Every verdict is worked out on the full figures.
+Every mark uses calibrated weights. The marital aims and the blind mark give
+verdicts only, even internally, and M5 gives the published share only.
+For other figures, ``--internal`` lifts that limit. Every verdict uses unrounded
+figures. A mark whose columns or files are missing is ``not measured``.
 
 The caller says whether the build says who is self-employed as main work (the state
 ``who`` or ``off``), and the table is checked against it. With ``who`` that work counts
@@ -32,6 +32,7 @@ import pandas as pd
 
 from microcosm.build.transport.weight_quality import aggregate_source_weights
 from microcosm.calibrate.solve import effective_sample_size
+from microcosm.frame.concepts import MARITAL_STATUS_DOMAIN
 from tools.build_be_additional_tax_rates import regional_rate
 from tools.build_be_transport_graph import (
     COMMUNAL_RATE,
@@ -63,15 +64,22 @@ from tools.check_be_pension_counts import (
     Figure,
     add_common_arguments,
     age_band,
+    group_totals,
     mark,
     number,
     pension_class,
-    published_counts,
+    published_groups,
     ratio,
     share,
     total,
     withhold,
     write_new,
+)
+from tools.generate_be_target_references import (
+    PENSION_AIMS,
+    PENSION_COUNTS,
+    PENSION_LIMITS,
+    PENSION_STATUSES,
 )
 from tools.report_be_jobs import _published_counts as published_jobs
 from tools.report_be_jobs import weights_in_order
@@ -141,7 +149,15 @@ MARKS = {
         "source": None,
     },
     "I": {
-        "label": "Pensioners from 60 in each region",
+        "label": "Pensioners from 60 in each region (mostly an aim)",
+        "note": (
+            "I checks the weights, the marital mix and five national cells. "
+            "Never married women from 65 share one rate per age band across regions. "
+            "On Belgian residents, an order independent of region would raise the "
+            "Brussels total by about 0.75%. Extreme shifts range from -7.0% to "
+            "+2.7% in Brussels, -0.5% to +0.5% in Flanders and -1.6% to +0.6% "
+            "in Wallonia. Mark I decides. Never change a rate to fix a miss."
+        ),
         "unit": "people, with the distance and the limit in percent",
         "passes_if": "Within 5%",
         "if_it_misses": "Fix by fitting, later",
@@ -149,6 +165,7 @@ MARKS = {
     },
     "J": {
         "label": "The share of residents who are pensioners, by sex and age band",
+        "note": "An aim for men. For women it also reflects the marital mix.",
         "unit": "percent, with the distance and the limit in percent of the rate",
         "passes_if": "Within 8% in each of the 12 cells",
         "if_it_misses": "Report. Don't fit",
@@ -258,7 +275,7 @@ _PUBLIC_MARKS = {
 #: All that a public report holds while the build says who is self-employed.
 WHO_PUBLIC = {
     **dict.fromkeys(("notice", "state", "notes")),
-    "marks": _PUBLIC_MARKS,
+    "marks": {**_PUBLIC_MARKS, "M6": {"verdict": None}},
     "tax": {
         **dict.fromkeys(("before_reading", "known_errors", "missing_columns")),
         "marks": _PUBLIC_MARKS,
@@ -345,6 +362,9 @@ def _people(person, who):
     profit = np.zeros(count) if who else nonfarm + farm
     own = np.zeros(count, dtype=bool) if who else (nonfarm != 0) | (farm != 0)
     marital = person["legal_marital_status"].to_numpy(dtype=object, na_value=None)
+    refuse(
+        ~np.isin(marital, MARITAL_STATUS_DOMAIN), "have an unknown legal_marital_status"
+    )
     return SimpleNamespace(
         who=who,
         everyone=np.ones(count, dtype=bool),
@@ -362,7 +382,8 @@ def _people(person, who):
         works=job | main | own,
         widowed=marital == "widowed",
         # Belgium counts separated people as married until the divorce.
-        married=np.isin(marital, ("married", "separated")),
+        married=np.isin(marital, PENSION_STATUSES["married"].values),
+        never_married=marital == "never_married",
     )
 
 
@@ -472,13 +493,6 @@ def _count_lines(book, people, pensioners, residents):
     without = from_65 & ~receives
     more = [
         book.line(
-            "married_women_from_65_with_a_pension",
-            share(receives, people.married & women & from_65),
-        ),
-        book.line(
-            "of_pensioners_60_to_64_who_are_60_or_61", share(people.age < 62, young)
-        ),
-        book.line(
             "widowed_among_men_pensioners_from_65",
             share(people.widowed, receives & from_65 & men),
             published=11.4,
@@ -496,6 +510,131 @@ def _count_lines(book, people, pensioners, residents):
     return first, lines, mix, more
 
 
+def _surveyed(person, among):
+    """Regional copies of a surveyed person have the same seed."""
+    if "take_up_seed" not in person or person["take_up_seed"].isna().any():
+        raise ValueError("The person table needs everybody's take_up_seed.")
+    return person.loc[among, "take_up_seed"].nunique()
+
+
+def _reading(value, published, limit):
+    if value is None:
+        return NOT_MEASURED
+    return "pass" if within(abs(value - published), limit) else "miss"
+
+
+def _older_aim(label, people, weights, among, published, residents):
+    """Read the same five rates first at model ages, then at Belgian ages."""
+    raw = share(people.receives, among).at(weights)
+    bands = [
+        share(people.receives, among & (people.band == index)).at(weights)
+        for index in range(1, len(BANDS))
+    ]
+    adjusted = None if None in bands else np.average(bands, weights=residents)
+    first, second = (_reading(value, published, 5) for value in (raw, adjusted))
+    verdicts = {first, second}
+    if "miss" in verdicts:
+        verdict = "miss"
+    elif NOT_MEASURED in verdicts:
+        verdict = NOT_MEASURED
+    else:
+        verdict = "pass"
+    result = {
+        "label": label,
+        "passes_if": f"Within 5 points of the published {published:.1f}%, both ways",
+        "source": f"{PENSIONSTAT}; {STATBEL}",
+        "lines": [
+            {"name": "model_ages", "verdict": first},
+            {"name": "belgian_ages", "verdict": second},
+        ],
+        "verdict": verdict,
+    }
+    if verdicts == {"pass", "miss"}:
+        result["note"] = "The readings disagree because of the age mix."
+    return result
+
+
+def _aims(person, people, weights, groups):
+    """M1 shares rows with divorced women, so its benchmark needs the source split."""
+    women = people.sex == SEXES.index("female")
+    older = women & (people.age >= 65)
+    young = women & (people.band == 0) & people.widowed
+    widow = PENSION_STATUSES["widowed"].code - 1
+    widows = [
+        sum(PENSION_COUNTS[region, "female", band][widow][1] for region in REGIONS)
+        for band, *_ in BANDS[1:]
+    ]
+
+    def published(group, bands):
+        return np.array(
+            [
+                [groups[region, "female", band, group] for region in REGIONS]
+                for band, *_ in bands
+            ]
+        ).sum(axis=1)
+
+    married = published("married", BANDS[1:])
+    wives, residents = married.sum(axis=0)
+    paid, total = published("widowed", BANDS[:1])[0]
+    m3 = NOT_MEASURED
+    if _surveyed(person, young) >= 100:
+        m3 = _reading(share(people.receives, young).at(weights), 100 * paid / total, 10)
+    return {
+        "M1": _older_aim(
+            "Widows from 65 with a pension (an aim)",
+            people,
+            weights,
+            older & people.widowed,
+            100 * 423_443 / 432_833,
+            widows,
+        ),
+        "M2": _older_aim(
+            "Married women from 65 with a pension (an aim)",
+            people,
+            weights,
+            older & people.married,
+            100 * wives / residents,
+            married[:, 1],
+        ),
+        "M3": {
+            "label": "Widows of 60 to 64 with a pension (an aim)",
+            "passes_if": f"Within 10 points of the published {100 * paid / total:.1f}%, "
+            "with at least 100 different surveyed widows",
+            "source": f"{PENSIONSTAT}; {STATBEL}",
+            "verdict": m3,
+        },
+    }
+
+
+# The earlier plan already named ages 60 and 61. Never reconstruct the age
+# or marriage comparisons from preview records or the donor check. Read M6
+# only on the first pension build, on the main stream.
+def _men_verdict(person, people, weights):
+    """M6 compares departures from each man's own cell rate, at calibrated weights."""
+    men = (people.sex == SEXES.index("male")) & (people.age >= 65)
+    single, husbands = men & people.never_married, men & people.married
+    if _surveyed(person, single) < 1_000:
+        return NOT_MEASURED
+    if not weights[single].sum() or not weights[husbands].sum():
+        return NOT_MEASURED
+    # Include widowers and divorced men when measuring the common rate.
+    expected = np.zeros(len(person))
+    for region in range(len(REGIONS)):
+        for band in range(1, len(BANDS)):
+            cell = men & (people.region == region) & (people.band == band)
+            if weights[cell].sum():
+                expected[cell] = np.average(
+                    people.receives[cell], weights=weights[cell]
+                )
+
+    def departure(group):
+        return np.average(
+            people.receives[group] - expected[group], weights=weights[group]
+        )
+
+    return _reading(100 * (departure(single) - departure(husbands)), -6.57, 3)
+
+
 def _couples(book, person, people):
     """Couples of whom one has a pension. Each counts once, by its first partner."""
     ids = pd.Index(person["person_id"])
@@ -510,7 +649,29 @@ def _couples(book, person, people):
     figure = number(one & first)
     # The step's own groups are people. A couple isn't one of them.
     figure.behind = {"couples": [one & first]}
-    return book.line("couples_with_one_pension", figure)
+    couples = book.line("couples_with_one_pension", figure)
+    # An earlier rule's verdict was read on these US records. A second figure beside it
+    # could show the few couples between the two, so the model's is never printed.
+    m5 = mark(
+        {
+            "label": "Husbands from 75 with a pension whose wife has none (a weak check)",
+            "note": (
+                "Published only. The model's figure isn't shown, and there is no "
+                "verdict. The published share counts husbands paid at the household "
+                "rate."
+            ),
+            "source": PENSIONSTAT,
+        },
+        [
+            {
+                "name": "wife_without_a_pension",
+                "published": 100 * 112_169 / 304_755,
+                "limit": None,
+                "verdict": None,
+            }
+        ],
+    )
+    return couples, m5
 
 
 def _three_groups(book, person, people):
@@ -978,11 +1139,11 @@ def pensions_report(
 
     ``person`` and ``household`` are the tables on be.family_benefits. ``starting`` and
     ``calibrated`` are each person's weight before and after calibration, in the
-    table's order. ``rates`` holds the name and value of the step's 72 rows, and
+    table's order. ``rates`` holds the name and value of the step's rate rows, and
     ``job_rates`` of the job step's 360. ``credits_off`` is the person table of the run
     pension_credits_off, ``tax_rates`` is additional_tax_rates.json, and ``alternative``
     holds the arguments of ``civil_service_alternative``. What is None isn't measured.
-    Figures for small groups are withheld, unless the report is ``internal``.
+    The marital aims and M6 give verdicts only. M5 has no figure from the model.
     ``state`` says whether the build says who is self-employed: ``who`` or ``off``. With
     ``who`` the report holds no figure from the model, unless it is ``internal``, and
     none of tax in any case.
@@ -993,7 +1154,8 @@ def pensions_report(
         "calibrated": one_per_person("The calibrated weights", calibrated, count),
         "starting": one_per_person("The starting weights", starting, count),
     }
-    pensioners, residents = published_counts(rates)
+    regional_groups = published_groups(rates)
+    pensioners, residents = group_totals(regional_groups)
     people = _people(person, who)
     book = Book(weights, "calibrated", "starting")
     first, lines, mix, more = _count_lines(book, people, pensioners, residents)
@@ -1001,7 +1163,9 @@ def pensions_report(
     marks = {name: mark(text, lines[name]) for name, text in MARKS.items()}
     if who:
         marks["K"] |= WHO_K
-    couples = _couples(book, person, people)
+    marks.update(_aims(person, people, weights["calibrated"], regional_groups))
+    couples, marks["M5"] = _couples(book, person, people)
+    marks["M6"] = {"verdict": _men_verdict(person, people, weights["calibrated"])}
     both = book.line(
         "people_with_a_pension_and_a_profit_or_loss",
         number(people.receives & people.own),
@@ -1076,6 +1240,20 @@ def pensions_report(
         "notes": [
             "Every mark uses calibrated weights. Figures at starting weights have no "
             "verdict.",
+            PENSION_AIMS,
+            PENSION_LIMITS,
+            "An aim can miss because of the age mix, changed weights or a fault.",
+            "Men share a rate within each region and age band. Published rates differ "
+            "for never married men and husbands from 65 (89.7% and 97.0%) and for "
+            "widowers and other men at 60 to 64 (51.2% and 31.6%).",
+            # With 43,437 civil-service-only pensioners at home, the possible
+            # range is about 16% to 35%. Only the published share belongs here.
+            "The Pensions Service annual statistic for 2025 (pages 26 to 28) puts "
+            "people aged 60 or 61 at 19.6% of pensioners aged 60 to 64. It includes "
+            "people abroad and the transition allowance and omits civil servants "
+            "with no other pension. The rule bars unexplained records through 61 and "
+            "counts main self-employment from 62. This needs single ages for all "
+            "schemes before it can be a mark.",
             NO_PAST_WORK,
         ],
     }
@@ -1095,7 +1273,7 @@ def main(argv=None):
         "--person": "Parquet: the person table on be.family_benefits",
         "--household": "Parquet: the household table on be.family_benefits",
         "--weights": "Parquet: person_id, starting and calibrated",
-        "--rates": "JSON: the name and value of each of the 72 pension rows",
+        "--rates": "JSON: the name and value of each pension rate row",
     }.items():
         parser.add_argument(name, type=Path, required=True, help=text)
     for name, text in {

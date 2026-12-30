@@ -1038,7 +1038,7 @@ def test_every_pay_run_still_builds_with_the_pension_step_on(
         if row["metadata"].get("precal_use")
         in (builder.PENSION_RATE_USE, builder.PENSION_BAND_USE)
     }
-    assert len(rows) == (72 + 98 if amounts else 72 + 26)
+    assert len(rows) == (138 + 98 if amounts else 138 + 26)
     runs = [*RUNS_WITH_ROWS, "no_ageing", "no_pension_receipt", "reference_pay_251"]
     for run in runs:
         documents = builder.run_documents(run)

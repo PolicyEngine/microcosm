@@ -15,21 +15,43 @@ import pytest
 
 from tools import check_be_pension_counts as check
 from tools import report_be_pensions as report
-from tools.generate_be_target_references import PENSION_AGES, pension_band_weights
+from tools.generate_be_target_references import (
+    PENSION_AGES,
+    PENSION_AIMS,
+    PENSION_COUNTS,
+    pension_band_weights,
+    pension_residents_name,
+    pension_row_pairs,
+    pensioners_name,
+)
 
 HIDDEN = "withheld"
 REGIONS, SEXES = ("BE1", "BE2", "BE3"), ("female", "male")
 BANDS = {"60_64": 60, "65_69": 65, "70_74": 70, "75_79": 75, "80_84": 80, "85_plus": 85}
 
 
-def _rates(value):
-    """The 72 rows. ``value`` gives a cell's pensioners and residents."""
+def _rates(value, *, old=False):
+    """Split each regional total into distinct rows without changing its sum."""
     rates = {}
     for region, sex, band in product(REGIONS, SEXES, BANDS):
-        cell = f"{region.lower()}__{sex}__{band}"
+        groups = {"": 1}
+        if sex == "female" and not old:
+            groups = (
+                {"__widowed": 0.25, "__all_others": 0.75}
+                if band == "60_64"
+                else {
+                    "__married": 0.5,
+                    "__never_married": 0.125,
+                    "__widowed_or_divorced": 0.375,
+                }
+            )
         pensioners, residents = value(region, sex, band)
-        rates[f"pensionstat_legal_pensioners__{cell}"] = pensioners
-        rates[f"statbel_residents_by_region_sex_pension_age__{cell}"] = residents
+        for suffix, fraction in groups.items():
+            cell = f"{region.lower()}__{sex}__{band}{suffix}"
+            rates[f"pensionstat_legal_pensioners__{cell}"] = pensioners * fraction
+            rates[f"statbel_residents_by_region_sex_pension_age__{cell}"] = (
+                residents * fraction
+            )
     return rates
 
 
@@ -766,6 +788,9 @@ def _table(people, amounts=True):
     table = pd.DataFrame(
         {
             "person_id": ids,
+            "take_up_seed": [
+                person.get("seed", id_) for id_, person in zip(ids, people, strict=True)
+            ],
             "person_household_id": [
                 person.get("home", 1_000_000 + id_)
                 for id_, person in zip(ids, people, strict=True)
@@ -862,6 +887,7 @@ def _line(found, name, line):
 
 
 def test_a_table_that_fits_passes():
+    """The 36 totals fit. The synthetic wives have a lower rate than the aim."""
     found = _report(_country())
     assert next(iter(found)) == "notice"
     assert _failed(found) == ["weights"]
@@ -869,6 +895,11 @@ def test_a_table_that_fits_passes():
         **dict.fromkeys(("H", "I", "J", "K"), "passed"),
         "widowed_women": None,
         "weights": "failed",
+        "M1": "pass",
+        "M2": "miss",
+        "M3": "not measured",
+        "M5": None,
+        "M6": "not measured",
     }
     regions = {line["name"]: line["published"] for line in found["marks"]["I"]["lines"]}
     assert regions == {
@@ -1164,6 +1195,10 @@ def test_the_public_report_of_that_state_holds_verdicts_only():
         assert shown.keys() == whole.keys()
         assert list(_verdicts(shown)) == list(_verdicts(whole))
         for name, mark in shown.items():
+            if name in ("M1", "M2", "M3", "M6"):
+                assert mark == whole[name]
+                assert not _numbers(mark)
+                continue
             for line, beside in zip(mark["lines"], whole[name]["lines"], strict=True):
                 assert line.keys() == {"name", "published", "limit", "verdict"}
                 fixed |= _numbers([beside["published"], beside["limit"]])
@@ -1286,9 +1321,8 @@ def test_what_has_no_mark():
     def model(name):
         return lines[name]["model"]
 
-    # Married women from 65: one of four has a pension.
-    assert model("married_women_from_65_with_a_pension") == pytest.approx(25)
-    assert model("of_pensioners_60_to_64_who_are_60_or_61") == pytest.approx(25)
+    assert "married_women_from_65_with_a_pension" not in lines
+    assert "of_pensioners_60_to_64_who_are_60_or_61" not in lines
     line = lines["widowed_among_men_pensioners_from_65"]
     assert (line["model"], line["published"]) == (pytest.approx(25), 11.4)
     # 2 with a loss, 2 with a profit and 6 with a job, of 13 pensioners.
@@ -1304,16 +1338,290 @@ def test_what_has_no_mark():
     months = "record_holders_with_us_payments_under_12_months"
     assert model(months) == "not measured"
     assert found["left_out_under_60"]["people"] == 40_049
-    # Separated women are married in Belgium until the divorce. Divorced ones aren't.
-    people[2]["marital"] = "separated"
-    people.append({"sex": "female", "calibrated": 100, "marital": "divorced"})
-    line = _by_name(_report(people)["without_a_mark"])[
-        "married_women_from_65_with_a_pension"
-    ]
-    assert line["model"] == pytest.approx(25)
     text = json.dumps(found)
     assert "never prints pensions by past occupation or education" in text
     assert "Civil servants rank too low" in text
+
+
+def test_count_and_report_recover_the_36_sums_and_refuse_old_names():
+    def pair(region, sex, band):
+        offset = 100 * REGIONS.index(region) + 10 * SEXES.index(sex) + BANDS[band]
+        return offset, 2 * offset + 1
+
+    rates, old = _rates(pair), _rates(pair, old=True)
+    assert (len(rates), len(old)) == (138, 72)
+    pensioners, residents = check.published_counts(rates)
+    for i, region in enumerate(REGIONS):
+        for j, sex in enumerate(SEXES):
+            for k, band in enumerate(BANDS):
+                assert (pensioners[i, j, k], residents[i, j, k]) == pair(
+                    region, sex, band
+                )
+    found = _report(_country(), rates=rates)
+    for region in REGIONS:
+        assert _line(found, "I", region)["published"] == sum(
+            pair(region, sex, band)[0] for sex in SEXES for band in BANDS
+        )
+    for sex, band in product(SEXES, BANDS):
+        count, people = map(
+            sum, zip(*(pair(region, sex, band) for region in REGIONS), strict=True)
+        )
+        assert _line(found, "J", f"{sex}__{band}")["published"] == pytest.approx(
+            100 * count / people
+        )
+    for wrong in (old, rates | old):
+        _raises("lack|unexpected pension rows", rates=wrong)
+        with pytest.raises(ValueError, match="lack|unexpected pension rows"):
+            _report(_country(), rates=wrong)
+
+
+def _women(status, paid, total, age):
+    shared = {"sex": "female", "marital": status, "age": age}
+    return [
+        {**shared, "pension": True, "calibrated": paid},
+        {**shared, "calibrated": total - paid},
+    ]
+
+
+def test_aims_use_two_age_mixes_and_disagreement_is_a_miss():
+    women = []
+    for age in (65, 70, 75, 80, 85):
+        women += _women(
+            "widowed", 0 if age == 65 else 100, 1 if age == 65 else 100, age
+        )
+        women += _women("married", 1 if age == 65 else 40, 1 if age == 65 else 100, age)
+    # At model ages the first band hardly counts. At Belgian ages it is over
+    # a tenth of widows, and a fifth of wives in these made-up rows.
+    marks = _report(women)["marks"]
+    for name in ("M1", "M2"):
+        assert "aim" in marks[name]["label"]
+        assert marks[name]["lines"] == [
+            {"name": "model_ages", "verdict": "pass"},
+            {"name": "belgian_ages", "verdict": "miss"},
+        ]
+        assert marks[name]["verdict"] == "miss"
+        assert "age mix" in marks[name]["note"]
+        assert not _numbers(marks[name])
+
+
+def test_m1_uses_the_age_mix_of_widows_alone():
+    women = []
+    for age in (65, 70, 75, 80, 85):
+        women += _women("widowed", 50 if age == 65 else 100, 100, age)
+    # The first band has 43,456 of the 432,833 widows. Half of them missing
+    # costs 5 points at Belgian ages, compared with 10 at model ages.
+    mark = _report(women)["marks"]["M1"]
+    assert [line["verdict"] for line in mark["lines"]] == ["miss", "pass"]
+    assert mark["verdict"] == "miss"
+
+
+@pytest.mark.parametrize(("short", "verdict"), [(5, "pass"), (5.0001, "miss")])
+def test_m1_uses_the_exact_published_fraction(short, verdict):
+    women = []
+    for age in (65, 70, 75, 80, 85):
+        women += _women("widowed", 423_443 - short * 432_833 / 100, 432_833, age)
+    mark = _report(women)["marks"]["M1"]
+    assert [line["verdict"] for line in mark["lines"]] == [verdict, verdict]
+    assert mark["verdict"] == verdict
+
+
+def test_m2_counts_separated_wives_and_reads_the_married_rows():
+    women = []
+    rates = _step_rates()
+    for age in (65, 70, 75, 80, 85):
+        women += _women("married", 50, 50, age)
+        women += _women("separated", 0, 50, age)
+        women += _women("divorced", 0, 1000, age)
+    # Change only the benchmark for wives to 45%. Exactly 5 points passes.
+    for name in rates:
+        if name.startswith("pensionstat_") and name.endswith("__married"):
+            rates[name] *= 45 / 40
+    mark = _report(women, rates=rates)["marks"]["M2"]
+    assert [line["verdict"] for line in mark["lines"]] == ["pass", "pass"]
+    assert mark["verdict"] == "pass"
+    assert _report(women)["marks"]["M2"]["verdict"] == "miss"
+
+
+@pytest.mark.parametrize(("paid", "verdict"), [(50, "pass"), (51, "miss")])
+def test_m3_counts_different_widows_through_64_only(paid, verdict):
+    women = [
+        {"sex": "female", "age": 64, "marital": "widowed", "pension": i < paid}
+        for i in range(100)
+    ]
+    women += _women("widowed", 0, 10_000, 65)
+    women += _women("divorced", 10_000, 10_000, 63)
+    marks = _report(women)["marks"]
+    assert "aim" in marks["M3"]["label"]
+    assert marks["M3"]["verdict"] == verdict
+    assert not _numbers(marks["M3"])
+    assert marks["M1"]["lines"][0]["verdict"] == "miss"
+    women[99]["seed"] = 99
+    assert _report(women)["marks"]["M3"]["verdict"] == "not measured"
+
+
+def test_m3_uses_its_own_rows_and_calibrated_weights():
+    women = [
+        {
+            "sex": "female",
+            "age": 60,
+            "marital": "widowed",
+            "pension": i < 50,
+            "calibrated": 4 if i < 50 else 1,
+        }
+        for i in range(100)
+    ]
+    rates = _step_rates()
+    for name in rates:
+        if name.startswith("pensionstat_") and name.endswith("__widowed"):
+            rates[name] *= 2
+    assert _report(women, rates=rates)["marks"]["M3"]["verdict"] == "pass"
+    assert _report(women)["marks"]["M3"]["verdict"] == "miss"
+
+
+@pytest.mark.parametrize("who", [False, True])
+@pytest.mark.parametrize("internal", [False, True])
+def test_neither_protected_share_is_ever_printed(who, internal):
+    people = _women("separated", 7, 43, 70) + _women("widowed", 5, 9, 70)
+    people += [
+        {"age": 61, "pension": True, "calibrated": 11},
+        {"age": 62, "pension": True, "calibrated": 36},
+    ]
+    given = {"state": "who", "change": _main_work(people)} if who else {}
+    found = _report(people, internal=internal, **given)
+    text = json.dumps(found)
+    assert "married_women_from_65_with_a_pension" not in text
+    assert "of_pensioners_60_to_64_who_are_60_or_61" not in text
+    for hidden in (100 * 7 / 43, 100 * 11 / 47):
+        assert not np.isclose(list(_numbers(found)), hidden).any()
+    assert "19.6%" in text
+    assert PENSION_AIMS in found["notes"]
+    assert "us_pension_" not in PENSION_AIMS
+    assert "untested" in text and "mark M4, missed" in text
+    assert "mostly an aim" in found["marks"]["I"]["label"]
+    assert "-7.0%" in text and "+2.7%" in text
+
+
+@pytest.mark.parametrize("internal", [False, True])
+def test_m5_gives_the_published_share_only(internal):
+    people = []
+    for i in range(2_000):
+        common = {"home": i + 1, "calibrated": 1 if i < 1000 else 3}
+        people += [
+            {**common, "age": 75, "pension": True, "partner": 2 * i + 2},
+            {
+                **common,
+                "age": 64,
+                "sex": "female",
+                "pension": i >= 1000,
+                "partner": 2 * i + 1,
+            },
+        ]
+    found = _report(people, internal=internal)["marks"]["M5"]
+    assert found["verdict"] is None and "weak check" in found["label"]
+    assert found["lines"] == [
+        {
+            "name": "wife_without_a_pension",
+            "published": pytest.approx(100 * 112_169 / 304_755),
+            "limit": None,
+            "verdict": None,
+        }
+    ]
+
+
+def test_the_aims_read_belgiums_own_counts():
+    """The published shares, typed: 72.4987% of wives and 79.3420% of young widows."""
+    rates = {}
+    for region, sex, (band, *_), group in pension_row_pairs():
+        pairs = [PENSION_COUNTS[region, sex, band][code - 1] for code in group.codes]
+        paid, people = map(sum, zip(*pairs, strict=True))
+        key = region, sex, band, group.name
+        rates[pensioners_name(*key)] = paid
+        rates[pension_residents_name(*key)] = people
+
+    def marks(wives, widows):
+        women = [
+            row
+            for age in (65, 70, 75, 80, 85)
+            for row in _women("married", wives, 100, age)
+        ]
+        # Nobody under 65 belongs in M1 or M2, and nobody from 65 in M3.
+        women += _women("married", 0, 1e6, 64) + _women("widowed", 97.8, 100, 65)
+        women += [
+            {"sex": "female", "marital": "widowed", "age": 64, "calibrated": weight}
+            | {"pension": paid}
+            for paid, weight in ((True, widows), (False, 100 - widows))
+            for _ in range(50)
+        ]
+        return _report(women, rates=rates)["marks"]
+
+    for wives, verdict in ((67.49, "miss"), (67.51, "pass"), (77.49, "pass")):
+        assert marks(wives, 80)["M2"]["verdict"] == verdict
+    assert marks(77.51, 80)["M2"]["verdict"] == "miss"
+    for widows, verdict in ((69.34, "miss"), (69.35, "pass"), (89.34, "pass")):
+        assert marks(72, widows)["M3"]["verdict"] == verdict
+    found = marks(72, 89.35)
+    assert found["M3"]["verdict"] == "miss"
+    assert "97.8%" in found["M1"]["passes_if"] and "72.5%" in found["M2"]["passes_if"]
+    assert "79.3%" in found["M3"]["passes_if"]
+    # M1 sees 97.8% at 65 and nobody older, so its second reading is missing.
+    assert [line["verdict"] for line in found["M1"]["lines"]] == [
+        "pass",
+        "not measured",
+    ]
+    assert found["M1"]["verdict"] == "not measured"
+
+
+@pytest.mark.parametrize("lost", ["column", "value"])
+def test_the_report_needs_everybodys_seed(lost):
+    def change(person):
+        if lost == "column":
+            del person["take_up_seed"]
+        else:
+            person["take_up_seed"] = person["take_up_seed"].astype("Int64")
+            person.loc[0, "take_up_seed"] = pd.NA
+
+    with pytest.raises(ValueError, match="everybody's take_up_seed"):
+        _report([{"pension": True}, {}], change=change)
+
+
+@pytest.mark.parametrize(
+    ("share", "verdict"),
+    [(90.4299, "miss"), (90.43, "pass"), (96.43, "pass"), (96.4301, "miss")],
+)
+def test_m6_includes_the_limits_and_never_shows_a_number(share, verdict):
+    people = [
+        {
+            "marital": "never_married",
+            "pension": i < 500,
+            "age": 65,
+            "calibrated": share if i < 500 else 100 - share,
+        }
+        for i in range(1000)
+    ]
+    people += [{"marital": "separated", "pension": True, "age": 65}]
+    people += [{"marital": "never_married", "age": 64, "calibrated": 1e6}]
+    for who, internal in product((False, True), repeat=2):
+        given = {"state": "who", "change": _main_work(people)} if who else {}
+        found = _report(people, internal=internal, **given)
+        assert found["marks"]["M6"] == {"verdict": verdict}
+    people[999]["seed"] = 999
+    assert _report(people)["marks"]["M6"] == {"verdict": "not measured"}
+
+
+@pytest.mark.parametrize("other", [{"age": 70}, {"region": "BE3"}])
+def test_m6_subtracts_all_mens_rate_in_the_same_region_and_band(other):
+    # Never married men have 90%, against 95% including divorced men.
+    # Husbands elsewhere have 100% against 100%. The adjusted gap is -5.
+    people = [
+        {"marital": "never_married", "age": 65, "pension": i < 900} for i in range(1000)
+    ]
+    people += [
+        {"marital": "divorced", "age": 69, "pension": True, "calibrated": 1000},
+        {"age": 65, "pension": True, **other},
+    ]
+    assert _report(people)["marks"]["M6"] == {"verdict": "pass"}
+    people[-2]["sex"] = "female"
+    assert _report(people)["marks"]["M6"] == {"verdict": "miss"}
 
 
 def test_the_three_groups_of_self_employed_people():
@@ -1952,6 +2260,7 @@ def _set(column, value, row=0):
     [
         (_set("region_nuts1", "x"), "unknown region or sex"),
         (_set("sex", "x"), "unknown region or sex"),
+        (_set("legal_marital_status", "x"), "unknown legal_marital_status"),
         (
             _set("us_pension_record", "disability"),
             "Some people have an unknown us_pension",

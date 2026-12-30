@@ -45,6 +45,7 @@ import re
 from collections import Counter
 from fractions import Fraction
 from pathlib import Path
+from typing import NamedTuple
 
 from microcosm.build.ledger_artifact import (
     LexicalFloat,
@@ -520,13 +521,8 @@ JOB_SENTENCE = (
     "ends of 2025, by region, sex and age, and Statbel's residents on 1 January 2025. "
     "be.jobs.choose reads them before calibration, and only when all are active."
 )
-# The pension step's rows (be.pensions.*). The package holds none of them: the functions
-# below run on made-up facts in the tests, and build_reference_documents doesn't call
-# them. The labels follow Chronicle's packages sfpd/legal_pension_caseload_2025 and
-# sfpd/pension_amount_bands_2025, and the feed audit in test_be_target_references checks
-# each one against the pinned feed. The feed holds the counts, the residents and the
-# bands by sex. pension_band_references still refuses its bands: the Pensions Service
-# prints fewer than 26 for some careers.
+# The rate rows wait for Statbel's marital breakdown. The amount rows still wait
+# for complete bands from the Pensions Service.
 PENSIONER_RECORD_SET = "pensionstat.2025.gepensioneerden"
 PENSIONER_MEASURE = "aantal"
 PENSIONER_PERIOD = {"type": "month", "value": "2025-01"}
@@ -543,14 +539,28 @@ PENSIONER_HOMES = {
     "BE2": "VLA",
     "BE3": "WAL",
 }
-# The four dimensions that every row adds up, with every value that they may take.
+PENSIONER_STATUS = "pensionstat.burgerlijke_staat"
+PENSION_RESIDENT_SET = (
+    f"{STATBEL_POPULATION.format(year=POLICY_YEAR)}_marital_status_60_plus"
+)
+PENSION_RESIDENT_STATUS = "statbel.marital_status"
+
+
+class PensionStatus(NamedTuple):
+    label: str
+    code: int
+    values: tuple[str, ...]
+
+
+# A separation leaves the marriage in force until divorce.
+PENSION_STATUSES = {
+    "never_married": PensionStatus("Ongehuwd", 1, ("never_married",)),
+    "married": PensionStatus("Gehuwd", 2, ("married", "separated")),
+    "widowed": PensionStatus("Weduwnaar/Weduwe", 3, ("widowed",)),
+    "divorced": PensionStatus("Gescheiden", 4, ("divorced",)),
+}
 PENSIONER_ROSTERS = {
-    "pensionstat.burgerlijke_staat": (
-        "Gehuwd",
-        "Gescheiden",
-        "Ongehuwd",
-        "Weduwnaar/Weduwe",
-    ),
+    PENSIONER_STATUS: tuple(status.label for status in PENSION_STATUSES.values()),
     "pensionstat.nationaliteit": ("BE", "EU", "N-EU"),
     "pensionstat.pensioentype": ("OP", "RP", "RP_OP"),
     PENSIONER_SCHEME: (
@@ -574,17 +584,260 @@ PENSION_AGES = (
     ("80_84", ("f) 80-84",), 80, 85),
     ("85_plus", ("g) 85-89", "h) >=90"), 85, None),
 )
+
+
+class PensionGroup(NamedTuple):
+    name: str
+    statuses: tuple[str, ...]
+    national: bool = False
+
+    @property
+    def values(self):
+        return [v for key in self.statuses for v in PENSION_STATUSES[key].values]
+
+    @property
+    def labels(self):
+        return [PENSION_STATUSES[key].label for key in self.statuses]
+
+    @property
+    def codes(self):
+        return [PENSION_STATUSES[key].code for key in self.statuses]
+
+
+PENSION_GROUPS = {
+    "female": {
+        60: (
+            PensionGroup("widowed", ("widowed",)),
+            PensionGroup("all_others", ("never_married", "married", "divorced")),
+        ),
+        65: (
+            PensionGroup("married", ("married",)),
+            PensionGroup("never_married", ("never_married",), national=True),
+            PensionGroup("widowed_or_divorced", ("widowed", "divorced")),
+        ),
+    },
+    "male": {60: (PensionGroup("", tuple(PENSION_STATUSES)),)},
+}
+
+
+def pension_groups():
+    """The choice order is fixed, even when several regions share one choice."""
+    for sex, starts in PENSION_GROUPS.items():
+        for age in PENSION_AGES:
+            first = max(start for start in starts if start <= age[2])
+            for group in starts[first]:
+                yield sex, age, group
+
+
+# January 2025. PensionStat pensioners and Statbel residents in code order
+# (never married, married, widowed, divorced). Check before grouping, so that
+# offsetting revisions in the same row cannot pass unnoticed.
+PENSION_COUNTS = {
+    ("BE1", "female", "60_64"): ((619, 7709), (1293, 13797), (1248, 2135), (741, 7182)),
+    ("BE1", "female", "65_69"): (
+        (3765, 5067),
+        (7189, 10880),
+        (3004, 3277),
+        (5883, 6263),
+    ),
+    ("BE1", "female", "70_74"): (
+        (2469, 3437),
+        (5559, 8462),
+        (4037, 4459),
+        (4920, 5307),
+    ),
+    ("BE1", "female", "75_79"): (
+        (1762, 2485),
+        (4125, 6392),
+        (4873, 5515),
+        (3928, 4237),
+    ),
+    ("BE1", "female", "80_84"): (
+        (1001, 1460),
+        (2109, 3529),
+        (4819, 5480),
+        (2413, 2626),
+    ),
+    ("BE1", "female", "85_plus"): (
+        (1119, 1575),
+        (1202, 2228),
+        (10271, 11126),
+        (2158, 2317),
+    ),
+    ("BE1", "male", "60_64"): ((619, 7707), (1569, 16872), (140, 481), (565, 5305)),
+    ("BE1", "male", "65_69"): ((3657, 4472), (11096, 12818), (576, 616), (4062, 4347)),
+    ("BE1", "male", "70_74"): ((2129, 2583), (9218, 10445), (814, 853), (3138, 3288)),
+    ("BE1", "male", "75_79"): ((1199, 1463), (7184, 8124), (1011, 1093), (2231, 2362)),
+    ("BE1", "male", "80_84"): ((570, 711), (4675, 5324), (1106, 1171), (1164, 1241)),
+    ("BE1", "male", "85_plus"): ((408, 543), (3751, 4234), (2306, 2440), (744, 801)),
+    ("BE2", "female", "60_64"): (
+        (4444, 21975),
+        (43417, 148321),
+        (11812, 14415),
+        (13577, 49766),
+    ),
+    ("BE2", "female", "65_69"): (
+        (12150, 14698),
+        (111509, 132662),
+        (22992, 23389),
+        (39631, 40477),
+    ),
+    ("BE2", "female", "70_74"): (
+        (7491, 9520),
+        (83350, 109087),
+        (32122, 32791),
+        (28490, 28985),
+    ),
+    ("BE2", "female", "75_79"): (
+        (4643, 6115),
+        (58297, 86502),
+        (45454, 46320),
+        (18587, 18954),
+    ),
+    ("BE2", "female", "80_84"): (
+        (3110, 3894),
+        (27209, 46959),
+        (49661, 50510),
+        (9531, 9747),
+    ),
+    ("BE2", "female", "85_plus"): (
+        (5750, 6652),
+        (14645, 29197),
+        (103089, 103978),
+        (7234, 7397),
+    ),
+    ("BE2", "male", "60_64"): (
+        (8695, 33435),
+        (58632, 153235),
+        (2624, 4646),
+        (16031, 44438),
+    ),
+    ("BE2", "male", "65_69"): (
+        (18839, 20746),
+        (138329, 141662),
+        (7278, 7380),
+        (35097, 35842),
+    ),
+    ("BE2", "male", "70_74"): (
+        (11086, 12118),
+        (119192, 121385),
+        (10498, 10590),
+        (24218, 24614),
+    ),
+    ("BE2", "male", "75_79"): (
+        (6954, 7764),
+        (99034, 101015),
+        (14615, 14778),
+        (14778, 15071),
+    ),
+    ("BE2", "male", "80_84"): (
+        (3421, 3795),
+        (60023, 61330),
+        (14734, 14868),
+        (6632, 6803),
+    ),
+    ("BE2", "male", "85_plus"): (
+        (3125, 3442),
+        (46402, 47350),
+        (29504, 29399),
+        (3767, 3865),
+    ),
+    ("BE3", "female", "60_64"): (
+        (2712, 15605),
+        (14460, 64931),
+        (8429, 10534),
+        (7375, 33185),
+    ),
+    ("BE3", "female", "65_69"): (
+        (8493, 10023),
+        (47838, 59633),
+        (16447, 16790),
+        (27852, 28571),
+    ),
+    ("BE3", "female", "70_74"): (
+        (5181, 6358),
+        (36948, 49724),
+        (22492, 22993),
+        (20975, 21499),
+    ),
+    ("BE3", "female", "75_79"): (
+        (3269, 3985),
+        (26327, 37827),
+        (29126, 29716),
+        (14815, 15204),
+    ),
+    ("BE3", "female", "80_84"): (
+        (1611, 2044),
+        (10212, 16481),
+        (25936, 26509),
+        (6609, 6824),
+    ),
+    ("BE3", "female", "85_plus"): (
+        (2157, 2641),
+        (5104, 9583),
+        (49120, 49980),
+        (5185, 5376),
+    ),
+    ("BE3", "male", "60_64"): (
+        (4160, 20939),
+        (20750, 67023),
+        (1315, 2837),
+        (8280, 28561),
+    ),
+    ("BE3", "male", "65_69"): (
+        (11239, 12392),
+        (61182, 63452),
+        (4459, 4519),
+        (23221, 23808),
+    ),
+    ("BE3", "male", "70_74"): (
+        (6271, 6856),
+        (54355, 56164),
+        (6230, 6322),
+        (16537, 16869),
+    ),
+    ("BE3", "male", "75_79"): (
+        (3441, 3761),
+        (44524, 45910),
+        (8029, 8144),
+        (10465, 10706),
+    ),
+    ("BE3", "male", "80_84"): (
+        (1395, 1524),
+        (22422, 23184),
+        (6426, 6543),
+        (4041, 4140),
+    ),
+    ("BE3", "male", "85_plus"): (
+        (1118, 1267),
+        (16740, 17292),
+        (11539, 11583),
+        (2367, 2416),
+    ),
+}
+PENSION_AIMS = (
+    "Women's pension rates follow Belgium's published rates by marital status. "
+    "So the shares of widows and of married women with a pension are aims, not tests. "
+    "US records only order people inside a cell, and nothing shows that they say "
+    "more about marriage than chance does."
+)
+PENSION_LIMITS = (
+    "An earlier rule did no better on wives and widows than chance (mark M4, missed). "
+    "Mark M6 can test the order among men from 65, and nothing else about marriage. "
+    "Couples and women's rates by marital status remain untested."
+)
 PENSIONERS_CONTRACT = "pensionstat_legal_pensioners"
 PENSION_RESIDENTS_CONTRACT = "statbel_residents_by_region_sex_pension_age"
 PENSION_BAND_CONTRACT = "sfpd_legal_pension_band"
 PENSION_STEP_LABELS = {
     PENSIONERS_CONTRACT: (
         "PensionStat pensioners living in Belgium in January 2025, by region of "
-        "residence, sex and age (pension rates, above the line)"
+        "residence, sex and age, and for women by marital status (pension rates, "
+        "above the line)"
     ),
     PENSION_RESIDENTS_CONTRACT: (
-        "Statbel residents on 1 January 2025 by region, sex and age (pension rates, "
-        "below the line)"
+        "Statbel residents on 1 January 2025 by region, sex and age, and for women "
+        "by marital status (pension rates, below the line)"
     ),
     PENSION_BAND_CONTRACT: (
         "Pensioners in January 2025 by sex and gross monthly amount, reshaped from "
@@ -595,7 +848,7 @@ PENSION_RATE_USE = "pension_receipt_rate"
 PENSION_BAND_USE = "quantile_surface:legal_pensions"
 PENSION_STEP_STATUS = "requires_pension_step_release"
 PENSION_RATE_REASON = (
-    "The pension step is off. be.pensions.choose reads this row only when all 72 rows "
+    "The pension step is off. be.pensions.choose reads this row only when all rate rows "
     "of the step are active and none is exempt. Turning them on needs an independent "
     "review of the rows."
 )
@@ -2745,16 +2998,26 @@ def add_job_references(precal, labels, description, inventory):
     return [*precal, *rows], {**labels, **job_labels}, description + JOB_SENTENCE
 
 
-def pensioners_name(region, sex, band):
-    """The row that counts one cell's pensioners."""
+def pension_cell_name(region, sex, band, group):
+    suffix = f"__{group}" if group else ""
+    return f"{region.lower()}__{sex}__{band}{suffix}"
 
-    return f"{PENSIONERS_CONTRACT}__{region.lower()}__{sex}__{band}"
+
+def pensioners_name(region, sex, band, group):
+    return f"{PENSIONERS_CONTRACT}__{pension_cell_name(region, sex, band, group)}"
 
 
-def pension_residents_name(region, sex, band):
-    """The row that counts one cell's residents, for the pension rate."""
+def pension_residents_name(region, sex, band, group):
+    return (
+        f"{PENSION_RESIDENTS_CONTRACT}__{pension_cell_name(region, sex, band, group)}"
+    )
 
-    return f"{PENSION_RESIDENTS_CONTRACT}__{region.lower()}__{sex}__{band}"
+
+def pension_row_pairs():
+    """Even a national cell reads separate rows for the three regions."""
+    for sex, age, group in pension_groups():
+        for region in REGIONS:
+            yield region, sex, age, group
 
 
 def pension_band_name(sex, index):
@@ -2773,7 +3036,7 @@ def _roster(values):
 
 
 def _pensioners(inventory):
-    """PensionStat's published counts by region, sex and age, for people from 60.
+    """PensionStat's counts from 60 by region, sex, age and marital status.
 
     Not every combination is published, so this can't tell a combination that is
     missing from one that nobody is in. It refuses a cell without any fact, and a
@@ -2783,6 +3046,7 @@ def _pensioners(inventory):
     regions = {home: region for region, home in PENSIONER_HOMES.items()}
     sexes = {label: sex for sex, label in PENSIONER_SEXES.items()}
     bands = {label: band for band, labels, *_ in PENSION_AGES for label in labels}
+    statuses = {status.label: key for key, status in PENSION_STATUSES.items()}
     names = {PENSIONER_SEX, PENSIONER_HOME, PENSIONER_AGE_CLASS, *PENSIONER_ROSTERS}
     cells, seen = {}, set()
     for fact in inventory.cells(PENSIONER_RECORD_SET, measure=PENSIONER_MEASURE):
@@ -2822,23 +3086,27 @@ def _pensioners(inventory):
                 f"PensionStat's {dict(place)} isn't an observed count of persons in "
                 f"{region} in January 2025."
             )
-        cells.setdefault((region, sexes[read[PENSIONER_SEX]], band), []).append(fact)
+        key = region, sexes[read[PENSIONER_SEX]], band, statuses[read[PENSIONER_STATUS]]
+        cells.setdefault(key, []).append(fact)
     missing = [
         cell
         for cell in itertools.product(
-            REGIONS, PENSIONER_SEXES, [band for band, *_ in PENSION_AGES]
+            REGIONS,
+            PENSIONER_SEXES,
+            [band for band, *_ in PENSION_AGES],
+            PENSION_STATUSES,
         )
         if cell not in cells
     ]
     if missing:
         raise ValueError(
-            f"No fact in {PENSIONER_RECORD_SET} matches {len(missing)} of the 36 "
+            f"No fact in {PENSIONER_RECORD_SET} matches {len(missing)} of the 144 "
             f"pension cells: {missing[:3]}."
         )
     return cells
 
 
-def _pensioner_selector(inventory, facts, sex, home, classes):
+def _pensioner_selector(inventory, facts, sex, home, classes, group):
     """One selector for a cell's published combinations, and for no other fact.
 
     ``_member_selector`` refuses a roster product larger than its members, which this
@@ -2854,6 +3122,7 @@ def _pensioner_selector(inventory, facts, sex, home, classes):
                 PENSIONER_HOME: home,
                 PENSIONER_AGE_CLASS: _roster(classes),
                 **{name: _roster(values) for name, values in PENSIONER_ROSTERS.items()},
+                PENSIONER_STATUS: _roster(group.labels),
             }.items()
         )
     )
@@ -2868,10 +3137,57 @@ def _pensioner_selector(inventory, facts, sex, home, classes):
     return selector
 
 
-def pension_rate_references(inventory):
-    """The pension step's 72 rows: pensioners and residents, in 36 cells each."""
+def _pension_residents(inventory):
+    """No rows until the breakdown arrives. Then require it in full."""
+    facts = inventory.cells(PENSION_RESIDENT_SET)
+    if not facts:
+        return {}
+    residents = {}
+    for region, sex, (band, *_) in itertools.product(
+        REGIONS, PENSIONER_SEXES, PENSION_AGES
+    ):
+        dimensions = {"person.age_band": band, "person.sex": sex}
+        args = {"measure": "people", "geography": region, "period": POLICY_YEAR}
+        total = inventory.one(
+            f"{STATBEL_POPULATION.format(year=POLICY_YEAR)}_60_plus",
+            dimensions=dimensions,
+            **args,
+        )
+        parts = []
+        for key, status in PENSION_STATUSES.items():
+            fact = inventory.one(
+                PENSION_RESIDENT_SET,
+                dimensions={**dimensions, PENSION_RESIDENT_STATUS: status.code},
+                **args,
+            )
+            residents[region, sex, band, key] = fact
+            parts.append(fact)
+        if not all(_observed_people(f, "calendar_year") for f in [total, *parts]):
+            raise ValueError(
+                f"Statbel's residents {region} {sex} {band} aren't an observed count "
+                "of persons."
+            )
+        if sum(map(_value, parts)) != _value(total):
+            raise ValueError(
+                f"Statbel's four counts for {region} {sex} {band} don't add up "
+                "to the published population."
+            )
+    if len(facts) != len(residents):
+        raise ValueError(f"Unexpected facts in {PENSION_RESIDENT_SET}.")
+    return residents
 
+
+def pension_rate_references(inventory):
+    """One pair of rows for each regional group, all parked."""
+    residents = _pension_residents(inventory)
+    if not residents:
+        return []
     pensioners = _pensioners(inventory)
+    for key, fact in residents.items():
+        region, sex, band, status = key
+        expected = PENSION_COUNTS[region, sex, band][PENSION_STATUSES[status].code - 1]
+        if (sum(map(_value, pensioners[key])), _value(fact)) != expected:
+            raise ValueError(f"The published pension counts changed for {key}.")
     shared = {
         "entity": "person",
         "measure": "people",
@@ -2883,22 +3199,24 @@ def pension_rate_references(inventory):
         "measure_kind": "prepared_column",
         "reason": PENSION_RATE_REASON,
     }
-    cells = list(itertools.product(REGIONS, PENSIONER_SEXES, PENSION_AGES))
     rows = []
-    for region, sex, (band, classes, *_) in cells:
-        facts = pensioners[region, sex, band]
+    for region, sex, (band, classes, *_), group in pension_row_pairs():
+        keys = [(region, sex, band, key) for key in group.statuses]
+        facts = [fact for key in keys for fact in pensioners[key]]
         row = _reference(
             facts[0],
-            name=pensioners_name(region, sex, band),
+            name=pensioners_name(region, sex, band, group.name),
             contract=PENSIONERS_CONTRACT,
             category="sfpd.pension_recipients",
             **shared,
         )
         row["ledger_selector"] = _pensioner_selector(
-            inventory, facts, sex, PENSIONER_HOMES[region], classes
+            inventory, facts, sex, PENSIONER_HOMES[region], classes, group
         )
-        row["value_operation"] = "sum"
-        row["expected_member_count"] = len(facts)
+        if len(facts) > 1:
+            row["value_operation"] = "sum"
+            row["expected_member_count"] = len(facts)
+        row["period_match_policy"] = "exact"
         row["metadata"].update(
             {
                 "precal_use": PENSION_RATE_USE,
@@ -2909,22 +3227,9 @@ def pension_rate_references(inventory):
             }
         )
         rows.append(row)
-    for region, sex, (band, *_) in cells:
-        fact = inventory.one(
-            f"{STATBEL_POPULATION.format(year=POLICY_YEAR)}_60_plus",
-            measure="people",
-            geography=region,
-            period=POLICY_YEAR,
-            dimensions={"person.age_band": band, "person.sex": sex},
-        )
-        if not _observed_people(fact, "calendar_year"):
-            raise ValueError(
-                f"Statbel's residents {region} {sex} {band} aren't an observed count "
-                "of persons."
-            )
-        row = _reference(
-            fact,
-            name=pension_residents_name(region, sex, band),
+        row = _job_row(
+            [residents[key] for key in keys],
+            name=pension_residents_name(region, sex, band, group.name),
             contract=PENSION_RESIDENTS_CONTRACT,
             category="statbel.demography",
             **shared,
@@ -2939,16 +3244,26 @@ def pension_rate_references(inventory):
             }
         )
         rows.append(row)
-    for row in rows:
-        row["period_match_policy"] = "exact"
     return rows
+
+
+def add_pension_references(precal, labels, description, inventory):
+    rows = pension_rate_references(inventory)
+    if not rows:
+        return precal, labels, description
+    contracts = (PENSIONERS_CONTRACT, PENSION_RESIDENTS_CONTRACT)
+    return (
+        [*precal, *rows],
+        {**labels, **{key: PENSION_STEP_LABELS[key] for key in contracts}},
+        f"{description} {PENSION_AIMS} {PENSION_LIMITS}",
+    )
 
 
 def pension_scheme_counts(inventory):
     """Pensioners from 60 in Belgium by sex: without, and with, a civil-service pension."""
 
     counts = {sex: [Fraction(), Fraction()] for sex in PENSIONER_SEXES}
-    for (_, sex, _), facts in _pensioners(inventory).items():
+    for (_, sex, _, _), facts in _pensioners(inventory).items():
         for fact in facts:
             scheme = fact["dimensions"][PENSIONER_SCHEME]
             counts[sex][CIVIL_SERVICE in scheme.split("_")] += _value(fact)
@@ -6230,6 +6545,9 @@ def build_reference_documents(artifact, *, package_dir=SPEC, feed_pin=None):
             precal_operations,
             self_rows,
         )
+    )
+    precal, precal_labels, description["precal"] = add_pension_references(
+        precal, precal_labels, description["precal"], inventory
     )
     for reference_set, rows, labels, operations in (
         (

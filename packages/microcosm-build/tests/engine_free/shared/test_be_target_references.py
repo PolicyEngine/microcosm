@@ -4492,7 +4492,7 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
 
 
 def test_the_pension_steps_labels_are_the_feeds(artifact):
-    """The package holds none of the step's rows, so no other test reads these."""
+    """Audit PensionStat even before the marital breakdown reaches the feed."""
 
     inventory = generator.Inventory(artifact.facts)
     facts = inventory.cells(
@@ -4518,8 +4518,49 @@ def test_the_pension_steps_labels_are_the_feeds(artifact):
     }
     schemes = printed[generator.PENSIONER_SCHEME]
     assert generator.CIVIL_SERVICE in schemes
-    # The rate rows check each label's region, and Statbel's residents from 60.
-    assert len(generator.pension_rate_references(inventory)) == 72
+    cells = generator._pensioners(inventory)
+    assert len(cells) == 144
+    assert sum(map(len, cells.values())) == 3_878
+    for (region, sex, band, status), members in cells.items():
+        code = generator.PENSION_STATUSES[status].code
+        expected, _ = generator.PENSION_COUNTS[region, sex, band][code - 1]
+        assert sum(map(generator._value, members)) == expected
+    # Until the new facts arrive, still audit every old resident count.
+    for region, sex, (band, *_) in itertools.product(
+        generator.REGIONS, generator.PENSIONER_SEXES, generator.PENSION_AGES
+    ):
+        total = inventory.one(
+            "statbel.population_structure.cy2025.people.by_nuts1_age_sex_60_plus",
+            geography=region,
+            period=2025,
+            measure="people",
+            dimensions={"person.age_band": band, "person.sex": sex},
+        )
+        assert generator._observed_people(total, "calendar_year")
+        counts = generator.PENSION_COUNTS[region, sex, band]
+        assert generator._value(total) == sum(people for _, people in counts)
+    breakdown = inventory.cells(
+        "statbel.population_structure.cy2025.people.by_nuts1_age_sex_marital_status_60_plus"
+    )
+    assert len(breakdown) in (0, 144)
+    # A breakdown under another name would leave the step without rows, unseen.
+    assert not [
+        fact["aggregate_fact_key"]
+        for fact in artifact.facts
+        if fact["layout"]["record_set_id"].endswith("marital_status_60_plus")
+        and fact not in breakdown
+    ]
+    # The rows' own selectors, also while the residents are missing.
+    for region, sex, (band, classes, *_), group in generator.pension_row_pairs():
+        members = [
+            fact for key in group.statuses for fact in cells[region, sex, band, key]
+        ]
+        generator._pensioner_selector(
+            inventory, members, sex, generator.PENSIONER_HOMES[region], classes, group
+        )
+    assert len(generator.pension_rate_references(inventory)) == (
+        138 if breakdown else 0
+    )
 
     bands = [
         fact["dimensions"]
