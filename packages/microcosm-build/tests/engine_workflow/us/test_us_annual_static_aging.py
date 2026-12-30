@@ -667,7 +667,23 @@ def test_part_receipt(part_projection):
         "fsla_overtime_premium": "employment_income_before_lsr",
         "long_term_capital_gains_on_collectibles": "long_term_capital_gains_before_response",
     }
-    assert receipt["base_rows_part_exceeds_whole"] == {
+    assert receipt["base_rows_part_outside_whole"] == {
         "fsla_overtime_premium": 0,
-        "long_term_capital_gains_on_collectibles": 1,
+        "long_term_capital_gains_on_collectibles": 0,
     }
+
+
+def test_rows_outside_their_whole():
+    """Only the last three count. A net loss without a part doesn't."""
+    part = pd.Series([0.0, 0.0, 50.0, -25.0, 120.0, -60.0, 30.0], dtype=np.float32)
+    whole = pd.Series([-5000.0, 10.0, 100.0, -50.0, 100.0, -50.0, -10.0])
+    assert [annual._outside_whole(part[[i]], whole[[i]]) for i in range(len(part))] == [
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+    ]
+    assert annual._outside_whole(part, whole) == 3

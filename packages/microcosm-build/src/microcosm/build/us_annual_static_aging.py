@@ -1600,6 +1600,13 @@ PART_TO_WHOLE = {
 }
 
 
+def _outside_whole(part: pd.Series, whole: pd.Series) -> int:
+    """Rows whose part, not zero, is larger than the whole or has its other sign."""
+    part, whole = part.to_numpy(dtype=float), whole.to_numpy(dtype=float)
+    beyond = (np.abs(part) > np.abs(whole)) | (np.sign(part) != np.sign(whole))
+    return int(((part != 0) & beyond).sum())
+
+
 def _part_columns(person: pd.DataFrame, mapping: Mapping[str, str]) -> dict[str, str]:
     pairs = {}
     for part, whole in PART_TO_WHOLE.items():
@@ -2392,8 +2399,8 @@ def build_annual_static_aging(
     )
     benefits = _benefit_columns(frame.person, mapping, local=local)
     part_to_whole = _part_columns(frame.person, mapping)
-    excess_rows = {
-        part: int((frame.person[part] > frame.person[whole]).sum())
+    outside_rows = {
+        part: _outside_whole(frame.person[part], frame.person[whole])
         for part, whole in part_to_whole.items()
     }
     independent = {
@@ -2601,7 +2608,7 @@ def build_annual_static_aging(
                     "base_year": base_year,
                     "column_series": mapping,
                     "part_to_whole": part_to_whole,
-                    "base_rows_part_exceeds_whole": excess_rows,
+                    "base_rows_part_outside_whole": outside_rows,
                     "totals": totals,
                     "indices": indices,
                     "factors": _factor_record(factors),
