@@ -1,0 +1,33 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  speed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        us: ["policyengine-us==2.247.2 policyengine-core==3.49.44", "policyengine-us==2.247.2 policyengine-core==3.63.0", "policyengine-us==2.273.0", "policyengine-us==2.276.19", "policyengine-us==2.299.4 policyengine-core==3.63.0", "./us policyengine-core==3.63.0"]
+        homes: [300, 3000]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: actions/checkout@v4
+        if: startsWith(matrix.us, './us')
+        with:
+          repository: PolicyEngine/policyengine-us
+          ref: 9ef86e9dd8bf27e43fa2d5823c973d4a02496f8b
+          path: us
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          uv venv --quiet --python 3.13 "$RUNNER_TEMP/v"
+          VIRTUAL_ENV="$RUNNER_TEMP/v" uv pip install --quiet --exclude-newer "2026-12-30T06:00:00Z" ${{ matrix.us }} "microdf-python==1.5.12" huggingface_hub
+      - run: |
+          cp .github/us-read/speed.py "$RUNNER_TEMP/speed.py"; cd "$RUNNER_TEMP"
+          sudo fallocate -l 16G /swap16 && sudo chmod 600 /swap16 && sudo mkswap -q /swap16 && sudo swapon /swap16
+          timeout 1700 v/bin/python -B speed.py ${{ matrix.homes }}
