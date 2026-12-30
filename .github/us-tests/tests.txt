@@ -1,0 +1,6 @@
+packages/microcosm-build/tests/engine_free/us/test_us_asec_trial_11.py
+packages/microcosm-build/tests/engine_free/us/test_us_asec_trial_12.py
+packages/microcosm-build/tests/engine_free/us/test_us_asec_trial_13.py
+packages/microcosm-build/tests/engine_free/us/test_us_asec_trial_14.py
+packages/microcosm-build/tests/engine_free/us/test_us_asec_trial_15.py
+packages/microcosm-build/tests/engine_free/us/test_us_asec_processed_source.py
