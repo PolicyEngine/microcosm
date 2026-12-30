@@ -73,6 +73,7 @@ OWNED_FLAGS = {
     "--allow-esi-premium-gaps",
     "--allow-default-donor-column",
     "--own-investment",
+    "--acs-family-links",
 }
 
 

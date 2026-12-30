@@ -2251,3 +2251,102 @@ def test_school_defaults_preserve_transfer_and_receipts(monkeypatch, tmp_path):
     assert default.frame.metadata == off.frame.metadata
     assert default.provenance == off.provenance
     assert not {"student_flag", "own_children"}.intersection(off.provenance)
+
+
+def test_family_links_only_override_linked_adults_after_transfer(tmp_path) -> None:
+    from zipfile import ZipFile
+
+    household = tmp_path / "csv_hus.zip"
+    with ZipFile(household, "w") as archive:
+        archive.writestr(
+            "psam_husa.csv",
+            "SERIALNO,ST,PUMA,WGTP,NP,ADJHSG,TEN,BDSP,RNTP,GRNTP,TAXAMT,TYPEHUGQ\n"
+            "2024HU0000001,06,00100,10,9,1000000,1,5,,,2400,1\n",
+        )
+    # Reference couple, childless couple, couple with child, lone parent and child.
+    rows = [
+        (20, 60, 1, 1, None, None),
+        (21, 58, 2, 1, None, None),
+        (25, 30, 1, 1, 1, 1),
+        (32, 29, 2, 1, 1, 1),
+        (25, 32, 1, 1, 2, 2),
+        (32, 31, 2, 1, 2, 2),
+        (30, 6, 1, 5, 2, 4),
+        (25, 28, 2, 5, 3, 3),
+        (30, 4, 2, 5, 3, 5),
+    ]
+    people = pd.DataFrame(
+        rows, columns=["RELSHIPP", "AGEP", "SEX", "MAR", "SFN", "SFR"]
+    )
+    working = people.AGEP >= 16
+    people = people.assign(
+        SERIALNO="2024HU0000001",
+        SPORDER=np.arange(1, len(rows) + 1),
+        ADJINC=1_000_000,
+        PWGTP=10,
+        WAGP=np.where(working, 50_000, 0),
+        SEMP=0,
+        SSP=0,
+        SSIP=0,
+        RETP=0,
+        INTP=0,
+        OCCP=np.where(working, 1010, np.nan),
+        INDP=np.where(working, 7380, np.nan),
+        WKWN=np.where(working, 52, np.nan),
+        ESR=np.where(working, 1, np.nan),
+    )
+    base = _base_donor_frame().with_columns(
+        "person", own_children_in_household=[3, 4, 5, 6]
+    )
+    column = "own_children_in_household"
+
+    def build(name, data, **options):
+        path = tmp_path / name
+        with ZipFile(path, "w") as archive:
+            archive.writestr("psam_pusa.csv", data.to_csv(index=False))
+        return acs_multispine.build_optional_acs_multispine(
+            base,
+            AcsPumsSource(household, path),
+            target_families={
+                "person": {
+                    "model_required_discrete": (column,),
+                    "tax_detail": ("qualified_dividend_income",),
+                }
+            },
+            n_estimators=2,
+            seed=4,
+            **options,
+        )
+
+    legacy = build("legacy.zip", people.drop(columns=["SFN", "SFR"]))
+    default = build("default.zip", people)
+    off = build("off.zip", people, family_links=False)
+    for result in (default, off):
+        assert result.fit_records == legacy.fit_records
+        assert result.provenance == legacy.provenance
+        assert result.frame.metadata == legacy.frame.metadata
+        assert result.frame.entities == legacy.frame.entities
+        for entity in legacy.frame.entities:
+            pd.testing.assert_frame_equal(
+                result.frame.table(entity), legacy.frame.table(entity)
+            )
+        np.testing.assert_array_equal(
+            result.frame.weights_for("household").values,
+            legacy.frame.weights_for("household").values,
+        )
+    assert "family_links" not in off.provenance["loader"]
+    linked = build("linked.zip", people, family_links=True)
+    assert linked.provenance["loader"]["family_links"]
+    before = off.frame.table("person")
+    after = linked.frame.table("person")
+    pd.testing.assert_series_equal(
+        before["qualified_dividend_income"], after["qualified_dividend_income"]
+    )
+    expected = before[column].copy()
+    assert after[column].dtype == before[column].dtype
+    acs = before[spine_column("person")].eq("acs_2024_1yr")
+    assert after.loc[acs, ["parent_1_id", "parent_2_id"]].eq(0).all().all()
+    assert (expected[acs] >= 3).all()
+    expected.loc[acs & before["SPORDER"].isin([3, 4])] = 0
+    expected.loc[acs & before["SPORDER"].isin([5, 6, 8])] = 1
+    pd.testing.assert_series_equal(after[column], expected)

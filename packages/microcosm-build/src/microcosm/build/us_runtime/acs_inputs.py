@@ -91,9 +91,8 @@ _SPM_TENURE = {
 #: ``acs_pums._with_structural_columns`` synthesizes PEPAR1/PEPAR2 from
 #: RELSHIPP: for a biological/adopted/step child of the reference person
 #: (25/26/27) PEPAR1 is always the reference person's line and PEPAR2 always
-#: the spouse's, and every other record — grandchild, foster child, child of a
-#: non-reference adult — gets nothing. That is a reference-person link, not the
-#: ASEC's measured parent pointer, so exporting it under the same name would
+#: the spouse's. Optional SFN/SFR links add parents of subfamily children.
+#: Neither construction is the ASEC's measured pointer. Exporting it would
 #: conflate two constructions; and an ACS-minted ``person_id`` is renumbered by
 #: the assembly offset after this mapping runs, so a resolved id would be stale
 #: before it reached the pool. The ACS spine therefore reports the pointer as
@@ -222,7 +221,9 @@ class AcsSpmRoleResult:
 
 
 @fragmentation_warnings_silenced()
-def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
+def map_acs_native_inputs(
+    frame: Frame, *, family_links: bool = False
+) -> AcsNativeInputResult:
     """Map measured ACS values without filling blanks or splitting totals."""
 
     if frame.schema != US_SCHEMA:
@@ -338,7 +339,11 @@ def map_acs_native_inputs(frame: Frame) -> AcsNativeInputResult:
                 np.zeros(len(person), dtype=np.int64),
                 entity="person",
                 source_columns=(pointer_column,),
-                transformation=_ACS_UNRESOLVED_PARENT_POINTER_TRANSFORMATION,
+                transformation=(
+                    "0 (unknown): ACS RELSHIPP and SFN/SFR pointers are synthesized"
+                    if family_links
+                    else _ACS_UNRESOLVED_PARENT_POINTER_TRANSFORMATION
+                ),
                 register=native,
             )
 
