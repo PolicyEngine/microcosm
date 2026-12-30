@@ -45,6 +45,7 @@ def _graph():
 
 
 def test_the_old_draws_keep_their_bytes_without_the_new_facts(monkeypatch):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
     assert generator.SPLIT_MOTHERS is False
     original = _graph()
     rows = work.generated_rows()
@@ -142,6 +143,13 @@ def test_both_child_tables_are_required_and_each_figure_is_checked(split):
     read = generator.self_employment_facts
     with pytest.raises(ValueError, match="hhaceday"):
         read(generator.Inventory(original))
+    lone = [fact for fact in more if fact["layout"]["record_set_id"] == CHILD_SETS[2]]
+    assert len(lone) == 3
+    with pytest.raises(ValueError, match="a part of the self-employment") as error:
+        read(generator.Inventory(original + lone))
+    assert str(error.value).endswith(
+        "Missing, or not whole: ['eurostat-lfst-hhacwnc-children-2025']."
+    )
     for item in more:
         rest = [fact for fact in more if fact is not item]
         with pytest.raises(ValueError, match="Expected one source cell"):
@@ -165,6 +173,14 @@ def test_both_child_tables_are_required_and_each_figure_is_checked(split):
         )
     evidence = generator._self_evidence(facts)
     assert sum(evidence["packages"].values()) == 166
+    assert evidence["packages"]["eurostat-lfst-hhacwnc-2025"] == 10
+    assert evidence["packages"]["eurostat-lfst-hhacwnc-children-2025"] == 6
+    assert evidence["packages"]["eurostat-lfst-hhaceday-2025"] == 3
+    # The figure check must also catch a set dropped after reading the feed.
+    incomplete = facts.copy()
+    del incomplete[CHILD_SETS[0]]
+    with pytest.raises(ValueError, match="cover exactly the cells"):
+        generator.check_self_figures(incomplete)
     keys = {row["aggregate_fact_key"] for row in evidence["group_factors"]["facts"]}
     assert len(keys) == 18
     assert all(item["aggregate_fact_key"] in keys for item in more)
@@ -191,7 +207,8 @@ def test_one_child_as_text_is_refused(split, name):
 
 
 @pytest.mark.parametrize("name", [*CHILD_SETS, "eurostat.lfst_hhaceday.another_set"])
-def test_the_old_rule_refuses_even_one_new_record_set(name):
+def test_the_old_rule_refuses_even_one_new_record_set(monkeypatch, name):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
     item = child_facts()[0]
     item["layout"]["record_set_id"] = name
     for facts in ([], self_facts()):
@@ -210,6 +227,7 @@ def test_removing_the_work_rows_removes_their_description(monkeypatch, split_rul
 
 
 def test_rules_cannot_mix(monkeypatch, tmp_path):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
     old = _graph()
     before = work.work_rows()
     with pytest.raises(ValueError, match="family size"):
@@ -243,6 +261,28 @@ def test_rules_cannot_mix(monkeypatch, tmp_path):
     monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
     with pytest.raises(ValueError, match="exactly 306 rows"):
         generator.check_self_rows({"target_references": rows})
+
+
+@pytest.mark.parametrize("split_rule", [False, True])
+def test_only_the_first_draw_and_job_order_read_the_first_group(
+    monkeypatch, split_rule
+):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", split_rule)
+    nodes = _graph()["nodes"]
+    written = {item["column"] for node in nodes for item in node["outputs"]}
+    for column, readers in {
+        "counts_under_six": set(),
+        "household_under_six": set(),
+        "first_job_group": {"be.jobs.choose_women", "be.jobs.order"},
+    }.items():
+        assert builder.SELF_READERS[column] == readers
+        assert (column in written) == split_rule
+        actual = {
+            node["id"]
+            for node in nodes
+            if any(name == column for _, name in builder.cells_read(node))
+        }
+        assert actual == (readers if split_rule else set())
 
 
 def test_cells_share_only_the_main_work_rows(split):
@@ -380,6 +420,7 @@ def test_each_woman_has_one_group_and_one_main_cell(split):
 
 
 def test_only_the_remainder_gets_more_jobs_and_others_keep_their_draws(monkeypatch):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
     before, after = work.family_country(), work.family_country()
     old = work.who_works(_graph(), before)
     monkeypatch.setattr(generator, "SPLIT_MOTHERS", True)
@@ -447,4 +488,7 @@ def test_lost_winners_name_their_job_cells_and_the_reason(split):
     winner = (person["region_nuts1"] == "BE1") & person["wins_first_job_draw"]
     person.loc[winner.idxmax(), "has_belgian_job"] = False
     with pytest.raises(ValueError, match="be1__female__35_39: fault"):
+        builder.check_first_draw_jobs(person, receipt)
+    person.loc[winner.idxmax(), "age"] = 14
+    with pytest.raises(ValueError, match="outside the job cells: fault"):
         builder.check_first_draw_jobs(person, receipt)

@@ -1608,7 +1608,8 @@ def test_the_self_employment_rows_pass_every_check(monkeypatch, split, count, we
         ("by_income_class__side__band_3", 0.767577),
     ],
 )
-def test_a_changed_self_employment_weight_is_caught(ending, weight):
+def test_a_changed_self_employment_weight_is_caught(monkeypatch, ending, weight):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
     documents, _ = _with_self_employment()
     row = next(
         row
@@ -4394,6 +4395,7 @@ def _a_document_that_is_no_json(artifact):
 )
 def test_a_refused_feed_changes_no_file(monkeypatch, pin_run, change, message):
     """Not even the pin, which used to be written first."""
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
     artifact, folder = pin_run
     for name, stand_in in change(artifact).items():
         monkeypatch.setattr(generator, name, stand_in)

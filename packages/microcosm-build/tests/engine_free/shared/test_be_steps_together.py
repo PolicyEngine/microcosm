@@ -60,6 +60,14 @@ FLAG = "receives_unemployment_benefit"
 WEIGHT = 7.0
 
 
+@pytest.fixture(scope="module", autouse=True)
+def pooled_rule():
+    """Use the pooled rule for the original fixtures, including module setup."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generator, "SPLIT_MOTHERS", False)
+        yield
+
+
 @pytest.fixture(scope="module")
 def made(tmp_path_factory):
     """All steps on, without and with pension amounts: documents read, and made."""
@@ -594,8 +602,10 @@ def _bytes(document):
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
-def test_off_restores_the_old_graph(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("split", "count"), [(False, 306), (True, 531)])
+def test_off_restores_the_old_graph(monkeypatch, tmp_path, split, count):
     """Off, who, off gives the first bytes back, from the files that main() wrote."""
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", split)
     name = "axiom_input_closure.json"
     packaged = (builder.BE / name).read_text()
     served = turn_unemployment_on(monkeypatch, tmp_path)
@@ -622,7 +632,7 @@ def test_off_restores_the_old_graph(monkeypatch, tmp_path):
     # A package that loses the rows altogether gets its closure back, too.
     rows = served["precal_references"]["target_references"]
     kept = [row for row in rows if not self_on.is_work_row(row)]
-    assert len(rows) - len(kept) == 306
+    assert len(rows) - len(kept) == count
     served["precal_references"]["target_references"] = kept
     assert _bytes(builder.documents()[name]) == packaged
     served["axiom_input_closure"] = json.loads(packaged)

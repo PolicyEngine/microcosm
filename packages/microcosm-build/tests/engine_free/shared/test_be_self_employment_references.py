@@ -53,6 +53,12 @@ STUDY = "fps_social_security.actuarial_study_2022.cy2019"
 INASTI = "inasti.self_employed_income_classes.cy2022"
 
 
+@pytest.fixture
+def pooled(monkeypatch):
+    """The 157 figures and 320 rows belong to the pooled rule."""
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
+
+
 def _generate(facts):
     return generator.self_employment_references(generator.Inventory(facts))
 
@@ -89,7 +95,7 @@ def _cell(facts, record_set, **pins):
 # ---------------------------------------------------------------------------
 
 
-def test_self_employment_factors_and_splits():
+def test_self_employment_factors_and_splits(pooled):
     """To six places, as worked out by hand from the published figures."""
     for group, sex in (("men", "male"), ("women", "female")):
         found = {
@@ -165,7 +171,7 @@ def test_the_edges_are_inastis_times_its_coefficient():
 # ---------------------------------------------------------------------------
 
 
-def test_the_generator_writes_the_builders_rows_parked():
+def test_the_generator_writes_the_builders_rows_parked(pooled):
     rows, facts = _generate(_feed())
     assert json.loads(json.dumps(rows)) == generated_rows()
     assert sum(map(len, facts.values())) == 157
@@ -209,7 +215,7 @@ def test_the_generator_writes_the_builders_rows_parked():
     assert {row["metadata"]["target_role"] for row in rows} == {"pre_calibration"}
 
 
-def test_the_rows_go_at_the_end_and_nothing_else_changes():
+def test_the_rows_go_at_the_end_and_nothing_else_changes(pooled):
     given = [{"name": "before"}], {"a": "b"}, "Text.", ["identity", "sum"]
     same = generator.add_self_references(*given, [])
     assert all(new is old for new, old in zip(same, given, strict=True))
@@ -225,7 +231,7 @@ def test_the_rows_go_at_the_end_and_nothing_else_changes():
 
 
 @pytest.mark.parametrize("found", ["nothing", "the job step's", "lfst_hhindws too"])
-def test_a_feed_without_the_ten_packages_makes_no_row(found):
+def test_a_feed_without_the_ten_packages_makes_no_row(pooled, found):
     """Today's pinned feed is one of these. lfst_hhindws may reach it first."""
     facts = {
         "nothing": [],
@@ -242,7 +248,9 @@ def test_the_package_holds_all_of_the_step_or_nothing():
         for row in builder.read("precal_references")["target_references"]
         if row["metadata"]["contract_target_id"] in generator.SELF_LABELS
     ]
-    assert len(rows) in (0, 320)
+    assert len(rows) in (0, 545 if generator.SPLIT_MOTHERS else 320)
+    if rows:
+        assert Counter(rows) == Counter(row["name"] for row in generated_rows())
     held = {
         (builder.BE / "self_employment_bands.json").exists(),
         "self_employment" in builder.read("reference_inventory"),
@@ -251,15 +259,27 @@ def test_the_package_holds_all_of_the_step_or_nothing():
     assert held == {bool(rows)}
 
 
+# Pytest collects parameters before the pooled fixture can select the rule.
 PACKAGES = [
-    name for sets in generator.self_employment_packages() for name in sorted(sets)
+    "eurostat-lfsa-egaps-2025",
+    "eurostat-lfsa-pganws-2025",
+    "eurostat-lfst-hhacwnc-2025",
+    "eurostat-lfst-hhsety-2025",
+    "eurostat-lfst-r-lfe2estat-2025",
+    "eurostat-lfst-r-lfsd2pop-2025",
+    "fps-social-security-actuarial-study-self-employed-2019",
+    "inasti-income-revaluation-coefficient-2025",
+    "inasti-self-employed-contribution-schedule-2022",
+    "inasti-self-employed-income-classes-2022",
+    "eurostat-lfst-hhindws-2025",
 ]
 
 
 @pytest.mark.parametrize("package", PACKAGES)
-def test_a_part_of_the_packages_is_refused(package):
+def test_a_part_of_the_packages_is_refused(pooled, package):
     assert len(PACKAGES) == 11
     ten, homes = generator.self_employment_packages()
+    assert set(PACKAGES) == ten.keys() | homes.keys()
     dropped = {**ten, **homes}[package]
     feed = _feed()
     without = [fact for fact in feed if _record_set(fact) not in dropped]
@@ -372,14 +392,14 @@ def _change(record_set, figure, **pins):
         "another coefficient",
     ],
 )
-def test_another_figure_behind_a_weight_is_refused(change, place):
+def test_another_figure_behind_a_weight_is_refused(pooled, change, place):
     facts = _feed()
     change(facts)
     with pytest.raises(ValueError, match=f"Reviewed figure .*{place}.* changed"):
         _generate(facts)
 
 
-def test_each_of_the_157_figures_is_compared():
+def test_each_of_the_157_figures_is_compared(pooled):
     """Each one off by one in turn, whether or not a row or a weight reads it."""
     _, facts = _generate(_feed())
     places = {(name, cell) for name, cells in facts.items() for cell in cells}
@@ -424,7 +444,9 @@ HOUSEHOLDS = "by_household_composition"
         (f"{STUDY}.main_activity.people_by_sex", "sex", ("men", "women")),
     ],
 )
-def test_two_cells_that_trade_their_figures_are_refused(record_set, dimension, cells):
+def test_two_cells_that_trade_their_figures_are_refused(
+    pooled, record_set, dimension, cells
+):
     """The total stays, so a check of sums alone would let these pass."""
     facts = _feed()
     _generate(facts)
@@ -454,14 +476,14 @@ def test_two_cells_that_trade_their_figures_are_refused(record_set, dimension, c
     ],
     ids=["unit", "concept", "source", "method", "year", "vintage", "projection"],
 )
-def test_a_fact_of_another_kind_is_refused(change):
+def test_a_fact_of_another_kind_is_refused(pooled, change):
     facts = _feed()
     change(_cell(facts, f"{EGAPS}.male.self_employed.by_age", age="Y30-34"))
     with pytest.raises(ValueError, match="Y30-34 isn't the reviewed observation"):
         _generate(facts)
 
 
-def test_a_missing_quarter_is_refused():
+def test_a_missing_quarter_is_refused(pooled):
     facts = [
         fact
         for fact in _feed()
@@ -575,7 +597,7 @@ CLASS = "inasti_self_employed_by_income_class__side__band_5"
         ),
     ],
 )
-def test_each_row_reads_its_own_cell(name, change, field):
+def test_each_row_reads_its_own_cell(pooled, name, change, field):
     rows = generated_rows()
     generator.check_self_rows(_references(rows))
     change(_named(rows, name))
@@ -592,7 +614,7 @@ READS = (
 )
 
 
-def test_none_of_the_rows_may_read_its_neighbours_cell():
+def test_none_of_the_rows_may_read_its_neighbours_cell(pooled):
     """Each row in turn takes the next one's reads. Both keep their names."""
     rows = generated_rows()
     cells = generator.self_row_cells()
@@ -619,7 +641,7 @@ def test_none_of_the_rows_may_read_its_neighbours_cell():
 
 
 @pytest.mark.parametrize("which", [0, 119, 150, 305, 306, 319])
-def test_one_row_short_is_refused(which):
+def test_one_row_short_is_refused(pooled, which):
     rows = generated_rows()
     short = [row for place, row in enumerate(rows) if place != which]
     size, left = (306, 305) if which < 306 else (14, 13)
@@ -630,7 +652,7 @@ def test_one_row_short_is_refused(which):
 
 
 @pytest.mark.parametrize("state", ["who", "parked"])
-def test_the_builder_checks_what_each_row_reads(monkeypatch, tmp_path, state):
+def test_the_builder_checks_what_each_row_reads(pooled, monkeypatch, tmp_path, state):
     """Parked rows too, so that switching them on isn't the first look."""
     served = turn_self_employment_on(monkeypatch, tmp_path, unemployment=False)
     rows = [
@@ -675,7 +697,7 @@ def _compiled(rows):
     return {spec.name: spec for spec in registry.specs}
 
 
-def test_the_shared_compiler_gives_each_cell_its_count():
+def test_the_shared_compiler_gives_each_cell_its_count(pooled):
     specs = _compiled(work_rows())
     assert len(specs) == 306
     assert {spec.metadata["ledger_measure_unit"] for spec in specs.values()} == {
@@ -759,7 +781,7 @@ def test_a_groups_job_rate_is_the_regions_times_its_factor(monkeypatch, split):
         assert above / below == pytest.approx(rate * factors[group], rel=2e-6)
 
 
-def test_the_income_rows_keep_every_known_person():
+def test_the_income_rows_keep_every_known_person(pooled):
     specs = _compiled(income_rows())
     assert len(specs) == 14
     for activity, bands in generator.SELF_BANDS.items():
@@ -774,7 +796,7 @@ def test_the_income_rows_keep_every_known_person():
     assert first == pytest.approx(0.7675766 * 439_342, rel=1e-6)
 
 
-def test_the_bands_document():
+def test_the_bands_document(pooled):
     document = generator.self_employment_bands_document()
     assert not _carried_value_keys(document)
     assert document["status"] == "pending_d4718"
@@ -800,7 +822,7 @@ def test_the_bands_document():
     assert provenance[-1]["lower_eur"] == 93_281.02
 
 
-def test_the_inventory_shows_how_each_weight_is_made():
+def test_the_inventory_shows_how_each_weight_is_made(pooled):
     _, facts = _generate(_feed())
     evidence = generator._self_evidence(facts)
     assert not _carried_value_keys(evidence)

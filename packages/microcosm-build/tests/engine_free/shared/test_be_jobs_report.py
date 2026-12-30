@@ -1441,6 +1441,14 @@ DRAWS = {
 RUNS = ("main", "merged_classes", "random_in_cell")
 
 
+@pytest.fixture(scope="module", autouse=True)
+def pooled_rule():
+    """Use the pooled rule for the original fixtures, including module setup."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generator, "SPLIT_MOTHERS", False)
+        yield
+
+
 @pytest.fixture(scope="module")
 def who_graph(tmp_path_factory):
     """The graph with the draw of main self-employment on. No test changes it."""
@@ -1661,7 +1669,7 @@ def _gap(groups, mark, weights):
 
 
 #: The groups of a woman of 25 to 49: a lone mother, childless, or another mother.
-LONE, CHILDLESS, OTHER = ({"group": item.code} for item in generator.women_groups())
+LONE, CHILDLESS, OTHER = ({"group": code} for code in (1, 2, 3))
 
 
 def test_g_needs_one_adult_or_two_who_name_each_other():
@@ -2415,6 +2423,21 @@ def test_only_recent_mutual_partners_at_home_count(split, fault):
     )
 
 
+def test_each_couple_counts_once_in_each_family_size(split, monkeypatch):
+    rows, weights = _families("couples_both_work", -21)
+    people, _ = _who_groups(rows)
+    share = report._share
+    counts = []
+
+    def record(counted, among, weights):
+        counts.append(among.sum())
+        return share(counted, among, weights)
+
+    monkeypatch.setattr(report, "_share", record)
+    assert report._family_verdict("couples_both_work", people, weights) == "pass"
+    assert counts == [4, 2]
+
+
 def test_r_and_the_mens_test_read_all_years_but_only_ages_25_to_49(split):
     for mark, gap in (("R", -18.5), ("men_large_families", -8.9)):
         rows, weights = _families(mark, gap)
@@ -2488,10 +2511,11 @@ def _one_child_homes():
     )
 
 
-def _split_draws(monkeypatch, *, controls=False):
+def _split_draws(monkeypatch, *, controls=False, country=None):
     monkeypatch.setattr(generator, "SPLIT_MOTHERS", True)
     graph = {"nodes": [*builder.jobs_nodes(True, "who"), *builder.self_nodes("who")]}
-    country = _one_child_homes if controls else self_on.family_country
+    if country is None:
+        country = _one_child_homes if controls else self_on.family_country
     made = country()
     receipts = self_on.who_works(graph, made)
     _finish(made)
@@ -2532,6 +2556,14 @@ def test_the_report_uses_the_split_draws_and_refuses_a_mix(monkeypatch):
         found = report.jobs_report(**given, internal=private)
         assert list(found["marks"]) == list(report.WHO_MARKS)
         assert found["marks"]["R"]["kind"] == "aim"
+        assert {name: found["marks"][name]["if_it_misses"] for name in FAMILY} == {
+            "R": "Stop. Limit claims about large families",
+            "couples_both_work": "No figure by number of earners in a home",
+            "men_large_families": "No figure on fathers by number of children",
+        }
+        assert found["marks"]["A_main_work"]["label"] == (
+            "People whose main work is self-employment in each of the 93 cells"
+        )
         assert all(found["marks"][name]["kind"] == "test" for name in FAMILY[1:])
         if private:
             assert set(found) == {
@@ -2637,6 +2669,46 @@ def test_the_prebuild_check_stops_without_reading_either_test(
     assert not seen and capsys.readouterr() == ("", "") and not caplog.records
 
 
+def test_preflight_refuses_a_zero_starting_weight_before_drawing(monkeypatch):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", True)
+    given = _preflight_homes(True)
+    given["starting"][0] = 0
+
+    def forbidden(*args):
+        pytest.fail("A zero starting weight must stop the first draw")
+
+    monkeypatch.setattr(report, "_draw_all", forbidden)
+    with pytest.raises(ValueError, match="Every starting weight must be above zero"):
+        report.mothers_aims(**given)
+
+
+def test_preflight_ignores_groups_from_a_previous_draw(monkeypatch):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
+    made = self_on.family_country()
+    graph = {"nodes": [*builder.jobs_nodes(True, "who"), *builder.self_nodes("who")]}
+    self_on.who_works(graph, made)
+    old = _finish(made)["person"]
+    assert set(old["women_household_group"]) == {0, 1, 2, 3}
+    assert "first_job_group" not in old
+
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", True)
+    household = made["household"]
+    home = report._homes(old, household)
+
+    def inputs(table):
+        people = report._people(table, "main")
+        report._draw_inputs(people, table, household, home, "main", before_build=True)
+        return people
+
+    fresh = inputs(old.drop(columns="women_household_group"))
+    assert (fresh.first_cell >= 0).any()
+    assert (fresh.group != old["women_household_group"].to_numpy()).any()
+    for stale in (old, old.assign(first_job_group=0)):
+        previous = inputs(stale)
+        np.testing.assert_array_equal(previous.first_cell, fresh.first_cell)
+        np.testing.assert_array_equal(previous.main_cell, fresh.main_cell)
+
+
 def test_a_shortage_is_by_weight_even_when_there_is_only_one_winner(split):
     cell = np.array([0, 0, 0, 0])
     first = np.array([True, False, False, False])
@@ -2709,6 +2781,44 @@ def test_finished_report_names_a_shortage_before_checking_receipts(monkeypatch):
     assert "fault" not in str(error.value)
 
 
+@pytest.mark.parametrize("run", RUNS)
+def test_a_lost_winner_names_the_fault_in_every_run(monkeypatch, run):
+    given = _split_draws(monkeypatch, controls=True)
+    table = given["person"] if run == "main" else given["controls"][run]
+    # Only the main run has a receipt. Unchosen people in a later class
+    # are no shortage for a winner of the first draw.
+    cell = next(
+        row for row in given["receipt"]["cells"] if row["cell"] == "be2__female__35_39"
+    )
+    assert any(
+        item["class"] > 1 and item["available"] > item["taken"]
+        for item in cell["classes"]
+    )
+    _a_winner_without_a_job({"person": table})
+    assert (table[FIRST] & ~table[JOB]).sum() == 1
+    with pytest.raises(ValueError, match="be2__female__35_39: fault"):
+        report.jobs_report(**given)
+
+
+@pytest.mark.parametrize("run", RUNS[1:])
+def test_a_shortage_in_one_control_stops_the_report(monkeypatch, run):
+    # Five jobs for twenty women. The first draw normally has four winners.
+    monkeypatch.setitem(self_on.RATES, "be2__female__35_39", 0.25)
+    given = _split_draws(monkeypatch, controls=True)
+    for table in [given["person"], *given["controls"].values()]:
+        assert table[FIRST].sum() == 4
+        assert (table[JOB] & (table["sex"] == "female")).sum() == 5
+    control = given["controls"][run]
+    extra = (control["first_job_group"] != 0) & ~control[FIRST] & ~control[MAIN]
+    control.loc[control.index[extra][:2], FIRST] = True
+    assert control[FIRST].sum() == 6
+    with pytest.raises(ValueError) as error:
+        report.jobs_report(**given)
+    assert str(error.value) == (
+        "jobs, be2__female__35_39: shortage of jobs for first-draw winners"
+    )
+
+
 @pytest.mark.parametrize("private", [False, True])
 def test_family_figures_never_reach_another_output(
     monkeypatch, capsys, caplog, private
@@ -2758,6 +2868,201 @@ def test_family_figures_never_reach_another_output(
     assert capsys.readouterr() == ("", "") and not caplog.records
 
 
+def _weighted_family_draws(monkeypatch):
+    """Ten couples per family size. Four jobs and one main worker of each sex."""
+    homes, weights, works = [], [], []
+    paid, own = {"pay": 20_000}, {"nonfarm": 900}
+    # Both work in the first two homes, only the woman in the next three,
+    # only the man in the next three, and neither in the last two.
+    for size, both, woman, man, neither in (
+        (0, 1, 1, 1, 1),
+        (1, 1, 1, 1, 1),
+        (2, 1311, 694, 489, 1899),
+        (3, 3401, 421, 205, 680),
+    ):
+        for weight, her, him in (
+            (both, paid, paid),
+            (both, paid, paid),
+            (woman, paid, {}),
+            (woman, paid, {}),
+            (woman, own, {}),
+            (man, {}, paid),
+            (man, {}, paid),
+            (man, {}, own),
+            (neither, {}, {}),
+            (neither, {}, {}),
+        ):
+            home = [
+                {"age": 37, **her},
+                {"age": 37, "sex": "male", **him},
+                *[{"age": 12 if size == 1 else 5}] * size,
+            ]
+            homes.append(home)
+            weights.extend([weight] * len(home))
+            works.extend([bool(her), bool(him), *[False] * size])
+    monkeypatch.setitem(self_on.RATES, "be.jobs.choose", 0.4)
+    given = _split_draws(
+        monkeypatch, controls=True, country=lambda: self_on.tables(homes)
+    )
+    person = given["person"]
+    np.testing.assert_array_equal(person[JOB] | person[MAIN], works)
+    given["calibrated"] = np.array(weights, dtype=float)
+    return given
+
+
+def _check_split_lines(found, given):
+    worst = [
+        f"{what}, {when} weights"
+        for when in ("starting", "calibrated")
+        for what in ("overall", "highest cell")
+    ]
+    fathers = ["with_a_child_less_without", "with_a_child", "without_a_child"]
+    expected = {
+        "A": [row["cell"] for row in given["receipt"]["cells"]],
+        "A_first_draw": [row["cell"] for row in given["first_receipt"]["cells"]],
+        "A_main_work": [row["cell"] for row in given["main_work_receipt"]["cells"]],
+        "B": ["country", "be1", "be2", "be3", "male", "female"],
+        "C": [*AGES, "65_and_over"],
+        "D": worst,
+        "D_self": worst,
+        "E": [
+            "a Belgian job and main self-employment",
+            "a Belgian job and an unemployment benefit",
+            "main self-employment and an unemployment benefit",
+            "both unemployment benefits",
+        ],
+        "F": [],
+        "SELF": ["18_and_over"],
+        "G": ["lone_less_partnered", "lone", "partnered"],
+        "P": ["youngest_0_to_5_less_12_to_17", "youngest_0_to_5", "youngest_12_to_17"],
+        "P20": ["mean_distance"],
+        "Q": fathers,
+        "T": fathers,
+        "H": ["18_to_59"],
+        "I": ["male", "female"],
+        "J": ["under_30", "30_to_49", "50_to_64"],
+        "side_people": ["all_ages"],
+        **dict.fromkeys(FAMILY, []),
+    }
+    assert found["marks"].keys() == expected.keys()
+    for name, mark in found["marks"].items():
+        assert set(mark["runs"]) == ({"main"} if name in FAMILY else set(RUNS))
+        for run, row in mark["runs"].items():
+            names = expected[name]
+            if (name in ("D", "D_self") and run == "random_in_cell") or (
+                name == "P20" and run != "main"
+            ):
+                names = []
+            assert [line["name"] for line in row["lines"]] == names, (name, run)
+            if "at_starting_weights" in row:
+                assert set(row["at_starting_weights"]) == set(names)
+
+
+def _check_split_blocks(found, private):
+    assert found["limits_of_the_count"] == [
+        "ONSS's employees don't include people who work across the border, staff of "
+        "international bodies or students with a student contract. Employees with an "
+        "unknown address are left out too.",
+        "Residents are counted on 1 January 2025 and employees over the year.",
+        "Whose main work is self-employment is a Belgian draw. It says nothing about what "
+        "they earn, and the rules get no self-employment.",
+        "The twenty sets repeat the three draws of work. A set in which the graph would "
+        "refuse one of them doesn't count, and then P20 isn't measured. The unemployment "
+        "draws aren't repeated.",
+    ]
+    chance = found["against_chance"]
+    random = found["against_random"]
+    comparison = {"label", "verdict", "marks"}
+    assert set(random) == comparison
+    assert set(random["marks"]) == {"I", "J"}
+    assert set(chance["marks"]) == {"P", "Q", "T"}
+    if not private:
+        assert set(found) == {
+            "notice",
+            "state",
+            "marks",
+            "against_chance",
+            "against_random",
+            "aimed_at",
+            "limits_of_the_count",
+        }
+        assert set(chance) == comparison
+        for block in (chance, random):
+            assert all(set(row) == {"verdict"} for row in block["marks"].values())
+        return
+
+    assert set(chance) == comparison | {"twenty_sets"}
+    choices = {"rule", "everybody_without_a_job", "eligible_classes"}
+    for row in chance["marks"].values():
+        assert set(row) == choices | {"verdict"}
+    twenty = chance["twenty_sets"]
+    assert set(twenty) == {"label", "sets_that_the_graph_refuses", "marks"}
+    assert twenty["sets_that_the_graph_refuses"] == {}
+    assert set(twenty["marks"]) == {"P", "Q", "T"}
+    for row in twenty["marks"].values():
+        assert set(row) == choices | {
+            "sets_that_pass",
+            "sets_closer_than_everybody_without_a_job",
+            "sets_closer_than_eligible_classes",
+        }
+    groups = found["groups"]
+    assert set(groups) == {"us_pay_without_a_belgian_job", "loss_and_not_barred", "pay"}
+    assert set(groups["us_pay_without_a_belgian_job"]) == {
+        "label",
+        "people",
+        "with_main_work",
+        "note",
+    }
+    assert set(groups["loss_and_not_barred"]) == {"label", "people"}
+    assert set(groups["pay"]) == {"label", "mean_by_region", "total"}
+    assert set(groups["pay"]["mean_by_region"]) == {"BE1", "BE2", "BE3"}
+    for block in ("cells", "first_draw_cells", "main_work_cells"):
+        for row in found[block]:
+            assert set(row) == {"cell", "rate", "wanted", "got", "classes"}
+            for item in row["classes"]:
+                assert set(item) == {"class", "available", "taken"}
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_no_family_share_or_gap_is_disclosed_anywhere(
+    monkeypatch, capfd, caplog, private
+):
+    given = _weighted_family_draws(monkeypatch)
+    found = report.jobs_report(**given, internal=private)
+    out, err = capfd.readouterr()
+    # The two-child homes weigh 2*1311 + 3*694 + 3*489 + 2*1899 = 9969.
+    # The three-child homes weigh 2*3401 + 3*421 + 3*205 + 2*680 = 10040.
+    # Both partners work in the first two homes. Add the three homes with
+    # one earner of the relevant sex for each individual share.
+    figures = set()
+    for name, large, two, target in (
+        ("R", 100 * 8065 / 10040, 100 * 4704 / 9969, -18.5),
+        (
+            "couples_both_work",
+            100 * 6802 / 10040,
+            100 * 2622 / 9969,
+            100 * (874 / 1442 - 3097 / 3794),
+        ),
+        ("men_large_families", 100 * 7417 / 10040, 100 * 4089 / 9969, -8.9),
+    ):
+        gap = large - two
+        assert _main(found, name) == {"verdict": "miss", "lines": []}
+        for value in (large, two, gap, abs(gap - target)):
+            figures.add(value)
+            figures.update(round(value, places) for places in (0, 1, 2))
+
+    # Match whole numbers in keys, values, text and anything printed, including
+    # alternate spellings such as 33, 33.0 and 33.00.
+    output = "\n".join((json.dumps(found), out, err, caplog.text))
+    tokens = re.findall(r"\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", output)
+    numbers = sorted({float(token) for token in tokens})
+    for figure in figures:
+        assert pytest.approx(figure, abs=1e-10) not in numbers
+    assert not out and not err and not caplog.records
+    _check_split_lines(found, given)
+    _check_split_blocks(found, private)
+
+
 def test_the_prebuild_check_passes_or_stops_on_the_three_aims(monkeypatch):
     monkeypatch.setattr(generator, "SPLIT_MOTHERS", True)
     made = self_on.family_country()
@@ -2801,14 +3106,11 @@ def test_the_prebuild_check_passes_or_stops_on_the_three_aims(monkeypatch):
     assert not any(digit in str(stopped.value) for digit in "13456789")
 
 
-@pytest.mark.parametrize("teenager", [True, False])
-def test_preflight_stops_for_p20_alone_or_an_unmeasured_aim(
-    split, monkeypatch, teenager
-):
-    # In each pair of homes only the first mother works on the main stream.
-    # At calibrated weights the gaps are -9 for P and -18 for R.
+def _preflight_homes(teenager, young_three=45):
+    # One working mother in each pair of homes. The second age group has
+    # nine more workers per hundred at each family size.
     homes, weights = [], []
-    for size, young, older in ((2, 63, 72), (3, 45, 54)):
+    for size, young, older in ((2, 63, 72), (3, young_three, young_three + 9)):
         for age, share in ((2, young), (12 if teenager else 11, older)):
             for weight in (share, 100 - share):
                 home = [{"age": 35}, *[{"age": age}] * size]
@@ -2817,9 +3119,49 @@ def test_preflight_stops_for_p20_alone_or_an_unmeasured_aim(
     made = self_on.tables(homes)
     graph = {"nodes": [*builder.jobs_nodes(True, "who"), *builder.self_nodes("who")]}
     self_on.who_works(graph, made, stop="be.jobs.choose_women")
-    person = made["person"]
-    home = person["person_household_id"].to_numpy()
-    starting, calibrated = home.astype(float), np.array(weights, dtype=float)
+    home = made["person"]["person_household_id"].to_numpy()
+    return {
+        **made,
+        "rates": _split_rates(graph),
+        "starting": home.astype(float),
+        "calibrated": np.array(weights, dtype=float),
+    }
+
+
+@pytest.mark.parametrize("extra", [0, 0.00001])
+def test_preflight_stops_for_p_alone_just_above_its_limit(split, monkeypatch, extra):
+    given = _preflight_homes(True, young_three=45.5 - extra)
+    home = given["person"]["person_household_id"].to_numpy()
+
+    def draw(people, declared, weights, tag):
+        works = (people.age == 35) & (home % 2 == 1)
+        if not tag:
+            # Only on the main stream, swap the two mothers of three young
+            # children. P moves by (54.5 + extra - 45.5 + extra) / 2 points.
+            works ^= (people.age == 35) & np.isin(home, [5, 6])
+        own = works & np.isin(home, [3, 5, 6])
+        return SimpleNamespace(refused=[], job=works & ~own, rule=own)
+
+    monkeypatch.setattr(report, "_draw_all", draw)
+    if not extra:
+        assert report.mothers_aims(**given) == {"P": "pass", "P20": "pass", "R": "pass"}
+    else:
+        with pytest.raises(ValueError) as error:
+            report.mothers_aims(**given)
+        assert str(error.value) == (
+            "Stop before the build. Mothers' aims {'P': 'miss', 'P20': 'pass', 'R': 'pass'}."
+        )
+
+
+@pytest.mark.parametrize("teenager", [True, False])
+@pytest.mark.parametrize("with_main_work", [False, True])
+def test_preflight_stops_for_p20_alone_or_an_unmeasured_aim(
+    split, monkeypatch, teenager, with_main_work
+):
+    # At calibrated weights the gaps are -9 for P and -18 for R.
+    given = _preflight_homes(teenager)
+    home = given["person"]["person_household_id"].to_numpy()
+    starting, calibrated = given["starting"], given["calibrated"]
     tags, measured = [], []
     distance, family = report._distance, report._family_verdict
 
@@ -2831,7 +3173,9 @@ def test_preflight_stops_for_p20_alone_or_an_unmeasured_aim(
             # P misses by 13 points in ten sets. Their mean distance is 6.5.
             # R would miss too if read on the last set instead of the main one.
             job ^= (people.age == 35) & (home <= 2)
-        return SimpleNamespace(refused=[], job=job, rule=np.zeros_like(job))
+        # One self-employed mother in each P group and at each family size.
+        own = job & np.isin(home, [3, 5]) if with_main_work else np.zeros_like(job)
+        return SimpleNamespace(refused=[], job=job & ~own, rule=own)
 
     def measure(mark, job, main, groups, weights):
         np.testing.assert_array_equal(weights, calibrated)
@@ -2850,9 +3194,7 @@ def test_preflight_stops_for_p20_alone_or_an_unmeasured_aim(
     monkeypatch.setattr(report, "_distance", measure)
     monkeypatch.setattr(report, "_family_verdict", aim)
     with pytest.raises(ValueError, match="Stop before the build") as error:
-        report.mothers_aims(
-            **made, rates=_split_rates(graph), starting=starting, calibrated=calibrated
-        )
+        report.mothers_aims(**given)
     assert tags == ["", *report.SETS] and measured == ["P"] * 21
     expected = {
         "P": "pass" if teenager else "not measured",
