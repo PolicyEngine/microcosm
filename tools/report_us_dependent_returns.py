@@ -15,8 +15,10 @@ import report_us_tax_items as shared
 from report_us_tax_items import AGI, fiscal, release
 
 from microcosm.build.us_runtime import support_provenance as provenance
-from microcosm.build.us_runtime.acs_transfer import acs_tax_unit_head_or_spouse
-from microcosm.frame import Frame
+from microcosm.build.us_runtime.dependent_returns import (
+    components as return_components,
+)
+from microcosm.build.us_runtime.dependent_returns import head_or_spouse, separate
 
 COUNT = "return_count"
 PEOPLE = "tax_filer_individual_count"
@@ -202,67 +204,10 @@ def references(facts, year):
     return refs
 
 
-def separate(frame, dependent, retained):
-    # Only the tax-unit links change. Never inherit a claimant's unit inputs.
-    person = frame.person.copy()
-    n = frame.n("tax_unit")
-    ids = np.arange(1, n + dependent.sum() + 1)
-    links = (
-        pd.Index(frame.table("tax_unit").tax_unit_id).get_indexer(
-            person.person_tax_unit_id
-        )
-        + 1
-    )
-    links[dependent] = ids[n:]
-    person["person_tax_unit_id"] = links
-    person["tax_unit_role_input"] = np.where(
-        dependent, "HEAD", person.tax_unit_role_input
-    )
-    for flag in (
-        "claimable_as_dependent_on_another_return",
-        "claimed_as_dependent_on_another_return",
-    ):
-        person[flag] = dependent | person.get(flag, False)
-    for name in retained:
-        if name in person:
-            person[name] = person[name].mask(dependent, 0)
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables.update(person=person, tax_unit=pd.DataFrame({"tax_unit_id": ids}))
-    return Frame(tables, frame.schema, {"household": frame.weights_for("household")})
-
-
 def components(frame, sim, adults=None):
-    system = sim.tax_benefit_system
-
-    def values(variable):
-        # This mapped unit variable is itself an all-member sum. Restrict
-        # its person input too, or the two returns repeat a partner's income.
-        if (
-            adults is not None
-            and variable == release.SOI_VARIABLE_MAP[SOURCES[PARTNERSHIP]]
-        ):
-            (variable,) = system.variables[variable].adds
-        if (
-            adults is not None
-            and release._variable_entity(system, variable) == "person"
-        ):
-            raw = release._calculate_array(sim, variable)
-            return release._person_variable_to_tax_unit(
-                frame=frame, values=np.where(adults, raw, 0)
-            )
-        return release._soi_tax_unit_values(
-            frame=frame, simulation=sim, system=system, variable=variable
-        )
-
-    result = {"count": np.ones(frame.n("tax_unit"))}
-    for source in dict.fromkeys(SOURCES.values()):
-        if source in fiscal.SOI_DIFFERENCE_CONCEPTS:
-            result[source] = fiscal.soi_difference_concept_values(
-                *(values(v) for v in fiscal.SOI_DIFFERENCE_CONCEPTS[source])
-            )
-        elif source != "count":
-            result[source] = values(release.SOI_VARIABLE_MAP[source])
-    return pd.DataFrame(result)
+    return pd.DataFrame(
+        return_components(frame, sim, SOURCES.values(), release.PERIOD, adults)
+    )
 
 
 def channels(frame):
@@ -300,11 +245,7 @@ class Batch(NamedTuple):
 
 def batch(frame, year):
     person = frame.person
-    adults, invalid = acs_tax_unit_head_or_spouse(
-        person.tax_unit_role_input, person.person_tax_unit_id
-    )
-    if invalid.any():
-        raise ValueError("invalid tax unit roles")
+    adults = head_or_spouse(frame)
     # As for release._input_batch_engine, read finished inputs as stored.
     sim = shared.simulation_for_year(frame, year, check_formula_inputs=False)
     system = sim.tax_benefit_system
