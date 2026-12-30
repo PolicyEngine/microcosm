@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "country": "us",
+  "scope": "us_ny_place_share_facts",
+  "source_repo": "PolicyEngine/chronicle",
+  "source_commit": "dc974d9e857ab5133e7d5e226276b617033c8fc8",
+  "build": "tools/build_us_chronicle_feed.py --skip-artifact --scope packages/microcosm-build/src/microcosm/build/us/chronicle_ny_place_share_facts_scope.json at Chronicle dc974d9e: TY2024 NY DTF Personal Income Tax Filers Summary Dataset 2, full-year residents, the four NY AGI ranges from $200,000 up. Rows kept for the scope's (record set, period) pairs and sorted by aggregate_fact_key. Bare facts file for the opt-in ACS-local New York place shares (microcosm#1995).",
+  "artifact_schema_version": null,
+  "consumer_fact_schema_versions": [
+    "chronicle.consumer_fact.v5"
+  ],
+  "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
+  "fact_row_count": 992,
+  "facts_sha256": "cea379f20753d901c29001795d618cc3377bece6ae1bb97ae5e553852591b4e6",
+  "manifest_sha256": null,
+  "scope_sha256": "a6ff49ddcd195759313b618d56576428197cec6fdbe1d0eefc8d349cc5b52136"
+}

@@ -692,6 +692,8 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # d2283's one-population selection over support_mix's order: unit
         # keys, eligibility flags, the nested plan, starting weights and a
         # manifest. Reads no frame and treats no population itself.
+        "ny_place_share_facts.py",
+        "ny_place_shares.py",
         "one_population_selection.py",
         "support_provenance.py",
         "take_up.py",

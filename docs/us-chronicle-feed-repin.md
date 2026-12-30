@@ -159,6 +159,18 @@ commit and scope digest moved. Widening only
 the main feed's scope leaves the county pin unchanged, as it did for the
 district tables (microcosm#1731) and state attainment (microcosm#297).
 
+The optional `ny_place_shares` family uses a separate bare feed.
+`chronicle_ny_place_share_facts.json` pins 992 rows at Chronicle `dc974d9e`.
+Its scope covers four TY2024 New York AGI ranges for full-year residents.
+Those shares are a proxy for the TY2023 federal AGI bands. Keep the family
+off by default pending a matched calibration and held-out comparison.
+
+On each feed change, run `test_us_chronicle_ny_place_share_facts.py`.
+Review the three commits together, check the consumer schema and confirm
+that the New York pairs still appear in neither other scope. Rebuild any
+changed New York scope at its declared commit with the feed builder's
+`--skip-artifact` and `--scope` options before updating its pin.
+
 ## A re-pin onto a newer row contract
 
 The US feed is on `chronicle.consumer_fact.v5` since the re-pin to

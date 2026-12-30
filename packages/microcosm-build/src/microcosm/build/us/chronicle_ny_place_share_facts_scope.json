@@ -1,0 +1,47 @@
+{
+ "version": 1,
+ "country": "us",
+ "source_repo": "PolicyEngine/chronicle",
+ "source_commit": "dc974d9e857ab5133e7d5e226276b617033c8fc8",
+ "rule": "New York place-share facts for the ACS-local county rung's opt-in New York City split only (microcosm#1995): NY DTF Personal Income Tax Filers Summary Dataset 2, full-year residents, tax year 2024, the four NY AGI ranges from $200,000 up, for New York State and its counties, built at 2024. A separate pin from the main US feed and from the county facts: no fiscal compile reads it.",
+ "pair_count": 4,
+ "runs": {
+  "2024": [
+   "packages/ny_dtf/pit_summary_dataset_2"
+  ]
+ },
+ "pairs": [
+  {
+   "record_set_id": "ny_dtf.ty2024.pit_summary_dataset_2.full_year_resident.200000_to_249999",
+   "period_type": "tax_year",
+   "period_value": "2024",
+   "package_id": "ny-dtf-pit-summary-dataset-2",
+   "package": "packages/ny_dtf/pit_summary_dataset_2",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "ny_dtf.ty2024.pit_summary_dataset_2.full_year_resident.250000_to_499999",
+   "period_type": "tax_year",
+   "period_value": "2024",
+   "package_id": "ny-dtf-pit-summary-dataset-2",
+   "package": "packages/ny_dtf/pit_summary_dataset_2",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "ny_dtf.ty2024.pit_summary_dataset_2.full_year_resident.500000_to_999999",
+   "period_type": "tax_year",
+   "period_value": "2024",
+   "package_id": "ny-dtf-pit-summary-dataset-2",
+   "package": "packages/ny_dtf/pit_summary_dataset_2",
+   "build_year": 2024
+  },
+  {
+   "record_set_id": "ny_dtf.ty2024.pit_summary_dataset_2.full_year_resident.1000000_and_over",
+   "period_type": "tax_year",
+   "period_value": "2024",
+   "package_id": "ny-dtf-pit-summary-dataset-2",
+   "package": "packages/ny_dtf/pit_summary_dataset_2",
+   "build_year": 2024
+  }
+ ]
+}

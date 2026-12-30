@@ -150,6 +150,8 @@ LEGACY_RESOURCE_PATHS = (
     "chronicle_county_facts_scope.json",
     "chronicle_feed.json",
     "chronicle_feed_scope.json",
+    "chronicle_ny_place_share_facts.json",
+    "chronicle_ny_place_share_facts_scope.json",
     # The US nesting declarations of the shared cross-grain operator
     # (microcosm#1760).
     "cross_grain_declarations.json",
