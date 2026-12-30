@@ -241,12 +241,13 @@ def district_measures(households: pd.DataFrame) -> pd.DataFrame:
 def _deviations(values: pd.Series, groups: Any = None) -> np.ndarray:
     """Each value less its mean, or less its group's mean.
 
-    A constant such as 0.1 can leave a rounding error behind, and two such
-    rests correlate perfectly. So a constant's deviations are zero.
+    The smallest value goes off first. So a constant leaves zeros, not a
+    rounding error that would correlate, and values that differ only in their
+    last digits keep their differences.
     """
-    grouped = values.groupby(np.zeros(len(values)) if groups is None else groups)
-    varies = grouped.transform("min") < grouped.transform("max")
-    return (values - grouped.transform("mean")).where(varies, 0.0).to_numpy()
+    key = np.zeros(len(values)) if groups is None else groups
+    above = values - values.groupby(key).transform("min")
+    return (above - above.groupby(key).transform("mean")).to_numpy()
 
 
 def _pearson(x: np.ndarray, y: np.ndarray) -> float | None:

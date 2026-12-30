@@ -302,11 +302,17 @@ def test_a_constant_or_missing_side_has_no_correlation(value) -> None:
         assert result["pearson"] is None
         assert result["spearman"] is None
         assert result["within_state_pearson"] is None
-    # Close isn't constant: these rise in even steps of a trillionth.
+    # Close isn't constant: these rise in even steps of under a trillionth.
     even = _measures(codes, [0.5 - 2.0**-42, 0.5, 0.5 + 2.0**-42])
     result = district_comparison(even, acs)["measures"][POVERTY]
     assert result["pearson"] == pytest.approx(1.0)
     assert result["within_state_pearson"] == pytest.approx(1.0)
+    # Nor does a level all three share move it: these rise by 0, 1 and 3 in
+    # their last digit, so the deviations are (-4, -1, 5) and (-1, 0, 1).
+    last = _measures(codes, [0.5, 0.5 + 2.0**-53, 0.5 + 3 * 2.0**-53])
+    result = district_comparison(last, acs)["measures"][POVERTY]
+    assert result["pearson"] == pytest.approx(9 / 84**0.5)
+    assert result["within_state_pearson"] == pytest.approx(9 / 84**0.5)
     short = district_comparison(_measures(codes, [0.1, 0.2, np.nan]), acs)["measures"]
     assert short[POVERTY]["districts"] == 2
     assert short[POVERTY]["pearson"] is None
@@ -500,6 +506,8 @@ def test_the_report_says_which_group_quarters_a_file_cannot_tell() -> None:
         ({"TYPEHUGQ": None}, "^3 ACS household"),
         ({"TYPEHUGQ": [1.0, np.nan, 3.0, np.nan, np.nan]}, "^1 ACS household"),
         ({"TYPEHUGQ": [1.0, 0.0, 3.0, np.nan, np.nan]}, "^1 ACS household"),
+        ({"TYPEHUGQ": [True, 2, 3, None, None]}, "^3 ACS household"),
+        ({"TYPEHUGQ": [1.0, 1.0, 3.0, 2.0, np.nan]}, "^1 household.* another survey"),
         ({"household_spine": None}, "^2 household.* without household_spine"),
         ({"household_spine": None, "TYPEHUGQ": None}, "^5 household"),
         ({"household_spine": ["acs_2030"] + ["asec_puf"] * 4}, "names no known survey"),
@@ -655,6 +663,17 @@ def test_a_ladder_names_the_district_plan_too(tmp_path, ladder) -> None:
         contradictory = {ladder: layers[other], target: current}
         with pytest.raises(SystemExit, match="more than one district plan"):
             tool.district_plan(dataset(**contradictory), stated)
+    # A damaged ladder isn't one that says nothing.
+    district = '"congressional_district"'
+    for text, why in (
+        (f'{{{district}: "{other}", {district}: "{current}"}}', "named twice"),
+        (f"{{{district}: null}}", "names no plan"),
+        (f'{{{district}: ""}}', "names no plan"),
+        ("[]", "no list of layers"),
+        ("", "is damaged"),
+    ):
+        with pytest.raises(SystemExit, match=why):
+            tool.district_plan(dataset(**{ladder: text}), current)
     # A ladder without district layer says nothing about districts.
     silent = dataset(**{ladder: json.dumps({"block": "2020"})})
     with pytest.raises(SystemExit, match="doesn't say which Congress"):

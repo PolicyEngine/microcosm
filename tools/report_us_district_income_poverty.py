@@ -130,9 +130,13 @@ def require_housing_kinds(household: pd.DataFrame) -> None:
     """Refuse a file whose ACS group quarters can't be told from its homes.
 
     Their people are outside the ACS's SPM universe, so an ACS record without
-    a valid ``TYPEHUGQ`` would put them into the poverty shares unseen. A file
+    a valid ``TYPEHUGQ`` would put them into the poverty shares unseen. A row
+    of another survey with that code would lose its people from them. A file
     that doesn't name its rows' surveys needs the code on every row.
     """
+    from microcosm.build.us_runtime.asec_household_type import (
+        invalid_household_kinds,
+    )
     from microcosm.build.us_runtime.spm_universe_source import (
         ACS_ARM,
         ACS_HOUSEHOLD_KINDS,
@@ -150,12 +154,18 @@ def require_housing_kinds(household: pd.DataFrame) -> None:
     else:
         needed = np.ones(len(household), dtype=bool)
         whose = f"household(s) of a file without {SPINE_COLUMN}"
+    lacking = int(needed.sum())
     if ACS_HOUSING_KIND_COLUMN in household:
-        kind = pd.to_numeric(household[ACS_HOUSING_KIND_COLUMN], errors="coerce")
-        valid = kind.isin(ACS_HOUSEHOLD_KINDS).to_numpy()
-    else:
-        valid = np.zeros(len(household), dtype=bool)
-    lacking = int((needed & ~valid).sum())
+        kind = household[ACS_HOUSING_KIND_COLUMN]
+        strays = int((~needed & kind.notna().to_numpy()).sum())
+        if strays:
+            raise ValueError(
+                f"{strays} household(s) of another survey have an ACS "
+                f"{ACS_HOUSING_KIND_COLUMN}."
+            )
+        if lacking:
+            unknown, _ = invalid_household_kinds(kind[needed], ACS_HOUSEHOLD_KINDS)
+            lacking = int(unknown.sum())
     if lacking:
         raise ValueError(
             f"{lacking} {whose} have no valid {ACS_HOUSING_KIND_COLUMN}, so their "
@@ -236,6 +246,27 @@ def group_quarters_columns(household: pd.DataFrame) -> dict[str, str]:
     }
 
 
+def _ladder_district_plan(text: str) -> str | None:
+    """The district plan among a ladder's vintages; ``None`` without that layer.
+
+    Raises ``ValueError`` for a text that names a layer twice, or is damaged.
+    """
+
+    def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        layers = dict(pairs)
+        if len(layers) < len(pairs):
+            raise ValueError("a layer is named twice")
+        return layers
+
+    layers = json.loads(text, object_pairs_hook=once)
+    if not isinstance(layers, dict):
+        raise ValueError("no list of layers")
+    plan = layers.get("congressional_district")
+    if "congressional_district" in layers and not (isinstance(plan, str) and plan):
+        raise ValueError("its district layer names no plan")
+    return plan
+
+
 def district_plan(path: Path, stated: str | None) -> dict[str, str]:
     """The file's district plan and who says so; any other than the 119th raises.
 
@@ -267,9 +298,16 @@ def district_plan(path: Path, stated: str | None) -> dict[str, str]:
             GEOGRAPHY_LADDER_VINTAGES_ATTR,
             PUMA_LADDER_VINTAGES_ATTR,
         ):
-            layers = json.loads(_hdf_root_attribute_text(attributes, ladder) or "{}")
-            if layers.get("congressional_district") is not None:
-                declared[ladder] = str(layers["congressional_district"])
+            if (text := _hdf_root_attribute_text(attributes, ladder)) is None:
+                continue
+            try:
+                plan = _ladder_district_plan(text)
+            except ValueError as error:
+                raise SystemExit(
+                    f"{path.name}'s {ladder} is damaged: {error}."
+                ) from error
+            if plan is not None:
+                declared[ladder] = plan
     if len(set(declared.values())) > 1:
         raise SystemExit(f"{path.name} names more than one district plan: {declared}.")
     found = next(iter(declared.values()), None)
