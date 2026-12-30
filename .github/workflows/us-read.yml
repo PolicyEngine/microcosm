@@ -1,0 +1,27 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  students:
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        homes: [60000, 450000]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked --python 3.14 --all-packages --quiet
+      - run: |
+          mkdir -p "$RUNNER_TEMP/acs" && cd "$RUNNER_TEMP/acs"
+          for f in csv_hus csv_pus; do
+            curl -sSfL --retry 3 -A "microcosm-research/1.0" -o $f.zip https://www2.census.gov/programs-surveys/acs/data/pums/2024/1-Year/$f.zip; sleep 2
+          done
+          sha256sum *.zip
+      - run: /usr/bin/time -v .venv/bin/python tools/compare_us_acs_student_rule.py "$RUNNER_TEMP/acs/csv_hus.zip" "$RUNNER_TEMP/acs/csv_pus.zip" --max-households ${{ matrix.homes }} --output "$RUNNER_TEMP/student" 2>&1 | grep -v -E "Page size|Swaps|Socket|Signals|Average|swapped"; exit "${PIPESTATUS[0]}"
+      - run: cat "$RUNNER_TEMP/student.txt"
+      - run: .venv/bin/python -I .github/us-read/student.py "$RUNNER_TEMP/acs" ${{ matrix.homes }}
