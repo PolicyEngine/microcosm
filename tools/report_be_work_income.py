@@ -38,6 +38,7 @@ from tools.build_be_transport_graph import (
     SELF_OFF,
     SELF_READERS,
     SELF_WHO,
+    TOTAL_TAX,
 )
 
 # A group with fewer surveyed people than this is withheld. Rows count, not weights.
@@ -54,6 +55,15 @@ HOLDS_THE_OLD = (
     "Our figure includes the corrections for self-employed people. "
     "self_employment_corrections holds the old amounts."
 )
+TAX_SOURCE = (
+    "Eurostat's figure is general government revenue in the national accounts, "
+    "and it includes tax on holding gains."
+)
+TAX_CAVEATS = (
+    DONOR,
+    "The module's work-bonus credit is wrong (rulespec-be#162), so tax on low pay "
+    "is too low.",
+)
 ROWS = {
     "eurostat_d51a_c1_individual_income_tax": {
         "role": "holdout",
@@ -61,9 +71,8 @@ ROWS = {
         "published_as": "Eurostat D51A_C1, 2025",
         "overlaps": "It depends on the same pay as the contributions row.",
         "caveats": [
-            "Eurostat's figure is general government revenue in the national accounts, and it includes tax on holding gains. Ours is the tax assessed on residents' work income.",
-            DONOR,
-            "The module's work-bonus credit is wrong (rulespec-be#162), so tax on low pay is too low.",
+            TAX_SOURCE + " Ours is the tax assessed on residents' work income.",
+            *TAX_CAVEATS,
             HOLDS_THE_OLD,
         ],
     },
@@ -460,6 +469,26 @@ def comparison_rows(
                 rows[-1]["caveats"] = [PEOPLE_WITH_JOBS]
             if row["measure"] == TAX:
                 rows[-1]["leaves_out"] = list(TAX_LEAVES_OUT)
+            elif row["measure"] == TOTAL_TAX:
+                rows[-1]["label"] = (
+                    "income tax on work income and state pensions, "
+                    "each person assessed alone"
+                )
+                rows[-1]["caveats"] = [
+                    TAX_SOURCE + " The model covers residents' work income and state "
+                    "pensions. For pensioners with self-employment profit or loss, "
+                    "it takes the higher of two calculations: one leaves out the "
+                    "pension, the other the profit or loss.",
+                    *TAX_CAVEATS,
+                    "Our figure includes the corrections for self-employed people. "
+                    "self_employment_corrections holds the tax on work income alone, "
+                    "so don't subtract it from this figure.",
+                ]
+                rows[-1]["leaves_out"] = [
+                    "private pensions, unemployment, sickness and other "
+                    "replacement income",
+                    *TAX_LEAVES_OUT[1:],
+                ]
             amounts = one_per_person(
                 row["measure"], person[row["measure"]], len(person), signed=True
             )

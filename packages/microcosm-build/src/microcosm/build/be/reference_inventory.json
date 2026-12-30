@@ -19,7 +19,7 @@
     "manifest_sha256": "dfb8a9c4b3e0c0e3189a2ce2aa0d0e9d7cd00be49bfe98ec422291689c243876"
   },
   "policy_year": 2025,
-  "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). Max decided pay on 2026-12-23 (adopted_d4552). The Belgium session decided which five rows are compared, and session_reviewed_pr2338 names the pull request that puts them on, subject to an independent review of each row. No decision on the parked rows of BE-MC3 to BE-MC6 is recorded here yet, except that legal pensions and GRAPA (pending_d4553) wait for a step that isn't built. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. pending_session_decision is the Belgium session's.",
+  "method_card_status": "The policy year is 2025, decided by the Belgium session on Max's delegation (d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). Max decided pay on 2026-12-23 (adopted_d4552). The Belgium session decided which five rows are compared, and session_reviewed_pr2338 names the pull request that puts them on, subject to an independent review of each row. No decision on the parked rows of BE-MC3 to BE-MC6 is recorded here yet, except that legal pensions and GRAPA (pending_d4553) wait for a step that is off. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet. pending_session_decision is the Belgium session's.",
   "reference_counts": {
     "target_references.json": {
       "total": 58,
@@ -434,7 +434,7 @@
     "zero_income_declarations_outside_a1": 523770.0,
     "zero_handling": "The proxy's zeros (no professional income, or losses floored to zero) are not Statbel's zero-income declarations; the nil band is not fitted.",
     "stress_test": "Declared, not executable in B3: rerun with unemployment and sickness benefits left out of the measure (d1952); a measurement variant owed by B4/W3.",
-    "pension_gap": "Legal pensions are part of net professional income but are not modelled because BE-MC3's pension step isn't built (d4553), so the proxy cannot yet represent pensioner declarations."
+    "pension_gap": "Net professional income includes legal pensions. The pension step is off, so the proxy misses that income on pensioners' declarations."
   },
   "ageing_pairs": [
     {
@@ -889,7 +889,7 @@
     "Eurostat D62 social benefits received contain the unemployment and GRAPA aggregates that calibration would fit once active.",
     "Eurostat D61 social contributions paid contain the ONSS worker contributions, another holdout: the two are not independent comparisons.",
     "FPB gross wages is a diagnostic, not a holdout. ONSS worker contributions scale with wages.",
-    "Eurostat D51A_C1 and D5 measure the same personal income tax that B.1 would calibrate once active.",
+    "The tax measures overlap. Statbel B.1 records enrolled tax by declaration. Eurostat D51A_C1 records individual and household income tax revenue in the national accounts. D5 also covers wealth taxes and other current taxes.",
     "The A.1 stand-in is 98% net professional income, and its amount pair, FPB T11 total resources, contains gross wages, the wage diagnostic's own series, and net mixed income, a holdout's own series.",
     "RSZ T7's daily-wage cells at 2025-Q1 sum to the same class counts as the T17 wage surface, under different facts and semantic keys: a holdout on T7 would share the surface's information. So rsz_people_with_pay, which reads them, is a diagnostic, and its reuses_inputs can't show the overlap.",
     "RSZ pay is a diagnostic, not a holdout: the RSZ factors read its ordinary total. ONSS and RSZ are the same office, so ONSS worker contributions, a holdout, are not independent of it."
@@ -903,7 +903,7 @@
     "The typed vintage alias set admits only a layer's full id, its country-shortened id and its authority value, so Chronicle's NUTS_2024 label cannot be an alias of vintage:be_nuts1_2025; geography_vintage_bindings carries the mapping instead.",
     "The schema-1 target_profile drops B1's required_families, basis_periods, tolerance tiers and subnational vintage rule. Package tests restore required families, the vintage rule and each row's periods; social security is required among the holdouts, the other four among the targets. Caseload tolerance moves from B1's 15% to BE-MC6's 5%. The ONSS contribution row had B1's standard_admin_release 10%; it is held out now, so it has no tolerance.",
     "A selector cannot pair a record set with a dimension value, and T17 holds each daily-wage class in one record set per sex. Each wage row lists both record sets beside an age and a sex roster, so the package tests' cell check expands their product: 24 cells that exist and 24 that cannot. A list of the members' aggregate keys would bind each member without the artifact, but the package scan admits fact keys only as single strings, so the rosters stay key-free and the feed audit proves their members.",
-    "No shared code reads a rank-only input. Transport drops the donor's public_pension_income (TransportRule.DROP), and transport.quantile_map@1 ranks one column and overwrites that same column with the mapped amounts. The SFPD surface rows are kept non-executable by activation_status and must stay outside executable selections.",
+    "Transport drops public_pension_income. The current donor profile lacks the separate pension rank that be.pensions.order uses. The pooled SFPD bands stay outside the active rows.",
     "Uniform interpolation refuses an open top band, and both surfaces' top bands are open; Pareto interpolation needs a declared alpha, and no shared mode scales the donor's own tail.",
     "The shared US concept mapping binds household.mortgage_principal only into mortgage_payments, as a sum with mortgage interest, which the decoder cannot invert, and the pinned donor holds no mortgage_payments column; CREATE therefore never defines mortgage principal, and money_normalization.json leaves it pending."
   ],
@@ -1198,7 +1198,7 @@
         "recipients": 2449233.0
       },
       "bands_sum_to_total": true,
-      "excluded": "The Totaal row, which the bands sum to, and every monthly_expenditure_eur fact. SFPD's other groups are not stacked: groups 2 to 164 split group 1's population by career, pension category and sex, and the FPD-beneficiary and IGO groups count other beneficiary populations."
+      "excluded": "The bands exclude Totaal and monthly_expenditure_eur. Group 1 counts each beneficiary once. Groups 2 to 164 cut its people by career, pension category and sex. They include subtotals and overlapping careers. The FPD-beneficiary and IGO groups cover other populations."
     }
   },
   "exclusions": [
@@ -1212,7 +1212,7 @@
     },
     {
       "id": "legal_pensions",
-      "reason": "FPB pension amounts and SFPD's other beneficiary tables: legal pensions are not modelled, because BE-MC3's pension step isn't built (d4553). SFPD group 1's 26 amount bands are B4a's parked legal-pension surface rows in precal; its Totaal row and expenditure measure are not bands. Groups 2 to 164 split group 1's population, and the FPD-beneficiary and IGO groups count other beneficiary populations, so none is stacked on group 1."
+      "reason": "The pension step is off. The package keeps SFPD group 1's 26 amount bands parked and excludes FPB pension amounts, Totaal and expenditure. Groups 2 to 164 cut group 1's people by career, pension category and sex. They include subtotals and overlapping careers, so adding them would count everybody several times. The FPD-beneficiary and IGO groups cover other populations."
     },
     {
       "id": "family_allowances",

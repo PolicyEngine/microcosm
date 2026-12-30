@@ -75,6 +75,7 @@ from tools.generate_be_target_references import (
     PENSION_RESIDENTS_CONTRACT,
     PENSION_STEP_STATUS,
     PENSION_TARGET_BANDS,
+    PENSION_WAIT,
     PENSIONER_AGE_CLASS,
     PENSIONER_HOME,
     PENSIONER_HOMES,
@@ -5676,7 +5677,7 @@ def documents():
                 [PENSIONS_PENDING, *([] if amounts else [PENSION_AMOUNTS_PENDING])]
             )
             if receipt
-            else "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code.",
+            else PENSION_WAIT,
             *([UNEMPLOYMENT_PENDING] if unemployment else []),
             *([] if state == SELF_OFF else [MAIN_WORK_PENDING]),
         ],

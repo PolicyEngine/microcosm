@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from tools import generate_be_target_references as generator
 from tools import report_be_unemployment as report
 
 SEEKER = "receives_unemployment_benefit_as_jobseeker"
@@ -170,6 +171,14 @@ def test_the_made_up_country_passes_every_mark():
     assert [round(share, 2) for share in shares] == [7.40, 12.40, 32.47, 28.23]
     counts = [marks[name]["published"] for name in MARKS[:4]]
     assert counts == pytest.approx([61_303, 105_917.33, 120_856.91, 326_794])
+
+
+def test_coverage_of_the_jobseeker_split_by_sex():
+    covered, source, _ = report.PUBLISHED["sex_table_all"]
+    total = report.PUBLISHED["jobseekers"][0]
+    label = generator.UNEMPLOYMENT_LABELS["onem_jobseekers_by_area_sex"]
+    for text in (source, label):
+        assert f"{covered / total:.1%}" in text
 
 
 def test_each_rate_comes_from_the_published_figures():

@@ -1020,9 +1020,8 @@ def test_documents_are_value_free_uniquely_named_and_registered():
 
 
 def test_undecided_rows_say_who_decides_them():
-    # Max decided legal pensions, and GRAPA with them (d4553), but that step isn't
-    # built. The rest is the Belgium session's to settle: 360 rows of the job step and
-    # 21 of the unemployment step among them.
+    # Legal pensions and GRAPA remain off. The other pending rows include
+    # 360 for jobs and 21 for unemployment.
     labels = collections.Counter(
         row["metadata"]["method_card_status"]
         for reference_set in SETS
@@ -4213,6 +4212,18 @@ def test_a1_band_counts_and_b4_types_share_one_ageing_pair():
     identity = _document("reference_inventory.json")["b4_identity"]
     assert identity["closes_exactly"] is True
     assert identity["joint"] + identity["individual"] == identity["a1_declarations"]
+
+
+def test_b4_overcount_uses_positive_declarations_as_the_denominator():
+    inventory = _document("reference_inventory.json")
+    zero = inventory["standin_gaps"]["zero_income_declarations_outside_a1"]
+    counts = inventory["b4_identity"]
+    increase = zero / (counts["individual"] + counts["joint"])
+    rows = {row["name"]: row for row in _rows()}
+    for kind in ("individual", "joint"):
+        reason = rows[f"statbel_b4_declarations__{kind}"]["metadata"]["parking_reason"]
+        assert f"{zero:,.0f}" in reason
+        assert f"{increase:.2%}" in reason
 
 
 def test_jrc_is_deferred_and_august_gaps_are_named():

@@ -2,7 +2,7 @@
   "country": "be",
   "schema_version": 2,
   "reference_set": "precal",
-  "description": "Belgian pre-calibration references: Statbel commune population on 1 January 2025 as the atomic geography support mass, unaged (support shares), and BE-MC3's two quantile surfaces (B4a, quantile_surfaces.json). The wage surface is RSZ/ONSS T17's five known-pay daily-wage classes of employees at the end of 2025-Q1, each the sum of its 24 age and sex cells. Max decided it on 2026-12-23 (d4552), and be.earnings.map reads it after calibration. The legal-pension surface is SFPD's 26 amount bands of January 2025, parked until shared rank_only support lands. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No observation is carried. 21 rows give the unemployment step its rates: ONEM's payments over Statbel's residents. The job step's 360 rows are RSZ/ONSS employees living in Belgium at the four quarter ends of 2025, by region, sex and age, and Statbel's residents on 1 January 2025. be.jobs.choose reads them before calibration, and only when all are active.",
+  "description": "Statbel commune populations on 1 January 2025 set the geography shares. The wage surface sums 24 age and sex cells for each of five RSZ/ONSS T17 daily-wage classes at the end of 2025-Q1. Max decided it on 2026-12-23 (d4552). be.earnings.map reads these rows after calibration. SFPD's 26 pension bands for January 2025 pool men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet. No observation is carried. 21 rows give the unemployment step its rates: ONEM's payments over Statbel's residents. The job step's 360 rows are RSZ/ONSS employees living in Belgium at the four quarter ends of 2025, by region, sex and age, and Statbel's residents on 1 January 2025. be.jobs.choose reads them before calibration, and only when all are active.",
   "allowed_value_operations": [
     "identity",
     "sum",
@@ -51,7 +51,7 @@
       }
     },
     "target_labels": {
-      "onem_jobseekers_by_area_sex": "ONEM/RVA complete-unemployment payments to registered jobseekers by area, split by the national shares of men and women, 2025 monthly average",
+      "onem_jobseekers_by_area_sex": "ONEM/RVA payments to registered jobseekers by area, 2025 monthly average. The model applies the national shares of women and men to all these payments. ONEM's table by sex covers only work-based admissions (91.4% of payments). It excludes admissions after studies and appears to omit most cases with a company supplement.",
       "onem_other_payments": "ONEM/RVA complete-unemployment payments to people not registered as jobseekers and for specific exemptions, 2025 monthly average",
       "rsz_employed_workers_by_daily_wage_class": "RSZ/ONSS employees on 31 March 2025 by daily-wage class, summed over age and sex (wage quantile surface)",
       "rsz_employees_by_residence_region_sex_age": "RSZ/ONSS employees living in Belgium at each quarter end of 2025, by region of residence, sex and age (job rates, above the line)",
@@ -21938,7 +21938,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "0,01 - 124,99",
@@ -21947,7 +21947,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -21995,7 +21995,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "125,00 - 249,99",
@@ -22004,7 +22004,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22052,7 +22052,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "250,00 - 374,99",
@@ -22061,7 +22061,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22109,7 +22109,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "375,00 - 499,99",
@@ -22118,7 +22118,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22166,7 +22166,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "500,00 - 624,99",
@@ -22175,7 +22175,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22223,7 +22223,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "625,00 - 749,99",
@@ -22232,7 +22232,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22280,7 +22280,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "750,00 - 874,99",
@@ -22289,7 +22289,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22337,7 +22337,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "875,00 - 999,99",
@@ -22346,7 +22346,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22394,7 +22394,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.000,00 - 1.124,99",
@@ -22403,7 +22403,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22451,7 +22451,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.125,00 - 1.249,99",
@@ -22460,7 +22460,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22508,7 +22508,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.250,00 - 1.374,99",
@@ -22517,7 +22517,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22565,7 +22565,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.375,00 - 1.499,99",
@@ -22574,7 +22574,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22622,7 +22622,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.500,00 - 1.624,99",
@@ -22631,7 +22631,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22679,7 +22679,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.625,00 - 1.749,99",
@@ -22688,7 +22688,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22736,7 +22736,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.750,00 - 1.874,99",
@@ -22745,7 +22745,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22793,7 +22793,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "1.875,00 - 1.999,99",
@@ -22802,7 +22802,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22850,7 +22850,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.000,00 - 2.124,99",
@@ -22859,7 +22859,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22907,7 +22907,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.125,00 - 2.249,99",
@@ -22916,7 +22916,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -22964,7 +22964,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.250,00 - 2.374,99",
@@ -22973,7 +22973,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -23021,7 +23021,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.375,00 - 2.499,99",
@@ -23030,7 +23030,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -23078,7 +23078,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.500,00 - 2.624,99",
@@ -23087,7 +23087,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -23135,7 +23135,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.625,00 - 2.749,99",
@@ -23144,7 +23144,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -23192,7 +23192,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.750,00 - 2.874,99",
@@ -23201,7 +23201,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -23249,7 +23249,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "2.875,00 - 2.999,99",
@@ -23258,7 +23258,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -23306,7 +23306,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "3.000,00 - 3.124,99",
@@ -23315,7 +23315,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {
@@ -23363,7 +23363,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "pending_d4553",
-        "parking_reason": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+        "parking_reason": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
         "precal_use": "quantile_surface:legal_pensions",
         "quantile_surface_resource": "quantile_surfaces.json",
         "monthly_amount_band": "3.125,00 en >",
@@ -23372,7 +23372,7 @@
         "ageing": "none: beneficiary stock on 1 January 2025, monthly amounts",
         "source_snapshot": "SFPD legal-pension beneficiaries on 1 January 2025"
       },
-      "notes": "B4a: SFPD's January 2025 amount bands are BE-MC3's legal-pension quantile surface, but nothing may read them until shared rank_only support lands. The shared transport rule drops the donor's public pension, so a shared change, still to be agreed with the NZ hub, must keep the donor's receipt for ranking only, isolated from destination income, before Belgian amounts are assigned. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code. No decision says how these monthly amounts are annualized.",
+      "notes": "These SFPD bands pool men and women in January 2025. The pension step needs separate bands for men and women. Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet.",
       "period_match_policy": "exact"
     },
     {

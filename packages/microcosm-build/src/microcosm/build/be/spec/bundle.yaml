@@ -19,8 +19,10 @@ status: >-
   them after calibration. The Belgium session decided which five rows are compared, and their
   label names pull request 2338, subject to an independent review of each row. Every parked reference row's method_card_status says what it
   waits for: pending_d4553 (legal pensions and GRAPA) or pending_session_decision (the Belgium
-  session). Max decided d4553 on 2026-12-23; the step waits for the check against Belgian
-  counts and for its code. The Belgium session decided the donor money choices on 22 December
+  session). Max decided d4553 on 2026-12-23. The
+  legal-pension step exists but stays off: the donor profile lacks the US pension
+  record and rank, the package lacks the step's rates and its amount bands by sex,
+  and holiday pay isn't in the taxed pension yet. The Belgium session decided the donor money choices on 22 December
   2026, except pay (d4552) and legal pensions (d4553). The family-benefit receipt contract satisfies
   activation preflight, and the method-card tripwire checks that every active calibration
   reference has a ruling.

@@ -109,7 +109,14 @@ PUBLISHED = {
     ),
     "sex_table_male": (151_597.83, OVERVIEW, f"{_SEX}male.country"),
     "sex_table_female": (111_595.67, OVERVIEW, f"{_SEX}female.country"),
-    "sex_table_all": (263_193.50, OVERVIEW, f"{_SEX}all.country"),
+    "sex_table_all": (
+        263_193.50,
+        f"{OVERVIEW}. The model applies the national shares of women and men to all "
+        "regional payments to registered jobseekers. ONEM's table by sex covers only "
+        "work-based admissions (91.4% of those payments). It excludes admissions "
+        "after studies and appears to omit most cases with a company supplement.",
+        f"{_SEX}all.country",
+    ),
     "under_25": (21_304.33, OVERVIEW, f"{_AGE}BE"),
     "under_25_brussels": (2_156.42, OVERVIEW, f"{_AGE}brussels"),
     "under_25_flanders": (7_519.67, OVERVIEW, f"{_AGE}flanders"),

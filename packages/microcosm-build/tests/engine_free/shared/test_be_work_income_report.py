@@ -261,6 +261,40 @@ def test_the_tax_row_says_what_it_leaves_out():
     assert "belgian income tax" not in texts.lower()
 
 
+def test_the_tax_row_with_state_pensions_has_its_own_words():
+    name, total = "eurostat_d51a_c1_individual_income_tax", report.TOTAL_TAX
+    before = deepcopy(report.ROWS)
+    (row,) = report.comparison_rows(
+        {
+            "comparisons": [
+                {
+                    "name": name,
+                    "measure": total,
+                    "comparator": 100.0,
+                    "model": 60.0,
+                    "difference": -40.0,
+                    "ratio": 0.6,
+                }
+            ]
+        },
+        {"comparisons": []},
+        pd.DataFrame({total: [1.0] * 1_000}),
+        state="off",
+    )
+    assert row["label"] == (
+        "income tax on work income and state pensions, each person assessed alone"
+    )
+    assert row["leaves_out"] == [
+        "private pensions, unemployment, sickness and other replacement income",
+        *report.TAX_LEAVES_OUT[1:],
+    ]
+    # The block of corrections holds no tax on pensions.
+    assert report.HOLDS_THE_OLD not in row["caveats"]
+    assert any("don't subtract it from this figure" in text for text in row["caveats"])
+    assert any("one leaves out the pension" in text for text in row["caveats"])
+    assert report.ROWS == before
+
+
 @pytest.fixture
 def person():
     return pd.DataFrame(

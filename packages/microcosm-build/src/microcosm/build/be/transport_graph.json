@@ -4415,6 +4415,6 @@
     "Family benefits remain diagnostic at nominal reform amounts. The Flemish and Walloon older cohorts are excluded. Brussels and German-speaking older children stay in at reform amounts. BE-MC10 was adopted by Max, 2026-12-07, d3517.",
     "The export projects no money columns. Self-employment, capital, private pension, housing and asset amounts are normalized to 2025 euros inside the build only.",
     "The export leaves out pay, contributions and income tax. Pay is mapped to RSZ's 2025 pay classes, and only nodes after calibration read it.",
-    "Legal pensions aren't modelled. Max decided d4553 on 2026-12-23; the step waits for the check against Belgian counts and for its code."
+    "Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: the donor profile lacks the US pension record and rank, the package lacks the step's rates and its amount bands by sex, and holiday pay isn't in the taxed pension yet."
   ]
 }
