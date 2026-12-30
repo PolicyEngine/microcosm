@@ -781,6 +781,12 @@ def staging_refresh_recipe(staging_summary: dict) -> str:
     hours = provenance.get("hours_modeled_completion")
     if hours is not None:
         recipe += f" --hours-under15-policy {shlex.quote(hours['policy'])}"
+    # Without these flags a refresh would drop the rules and say nothing.
+    rules = staging_summary.get("acs_family_rules") or {}
+    if rules.get("student_rule"):
+        recipe += " --acs-student-rule"
+    if rules.get("own_children_from_relationship"):
+        recipe += " --acs-own-children"
     if staging_household_location(staging_summary) is None:
         return recipe
     return (
