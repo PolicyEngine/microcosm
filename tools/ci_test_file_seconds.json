@@ -832,7 +832,6 @@
   "packages/microcosm-graph/tests/engine_free/shared/test_graph_execution_overlay_file.py": 3.3,
   "packages/microcosm-graph/tests/engine_free/shared/test_graph_executor.py": 16.4,
   "packages/microcosm-graph/tests/engine_free/shared/test_graph_executor_gate_identity.py": 12.9,
-  "packages/microcosm-graph/tests/engine_free/shared/test_graph_executor_series_stream.py": 0.4,
   "packages/microcosm-graph/tests/engine_free/shared/test_graph_executor_structural_columns.py": 12.5,
   "packages/microcosm-graph/tests/engine_free/shared/test_graph_explain.py": 24.1,
   "packages/microcosm-graph/tests/engine_free/shared/test_graph_frame_context.py": 5.0,
