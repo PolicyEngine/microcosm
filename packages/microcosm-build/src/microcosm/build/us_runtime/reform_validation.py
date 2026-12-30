@@ -53,7 +53,7 @@ __all__ = [
 
 #: Schema version of reform_validation.json. The calibration-diagnostics
 #: dashboard keys its reader on it; bump with any shape change.
-REFORM_VALIDATION_SCHEMA_VERSION = 1
+REFORM_VALIDATION_SCHEMA_VERSION = 2
 
 #: The budget effect of a reform is the weighted-sum change of this variable
 #: between the reform and baseline simulations, unless a spec overrides it. For
@@ -744,6 +744,76 @@ def _request_period(request: tuple[str, int]) -> int:
     return at_period
 
 
+def _repeals(
+    specs: Sequence[ReformValidationSpec], targets: dict[str, float], period: int
+) -> Iterable[tuple[ReformValidationSpec, dict[str, Any] | None]]:
+    """Use only matching individual tax expenditures, never enactment scores."""
+    by_id = {s.id: s for s in specs}
+    for variable in (
+        "salt_deduction",
+        "medical_expense_deduction",
+        "charitable_deduction",
+        "deductible_mortgage_interest",
+        "qualified_business_income_deduction",
+    ):
+        key = f"jct.tax_expenditures.fy2024.{variable}.revenue_loss"
+        spec = by_id.get(key)
+        if spec is None:
+            continue
+        amount = targets.get(key)
+        if (
+            spec.neutralized_variable != variable
+            or spec.period != period
+            or spec.budget_measure != "income_tax"
+            or spec.effect_direction != "reform_minus_baseline"
+            or not spec.jct_source.strip()
+            or (
+                amount is not None
+                and (type(amount) not in (int, float) or not math.isfinite(amount))
+            )
+        ):
+            raise ValueError(f"Invalid repeal benchmark for {key}")
+        benchmark = None
+        if amount is not None:
+            benchmark = {
+                "amount": amount,
+                "source": spec.jct_source,
+                "target": key,
+                "fiscal_year": 2024,
+                "scope": "individual tax expenditure, revenue loss (USD)",
+            }
+        yield spec, benchmark
+    if any(key.startswith("jct.tax_expenditures.fy2024.") for key in by_id):
+        for variable in (
+            "casualty_loss_deduction",
+            "tip_income_deduction",
+            "overtime_income_deduction",
+        ):
+            spec = ReformValidationSpec(
+                id=f"repeal_{variable}",
+                name=variable,
+                period=period,
+                category="Independent repeal",
+                in_sample=False,
+                neutralized_variable=variable,
+                jct_score=None,
+                jct_source="",
+                jct_source_url="",
+                jct_window="",
+            )
+            yield spec, None
+
+
+def _repeal_totals(simulation, period, high_income):
+    import numpy as np
+
+    tax = simulation.calculate("income_tax", period)
+    weighted = np.asarray(tax, dtype=float) * np.asarray(getattr(tax, "weights", 1))
+    if weighted.shape != high_income.shape or not np.isfinite(weighted).all():
+        raise ValueError("Invalid income tax vector")
+    return float(weighted.sum()), float(weighted[high_income].sum())
+
+
 def reform_validation_payload(
     specs: Sequence[ReformValidationSpec],
     *,
@@ -751,6 +821,7 @@ def reform_validation_payload(
     simulate: SimulateFn | None = None,
     in_sample_estimates: dict[str, float] | None = None,
     in_sample_targets: dict[str, float] | None = None,
+    include_repeals: bool = False,
     baseline_levels: Sequence[BaselineLevelSpec] = (),
     release_id: str | None = None,
 ) -> dict[str, Any]:
@@ -760,6 +831,12 @@ def reform_validation_payload(
     ``in_sample_estimates`` and the published score from ``in_sample_targets``.
     Other reforms and missing estimates need a simulation. Without one,
     the budget effect for those rows is null.
+
+    With ``include_repeals``, the release also scores eight standalone
+    neutralizations against the shared baseline. Only this extra report
+    catches per-row simulation errors. A failed worker or a broken request
+    plan can still stop the pooled scorer. Share the baseline AGI mask so
+    the same tax units enter both sides of each high-income comparison.
 
     OBBBA rows are special because
     policyengine-us already carries OBBBA in its baseline, while JCX-35-25
@@ -1103,6 +1180,50 @@ def reform_validation_payload(
             }
         )
 
+    repeal_rows = []
+    base = None
+    for spec, benchmark in _repeals(specs, targets, period):
+        if not include_repeals:
+            continue
+        row = {
+            "variable": spec.neutralized_variable,
+            "benchmark": benchmark,
+            "revenue": None,
+            "agi_at_least_1m_revenue": None,
+            "difference_pct": None,
+        }
+        repeal_rows.append(row)
+        if simulate is None:
+            continue
+        try:
+            if base is None:
+                import numpy as np
+
+                if baseline is None:
+                    baseline = simulate(None)
+                agi = np.asarray(baseline.calculate("adjusted_gross_income", period))
+                high_income = agi >= 1_000_000
+                base = _repeal_totals(baseline, period, high_income)
+            reform = spec if records_requests_only else spec.build_reform()
+            transient = simulate(reform)
+            try:
+                total, high = _repeal_totals(transient, period, high_income)
+            finally:
+                sweep = _released_engine_state(transient)
+                transient = None
+                if sweep:
+                    gc.collect()
+        except Exception as error:
+            if records_requests_only:
+                raise
+            row["error"] = type(error).__name__
+            continue
+        revenue = total - base[0]
+        row["revenue"] = revenue
+        row["agi_at_least_1m_revenue"] = high - base[1]
+        if benchmark and (amount := benchmark["amount"]):
+            row["difference_pct"] = _finite(100 * (revenue - amount) / abs(amount))
+
     # microcosm#456: the shared baseline simulation has served every reform row
     # and baseline-level row by now; release it before assembling the payload.
     if baseline is not None:
@@ -1118,6 +1239,14 @@ def reform_validation_payload(
         "baseline_period": int(period),
         "scoring_window": "see per-reform jct.window",
         "out_of_sample_simulated": out_of_sample_simulated,
+        "repeal_revenue": {
+            "tax_year": period,
+            "scope": "Federal income tax change in USD, all units and baseline AGI >= $1M",
+            "simulated": len(repeal_rows) == 8
+            and not records_requests_only
+            and all(r["revenue"] is not None for r in repeal_rows),
+            "rows": repeal_rows,
+        },
         "reforms": rows,
     }
     if release_id is not None:

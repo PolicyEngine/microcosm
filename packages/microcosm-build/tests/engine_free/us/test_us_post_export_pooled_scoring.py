@@ -2820,3 +2820,31 @@ def test_an_error_removing_the_batch_files_does_not_replace_the_raised_one(
         for scorer, real_removal in zip(opened, real_removals, strict=True):
             scorer._remove_batch_files = real_removal
             type(scorer).close(scorer)
+
+
+def test_independent_repeals_in_pool(builder, pooled_reforms, tmp_path):
+    fit = _full_in_sample_fit(builder.PERIOD)
+    release = builder._record_post_export_scoring_plan(
+        _plan_args(),
+        n_households=N_HOUSEHOLDS,
+        result=fit,
+        release_id="test",
+        include_repeals=True,
+    )
+    assert release.planned_reform_passes("reform_validation") == 53 + 8
+    consumer = builder._reform_validation_consumer(
+        result=fit, release_id="test", include_repeals=release.include_repeals
+    )
+    plan = _fixture_plan(builder, consumer)
+    reports = []
+    for scorer in (
+        _serial_scorer(builder, plan, tmp_path / "single"),
+        _pooled_scorer(builder, plan, tmp_path / "pool", 2),
+    ):
+        try:
+            scoring = scorer.open_consumer("fixture", plan.baseline_plan("fixture"))
+            reports.append(consumer(scoring.simulate)["repeal_revenue"])
+        finally:
+            scorer.close()
+    assert reports[0]["simulated"]
+    assert reports[0] == reports[1]

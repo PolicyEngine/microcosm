@@ -7871,6 +7871,7 @@ class _PostExportScoringPlan:
         }
         self.reform_passes = dict(reform_passes or {})
         self.consumer_requests = dict(consumer_requests or {})
+        self.include_repeals = False
         self.error = error
 
     @property
@@ -7950,7 +7951,12 @@ def _post_export_scoring_plan(
 
 
 def _record_post_export_scoring_plan(
-    args: argparse.Namespace, *, n_households: int, result, release_id: str
+    args: argparse.Namespace,
+    *,
+    n_households: int,
+    result,
+    release_id: str,
+    include_repeals: bool = False,
 ) -> _PostExportScoringPlan:
     """The plan ``_main`` records before the calibration diagnostics.
 
@@ -7961,13 +7967,18 @@ def _record_post_export_scoring_plan(
     before the export write.
     """
     try:
-        return _post_export_scoring_plan(
+        plan = _post_export_scoring_plan(
             n_households=n_households,
             maximum_microsim_batch_size=args.maximum_microsim_batch_size,
             consumers=_post_export_consumers(
-                args, result=result, release_id=release_id
+                args,
+                result=result,
+                release_id=release_id,
+                include_repeals=include_repeals,
             ),
         )
+        plan.include_repeals = include_repeals
+        return plan
     except Exception as error:
         return _PostExportScoringPlan(
             n_households=n_households,
@@ -8014,7 +8025,7 @@ def _snap_caseload_composition_holdout_consumer(simulate) -> dict[str, Any]:
 
 
 def _reform_validation_consumer(
-    *, result, release_id: str
+    *, result, release_id: str, include_repeals: bool = True
 ) -> Callable[[Callable[[Any], Any] | None], dict[str, Any]]:
     """reform_validation.json's payload as a function of the simulate seam."""
     specs = load_default_reform_specs(period=PERIOD)
@@ -8029,6 +8040,7 @@ def _reform_validation_consumer(
             simulate=simulate,
             in_sample_estimates=in_sample_estimates,
             in_sample_targets=in_sample_targets,
+            include_repeals=include_repeals,
             baseline_levels=baseline_levels,
             release_id=release_id,
         )
@@ -8052,14 +8064,14 @@ def _post_export_holdout_consumers() -> dict[
 
 
 def _post_export_consumers(
-    args: argparse.Namespace, *, result, release_id: str
+    args: argparse.Namespace, *, result, release_id: str, include_repeals: bool = False
 ) -> dict[str, Callable[[Callable[[Any], Any]], object]]:
     """The post-export stages this build will run, in run order: every one
     (no option skips one since 2.1 · 4)."""
     consumers: dict[str, Callable[[Callable[[Any], Any]], object]] = {
         "reform_coverage_smoke": _reform_coverage_smoke_consumer,
         "reform_validation": _reform_validation_consumer(
-            result=result, release_id=release_id
+            result=result, release_id=release_id, include_repeals=include_repeals
         ),
         "demographics": _demographics_consumer,
     }
@@ -16147,6 +16159,7 @@ def _write_reform_validation(
     registry: TargetRegistry,
     release_id: str,
     simulate_out_of_sample: bool,
+    include_repeals: bool = False,
     post_export_scorer: _HouseholdBatchedPostExportScorer | None = None,
     baseline_plan: Sequence[PostExportKey] | None = None,
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
@@ -16160,7 +16173,9 @@ def _write_reform_validation(
     False, e.g. for a fast diagnostics-only build). The shared baseline is one
     batch-outer pass over the plan's keys in ascending period order.
     """
-    payload_for = _reform_validation_consumer(result=result, release_id=release_id)
+    payload_for = _reform_validation_consumer(
+        result=result, release_id=release_id, include_repeals=include_repeals
+    )
     if not simulate_out_of_sample:
         print(
             "\n".join(
@@ -19770,7 +19785,11 @@ class _USBuildRecord:
     ) -> _PostExportScoringPlan:
         """The build's scoring plan, rebuilt and held to the one it recorded."""
         plan = _record_post_export_scoring_plan(
-            args, n_households=self.n_households, result=result, release_id=self.build
+            args,
+            n_households=self.n_households,
+            result=result,
+            release_id=self.build,
+            include_repeals=True,
         )
         recorded = self.payload["post_export_scoring_plan"]
         if _canonical_json(plan.record()) != _canonical_json(recorded):
@@ -24917,6 +24936,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         n_households=int(export_frame.n("household")),
         result=result,
         release_id=release_id,
+        include_repeals=True,
     )
     if current_target_surface is None:
         current_target_surface = target_surface_payload(result)
@@ -26332,6 +26352,7 @@ def _certify_us_build(
             registry=registry,
             release_id=release_id,
             simulate_out_of_sample=True,
+            include_repeals=post_export_scoring_plan.include_repeals,
             post_export_scorer=post_export_scorer,
             baseline_plan=post_export_scoring_plan.baseline_plan("reform_validation"),
             planned_reform_passes=post_export_scoring_plan.planned_reform_passes(

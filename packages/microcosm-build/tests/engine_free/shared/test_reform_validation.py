@@ -1717,3 +1717,118 @@ def test_default_simulate_factory_declares_county_spm_selection(monkeypatch, tmp
     assert reformed["reform"] == "a reform"
     assert baseline["dataset"].file_path == str(dataset_path)
     assert reformed["dataset"].file_path == str(dataset_path)
+
+
+def test_independent_repeals_on_release_records(monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from tools import build_us_fiscal_refresh_release as builder
+
+    specs = in_sample_reform_specs(period=2024)
+    salt = specs[0]
+    monkeypatch.setattr(builder, "load_default_reform_specs", lambda **kw: specs)
+    monkeypatch.setattr(builder, "default_baseline_level_specs", tuple)
+    monkeypatch.setattr(ReformValidationSpec, "build_reform", lambda self: self)
+    result = SimpleNamespace(
+        diagnostics=[SimpleNamespace(final_estimate=99, target=100)] * len(specs),
+        problem=SimpleNamespace(targets=[SimpleNamespace(name=s.id) for s in specs]),
+    )
+    score = builder._reform_validation_consumer(result=result, release_id="test")
+    calls = []
+
+    class Simulation:
+        def __init__(self, reform):
+            self.reform = reform
+            calls.append(reform)
+
+        def calculate(self, measure, period):
+            assert period == 2024
+            if measure == "adjusted_gross_income":
+                assert self.reform is None
+                return np.array([50_000, 1_000_000])
+            assert measure == "income_tax"
+            return np.array([100, 200] if self.reform is None else [170, 190])
+
+    payload = score(Simulation)
+    assert payload["reforms"][0]["microcosm"]["budget_effect"] == 99
+    report = payload["repeal_revenue"]
+    assert report["simulated"]
+    rows = {r["variable"]: r for r in report["rows"]}
+    assert len(rows) == len(calls) - 1 == 8
+    assert "deductible_mortgage_interest" in rows
+    row = rows[salt.neutralized_variable]
+    assert row["revenue"] == 60
+    assert row["agi_at_least_1m_revenue"] == -10
+    assert row["difference_pct"] == -40
+    assert row["benchmark"]["fiscal_year"] == report["tax_year"] == 2024
+    for variable in ("casualty_loss", "tip_income", "overtime_income"):
+        missing = rows[f"{variable}_deduction"]
+        assert missing["benchmark"] is missing["difference_pct"] is None
+        assert missing["revenue"] == 60
+    assert not score(None)["repeal_revenue"]["simulated"]
+
+    def failing(reform):
+        if reform == salt:
+            raise RuntimeError("unavailable")
+        return Simulation(reform)
+
+    failed = score(failing)["repeal_revenue"]
+    assert not failed["simulated"]
+    assert failed["rows"][0]["error"] == "RuntimeError"
+    assert failed["rows"][1]["revenue"] == 60
+
+
+def test_empty_repeal_configuration_is_not_simulated():
+    payload = reform_validation_payload([], period=2024, simulate=_FakeSim)
+    assert not payload["repeal_revenue"]["simulated"]
+
+
+def test_repeal_benchmark_requires_matching_metadata():
+    from dataclasses import replace
+
+    salt = in_sample_reform_specs(period=2024)[0]
+    for invalid in (
+        replace(salt, jct_source=" "),
+        replace(salt, neutralized_variable="interest_deduction"),
+        replace(salt, budget_measure="other"),
+    ):
+        with pytest.raises(ValueError, match="benchmark"):
+            reform_validation_payload(
+                [invalid], period=2024, in_sample_targets={salt.id: 1}
+            )
+
+
+def test_weighted_repeal_with_zero_or_missing_comparator(monkeypatch):
+    import numpy as np
+
+    from tools.build_us_fiscal_refresh_release import _PostExportValues
+
+    specs = in_sample_reform_specs(period=2024)
+    monkeypatch.setattr(ReformValidationSpec, "build_reform", lambda self: self)
+
+    class Simulation:
+        def __init__(self, reform):
+            self.reform = reform
+
+        def calculate(self, measure, period):
+            if measure == "adjusted_gross_income":
+                return np.array([999_999, 1_000_001])
+            tax = [10, 30] if self.reform is None else [7, 31]
+            return _PostExportValues(np.array(tax), np.array([2, 4]))
+
+    report = reform_validation_payload(
+        specs,
+        period=2024,
+        simulate=Simulation,
+        in_sample_estimates={s.id: 99 for s in specs},
+        in_sample_targets={specs[0].id: 0},
+        include_repeals=True,
+    )["repeal_revenue"]
+    assert report["rows"][0]["benchmark"]["amount"] == 0
+    assert report["rows"][1]["benchmark"] is None
+    for row in report["rows"]:
+        assert row["revenue"] == -2
+        assert row["agi_at_least_1m_revenue"] == 4
+        assert row["difference_pct"] is None
