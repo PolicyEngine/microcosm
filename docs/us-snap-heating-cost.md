@@ -25,6 +25,11 @@ Heating requires a separate payment for the main fuel. The broader scenario
 also accepts a separate electricity bill because the ACS does not identify
 cooling use. This can include homes without air conditioning.
 
+For solar heat (HFL 7), we assume a separate electricity bill (ELEFP 3)
+counts as paid heating because the ACS has no code for the solar system's
+own cost. For both solar and electric heat (HFL 3), ELEFP 1 or 2 does
+not count as a separate payment.
+
 The reference excludes vacant homes, group quarters and unknown answers.
 Counts are unweighted and shares use WGTP. Building codes 1, 2 and 3 in the
 table mean mobile home, one-family house and multifamily building. Zero

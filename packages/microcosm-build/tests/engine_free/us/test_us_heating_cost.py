@@ -340,3 +340,11 @@ def test_no_separate_electric_bill(fuel, electricity):
     assert not observed.unknown.any()
     assert not observed.heating.any()
     assert not observed.heating_or_electricity.any()
+
+
+def test_solar_payment_assumption():
+    guide = Path(__file__).resolve().parents[5] / "docs/us-snap-heating-cost.md"
+    text = " ".join(guide.read_text().split())
+    assert "solar heat (HFL 7)" in text and "electricity bill (ELEFP 3)" in text
+    assert "no code for the solar system's own cost" in text
+    assert cost.survey(homes(1).assign(HFL=7, ELEFP=3)).heating.item()
