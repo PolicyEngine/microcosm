@@ -40,18 +40,21 @@ def build(path, out=cost.REFERENCE, chunksize=100_000):
         totals[["count", "weight", *cost.MODES[1:]]].to_csv(csv)
         provenance["csv_sha256"] = hashlib.sha256(csv.read_bytes()).hexdigest()
         meta.write_text(json.dumps(provenance, indent=2) + "\n")
-        # Keep the previous CSV until both replacements have succeeded.
+        # The old JSON goes first and the new one comes last. A stop between
+        # them leaves a CSV without its JSON, which no build reads.
         backup = Path(directory) / "previous"
-        if out.exists():
-            shutil.copy2(out, backup)
-        csv.replace(out)
+        backup.mkdir()
+        previous = [p for p in (out.with_suffix(".json"), out) if p.exists()]
         try:
+            for path in previous:
+                shutil.move(path, backup)
+            csv.replace(out)
             meta.replace(out.with_suffix(".json"))
         except BaseException:
-            if backup.exists():
-                backup.replace(out)
-            else:
-                out.unlink()
+            out.unlink(missing_ok=True)
+            for path in reversed(previous):
+                if (backup / path.name).exists():
+                    shutil.move(backup / path.name, path)
             raise
 
 
@@ -77,7 +80,14 @@ def _collect(archive, columns, chunksize, parts, counts):
                     parts.append(rows.groupby(cost.KEYS).sum())
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    build(parser.parse_args().archive)
+    build(parser.parse_args(argv).archive, cost.REFERENCE)
+    # Read the pair back as the builds do. This names a missing state row.
+    table = cost.reference()
+    print(f"{len(table)} rows, CSV SHA-256 {table.attrs['csv_sha256']}")
+
+
+if __name__ == "__main__":
+    main()

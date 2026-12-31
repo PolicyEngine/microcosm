@@ -8,10 +8,14 @@ The national build and local packaging step require a clean checkout.
 
 To create the pair or regenerate it for comparison, run
 `python tools/build_us_heating_cost_reference.py /path/to/csv_hus.zip`
-with the pinned 2024 one-year ACS housing PUMS. Compare both files with
+with the pinned 2024 one-year ACS housing PUMS. The tool reads the pair back
+as the builds do. It stops if the country or a state has no home for one of
+the eight combinations of tenure and reported SNAP receipt, because the
+builds refuse such a table. Compare both files with
 their committed versions using `git diff`. The JSON records the archive
-and CSV hashes. Staging summaries, checkpoints and `input_coverage.json`
-record the CSV hash as `heating_cost_sha256`.
+and CSV hashes. Staging summaries, checkpoints, the national build's
+`input_coverage.json` and the local build's gate report record the CSV hash
+as `heating_cost_sha256`.
 
 Use `--heating-cost heating` or `--heating-cost heating_or_electricity` on
 `tools/build_us_fiscal_refresh_release.py`, or pass the same setting to

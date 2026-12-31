@@ -2008,7 +2008,8 @@ US_NATIONAL_RELEASE_BUILDER_FLAGS = frozenset(
 #: --release-id and --dense-default-dataset, which are options here. Among
 #: them is --checks, the mode of the build's checks: the runner never passes
 #: it, so a Modal build stops where its checks block. Then a path to another
-#: donor file than the pinned one.
+#: donor file than the pinned one. --heating-cost is refused too, but stands in
+#: owned_flags itself, because the builder doesn't declare it literally.
 US_NATIONAL_RELEASE_WITHHELD_FLAGS = frozenset(
     {
         "--checks",

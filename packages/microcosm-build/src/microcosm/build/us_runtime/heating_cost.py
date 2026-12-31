@@ -64,6 +64,16 @@ def input_list(mode):
     return {} if mode == "off" else {**identity(mode), "utility_inputs": [FLAG]}
 
 
+def recorded(metadata, mode):
+    """The setting and table that ``metadata`` names, whatever is on disk now."""
+    if mode == "off":
+        return {}
+    return {
+        **{key: metadata[key] for key in ("heating_cost", "heating_cost_sha256")},
+        "utility_inputs": [FLAG],
+    }
+
+
 def contract(mode):
     if mode == "off":
         return ExportContract((), (FLAG,), (), ())

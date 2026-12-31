@@ -1,6 +1,7 @@
 import ast
 import hashlib
 import json
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZipFile
@@ -11,7 +12,7 @@ import pytest
 
 from microcosm.build.us_runtime import heating_cost as cost
 from test_support.microcosm_build.us_acs_local_obbba_inputs import acs_frame
-from tools.build_us_heating_cost_reference import build
+from tools.build_us_heating_cost_reference import build, main
 
 
 def homes(n):
@@ -212,6 +213,52 @@ def test_the_local_build_refuses_a_staging_file_with_another_setting(
         )
 
 
+def test_the_local_build_refuses_a_staging_file_from_another_table(shares):
+    from tools import build_us_acs_local_release as local
+
+    staged = {**cost.identity("heating"), "heating_cost_sha256": "0" * 64}
+    with pytest.raises(ValueError, match="table differs from staging"):
+        local._checked_staging_rung(
+            None, SimpleNamespace(heating_cost="heating"), staged
+        )
+
+
+def test_later_local_steps_refuse_a_run_from_another_table(shares, tmp_path):
+    from tools import build_us_acs_local_release as local
+
+    run = {**cost.input_list("heating"), "heating_cost_sha256": "0" * 64}
+    (tmp_path / "run_identity.json").write_text(json.dumps(run))
+    with pytest.raises(ValueError, match="table differs from staging"):
+        local._verify_run_identity(
+            SimpleNamespace(heating_cost="heating", checkpoint_dir=tmp_path)
+        )
+
+
+def test_a_run_keeps_the_table_its_staging_file_was_drawn_from(shares):
+    """The run records the summary's table, not the one on disk at its end."""
+    from tools import build_us_acs_local_release as local
+
+    summary = cost.identity("heating")
+    shares.unlink()
+    assert cost.recorded(summary, "off") == {}
+    assert cost.recorded(summary, "heating") == {
+        **summary,
+        "utility_inputs": [cost.FLAG],
+    }
+    source = Path(local.__file__).read_text()
+    written = [
+        ast.unparse(value)
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Dict)
+        and any(getattr(key, "value", None) == "chunk_stats" for key in node.keys)
+        for key, value in zip(node.keys, node.values, strict=True)
+        if key is None and "heating_cost" in ast.unparse(value)
+    ]
+    assert written == [
+        "heating_cost.recorded(staging_summary, getattr(args, 'heating_cost', 'off'))"
+    ]
+
+
 def test_setting_is_bound_to_staging_and_export(shares):
     from tools import build_us_acs_local_release as local
 
@@ -311,6 +358,40 @@ def test_verified_table_and_identity(shares):
     shares.write_bytes(shares.read_bytes() + b"\n")
     with pytest.raises(ValueError, match="CSV"):
         cost.reference()
+
+
+def test_no_mixed_pair_stands_while_the_tool_replaces_one(shares, monkeypatch):
+    path, meta = shares.parent / "csv_hus.zip", shares.with_suffix(".json")
+    shares.write_text("old")
+    meta.write_text(json.dumps({"csv_sha256": hashlib.sha256(b"old").hexdigest()}))
+    replace, seen = Path.replace, []
+
+    def watch(source, target):
+        assert not meta.exists()
+        seen.append(target)
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", watch)
+    build(path, shares)
+    assert seen == [shares, meta]
+    assert len(cost.reference())
+
+
+def test_the_tool_names_a_missing_state_row(shares, monkeypatch, capsys):
+    path = shares.parent / "csv_hus.zip"
+    main([str(path)])
+    assert capsys.readouterr().out.split(" rows")[0] == str(len(cost.reference()))
+    with ZipFile(path) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    with ZipFile(path, "w") as archive:
+        for name, data in parts.items():
+            homes_left = pd.read_csv(BytesIO(data)).query("ST != 6 or TEN != 3")
+            archive.writestr(name, homes_left.to_csv(index=False))
+    monkeypatch.setattr(
+        cost, "ARCHIVE_SHA256", hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+    with pytest.raises(ValueError, match=r"Missing state or national.*6, 3, 0, 1"):
+        main([str(path)])
 
 
 @pytest.mark.parametrize("state", [0, 6])
