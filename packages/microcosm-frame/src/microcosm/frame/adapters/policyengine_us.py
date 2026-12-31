@@ -67,6 +67,7 @@ __all__ = [
     "PolicyEngineUSEngine",
     "PolicyEngineUSVariableMetadataIndex",
     "VariableDependencyClosure",
+    "policyengine_us_current_law_system",
 ]
 
 _PERSON_TABLE = "person"
@@ -450,10 +451,9 @@ class PolicyEngineUSVariableMetadataIndex:
     """Import-free PolicyEngine-US variable metadata read from installed source.
 
     Importing :mod:`policyengine_us` constructs a complete tax-benefit system,
-    and constructing an adapter system registers thousands more variable
-    modules. Ownership and physical-dtype guards need only the variable class
-    declarations, so this index parses those declarations once and retains only
-    compact metadata. The default system's generated variables come from a
+    which registers thousands of variable modules. Ownership and
+    physical-dtype guards need only the variable class declarations, so this
+    index parses those declarations once and retains only compact metadata. The default system's generated variables come from a
     compact audited snapshot whose source and activation files are fingerprinted;
     an unreviewed wheel version or source change fails closed.
 
@@ -730,6 +730,39 @@ def _stored_enum_name(value: object) -> str | None:
     return str(value)
 
 
+def _import_policyengine_us() -> Any:
+    try:
+        import policyengine_us
+    except ImportError as exc:
+        raise ImportError(
+            "The PolicyEngine-US adapter requires the 'policyengine-us' "
+            "package. Install it with 'microcosm-frame[policyengine]'."
+        ) from exc
+    return policyengine_us
+
+
+def policyengine_us_current_law_system() -> Any:
+    """policyengine-us's own current-law tax-benefit system.
+
+    policyengine-us builds it once, when it is imported
+    (``Microsimulation.default_tax_benefit_system_instance``), and every
+    simulation given no reform or system runs on it. Reading its variables
+    and parameters here costs nothing more; building another
+    ``CountryTaxBenefitSystem()`` would hold a second copy of every variable
+    and parameter in the process.
+
+    The system is shared, and policyengine-core has no read-only mode for
+    it: a caller only reads it. A caller that needs a changed system builds
+    its own, with a reform.
+
+    Raises:
+        ImportError: If policyengine-us is not installed, naming the
+            ``microcosm-frame[policyengine]`` extra.
+    """
+
+    return _import_policyengine_us().Microsimulation.default_tax_benefit_system_instance
+
+
 class PolicyEngineUSEngine:
     """RulesEngine adapter backed by ``policyengine_us``.
 
@@ -740,9 +773,10 @@ class PolicyEngineUSEngine:
         defaults: Scalar defaults broadcast onto the owning entity table for
             contract-required columns no bundle table provides.
 
-    The PolicyEngine tax-benefit system is instantiated lazily and cached on
-    first metadata lookup, so constructing the adapter never imports
-    ``policyengine_us``.
+    Metadata lookups read policyengine-us's own current-law system
+    (:func:`policyengine_us_current_law_system`), and import
+    ``policyengine_us`` only then, so constructing the adapter never imports
+    it.
     """
 
     country = "us"
@@ -767,7 +801,6 @@ class PolicyEngineUSEngine:
         # before geography assignment must pass the national selection rather
         # than let the default raise.
         self._spm = None if spm is None else dict(spm)
-        self._system: Any = None
 
     # ------------------------------------------------------------------
     # Variable metadata
@@ -1211,19 +1244,10 @@ class PolicyEngineUSEngine:
         return frozenset(REPORTED_SOCIAL_SECURITY_NAMES)
 
     def _import_policyengine_us(self) -> Any:
-        try:
-            import policyengine_us
-        except ImportError as exc:
-            raise ImportError(
-                "The PolicyEngine-US adapter requires the 'policyengine-us' "
-                "package. Install it with 'microcosm-frame[policyengine]'."
-            ) from exc
-        return policyengine_us
+        return _import_policyengine_us()
 
     def _tax_benefit_system(self) -> Any:
-        if self._system is None:
-            self._system = self._import_policyengine_us().CountryTaxBenefitSystem()
-        return self._system
+        return policyengine_us_current_law_system()
 
     def _variable(self, name: str) -> Any:
         variables = self._tax_benefit_system().variables
@@ -1513,7 +1537,8 @@ def uprating_series(
         columns: Variable names to look up; unknown names and variables
             without an uprating are skipped.
         years: Years to evaluate every series at (include the base year).
-        system: A ``CountryTaxBenefitSystem``; the adapter's cached system
+        system: A ``CountryTaxBenefitSystem``; policyengine-us's own
+            current-law system (:func:`policyengine_us_current_law_system`)
             when ``None``.
 
     Returns:
@@ -1521,7 +1546,7 @@ def uprating_series(
         mappings and the ``column -> series`` mapping that uses them.
     """
     if system is None:
-        system = PolicyEngineUSEngine()._tax_benefit_system()
+        system = policyengine_us_current_law_system()
     from policyengine_core.parameters.operations.get_parameter import get_parameter
 
     years = tuple(int(year) for year in years)
@@ -1571,7 +1596,8 @@ def series_provenance(
         series: Parameter paths, such as the totals :func:`uprating_series`
             returns.
         years: Years to evaluate the population series at.
-        system: A ``CountryTaxBenefitSystem``; the adapter's cached system
+        system: A ``CountryTaxBenefitSystem``; policyengine-us's own
+            current-law system (:func:`policyengine_us_current_law_system`)
             when ``None``.
 
     Returns:
@@ -1585,7 +1611,7 @@ def series_provenance(
             no parameter path, or a chain returns to a parameter in it.
     """
     if system is None:
-        system = PolicyEngineUSEngine()._tax_benefit_system()
+        system = policyengine_us_current_law_system()
     from policyengine_core.parameters.operations.get_parameter import get_parameter
 
     references: dict[str, list[Any]] = {}

@@ -791,6 +791,7 @@ from microcosm.frame.adapters.engine_release import (
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSEngine,
     PolicyEngineUSVariableMetadataIndex,
+    policyengine_us_current_law_system,
     us_dataset_through,
 )
 from microcosm.frame.units import US_SCHEMA
@@ -6970,8 +6971,8 @@ def _formula_owned_gate_adapter() -> PolicyEngineUSVariableMetadataIndex:
     """One import-free source metadata index for every gate call.
 
     The export gate needs variable ownership only. Parsing the installed
-    variable declarations avoids importing ``policyengine_us`` (which creates
-    a module-global tax-benefit system) or constructing a second adapter system.
+    variable declarations avoids importing ``policyengine_us``, which builds a
+    complete tax-benefit system when it is imported.
     """
     global _FORMULA_OWNED_GATE_ADAPTER
     if _FORMULA_OWNED_GATE_ADAPTER is None:
@@ -11763,9 +11764,10 @@ class _TargetCompilationWorker:
     worker from the batch files the build process wrote and the target specs;
     each unit is then one :meth:`run`, which runs the serial loop's own
     per-batch code (:func:`_batch_target_columns`) on the unit's batch, with
-    the unit's JCT reforms. The worker builds policyengine-us's current-law
-    system once; each reform's branch shares the batch simulation's. (A plain
-    class, for the reason :class:`_ReleaseDryRun` gives.)
+    the unit's JCT reforms. The worker reads variables from policyengine-us's
+    own current-law system (:func:`policyengine_us_current_law_system`) and
+    builds no system; each reform's branch shares the batch simulation's. (A
+    plain class, for the reason :class:`_ReleaseDryRun` gives.)
     """
 
     def __init__(
@@ -11773,7 +11775,7 @@ class _TargetCompilationWorker:
         batch_files: Sequence[tuple[str, str]],
         target_specs: tuple[TargetSpec, ...],
     ) -> None:
-        from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+        from policyengine_us import Microsimulation
 
         self._batches = HouseholdBatchFiles.written(
             batch_files,
@@ -11781,7 +11783,7 @@ class _TargetCompilationWorker:
             writer=_TARGET_COMPILATION_BATCH_FILE_WRITER,
         )
         self._target_specs = tuple(target_specs)
-        self._system = CountryTaxBenefitSystem()
+        self._system = policyengine_us_current_law_system()
         self._microsimulation_cls = Microsimulation
 
     def run(self, unit: TargetCompilationUnit) -> TargetCompilationUnitResult:
@@ -12373,9 +12375,9 @@ def _compile_targets_here(
     the base income tax is kept whole, for those rows. Each reform computed
     is written to the cache once every batch is done. Returns the base pass's
     receipt and the number of reforms computed."""
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+    from policyengine_us import Microsimulation
 
-    system = CountryTaxBenefitSystem()
+    system = policyengine_us_current_law_system()
     reform_income_tax: dict[str, np.ndarray] = {}
     to_compute = []
     for reform_spec in requested_reforms:

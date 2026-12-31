@@ -184,7 +184,7 @@ def test_batched_base_simulation_reproduces_the_hand_computed_columns(
 
 def test_a_batch_branches_its_simulation_for_each_reform(monkeypatch) -> None:
     """A compilation of two JCT reforms in two household batches builds one
-    simulation per batch and no reform system. It makes a branch of each
+    simulation per batch and no system. It makes a branch of each
     batch's simulation for each reform, in the reforms' order, after the
     batch's base columns, and sets the reform's variable to zero there, as
     float64, for every unit of the variable's entity."""
@@ -207,7 +207,9 @@ def test_a_batch_branches_its_simulation_for_each_reform(monkeypatch) -> None:
         (4, 5),
     ]
     assert all(entry["reform"] is None for entry in ledger.constructions)
-    assert [system.reform for system in ledger.reform_systems] == [None]
+    # Variables are read from the fake engine's shared system, which
+    # policyengine-us builds when it is imported, so no system is built.
+    assert ledger.reform_systems == []
     first, second = ledger.simulations
     assert [(entry["name"], entry["simulation"]) for entry in ledger.branches] == [
         ("jct_jct_mock_credit", first),
@@ -265,9 +267,10 @@ def test_batched_base_engines_partition_the_pool_and_are_released(
     )
     assert all(simulation.dataset is None for simulation in ledger.simulations)
     assert all(entry["branch"].dataset is None for entry in ledger.branches)
-    # One metadata system, and no reform system: a branch uses its batch
-    # simulation's system.
-    assert [system.reform for system in ledger.reform_systems] == [None]
+    # No system at all: variables are read from the fake engine's shared
+    # system, which policyengine-us builds when it is imported, and a branch
+    # uses its batch simulation's system.
+    assert ledger.reform_systems == []
 
     assert compilation["target_materialization_batching"] == {
         "method": "household_position_batches",
@@ -617,7 +620,7 @@ def test_a_jct_reform_branch_refuses_population_aggregates(
     assert len(ledger.constructions) == 1
     assert all(entry["reform"] is None for entry in ledger.constructions)
     assert len(ledger.branches) == 1
-    assert [system.reform for system in ledger.reform_systems] == [None]
+    assert ledger.reform_systems == []
     assert all(simulation.dataset is None for simulation in ledger.simulations)
     assert all(entry["branch"].dataset is None for entry in ledger.branches)
 
@@ -635,7 +638,7 @@ def test_jct_reform_branches_use_the_batch_simulation_s_system(
     builder = _load_builder_module()
     _, _, _, _, ledger = _materialize(builder, monkeypatch, _nested_frame(), batch_size)
 
-    assert [system.reform for system in ledger.reform_systems] == [None]
+    assert ledger.reform_systems == []
     for entry in ledger.constructions:
         assert entry["reform_argument"] is None
         assert entry["tax_benefit_system"] is None
@@ -691,7 +694,7 @@ def test_jct_reform_batches_refuse_baseline_branch_readers(
             assert "jct_mock_credit" in str(raised.value), reader
             assert "baseline branch" in str(raised.value), reader
         assert len(ledger.branches) == 1, reader
-        assert [system.reform for system in ledger.reform_systems] == [None], reader
+        assert ledger.reform_systems == [], reader
         assert all(simulation.dataset is None for simulation in ledger.simulations), (
             reader
         )

@@ -1053,6 +1053,7 @@ dependencies = [
     { name = "microcosm-frame" },
     { name = "numpy" },
     { name = "pandas" },
+    { name = "pyarrow" },
 ]
 
 [package.dev-dependencies]
@@ -1066,6 +1067,7 @@ requires-dist = [
     { name = "microcosm-frame", editable = "packages/microcosm-frame" },
     { name = "numpy", specifier = ">=2" },
     { name = "pandas", specifier = ">=2.3" },
+    { name = "pyarrow", specifier = ">=15" },
 ]
 
 [package.metadata.requires-dev]

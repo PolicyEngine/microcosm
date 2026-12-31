@@ -218,14 +218,15 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert not leftover.exists()
         assert _batch_directories(out, builder) == []
         if workers == 1:
-            # One worker builds the fake's baseline system when it starts and
-            # no reform rules. It builds one simulation per batch, and makes
-            # each reform's branch of it, in the reforms' order.
+            # One worker reads variables from the fake engine's shared
+            # system and builds no system and no reform rules. It builds one
+            # simulation per batch, and makes each reform's branch of it, in
+            # the reforms' order.
             (events,) = engine_log(log).values()
             systems = [
                 event["reform"] for event in events if event["event"] == "system"
             ]
-            assert systems == [None]
+            assert systems == []
             assert [
                 (event["event"], event["households"], event.get("variable"))
                 for event in events
@@ -415,7 +416,8 @@ def test_reform_values_the_cache_holds_make_no_branch(
     assert record["units"] == {"batches": 5}
     assert record["pool"]["units_completed"] == 5
     (events,) = engine_log(log).values()
-    assert [event["event"] for event in events] == ["system"] + ["engine"] * 5
+    # The worker reads the fake engine's shared system and builds none.
+    assert [event["event"] for event in events] == ["engine"] * 5
 
 
 def test_serial_compiles_in_the_build_process(builder, monkeypatch, tmp_path) -> None:

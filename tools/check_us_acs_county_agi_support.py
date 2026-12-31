@@ -274,9 +274,11 @@ def _engine_inputs(
     if period is None:
         return inputs
     if system is None:
-        from policyengine_us import CountryTaxBenefitSystem
+        from microcosm.frame.adapters.policyengine_us import (
+            policyengine_us_current_law_system,
+        )
 
-        system = CountryTaxBenefitSystem()
+        system = policyengine_us_current_law_system()
     idle: dict[str, str | None] = {}
     for name in {name for closure in closures for name in closure.formula_nodes}:
         variable = system.variables.get(name)
@@ -384,14 +386,13 @@ def household_agi(
     R2's module (``_release_tool()``).
     """
 
-    from policyengine_us import CountryTaxBenefitSystem
-
     from microcosm.frame.adapters.policyengine_us import (
         PolicyEngineUSVariableMetadataIndex,
+        policyengine_us_current_law_system,
     )
 
     period = release.PERIOD if period is None else int(period)
-    system = CountryTaxBenefitSystem()
+    system = policyengine_us_current_law_system()
     require_soi_filer_inputs(system, frame.table("tax_unit"))
     agi_inputs = agi_engine_inputs(
         PolicyEngineUSVariableMetadataIndex(follow_helpers=True),

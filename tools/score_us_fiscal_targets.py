@@ -204,11 +204,13 @@ def _legacy_h5_values(dataset: h5py.Dataset) -> np.ndarray:
 
 
 def _policyengine_variable_entity_map() -> dict[str, str]:
-    from policyengine_us import CountryTaxBenefitSystem
+    from microcosm.frame.adapters.policyengine_us import (
+        policyengine_us_current_law_system,
+    )
 
     return {
         name: variable.entity.key
-        for name, variable in CountryTaxBenefitSystem().variables.items()
+        for name, variable in policyengine_us_current_law_system().variables.items()
     }
 
 

@@ -14,6 +14,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -355,6 +356,59 @@ def test_sparse_materialization_equals_the_dense_columns_row_for_row(
     assert check["district_rows_materialized_directly"] == 1
     assert check["all_equal"] is True
     assert check["checked_district_rows"] == len(_DISTRICT_CONCEPTS)
+
+
+def test_materialize_chunks_build_no_tax_benefit_system(monkeypatch, tmp_path) -> None:
+    """Target compilation for each chunk reads variables from the system
+    policyengine-us built when it was imported
+    (``Microsimulation.default_tax_benefit_system_instance``) and builds no
+    ``CountryTaxBenefitSystem`` of its own.
+
+    The fake engine requests no tax-expenditure reform and the fixture's JCT
+    target is left out, as the local-area build's target families request
+    none, so no reform system is built either."""
+
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    fixtures = _load_fixtures()
+    fixtures._install_fake_engine(release, monkeypatch, reform_specs=())
+    no_formula_outputs_or_reviewed_nulls(module, monkeypatch)
+    system_class = sys.modules["policyengine_us"].CountryTaxBenefitSystem
+    build_system = system_class.__init__
+    systems_built = []
+
+    def counting_build(self, *args, **kwargs):
+        systems_built.append(self)
+        build_system(self, *args, **kwargs)
+
+    monkeypatch.setattr(system_class, "__init__", counting_build)
+    materialize = release._materialize_target_frame_and_rows
+    chunk_household_ids = []
+
+    def recording_materialize(frame, target_specs, **kwargs):
+        chunk_household_ids.append(frame.table("household")["household_id"].tolist())
+        return materialize(frame, target_specs, **kwargs)
+
+    monkeypatch.setattr(
+        release, "_materialize_target_frame_and_rows", recording_materialize
+    )
+    specs = tuple(
+        spec for spec in _cd_surface_specs(fixtures) if spec.name != "jct_mock_credit"
+    )
+    assert len(specs) == len(_cd_surface_specs(fixtures)) - 1
+    materialize_chunked_from_staging(
+        module,
+        fixtures._nested_frame(),
+        specs,
+        tmp_path,
+        hh_chunk=3,
+        batch=2,
+        summary_path=tmp_path / "summary.json",
+    )
+
+    assert chunk_household_ids == [[1, 2, 3], [4, 5]]
+    assert systems_built == []
 
 
 @pytest.mark.parametrize("hh_chunk", [2, 5])

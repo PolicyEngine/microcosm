@@ -39,12 +39,13 @@ validating a saved schema and its presentation contract
 (`validate_graph_schema`, `validate_presentation`) and reading an overlay
 file (`load_execution_overlay`) need only the standard library, and
 `microcosm.graph` loads its runtime exports (the executor, content store,
-kernels, codecs and evidence capture, which need numpy, pandas and
-microcosm-frame) on first access. A test
+kernels, codecs and evidence capture, which need numpy, pandas, pyarrow
+and microcosm-frame) on first access. A test
 (`packages/microcosm-graph/tests/engine_free/shared/test_graph_execution_overlay_file.py`)
 runs those three calls in an interpreter that refuses to import numpy,
-pandas, microcosm-frame or the store. The package's declared dependencies are
-unchanged.
+pandas, pyarrow, microcosm-frame, the store or the text column module
+(`microcosm.graph.text_buffers`). `microcosm-graph` declares pyarrow as a
+dependency, for the content store's text columns.
 
 A kernel is the implementation of one graph operation, with a declared input,
 output, numerical and execution contract.
@@ -284,7 +285,7 @@ runs = load_run_evidence(
 execution = collect_execution_evidence(schema, runs=runs, store=store)
 Path("build/graph.execution.json").write_bytes(execution_overlay_bytes(execution))
 
-# Later, in a process without the store, numpy, pandas or microcosm-frame:
+# Later, in a process without the store, numpy, pandas, pyarrow or microcosm-frame:
 overlay = load_execution_overlay(Path("build/graph.execution.json"))
 ```
 

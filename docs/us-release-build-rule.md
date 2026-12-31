@@ -777,8 +777,9 @@ before.
   (`target_compilation_units` in
   `microcosm.build.us_runtime.target_compilation_pool`). A worker reads the
   batch from its file and runs the serial loop's own per-batch code on it.
-  It builds policyengine-us's current-law system once, and no reform system:
-  each reform's branch shares the batch simulation's.
+  It reads policyengine-us's own current-law system, which policyengine-us
+  builds when it is imported, and builds no system: each reform's branch
+  shares the batch simulation's.
 - The build process takes each unit's values in unit order, as the serial
   loop does: it adds the unit's household columns to the target rows,
   keeping only the base `income_tax` for every household (tracker task

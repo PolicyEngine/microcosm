@@ -284,6 +284,7 @@ def _install_stand_ins(
 ):
     from microcosm.build.gates import GateResult
     from microcosm.data import stored_inputs
+    from microcosm.frame.adapters import policyengine_us as policyengine_us_adapter
 
     inputs = _INPUTS if inputs is None else inputs
     formula_owned = _FORMULA_OWNED if formula_owned is None else formula_owned
@@ -297,8 +298,8 @@ def _install_stand_ins(
         lambda: SimpleNamespace(variables=lambda: list(inputs)),
     )
     monkeypatch.setattr(
-        module,
-        "_default_reviewed_null_system",
+        policyengine_us_adapter,
+        "policyengine_us_current_law_system",
         lambda: SimpleNamespace(variables=variables),
     )
     monkeypatch.setattr(
@@ -1415,9 +1416,13 @@ def test_the_export_refuses_as_the_whole_frame_fill_does(
             for name, (default, value_type) in inputs.items()
             if name != "zz_count_input"
         }
+        from microcosm.frame.adapters import (
+            policyengine_us as policyengine_us_adapter,
+        )
+
         monkeypatch.setattr(
-            module,
-            "_default_reviewed_null_system",
+            policyengine_us_adapter,
+            "policyengine_us_current_law_system",
             lambda: SimpleNamespace(variables=variables),
         )
     args, weights = _run_inputs(module, tmp_path, frame, registered=registered)

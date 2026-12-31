@@ -28,6 +28,7 @@ from microcosm.frame import (
 from microcosm.frame.read_only import read_only_strata, read_only_table
 
 from . import keys as graph_keys
+from . import text_buffers
 from .artifact_edges import scope_payload, typed_contracts, value_from_descriptor
 from .availability import (
     EXECUTION_SCHEMA,
@@ -505,6 +506,13 @@ def _update_dtype(digest: hashlib._Hash, dtype: object) -> None:
     _update_framed(digest, repr(dtype).encode("utf-8"))
 
 
+#: What ``_update_series`` adds before a text column's buffers, after the
+#: column's dtype and length. A column hashed one value at a time adds an
+#: array's header there instead, which starts with its dtype's name, so the
+#: two never read alike.
+_TEXT_BUFFERS_MARKER = b"\x01"
+
+
 def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
     """Add one column's dtype, its length and its values, but not its index.
 
@@ -513,10 +521,14 @@ def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
     ``boolean``, ``Float64``) the memories of its values and its mask, so a
     NaN's payload, the sign of a zero, a value under a null and a bool byte
     other than 0 or 1 all enter; for these the dtype and the length fix how
-    many bytes follow. Every other column (object, string, categorical, a
-    datetime with a time zone) adds its values one at a time through
-    ``_update_scalar``, which writes each value after its own length.
-    ``_context_digest`` adds each table's index once, before its columns.
+    many bytes follow. A text column, a ``StringDtype`` column or an object
+    column of strings alone, adds a marker byte and the arrays of
+    ``text_buffers.column_text_buffers``: its offsets, the UTF-8 bytes the
+    store writes and, for a ``StringDtype``, its null mask. Every other
+    column (object, categorical, a datetime with a time zone) adds its values
+    one at a time through ``_update_scalar``, which writes each value after
+    its own length. ``_context_digest`` adds each table's index once, before
+    its columns.
     """
 
     _update_dtype(digest, series.dtype)
@@ -529,6 +541,16 @@ def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
         _update_memory(digest, mask)
     elif isinstance(series.dtype, np.dtype) and not series.dtype.hasobject:
         _update_memory(digest, series.to_numpy(copy=False))
+    elif (
+        buffers := text_buffers.column_text_buffers(series, as_written=True)
+    ) is not None:
+        # A text column adds its offsets, bytes and (for a StringDtype) null
+        # mask, each value's bytes as the store writes them. Each array's size
+        # follows from the length and the last offset, so the stored column
+        # can be read back from what is hashed.
+        digest.update(_TEXT_BUFFERS_MARKER)
+        for buffer in buffers:
+            _update_memory(digest, buffer)
     else:
         _update_array(digest, series.to_numpy(dtype=object, copy=False))
 

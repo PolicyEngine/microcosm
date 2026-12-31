@@ -1056,6 +1056,11 @@ def test_agi_batches_preserve_order_and_check_both_id_vectors(
     reverse = None
 
     class Simulation:
+        # The current-law system policyengine-us builds when it is imported.
+        default_tax_benefit_system_instance = SimpleNamespace(
+            variables={"files_return_for_aca_ptc": None}
+        )
+
         def __init__(self, dataset):
             sizes.append(dataset.n("household"))
             self.ids = dataset.table("household").household_id.to_numpy()
@@ -1074,12 +1079,7 @@ def test_agi_batches_preserve_order_and_check_both_id_vectors(
     monkeypatch.setitem(
         sys.modules,
         "policyengine_us",
-        SimpleNamespace(
-            CountryTaxBenefitSystem=lambda: SimpleNamespace(
-                variables={"files_return_for_aca_ptc": None}
-            ),
-            Microsimulation=Simulation,
-        ),
+        SimpleNamespace(Microsimulation=Simulation),
     )
     monkeypatch.setattr(fiscal, "_dataset_from_frame", lambda frame, **kwargs: frame)
     monkeypatch.setattr(

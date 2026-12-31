@@ -481,6 +481,18 @@ def _reference_write_array(path: Path, values: np.ndarray) -> None:
         np.save(stream, array, allow_pickle=False)
 
 
+def _reference_encode_offsets(chunks: list[bytes]) -> tuple[np.ndarray, np.ndarray]:
+    """``store._encode_offsets`` as ``main`` had it before microcosm#2454."""
+
+    offsets = np.empty(len(chunks) + 1, dtype=np.int64)
+    offsets[0] = 0
+    payload = bytearray()
+    for index, chunk in enumerate(chunks):
+        payload.extend(chunk)
+        offsets[index + 1] = len(payload)
+    return offsets, np.frombuffer(bytes(payload), dtype=np.uint8).copy()
+
+
 def _reference_sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -546,7 +558,7 @@ def _reference_write_series(root: Path, series: pd.Series) -> dict[str, object]:
         chunks: list[bytes] = []
         for missing, value in zip(mask, series.astype(object), strict=True):
             chunks.append(b"" if missing else value.encode("utf-8"))
-        offsets, payload = store_module._encode_offsets(chunks)
+        offsets, payload = _reference_encode_offsets(chunks)
         _reference_write_array(root / "values.npy", payload)
         _reference_write_array(root / "offsets.npy", offsets)
         _reference_write_array(root / "mask.npy", mask)
@@ -561,7 +573,7 @@ def _reference_write_series(root: Path, series: pd.Series) -> dict[str, object]:
             store_module._encode_object_scalar(value)
             for value in series.to_numpy(object)
         ]
-        offsets, payload = store_module._encode_offsets(chunks)
+        offsets, payload = _reference_encode_offsets(chunks)
         _reference_write_array(root / "values.npy", payload)
         _reference_write_array(root / "offsets.npy", offsets)
         return {**spec, "encoding": "object-scalars-v1"}

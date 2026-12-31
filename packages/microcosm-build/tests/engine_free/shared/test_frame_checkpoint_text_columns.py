@@ -29,6 +29,7 @@ from microcosm.build.frame_checkpoint import (
     write_frame_checkpoint,
 )
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+from microcosm.graph import text_buffers
 
 h5py = pytest.importorskip("h5py")
 
@@ -141,8 +142,8 @@ def _use_only_per_value_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     def no_conversion(*_arguments: object, **_keywords: object) -> None:
         return None
 
-    monkeypatch.setattr(frame_checkpoint_module, "_encode_string_values", no_conversion)
-    monkeypatch.setattr(frame_checkpoint_module, "_decode_string_values", no_conversion)
+    monkeypatch.setattr(text_buffers, "tagged_string_buffers", no_conversion)
+    monkeypatch.setattr(text_buffers, "strings_from_tagged_buffers", no_conversion)
 
 
 class _LoopCalls:
@@ -365,7 +366,7 @@ _EDGE_CASE_VALUES: dict[str, list[str]] = {
     # non-ASCII text, so each batch's offsets and bytes land in their place.
     "across encoding batches": [
         "é" * (position % 4)
-        for position in range(2 * frame_checkpoint_module._STRING_ENCODE_BATCH + 1)
+        for position in range(2 * text_buffers._STRING_ENCODE_BATCH + 1)
     ],
 }
 
@@ -598,9 +599,7 @@ def test_writing_python_strings_needs_no_more_memory_than_the_per_value_loop(
     stored_values = series.to_numpy(dtype=object, copy=False)
 
     loop_peak = _traced_peak(lambda: PER_VALUE_ENCODE(stored_values))
-    converted_peak = _traced_peak(
-        lambda: frame_checkpoint_module._encode_string_values(series)
-    )
+    converted_peak = _traced_peak(lambda: text_buffers.tagged_string_buffers(series))
 
     assert converted_peak <= loop_peak
 
@@ -925,7 +924,7 @@ def test_text_payload_over_two_gibibytes_keeps_the_per_value_loop_bytes(
         expected_digest.update(payload)
         del offsets, payload
 
-    encoded = frame_checkpoint_module._encode_string_values(series)
+    encoded = text_buffers.tagged_string_buffers(series)
     assert encoded is not None
     offsets, payload = encoded
     assert offsets.dtype == np.dtype(np.int64)
@@ -942,7 +941,7 @@ def test_text_payload_over_two_gibibytes_keeps_the_per_value_loop_bytes(
     # payload can be read-only, so pass writable copies as HDF5 would.
     stored_offsets, stored_payload = offsets.copy(), payload.copy()
     del offsets, payload
-    restored = frame_checkpoint_module._decode_string_values(
+    restored = text_buffers.strings_from_tagged_buffers(
         stored_offsets, stored_payload, restore_dtype
     )
     del stored_payload
