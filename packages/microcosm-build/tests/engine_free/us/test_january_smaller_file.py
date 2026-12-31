@@ -1063,3 +1063,19 @@ def test_physical_root(app):
         assert app.read(app.MEMORY)["root"] == str(app.root.resolve())
     sample(app.HERE, [6])
     assert app.main(["build"]) == 0
+
+
+@pytest.mark.parametrize("busy", ["script", "driver"])
+def test_wait_option(app, capsys, busy):
+    counted(app)
+    change(app.MEMORY, attempts=1)
+    args = ["certify", "--again-after-we-wrote"]
+    with app.SCRIPT.open() as stream:
+        if busy == "script":
+            app.fcntl.flock(stream, app.fcntl.LOCK_EX)
+        else:
+            (app.HERE / "exit").write_text("75")
+        assert app.main(args) == 75
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert line.startswith("WAIT:")
+    assert line.endswith(shlex.join(["python3", "-I", str(app.SCRIPT), *args]))

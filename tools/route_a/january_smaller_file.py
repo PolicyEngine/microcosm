@@ -782,8 +782,8 @@ def summary(state):
     return text
 
 
-def command_line(command):
-    return shlex.join(["python3", "-I", str(SCRIPT), command])
+def command_line(*args):
+    return shlex.join(["python3", "-I", str(SCRIPT), *args])
 
 
 def next_step(command):
@@ -826,7 +826,7 @@ def main(args):
             owner = True
         except BlockingIOError:
             if command not in ("stop", "pack"):
-                return finish(75, command_line(command))
+                return finish(75, command_line(*args))
             owner = False
         state = read(MEMORY) if MEMORY.exists() else {}
         if command == "check" and state.get("started"):
@@ -843,7 +843,7 @@ def main(args):
             message = run.execute(command, again)
             code = 0
         except BusyError:
-            code, message = 75, command_line(command)
+            code, message = 75, command_line(*args)
         except (Exception, KeyboardInterrupt) as error:
             code, message = 1, reason(error, run.step)
         run.event.update(end=time.time(), exit=code, result=message)
