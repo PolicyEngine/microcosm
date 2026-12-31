@@ -1,0 +1,9 @@
+packages/microcosm-build/tests/engine_free/shared/test_head_to_head.py
+packages/microcosm-build/tests/engine_free/shared/test_target_holdouts.py
+packages/microcosm-build/tests/engine_free/us/test_dependent_filing_settings.py
+packages/microcosm-build/tests/engine_free/us/test_us_certification_scores_against_national_release.py
+packages/microcosm-build/tests/engine_free/us/test_us_national_pool_dependent_share.py
+packages/microcosm-build/tests/engine_free/us/test_us_release_head_to_head_scorer.py
+packages/microcosm-build/tests/engine_free/us/test_us_target_holdouts.py
+packages/microcosm-build/tests/engine_free/us/test_us_target_row_readers.py
+packages/microcosm-build/tests/engine_free/us/test_us_target_sets.py
