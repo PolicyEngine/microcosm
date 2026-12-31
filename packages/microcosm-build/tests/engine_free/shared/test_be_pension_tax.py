@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import tarfile
 from collections import Counter
 from copy import deepcopy
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -23,9 +25,11 @@ from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surfac
 from microcosm.frame.concept_mapping import ConceptMapping
 from microcosm.frame.input_closure import InputClosure
 from test_support.microcosm_build import be_pensions_on as on
+from test_support.microcosm_build import be_self_employment_on as self_on
 from test_support.microcosm_build.be_income_engines import real_engines, run_node
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
+from tools import generate_be_target_references as generator
 
 READ = builder.read
 SURFACE = load_axiom_input_surface(
@@ -297,7 +301,8 @@ def test_the_checks_and_the_held_out_row_follow(made):
     assert set(owned) >= {*RUN_1_VARIABLES, *RUN_2_VARIABLES}
     assert len(owned) == len(packaged_columns()) + 8
     name = "eurostat_d51a_c1_individual_income_tax"
-    rows = documents["holdout_references.json"]["target_references"]
+    assert "holdout_references.json" not in documents
+    rows = made[0]["holdout_references"]["target_references"]
     packaged = READ("holdout_references")["target_references"]
     changed = [
         (old, new) for old, new in zip(packaged, rows, strict=True) if old != new
@@ -314,18 +319,126 @@ def test_the_checks_and_the_held_out_row_follow(made):
     assert TAX_S not in read["columns"]
 
 
+@pytest.mark.parametrize("state", ["off", "who", "income"])
+def test_both_checks_accept_the_same_files_twice(monkeypatch, tmp_path, state):
+    if state == "off":
+        served = on.turn_pensions_on(monkeypatch, tmp_path, amounts=True)
+    elif state == "who":
+        served = self_on.turn_self_employment_on(
+            monkeypatch, tmp_path, pensions=True, amounts=True
+        )
+    else:
+        served = self_on.turn_income_on(
+            monkeypatch, tmp_path, pensions=True, amounts=True
+        )
+
+    # The switches supply generated rows in place of the Chronicle feed.
+    holdouts = READ("holdout_references")
+    off = generator.mixed_income_compared()
+    if state != "off":
+        monkeypatch.setattr(generator, "SELF_STATUS", "active")
+    if state == "income":
+        monkeypatch.setattr(generator, "SELF_INCOME_STATUS", "active")
+        # The bands say in their text whether the step is on.
+        served[builder.SELF_BANDS_NAME] = generator.self_employment_bands_document()
+
+    def references(artifact, **kwargs):
+        precal = served["precal_references"]
+        held = deepcopy(holdouts)
+        rows = held["target_references"]
+        generator.compare_pension_tax(precal["target_references"], rows)
+        (mixed,) = (row for row in rows if row["name"] == "fpb_net_mixed_income")
+        mixed["notes"] = mixed["notes"].replace(off, generator.mixed_income_compared())
+        return {
+            "holdout_references.json": held,
+            "precal_references.json": precal,
+            "reference_inventory.json": served["reference_inventory"],
+        }
+
+    monkeypatch.setattr(
+        generator,
+        "load_ledger_consumer_artifact",
+        lambda *args, **kwargs: SimpleNamespace(facts=()),
+    )
+    monkeypatch.setattr(generator, "build_reference_documents", references)
+    monkeypatch.setattr(generator, "pay_scenarios_document", lambda inventory: {})
+
+    # Read back the files main wrote, including the merged closure and checks.
+    package = tmp_path / "be"
+    (package / "spec").mkdir(parents=True)
+    shutil.copy(builder.BE / "spec/bundle.yaml", package / "spec")
+    for path in builder.BE.glob("*.json"):
+        shutil.copy(path, package)
+    for name, value in served.items():
+        (package / f"{name}.json").write_text(generator._encode(value))
+    monkeypatch.setattr(builder, "BE", package)
+    monkeypatch.setattr(builder, "read", READ)
+
+    def generate(*args):
+        monkeypatch.setattr(
+            "sys.argv",
+            ["generate", "--artifact", "unused", "--out", str(package), *args],
+        )
+        generator.main()
+
+    def contents():
+        return {path.name: path.read_bytes() for path in package.glob("*.json")}
+
+    generate()
+    builder.main([])
+    generate("--check")
+    builder.main(["--check"])
+    first = contents()
+    generate()
+    builder.main([])
+    assert contents() == first
+
+
+@pytest.mark.parametrize(
+    "resource", ["axiom_rules_bindings", "axiom_input_closure", "checks"]
+)
+def test_switching_off_refuses_each_merged_file(monkeypatch, tmp_path, made, resource):
+    on.serve(monkeypatch, tmp_path, {resource: made[1][f"{resource}.json"]})
+    with pytest.raises(ValueError, match="pension.*off"):
+        builder.documents()
+
+
+def test_switching_off_refuses_receipt_reasons_alone(monkeypatch, tmp_path):
+    closure = builder.merge_pension_receipt(_parked(), READ("axiom_input_closure"))
+    on.serve(monkeypatch, tmp_path, {"axiom_input_closure": closure})
+    with pytest.raises(ValueError, match="pension.*off"):
+        builder.documents()
+
+
 def _merge(parked, **changed):
     documents = {
         "bindings": READ("axiom_rules_bindings"),
         "closure": READ("axiom_input_closure"),
         "mapping": json.loads(builder.MAPPING.read_text()),
         "checks": READ("checks"),
-        "holdouts": READ("holdout_references"),
     } | changed
     before = deepcopy(documents)
     result = builder.merge_legal_pensions(parked, **documents)
     assert documents == before
     return result
+
+
+@pytest.mark.parametrize("part", ["binding", "entry", "path", "mapping"])
+def test_the_merge_refuses_a_changed_packaged_entry(part):
+    parked = on.made_up_declarations()
+    merged = _merge(parked)
+    assert builder.merge_legal_pensions(parked, *merged) == merged
+    bindings, closure, mapping, _ = merged
+    if part == "binding":
+        bindings["bindings"][-1]["notes"] = "another note"
+    elif part == "entry":
+        closure["entries"][-1]["reason"] = "another reason"
+    elif part == "path":
+        closure["rulespec_paths"][P] = "0" * 64
+    else:
+        mapping["bindings"][-1]["note"] = "another note"
+    with pytest.raises(ValueError, match="differs"):
+        builder.merge_legal_pensions(parked, *merged)
 
 
 def _another_file(parked):
