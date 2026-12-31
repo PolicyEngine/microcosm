@@ -2796,3 +2796,38 @@ def test_social_security_signed_and_zero_support():
     person["social_security"] = [10.0, 2.0]
     with pytest.raises(ValueError, match="sum"):
         annual._benefit_factor(person, tuple(person), base, aged, 1.5)
+
+
+def test_build_counts_outside_tips_and_uses_each_years_wage_factor(
+    tmp_path, monkeypatch
+):
+    install_engine_stand_ins(monkeypatch)
+
+    def with_tips(*args, **kwargs):
+        totals, indices, mapping = uprating_map(*args, **kwargs)
+        mapping["tip_income"] = "wages"
+        return totals, indices, mapping
+
+    monkeypatch.setattr(annual, "uprating_series", with_tips)
+    households = [
+        Household(6, 1, 1.0, ((40, False, True, 7860, 2310, 100.0, 0.0),)),
+        Household(6, 3, 2.0, ((37, True, True, 8680, 4720, 200.0, 0.0),)),
+    ]
+    kwargs = local_build_kwargs(
+        tmp_path, households, person_columns={"tip_income": [120.0, 50.0]}
+    )
+    annual.build_annual_static_aging(**kwargs, years=[2026, 2027])
+    output = kwargs["output_dir"]
+    factors = []
+    for year in (2026, 2027):
+        receipt = json.loads((output / f"projection_{year}.json").read_text())
+        assert receipt["base_rows_part_outside_whole"] == {"tip_income": 1}
+        assert "pooled_social_security" not in receipt
+        factor = receipt["factors"]["employment_income_before_lsr"]
+        factors.append(factor)
+        assert receipt["factors"]["tip_income"] == factor
+        person = read_tables(output / f"microcosm_us_{year}_acs_local.h5")["person"]
+        np.testing.assert_array_equal(
+            person["tip_income"], np.array([120.0000, 50.0000]) * factor
+        )
+    assert factors[0] != factors[1]

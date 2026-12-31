@@ -735,7 +735,9 @@ def test_outside_whole_uses_part_precision():
 
 
 def test_pair_without_series_is_carried():
-    person = pd.DataFrame({"tip_income": [10.0], "employment_income_before_lsr": [50.0]})
+    person = pd.DataFrame(
+        {"tip_income": [10.0], "employment_income_before_lsr": [50.0]}
+    )
     assert annual._part_columns(person, {}) == {}
     for name in person:
         with pytest.raises(ValueError, match="must follow the same series"):
