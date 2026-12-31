@@ -571,8 +571,8 @@ EXPECTED_HASHES = {
     # The SSI screen in ssi_disability_criteria, an attested module, reads
     # policyengine-us's own current-law system in place of building one
     # (tracker task 6.2 · 3), which moves both again. No seed or draw changes.
-    "seed_map": "d0a1308c2e2296aa06cbedd33f76dc55af22e5cfd9e85d1e28a19c83238b505d",
-    "seed_protocol": "428f6b86160688d0bc17d378102692831df6938b8b19380cc6a7bf01657ad0f0",
+    "seed_map": "99f8dadbea9b122393ad3abdb0ff7ad22a232a992fbcbd6580bb90578737c317",
+    "seed_protocol": "512aa7c4b7297ce2e058724649a898c979d8e43255396de45df1cbf5728ceaa8",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

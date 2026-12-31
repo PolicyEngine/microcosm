@@ -110,7 +110,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # current-law system (tracker task 6.2 · 3) moves it again through the seed
     # protocol; no draw changes.
     assert first.spec_sha256 == (
-        "375361c3e6fbfd0899c81e93b8eaeaf503620fa0b505e304af724f89d62bab17"
+        "103de201e391edcb3f6afec0976c4a61c66b9942dbba228d19ca5931a2584a46"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
