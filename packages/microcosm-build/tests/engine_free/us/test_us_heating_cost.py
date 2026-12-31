@@ -246,17 +246,31 @@ def test_a_run_keeps_the_table_its_staging_file_was_drawn_from(shares):
         "utility_inputs": [cost.FLAG],
     }
     source = Path(local.__file__).read_text()
-    written = [
-        ast.unparse(value)
+    [run] = [
+        node.args[0].args[0]
         for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.Dict)
-        and any(getattr(key, "value", None) == "chunk_stats" for key in node.keys)
-        for key, value in zip(node.keys, node.values, strict=True)
-        if key is None and "heating_cost" in ast.unparse(value)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func)
+        == "(args.checkpoint_dir / 'run_identity.json').write_text"
     ]
-    assert written == [
+    assert [
+        ast.unparse(value)
+        for key, value in zip(run.keys, run.values, strict=True)
+        if key is None and "heating_cost" in ast.unparse(value)
+    ] == [
         "heating_cost.recorded(staging_summary, getattr(args, 'heating_cost', 'off'))"
     ]
+
+
+def test_one_run_uses_one_table(shares):
+    cost.identity("heating")
+    table = cost.reference()
+    table.assign(heating=0.25).to_csv(shares)
+    meta = json.loads(shares.with_suffix(".json").read_text())
+    meta["csv_sha256"] = hashlib.sha256(shares.read_bytes()).hexdigest()
+    shares.with_suffix(".json").write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match="changed while the program ran"):
+        cost.input_list("heating")
 
 
 def test_setting_is_bound_to_staging_and_export(shares):
@@ -377,6 +391,45 @@ def test_no_mixed_pair_stands_while_the_tool_replaces_one(shares, monkeypatch):
     assert len(cost.reference())
 
 
+@pytest.mark.parametrize("last", ["unlink", "csv", "json"])
+@pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
+def test_an_interrupted_replacement_keeps_the_old_pair(
+    shares, monkeypatch, last, after
+):
+    path, meta = shares.parent / "csv_hus.zip", shares.with_suffix(".json")
+    old = shares.read_bytes() + b"\n", b'{"old": true}'
+    shares.write_bytes(old[0])
+    meta.write_bytes(old[1])
+    replace, unlink, done = Path.replace, Path.unlink, []
+
+    def stop(step, act):
+        if step != last or done:
+            return act()
+        done.append(step)
+        if after:
+            act()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        Path,
+        "replace",
+        lambda source, target: stop(
+            "csv" if target == shares else "json", lambda: replace(source, target)
+        ),
+    )
+    monkeypatch.setattr(
+        Path,
+        "unlink",
+        lambda source, missing_ok=False: stop(
+            "unlink" if source == meta else "", lambda: unlink(source, missing_ok)
+        ),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        build(path, shares)
+    assert done == [last]
+    assert (shares.read_bytes(), meta.read_bytes()) == old
+
+
 def test_the_tool_names_a_missing_state_row(shares, monkeypatch, capsys):
     path = shares.parent / "csv_hus.zip"
     main([str(path)])
@@ -390,8 +443,10 @@ def test_the_tool_names_a_missing_state_row(shares, monkeypatch, capsys):
     monkeypatch.setattr(
         cost, "ARCHIVE_SHA256", hashlib.sha256(path.read_bytes()).hexdigest()
     )
+    old = shares.read_bytes(), shares.with_suffix(".json").read_bytes()
     with pytest.raises(ValueError, match=r"Missing state or national.*6, 3, 0, 1"):
         main([str(path)])
+    assert (shares.read_bytes(), shares.with_suffix(".json").read_bytes()) == old
 
 
 @pytest.mark.parametrize("state", [0, 6])

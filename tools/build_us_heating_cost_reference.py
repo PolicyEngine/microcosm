@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -13,7 +12,8 @@ import pandas as pd
 from microcosm.build.us_runtime import heating_cost as cost
 
 
-def build(path, out=cost.REFERENCE, chunksize=100_000):
+def build(path, out=cost.REFERENCE, chunksize=100_000, check=None):
+    """Write the pair. ``check`` reads the finished CSV before it replaces ``out``."""
     parts, counts = [], []
     columns = {*cost.CODES, "TEN", "FS", "ST", "STATE", "WGTP", "NP", "TYPEHUGQ"}
     with path.open("rb") as source:
@@ -40,21 +40,22 @@ def build(path, out=cost.REFERENCE, chunksize=100_000):
         totals[["count", "weight", *cost.MODES[1:]]].to_csv(csv)
         provenance["csv_sha256"] = hashlib.sha256(csv.read_bytes()).hexdigest()
         meta.write_text(json.dumps(provenance, indent=2) + "\n")
-        # The old JSON goes first and the new one comes last. A stop between
-        # them leaves a CSV without its JSON, which no build reads.
-        backup = Path(directory) / "previous"
-        backup.mkdir()
-        previous = [p for p in (out.with_suffix(".json"), out) if p.exists()]
+        if check is not None:
+            check(csv)
+        # The JSON goes first and comes last, on the way in and on the way
+        # back. A stop in between leaves a CSV without its JSON at most, which
+        # no build reads.
+        named = out.with_suffix(".json")
+        previous = [(p, p.read_bytes()) for p in (out, named) if p.exists()]
         try:
-            for path in previous:
-                shutil.move(path, backup)
+            named.unlink(missing_ok=True)
             csv.replace(out)
-            meta.replace(out.with_suffix(".json"))
+            meta.replace(named)
         except BaseException:
+            named.unlink(missing_ok=True)
             out.unlink(missing_ok=True)
-            for path in reversed(previous):
-                if (backup / path.name).exists():
-                    shutil.move(backup / path.name, path)
+            for path, data in previous:
+                path.write_bytes(data)
             raise
 
 
@@ -83,8 +84,8 @@ def _collect(archive, columns, chunksize, parts, counts):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
-    build(parser.parse_args(argv).archive, cost.REFERENCE)
-    # Read the pair back as the builds do. This names a missing state row.
+    # Read the pair as the builds do. This names a missing state row.
+    build(parser.parse_args(argv).archive, cost.REFERENCE, check=cost.reference)
     table = cost.reference()
     print(f"{len(table)} rows, CSV SHA-256 {table.attrs['csv_sha256']}")
 

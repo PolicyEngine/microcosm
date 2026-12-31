@@ -26,6 +26,7 @@ OTHER = (
     "heating_cooling_expense",
 )
 REFERENCE = Path(__file__).with_name("heating_cost_2024.csv")
+_FIRST_READ = {}  # Path of a table to the hash that this process read first.
 ARCHIVE_SHA256 = load_acs_source_manifest().artifact("household").sha256
 KEYS = ["state", "tenure", "building", "snap"]
 ANSWERS = ["HFL", "ELEFP", "GASFP", "FULFP", "BLD", "TEN", "FS"]
@@ -80,19 +81,21 @@ def contract(mode):
     return ExportContract((FLAG,), OTHER, (), ())
 
 
-def reference():
-    if not REFERENCE.is_file() or not REFERENCE.with_suffix(".json").is_file():
+def reference(path=None):
+    """Read and check a pair, by default the one that builds use."""
+    path = REFERENCE if path is None else path
+    if not path.is_file() or not path.with_suffix(".json").is_file():
         raise ValueError(
             "Run tools/build_us_heating_cost_reference.py on csv_hus.zip first."
         )
-    meta = json.loads(REFERENCE.with_suffix(".json").read_text())
+    meta = json.loads(path.with_suffix(".json").read_text())
     if (
         not isinstance(meta, dict)
         or meta.get("year") != 2024
         or meta.get("sha256") != ARCHIVE_SHA256
     ):
         raise ValueError("Wrong 2024 ACS heating cost archive")
-    data = REFERENCE.read_bytes()
+    data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if meta.get("csv_sha256") != digest:
         raise ValueError("Heating cost CSV SHA-256 mismatch")
@@ -108,6 +111,9 @@ def reference():
         raise ValueError(
             f"Missing state or national heating cost rows: {missing.tolist()}"
         )
+    # One run draws, checks and records with one table.
+    if _FIRST_READ.setdefault(path, digest) != digest:
+        raise ValueError("Heating cost table changed while the program ran")
     table.attrs["csv_sha256"] = digest
     return table
 

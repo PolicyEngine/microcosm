@@ -14216,7 +14216,7 @@ def do_finalize(args) -> None:
             enforced=checks_mode == "enforce",
         ),
         "input_coverage": {
-            **heating_cost.input_list(getattr(args, "heating_cost", "off")),
+            **heating_cost.recorded(identity, getattr(args, "heating_cost", "off")),
             # The donor's own coverage is enforced upstream: the staging
             # driver's donor-coverage gate hard-fails before transfer, so
             # reaching finalize means it held. That says nothing about a
