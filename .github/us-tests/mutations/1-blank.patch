@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_large_family.py::test_summary_never_stops_a_build
+# rule: a blank wage ends a finished build
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/large_family.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/large_family.py
+@@ -134,7 +134,7 @@
+     person = frame.table("person")
+     home = person["person_household_id"]
+     if person[["age", "employment_income_before_lsr"]].isna().any(axis=None):
+-        raise ValueError("Missing age or wage")
++        pass
+     masks = child_bands(
+         home,
+         person["person_spm_unit_id"],
