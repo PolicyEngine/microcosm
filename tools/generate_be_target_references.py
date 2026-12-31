@@ -948,7 +948,9 @@ UNEMPLOYMENT_LABELS = {
 SELF_PARKED = "requires_self_employment_step"
 SELF_STATUS = SELF_PARKED
 SELF_INCOME_STATUS = SELF_PARKED
-SELF_DECISION, SELF_INCOME_DECISION = SESSION_DECISION, "pending_d4718"
+SELF_DECISION = SESSION_DECISION
+# The method is decided. The step that uses it isn't in the package yet.
+SELF_INCOME_DECISION = "decided_d4718_not_built"
 WOMEN_EMPLOYEES_CONTRACT = "rsz_employees_by_residence_region_women_group_age"
 WOMEN_RESIDENTS_CONTRACT = "statbel_residents_by_region_women_group_age"
 MAIN_WORK_CONTRACT = "eurostat_self_employed_main_work_by_region_group_age"
@@ -959,6 +961,14 @@ WOMEN_RESIDENTS_USE = "women_job_rate:residents"
 MAIN_WORK_USE = "main_work_rate:self_employed"
 MAIN_WORK_RESIDENTS_USE = "main_work_rate:residents"
 SELF_INCOME_USE = "quantile_surface:self_employment"
+#: What each of these rows says it is for.
+SELF_USES = {
+    WOMEN_EMPLOYEES_CONTRACT: WOMEN_EMPLOYEES_USE,
+    WOMEN_RESIDENTS_CONTRACT: WOMEN_RESIDENTS_USE,
+    MAIN_WORK_CONTRACT: MAIN_WORK_USE,
+    MAIN_WORK_RESIDENTS_CONTRACT: MAIN_WORK_RESIDENTS_USE,
+    SELF_INCOME_CONTRACT: SELF_INCOME_USE,
+}
 SELF_LABELS = {
     WOMEN_EMPLOYEES_CONTRACT: (
         "RSZ/ONSS women employees living in Belgium at each quarter end of 2025, by "
@@ -5094,24 +5104,28 @@ def check_self_rows(references):
     The kernels compare only units. A row could read another sex or age, a quarter
     twice, residents for self-employed people, or carry another region's or group's
     weight, and nothing else would stop it. The work rows come together, and so do the
-    14: a part of them is refused.
+    14: a part of them is refused. A row counts by its contract, its use or its name,
+    as in the builder's switch, so losing one of them can't hide it from this check.
     """
 
     income = {SELF_INCOME_CONTRACT}
     cells = self_row_cells()
     for contracts in (SELF_LABELS.keys() - income, income):
-        rows = [
-            row
-            for row in references["target_references"]
-            if row["metadata"].get("contract_target_id") in contracts
-        ]
-        if not rows:
-            continue
+        uses = {SELF_USES[contract] for contract in contracts}
         expected = {
             name: cell
             for name, cell in cells.items()
             if name.partition("__")[0] in contracts
         }
+        rows = [
+            row
+            for row in references["target_references"]
+            if row["metadata"].get("contract_target_id") in contracts
+            or row["metadata"].get("precal_use") in uses
+            or row["name"] in expected
+        ]
+        if not rows:
+            continue
         names = Counter(row["name"] for row in rows)
         wanted_names = Counter(list(expected))
         if names != wanted_names:
@@ -5121,6 +5135,15 @@ def check_self_rows(references):
                 f"not {len(rows)}. On one side only: {one_side[:3]}."
             )
         for row in rows:
+            contract = row["name"].partition("__")[0]
+            stated = tuple(
+                row["metadata"].get(field)
+                for field in ("contract_target_id", "precal_use")
+            )
+            if stated != (contract, SELF_USES[contract]):
+                raise ValueError(
+                    f"{row['name']} must state its own contract and use, not {stated}."
+                )
             cell = expected[row["name"]]
             weight, members = cell["weight"], cell["members"]
             operation = "sum" if members > 1 else None
@@ -5397,8 +5420,9 @@ def self_employment_bands_document():
         "description": (
             "Yearly bands of self-employment income in euros of "
             f"{POLICY_YEAR}, from INASTI's classes of {SELF_INCOME_YEAR}. No node reads "
-            "them yet: the step that maps what self-employed people earn isn't built "
-            "and waits for a decision (d4718). The income is after costs and social "
+            "them yet: the step that maps what self-employed people earn isn't in the "
+            "package. The Belgium session decided its method on December 30, 2026 "
+            "(d4718). The income is after costs and social "
             "contributions and before income tax. Counts stay in Chronicle."
         ),
         "surface_resource": SURFACE_RESOURCE,

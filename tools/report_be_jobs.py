@@ -998,11 +998,57 @@ def _draw_all(people, declared, weights, tag=""):
     return found
 
 
-def _check_draws(person, people, drawn):
-    """The build's own streams must give the build's own people, one by one."""
+def _check_control_classes(people, codes):
+    """Each control's classes must follow from the main run's, person by person.
+
+    A control only regroups the main run's classes, so a table under the wrong name
+    is refused even if it holds nothing that its name rules out.
+    """
+    main = codes["main"]
+    counted = people["main"].in_cell
+    merged = np.where(np.isin(main, MERGED_CODES), 1, main)
+    wrong = {MERGED: codes[MERGED] != merged}
+    if hasattr(people["main"], "us_profit"):
+        chance = np.where(people["main"].us_profit, JOB_BARRED, 1)
+        wrong[RANDOM] = codes[RANDOM] != chance
+    else:
+        # The main run gives codes 5 to 8 only to people without a US profit, and
+        # this run bars nobody else from 15.
+        wrong[RANDOM] = np.isin(main, LAST_RESORT) & (codes[RANDOM] != 1)
+        wrong[RANDOM] |= ~np.isin(codes[RANDOM], (1, JOB_BARRED))
+    for run, rows in wrong.items():
+        if (rows & counted).any():
+            raise ValueError(
+                f"The {run} table has other classes than that run gives these people. "
+                "Is it another run's?"
+            )
+
+
+def _check_control_inputs(people):
+    """A control changes only the classes: every answer and cell is the main run's."""
+    for name in (
+        "age",
+        "seeds",
+        "us_pay",
+        "us_profit",
+        "employed",
+        "student",
+        "first_cell",
+        "job_cell",
+        "main_cell",
+    ):
+        for run in JOB_RUNS:
+            if not np.array_equal(
+                getattr(people[run], name), getattr(people["main"], name)
+            ):
+                raise ValueError(f"The {run} table has another {name} than the main.")
+
+
+def _check_draws(person, people, drawn, run="main"):
+    """A run's own streams must give that run's own people, one by one."""
     if drawn.refused:
         raise ValueError(
-            f"The graph would refuse the build's own draws: {drawn.refused}."
+            f"The graph would refuse the {run} run's own draws: {drawn.refused}."
         )
     counted = people.age >= JOB_FIRST_AGE
     grouped = people.first_cell >= 0
@@ -1018,7 +1064,7 @@ def _check_draws(person, people, drawn):
     }.items():
         if not np.array_equal(person[name].to_numpy(), values):
             raise ValueError(
-                f"Repeating the draws gives another {name} than the build's. Either "
+                f"Repeating the draws gives another {name} than the {run} run's. Either "
                 "the tables, rates and weights are of different builds, or this is a "
                 "fault: stop."
             )
@@ -1569,7 +1615,8 @@ def _chance(people, groups, declared, weights, drawn):
             "sets_that_pass": sum(within(value, limit) for value in rows["rule"]),
             **{
                 f"sets_closer_than_{name}": sum(
-                    map(closer, rows["rule"], rows[name], strict=True)
+                    closer(rule, chance)
+                    for rule, chance in zip(rows["rule"], rows[name], strict=True)
                 )
                 for name in (EVERYBODY, ELIGIBLE)
             },
@@ -1975,6 +2022,10 @@ def jobs_report(
             f"The {RANDOM} table has codes 5 to 8, which that run never gives. Are the "
             "two controls swapped?"
         )
+    if controls is not None:
+        _check_control_classes(people, codes)
+        if who:
+            _check_control_inputs(people)
     high_pay = float(HIGH_DAILY_PAY * Fraction(str(annual_factor)))
     if who:
         declared = _declared(rates)
@@ -2031,6 +2082,10 @@ def jobs_report(
             )
         drawn = _draw_all(main, declared, weights["starting"])
         _check_draws(person, main, drawn)
+        for run in people.keys() - {"main"}:
+            # Controls have no receipt. Their own classes must give their own winners.
+            again = _draw_all(people[run], declared, weights["starting"])
+            _check_draws(tables[run], people[run], again, run)
         shares = {run: _who_groups(one, home, high_pay) for run, one in people.items()}
     else:
         declared = None

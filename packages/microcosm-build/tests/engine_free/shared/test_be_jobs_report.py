@@ -1190,6 +1190,11 @@ def _swap_the_controls(given):
     )
 
 
+def _pass_the_random_table_twice(given):
+    controls = given["controls"]
+    controls["merged_classes"] = controls["random_in_cell"].copy()
+
+
 def _one_weight_less(given):
     given["starting"] = given["starting"][1:]
 
@@ -1267,6 +1272,7 @@ def _everybody_twice(given):
             for code in (2, 3, 4)
         ),
         (_swap_the_controls, "Are the two controls swapped"),
+        (_pass_the_random_table_twice, "merged_classes table has other classes than"),
         (_one_weight_less, "The starting weights must hold one number per person"),
         (_one_weight_more, "The calibrated weights must hold one number per person"),
         (_two_weights_each, "The calibrated weights must hold one number per person"),
@@ -1926,7 +1932,7 @@ def test_a_set_that_the_graph_refuses_does_not_count(monkeypatch, who):
     # The build's own draws are measured as before, but they may not be refused.
     assert found["against_chance"]["marks"] == whole["against_chance"]["marks"]
     monkeypatch.setattr(report, "_draw_all", lambda *_: SimpleNamespace(refused=[why]))
-    with pytest.raises(ValueError, match="would refuse the build's own draws"):
+    with pytest.raises(ValueError, match="would refuse the main run's own draws"):
         report.jobs_report(**who)
 
 
@@ -2107,6 +2113,55 @@ def test_controls_read_original_classes(with_controls):
         changed = with_controls | {"controls": {**tables, run: table}}
         with pytest.raises(ValueError, match=message):
             report.jobs_report(**changed)
+
+
+def test_a_control_is_repeated_like_the_main_run(with_controls):
+    """Its classes, its answers and its people must all be that control's own."""
+    tables = with_controls["controls"]
+
+    def refused(message, **changed):
+        with pytest.raises(ValueError, match=message):
+            report.jobs_report(**with_controls | {"controls": tables | changed})
+
+    # One table under both names holds no code that either name rules out.
+    chance = tables["random_in_cell"]
+    assert not chance["us_work_class"].isin([2, 3, 4, 5, 6, 7, 8]).any()
+    refused("merged_classes table has other classes", merged_classes=chance)
+
+    # A class that the run doesn't give, though the code itself is allowed.
+    table = chance.copy()
+    row = table.index[(table["us_work_class"] == 1) & (table["age"] >= 18)][0]
+    table.loc[row, "us_work_class"] = 9
+    refused("random_in_cell table has other classes", random_in_cell=table)
+
+    for run, given in tables.items():
+        # Somebody else has the job, with the same classes and the same pay.
+        table = given.copy()
+        men = table[(table["sex"] == "male") & (table["age"] >= 20) & ~table[MAIN]]
+        same = ["region_nuts1", "us_work_class", "belgian_job_class"]
+        pairs = [
+            (
+                group.index[group["has_belgian_job"]],
+                group.index[~group["has_belgian_job"]],
+            )
+            for _, group in men.groupby([*same, men["age"] // 5])
+        ]
+        winner, loser = next(
+            (won[0], lost[0]) for won, lost in pairs if len(won) and len(lost)
+        )
+        for name in ("has_belgian_job", "employment_income"):
+            values = table.loc[[loser, winner], name].to_numpy()
+            table.loc[[winner, loser], name] = values
+        refused(
+            f"another has_belgian_job than the {run} run's|"
+            f"another self_employed_main_work_class than the {run} run's|"
+            f"another main_work_class than the {run} run's",
+            **{run: table},
+        )
+
+        table = given.copy()
+        table["take_up_seed"] = table["take_up_seed"].to_numpy()[::-1]
+        refused(f"The {run} table has another seeds than the main", **{run: table})
 
 
 def test_receipt_reads_second_draw(who):

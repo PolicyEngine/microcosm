@@ -76,6 +76,7 @@ from test_support.microcosm_build.be_comparisons import (
     permitted_comparisons,
     switched_on_spec,
 )
+from test_support.microcosm_build.be_pensions_on import REGIONAL
 from test_support.microcosm_build.be_self_employment_facts import (
     reviewed_weight,
     self_facts,
@@ -536,14 +537,28 @@ def _miscounted(row, entry):
     count = math.prod(len(roster) for roster in rosters)
     if row["metadata"]["contract_target_id"] == generator.PENSIONERS_CONTRACT:
         # PensionStat prints no cell without people, so a row may name more cells
-        # than there are. The generator checks each row's sum against its own list.
-        declared = _declared_members(row)
-        if not 0 < declared <= count:
+        # than there are. The printed ones were counted by hand.
+        printed = _printed_members()[row["name"]]
+        if printed > count:
             return True
-        count = declared
+        count = printed
     return _declared_members(row) != count or (
         entry is not None and len(set(_keys(entry["base_facts"]))) != count
     )
+
+
+@functools.cache
+def _printed_members():
+    """How many cells PensionStat prints for each row, from the hand transcription."""
+    return {
+        "__".join(
+            part
+            for part in (generator.PENSIONERS_CONTRACT, region, sex, band, group)
+            if part
+        ): members
+        for (sex, band, group), counts in REGIONAL.items()
+        for region, (_, _, members) in zip(("be1", "be2", "be3"), counts, strict=True)
+    }
 
 
 def _pin_violations(documents, factors, listed):
@@ -838,7 +853,7 @@ def _label(name):
     if name == "fpb_grapa_expenditure":
         return "pending_d4553"
     if name.startswith(f"{generator.SELF_INCOME_CONTRACT}__"):
-        return "pending_d4718"
+        return "decided_d4718_not_built"
     return "pending_session_decision"
 
 
@@ -1047,7 +1062,7 @@ def test_undecided_rows_say_who_decides_them():
     )
     assert labels == {
         "pending_d4553": 26 + 1 + 138,
-        "pending_d4718": 14,
+        "decided_d4718_not_built": 14,
         "pending_session_decision": 45 + 360 + 21 + 531,
     }
     assert generator.SESSION_REVIEWED == COMPARED_LABEL
@@ -2254,6 +2269,11 @@ def test_a_pension_row_counts_the_cells_that_are_printed():
         assert _miscounted(row, {**entry, "base_facts": [*keys, added]})
         for wrong in (0, len(keys) - 1, 505):
             assert _miscounted({**row, "expected_member_count": wrong}, entry)
+        # Losing a fact and lowering the declared number with it doesn't hide the loss.
+        assert _miscounted(
+            {**row, "expected_member_count": len(keys) - 1},
+            {**entry, "base_facts": keys[1:]},
+        )
 
 
 @pytest.mark.parametrize(

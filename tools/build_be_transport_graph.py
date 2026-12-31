@@ -2401,6 +2401,7 @@ def _step_rows(references, selection, uses, contracts, expected, what):
         for row in references["target_references"]
         if row["metadata"].get("precal_use") in uses
         or row["metadata"].get("contract_target_id") in contracts
+        or row["name"] in expected
     ]
     if not rows:
         return None
