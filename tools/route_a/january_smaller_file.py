@@ -448,7 +448,9 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
             str(p): digest(p) for p in self.sources | {OVERLAY, overlay}
         }
         state["reference"] = self.references()
-        login = self.call("Login", ["python3", "-I", HERE / LOGIN], cwd=HERE)
+        login = self.call(
+            "Login", ["python3", "-I", HERE / LOGIN, JANUARY], cwd=HERE, show=True
+        )
         require(login.startswith("READY:"), "Login is not ready")
         self.step = "Disk space"
         require(

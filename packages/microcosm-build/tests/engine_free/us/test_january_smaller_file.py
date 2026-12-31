@@ -154,7 +154,14 @@ esac
     write_executable(
         home / "python3", f'#!/bin/bash\nexec {shlex.quote(sys.executable)} "$@"\n'
     )
-    (home / m.LOGIN).write_text('print("READY: ok")')
+    (home / m.LOGIN).write_text("""
+import sys
+from pathlib import Path
+if sys.argv[1:] != [str(Path.home() / 'route_a.env')]:
+    print('NOT READY: wrong settings')
+    sys.exit(1)
+print('READY: ok')
+""")
     (home / m.STOP).write_text(
         "import sys, pathlib\npathlib.Path('stopped').write_text(sys.argv[1])"
     )
@@ -995,3 +1002,12 @@ def test_manifests_without_result(app, capsys):
     assert app.main(["certify", "--again-after-we-wrote"]) == 1
     assert "manifests are complete but no result" in capsys.readouterr().out
     assert not (app.HERE / "starts").exists()
+
+
+def test_login_path(app, capsys):
+    assert app.main(["check"]) == 0
+    assert "READY: ok" in capsys.readouterr().out.splitlines()
+    (app.HERE / app.LOGIN).write_text("print('NOT READY: log in again')\nexit(1)")
+    assert app.main(["check"]) == 1
+    assert "NOT READY: log in again" in capsys.readouterr().out.splitlines()
+    assert "log in again" not in app.REPORT.read_text()
