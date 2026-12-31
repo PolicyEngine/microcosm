@@ -191,7 +191,8 @@ payment that scales to zero or a nonfinite value stops the year, even if
 other payments in the same field survive.
 
 Each national `projection_<year>.json` lists the payment columns in
-`pooled_social_security` using the names in `factors`. The stored sum is excluded.
+`pooled_social_security` using the names in `factors`. In the H5 the same columns
+end in `_reported`. The stored sum is excluded.
 Local files still scale Social Security payments separately. Both backcast
 tools keep per-column factors.
 
@@ -207,7 +208,8 @@ is preserved when the part and whole have the same sign.
 A part without a weighted whole keeps its own factor. If neither column has
 a series, both pass through unchanged. Different series or a series on only
 one of the two columns stops the build. Each `projection_<year>.json` lists the active
-pairs in `part_to_whole`. `base_rows_part_outside_whole` counts the base rows
+pairs in `part_to_whole` and says nothing of the others. For these pairs,
+`base_rows_part_outside_whole` counts the base rows
 whose part isn't zero and is larger than its whole or has the other sign. The
 comparison uses the part's stored precision. The build leaves those rows uncapped.
 

@@ -1,1 +1,1 @@
-In US annual files, parts such as tips now grow with their own series when the whole has no amount on any person with nonzero weight.
+In US annual files, a part such as tips now grows with its own series when the amount it belongs to, such as wages, is zero for everyone with a nonzero weight.

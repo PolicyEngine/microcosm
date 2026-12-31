@@ -1609,23 +1609,23 @@ def _outside_whole(part: pd.Series, whole: pd.Series) -> int:
 
 
 def _part_columns(
-    person: pd.DataFrame, mapping: Mapping[str, str], weights: np.ndarray | None = None
+    person: pd.DataFrame, mapping: Mapping[str, str], weights: np.ndarray
 ) -> dict[str, str]:
+    """Parts that take their whole's factor. ``weights`` are the base weights."""
     pairs = {}
     for part, whole in PART_TO_WHOLE.items():
         if part not in person or whole not in person:
             continue
         if not mapping.get(part) and not mapping.get(whole):
             continue
+        # Gains and losses can cancel even when both have weighted amounts.
+        if not np.any(person[whole].to_numpy(dtype=float)[weights != 0]):
+            continue
         if mapping.get(part) != mapping.get(whole):
             raise ValueError(
                 f"{part} ({mapping.get(part)}) and {whole} ({mapping.get(whole)}) "
                 "must follow the same series."
             )
-        # Gains and losses can cancel even when both have weighted amounts.
-        amounts = person[whole].to_numpy(dtype=float)
-        if not np.any(amounts if weights is None else amounts[weights != 0]):
-            continue
         # Keep the solver's input check for columns it no longer sees.
         if not np.isfinite(person[part].to_numpy(dtype=float)).all():
             raise ValueError(f"Column {part!r} contains non-finite values.")

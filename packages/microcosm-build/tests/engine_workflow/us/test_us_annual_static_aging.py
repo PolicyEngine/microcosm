@@ -701,15 +701,23 @@ def test_part_without_weighted_whole(wages):
     assert annual._part_columns(person, mapping, np.array([1.0, 0.0])) == {}
 
 
-def test_zero_wages_leave_tips_on_their_own_series(inputs):
+@pytest.mark.parametrize(
+    ("base_weights", "wages"),
+    [([1.0, 2.0, 3.0], [0.0, 0.0, 0.0]), ([4.0, 2.0, 0.0], [0.0, 0.0, 99.0])],
+    ids=["no wages", "wages without weight"],
+)
+def test_zero_wages_leave_tips_on_their_own_series(inputs, base_weights, wages):
     base = inputs["base_h5"]
     with pd.HDFStore(base, "a") as store:
         person = read_frame_table(store, "person")
-        person["employment_income_before_lsr"] = 0.0
+        person["employment_income_before_lsr"] = wages
         person["tip_income"] = [10.0, 0.0, 0.0]
-        put_frame_table(
-            store, "person", person, preferred_format="table", data_columns=True
-        )
+        household = read_frame_table(store, "household")
+        household["household_weight"] = base_weights
+        for name, table in (("person", person), ("household", household)):
+            put_frame_table(
+                store, name, table, preferred_format="table", data_columns=True
+            )
     inputs["base_sha256"] = annual._sha256(base)
     inputs.pop("epochs")
     annual.build_annual_static_aging(
@@ -724,7 +732,7 @@ def test_zero_wages_leave_tips_on_their_own_series(inputs):
             tips = read_frame_table(store, "person")["tip_income"]
             weights = read_frame_table(store, "household")["household_weight"]
         assert weights @ tips == pytest.approx(
-            10.0000 * series[str(year)] / series["2024"]
+            10.0000 * base_weights[0] * series[str(year)] / series["2024"]
         )
 
 
@@ -734,11 +742,14 @@ def test_outside_whole_uses_part_precision():
     assert annual._outside_whole(part, whole) == 1
 
 
-def test_pair_without_series_is_carried():
+def test_pair_without_series_is_left_out():
     person = pd.DataFrame(
         {"tip_income": [10.0], "employment_income_before_lsr": [50.0]}
     )
-    assert annual._part_columns(person, {}) == {}
+    weights = np.array([1.0])
+    assert annual._part_columns(person, {}, weights) == {}
     for name in person:
         with pytest.raises(ValueError, match="must follow the same series"):
-            annual._part_columns(person, {name: "wages"})
+            annual._part_columns(person, {name: "wages"}, weights)
+        # An empty whole counts as a missing one.
+        assert annual._part_columns(person, {name: "wages"}, 0 * weights) == {}
