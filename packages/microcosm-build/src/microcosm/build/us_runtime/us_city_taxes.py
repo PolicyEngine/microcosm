@@ -1,8 +1,7 @@
 """Resident city inputs for diagnostics. No place of work is inferred."""
 
-from typing import NamedTuple
-
 import re
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
