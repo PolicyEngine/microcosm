@@ -596,6 +596,9 @@ def test_component_means_use_their_own_weights_and_include_zeros(finished):
     for name in ("positive", "other"):
         assert all(marks["classes"][name])
         assert marks["mean_main_by_component"][name]["status"] == "reported"
+        assert isinstance(
+            marks["mean_main_by_component"][name]["within_main_limit"], bool
+        )
     # Same unweighted mean, opposite weighted deviations. Non-workers are excluded.
     result = report._component_means(
         np.array([1, 1, 2, 2, 0]),
@@ -625,45 +628,153 @@ def test_opposite_class_errors_do_not_cancel():
     )
 
 
-@pytest.mark.parametrize("tax", [b.WORK_TAX, b.TOTAL_TAX])
-def test_order_totals_use_weighted_final_rules_by_person(tax):
-    person = pd.DataFrame(
-        {
-            "person_id": [1, 2],
-            b.SELF_EMPLOYED: [2, 2],
-            b.WORK_TAX: [0, 0],
-            tax: [-1, 2],
-        }
-    )
-    # Equal unweighted totals, opposite weighted changes. Tax can be signed.
-    changed = person.assign(**{b.SELF_EMPLOYED: [3, 1], tax: [-2, 3]}).iloc[::-1]
-    names = ["random", "nonpositive_below", "nonpositive_above", *report.STREAMS]
-    tables = dict.fromkeys(names, changed)
-    tables.update({"random" + tag: person for tag in report.STREAMS})
-    results = report.income_order_comparisons(person, [1, 3], iter(tables.items()))
-    assert len(results) == 43
-    for name in names:
-        assert results[name] == {
-            "status": "reported",
-            "contributions": "below",
-            "income_tax": "above",
-        }
-    for tag in report.STREAMS:
-        assert results["random" + tag]["income_tax"] == "equal"
+ORDERS = ("", *report.FIXED_ORDERS, *report.STREAMS)
+
+
+@pytest.fixture(scope="module")
+def orders(finished, rule_documents):
+    """One finished table per income order, from the same rules in one pass."""
+    person, weights = finished
+    main = person[b.MAIN_WORK_FLAG].to_numpy()
+    signed = person[b.PROFIT_CENTS[0]].to_numpy()
+    seeds = person.take_up_seed.to_numpy()
+    nets, maps = [], []
+    for name in ORDERS:
+        key, group = report._income_order(name, seeds[main], signed[main])
+        raw = np.zeros(len(person))
+        raw[main] = report._map(key, weights[main], "main", group)
+        maps.append(raw)
+        nets.append(
+            np.where(main, np.where(raw <= report.ZERO, 0, raw), person[b.NET_INCOME])
+        )
+    cases = [
+        (age, 2000 if job else 0, works, side, net, rank)
+        for values in nets
+        for age, job, works, side, net, rank in zip(
+            person.age,
+            person[b.JOB_FLAG],
+            main,
+            person[b.SIDE_WORK_FLAG],
+            values,
+            person[b.SIDE_ORDER],
+            strict=True,
+        )
+    ]
+    made = run_income(rule_documents, cases, engine.stand_ins(), tax=True)
+    size = len(person)
+    tables = {}
+    for i, name in enumerate(ORDERS):
+        table = made.iloc[i * size : (i + 1) * size].reset_index(drop=True)
+        table["person_id"] = person.person_id
+        table[b.MAIN_MAP] = maps[i]
+        for column in person.columns.difference(table.columns):
+            table[column] = person[column]
+        table["take_up_seed"] = person.take_up_seed
+        tables[name] = table
+    return tables
+
+
+def test_order_reruns_are_compared_by_person(finished, orders):
+    person, weights = finished
+    # Reversed rows give the same answer, because people are matched by ID.
+    runs = {name: orders[name].iloc[::-1] for name in ORDERS[1:]}
+    results = report.income_order_comparisons(person, weights, iter(runs.items()))
+    assert set(results) == set(ORDERS[1:])
+    in_order = {name: orders[name] for name in ORDERS[1:]}
+    assert results == report.income_order_comparisons(person, weights, in_order)
+    for column, key in (
+        (b.SELF_EMPLOYED, "contributions"),
+        (b.WORK_TAX, "income_tax"),
+    ):
+        named = report.fsum(person[column])
+        for name, row in results.items():
+            changed = report.fsum(orders[name][column])
+            assert row[key] == report._relative_to(changed, named)
+    assert {row["contributions"] for row in results.values()} > {"above"}
+
+
+def test_contributions_are_weighted():
+    table = pd.DataFrame({b.SELF_EMPLOYED: [2.0, 5.0]})
+    assert report._contributions(table, np.array([1.0, 3.0])) == 17
+
+
+def test_each_order_reads_the_forecast_limit(finished, orders, monkeypatch):
+    person, weights = finished
+    runs = {name: orders[name] for name in ORDERS[1:]}
+    named = report.fsum(person[b.SELF_EMPLOYED])
+    totals = {name: report.fsum(runs[name][b.SELF_EMPLOYED]) for name in runs}
+    name = max(totals, key=totals.get)
+    assert totals[name] > named
+    for share, fits in ((1.0859, True), (1.0861, False)):
+        monkeypatch.setattr(report, "CONTRIBUTIONS", totals[name] / share)
+        assert report._fits_forecast(named)
+        found = report.income_order_comparisons(person, weights, runs)
+        assert found[name]["contributions_fit_forecast"] is fits
+
+
+def test_a_rerun_under_another_name_is_refused(finished, orders):
+    person, weights = finished
+
+    def compare(**changes):
+        runs = {name: orders[name] for name in ORDERS[1:]} | changes
+        return report.income_order_comparisons(person, weights, runs)
+
+    for name, other in (
+        (":y07", ":y08"),
+        (":y07", ""),
+        ("random", ":y01"),
+        ("nonpositive_below", "nonpositive_above"),
+    ):
+        with pytest.raises(ValueError, match="another order's incomes"):
+            compare(**{name: orders[other]})
     with pytest.raises(ValueError, match="same people"):
-        report.income_order_comparisons(person, [1, 3], {"random": changed.iloc[:1]})
+        compare(random=orders["random"].iloc[1:])
+    with pytest.raises(ValueError, match="Unexpected"):
+        compare(another=orders["random"])
     with pytest.raises(ValueError, match="Missing"):
-        report.income_order_comparisons(person, [1, 3], {"random": changed})
+        report.income_order_comparisons(person, weights, {"random": orders["random"]})
+    with pytest.raises(ValueError, match="same final tax"):
+        compare(
+            random=orders["random"]
+            .drop(columns=b.TOTAL_TAX, errors="ignore")
+            .assign(**({} if b.TOTAL_TAX in person else {b.TOTAL_TAX: 0.0}))
+        )
 
 
-def test_order_totals_require_rule_tables(finished):
+@pytest.mark.parametrize(
+    ("column", "row"),
+    [
+        ("take_up_seed", 5),
+        (b.PROFIT_CENTS[0], 5),
+        (b.PROFIT_CENTS[1], 5),
+        ("age", 5),
+    ],
+)
+def test_a_rerun_may_change_only_incomes(finished, orders, column, row):
+    person, weights = finished
+    changed = orders["random"].copy()
+    changed.loc[row, column] += 1
+    with pytest.raises(ValueError, match="A rerun changed the people"):
+        report.income_order_comparisons(person, weights, {"random": changed})
+
+
+def test_a_rerun_keeps_side_income(finished, orders):
+    person, weights = finished
+    changed = orders["random"].copy()
+    row = changed.index[changed[b.SIDE_WORK_FLAG] & (changed[b.NET_INCOME] > 0)][0]
+    # Under a cent, so the check of the contribution identity still accepts it.
+    changed.loc[row, [b.NET_INCOME, b.GROSS_INCOME]] += 0.004
+    with pytest.raises(ValueError, match="changed side income"):
+        report.income_order_comparisons(person, weights, {"random": changed})
+
+
+def test_order_totals_require_rule_tables(finished, orders):
     person, weights = finished
     result = report.self_employment_report(person, weights, state="income")
     assert "be.self.contribution" in result["order_totals"]["graph"]
-    runs = dict.fromkeys((*report.FIXED_ORDERS, *report.STREAMS), person)
+    runs = {name: orders[name] for name in ORDERS[1:]}
     result = report.self_employment_report(person, weights, state="income", reruns=runs)
     assert len(result["order_totals"]) == 23
-    assert result["order_totals"][":y20"]["income_tax"] == "equal"
 
 
 @pytest.fixture(scope="module")

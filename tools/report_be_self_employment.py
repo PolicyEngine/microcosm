@@ -143,28 +143,66 @@ def _relative_to(value, reference):
     return "above" if value > reference else "below" if value < reference else "equal"
 
 
-def _rule_totals(table, ids, weights, tax):
-    """Align the two final rule outputs to the named run's person weights."""
-    if (graph.TOTAL_TAX in table) != (tax == graph.TOTAL_TAX):
-        raise ValueError("The runs must use the same final tax column.")
-    rows = table[["person_id", graph.SELF_EMPLOYED, tax]].set_index("person_id")
+def _check_rerun(rules, person):
+    """A rerun may change incomes and what the rules make of them, nothing else."""
+    self_employment_step(rules, graph.SELF_INCOME, graph.INCOME_COLUMNS)
+    check_mapped_income(rules)
+    fixed = [
+        "person_id",
+        "age",
+        "take_up_seed",
+        graph.JOB_FLAG,
+        graph.MAIN_WORK_FLAG,
+        graph.SIDE_WORK_FLAG,
+        graph.RECEIPT,
+        *graph.PROFIT_CENTS,
+    ]
+    if any(not np.array_equal(rules[c], person[c]) for c in fixed):
+        raise ValueError("A rerun changed the people, their order or activities.")
+
+
+def _order_rerun(name, table, person, weights):
+    """Return a rerun in the main run's row order, once its incomes fit its name."""
+    ids = person["person_id"].to_numpy()
+    rows = table.set_index("person_id", drop=False)
     if (
         not rows.index.is_unique
         or len(rows) != len(ids)
         or not rows.index.isin(ids).all()
     ):
         raise ValueError("The reruns must have the same people as the main order.")
-    rows = rows.loc[ids, [graph.SELF_EMPLOYED, tax]]
-    return {
-        name: fsum(
-            weights
-            * one_per_person(column, rows[column], len(ids), signed=column == tax)
-        )
-        for name, column in (
-            ("contributions", graph.SELF_EMPLOYED),
-            ("income_tax", tax),
-        )
-    }
+    rows = rows.loc[ids].reset_index(drop=True)
+    _check_rerun(rows, person)
+    main = person[graph.MAIN_WORK_FLAG].to_numpy(bool)
+    signed = sum(person[column].to_numpy(np.int64) for column in graph.PROFIT_CENTS)
+    seeds = one_per_person("take_up_seed", person["take_up_seed"], len(person))
+    raw = np.zeros(len(person))
+    if main.any():
+        order, groups = _income_order(name, seeds[main], signed[main])
+        raw[main] = _map(order, weights[main], "main", groups)
+    mapped = one_per_person(graph.MAIN_MAP, rows[graph.MAIN_MAP], len(person))
+    if not np.allclose(mapped[main], raw[main], rtol=1e-12, atol=0):
+        raise ValueError(f"The rerun {name!r} holds another order's incomes.")
+    net = np.where(mapped <= ZERO, 0, mapped)
+    if not np.array_equal(rows[graph.NET_INCOME].to_numpy()[main], net[main]):
+        raise ValueError(f"The rerun {name!r} decodes to another net income.")
+    if not np.array_equal(
+        rows[graph.NET_INCOME].to_numpy()[~main],
+        person[graph.NET_INCOME].to_numpy()[~main],
+    ):
+        raise ValueError(f"The rerun {name!r} changed side income.")
+    return rows
+
+
+def _contributions(table, weights):
+    return fsum(
+        weights
+        * one_per_person(graph.SELF_EMPLOYED, table[graph.SELF_EMPLOYED], len(table))
+    )
+
+
+def _fits_forecast(paid):
+    return within(abs(paid / CONTRIBUTIONS - 1), 0.086)
 
 
 def income_order_comparisons(person, weights, reruns):
@@ -175,27 +213,36 @@ def income_order_comparisons(person, weights, reruns):
     alternatives and 20 repeated rules. The repeated random controls can also
     be supplied as 'random:y01' through 'random:y20'. Contributions are the
     actual personal charges on main and side activity, as in the main mark.
+    Each table's main incomes are made again from its name. A table under
+    another run's name is refused.
     """
-    ids = person[["person_id"]].set_index("person_id").index
-    if ids.hasnans or not ids.is_unique:
+    if not person["person_id"].is_unique or person["person_id"].isna().any():
         raise ValueError("Each person needs a unique ID.")
-    weights = one_per_person("Calibrated weights", weights, len(ids))
-    if not len(ids) or (weights <= 0).any():
+    weights = one_per_person("Calibrated weights", weights, len(person))
+    if not len(person) or (weights <= 0).any():
         raise ValueError("Each person needs one positive calibrated weight.")
     tax = graph.TOTAL_TAX if graph.TOTAL_TAX in person else graph.WORK_TAX
-    baseline = _rule_totals(person, ids, weights, tax)
+
+    def totals(table):
+        taxes = one_per_person(tax, table[tax], len(table), signed=True)
+        return _contributions(table, weights), fsum(weights * taxes)
+
+    named_paid, named_tax = totals(person)
     required = {*FIXED_ORDERS, *STREAMS}
     optional = {"random" + tag for tag in STREAMS}
     results = {}
     for name, table in reruns.items() if isinstance(reruns, Mapping) else reruns:
         if name in results or name not in required | optional:
             raise ValueError("Unexpected or repeated income order.")
-        totals = _rule_totals(table, ids, weights, tax)
+        if (graph.TOTAL_TAX in table) != (tax == graph.TOTAL_TAX):
+            raise ValueError("The runs must use the same final tax column.")
+        paid, taxed = totals(_order_rerun(name, table, person, weights))
         results[name] = {
             "status": "reported",
-            **{
-                key: _relative_to(value, baseline[key]) for key, value in totals.items()
-            },
+            "contributions": _relative_to(paid, named_paid),
+            # The main mark's own limit, read for this order. It stops nothing.
+            "contributions_fit_forecast": _fits_forecast(paid),
+            "income_tax": _relative_to(taxed, named_tax),
         }
     if required - results.keys() or (
         optional & results.keys() and optional - results.keys()
@@ -205,7 +252,10 @@ def income_order_comparisons(person, weights, reruns):
 
 
 def _component_means(component, net, weights):
-    """The main mean limit applies to all main workers together (design §7)."""
+    """Read each group's mean at the limit of all main workers together.
+
+    The design (section 7) sets no limit for one group, so this stops nothing.
+    """
     result = {}
     for name, group in (("positive", component == 1), ("other", component == 2)):
         if not group.any():
@@ -215,6 +265,9 @@ def _component_means(component, net, weights):
         result[name] = {
             "status": "reported",
             "relative_to_main_aim": _relative_to(mean, MEANS["main"][0]),
+            "within_main_limit": within(
+                abs(mean / MEANS["main"][0] - 1), MEANS["main"][1]
+            ),
         }
     return result
 
@@ -271,29 +324,42 @@ def _draw(seeds, suffix=""):
     )
 
 
+def _income_order(name, seeds, signed):
+    """Give the main workers' keys and groups in one order.
+
+    The name is "" for the build's own order, a stream, a fixed order, or
+    "random" with a stream. Only the build's rule has two groups.
+    """
+    kind, _, stream = name.partition(":")
+    draws = _draw(seeds, stream and ":" + stream)
+    draws[draws == 0] = graph.MINIMUM_DRAW
+    if kind == "random":
+        return draws, None
+    positive = signed > 0
+    order = np.where(positive, signed, draws)
+    if not kind:
+        return order, positive.astype(int)
+    # Dense ranks preserve ties, including equal positive sums.
+    ranks = np.unique(order, return_inverse=True)[1] + 1
+    last = {"nonpositive_below": positive, "nonpositive_above": ~positive}[kind]
+    return ranks + len(order) * last, None
+
+
 def _controls(seeds, signed, men, weights, *, variant=None):
     """Keep the people and weights fixed. Only the income order varies."""
-    positive = signed > 0
 
-    def gaps(key, groups=None):
-        amounts = _map(key, weights, "main", groups, variant=variant)
+    def gaps(name):
+        order, groups = _income_order(name, seeds, signed)
+        amounts = _map(order, weights, "main", groups, variant=variant)
         return _gaps(np.where(amounts <= ZERO, 0, amounts), men, weights)
 
-    def compare(suffix):
-        draws = _draw(seeds, suffix)
-        draws[draws == 0] = graph.MINIMUM_DRAW
-        order = np.where(positive, signed, draws)
-        rule = gaps(order, positive.astype(int))
-        result = {"rule": _sex_checks(rule), "random": _comparison(rule, gaps(draws))}
-        if not suffix:
-            # Dense ranks preserve ties, including equal positive sums.
-            ranks = np.unique(order, return_inverse=True)[1] + 1
-            for name, last in (
-                ("nonpositive_below", positive),
-                ("nonpositive_above", ~positive),
-            ):
-                result[name] = _comparison(rule, gaps(ranks + len(order) * last))
-        return result
+    def compare(stream):
+        rule = gaps(stream)
+        fixed = ("random" + stream,) if stream else FIXED_ORDERS
+        return {
+            "rule": _sex_checks(rule),
+            **{name.partition(":")[0]: _comparison(rule, gaps(name)) for name in fixed},
+        }
 
     return {"named": compare(""), "streams": {tag: compare(tag) for tag in STREAMS}}
 
@@ -373,8 +439,7 @@ def _map_checks(person, weights, signed, seeds, *, variant=None, rules=None):
     if rules is not None:
         if not np.array_equal(rules[graph.NET_INCOME], net):
             raise ValueError("The map decodes to another net income.")
-        paid = fsum(weights * rules[graph.SELF_EMPLOYED].to_numpy())
-        contributions = within(abs(paid / CONTRIBUTIONS - 1), 0.086)
+        contributions = _fits_forecast(_contributions(rules, weights))
     losses = fits and not net[loss].any()
     sex = person["sex"].to_numpy()
     if not np.isin(sex[main], ["male", "female"]).all():
@@ -413,19 +478,7 @@ def _map_comparisons(person, weights, signed, seeds, baseline, map_reruns):
     for variant, description in MAP_VARIANTS.items():
         rules = map_reruns.get(variant)
         if rules is not None:
-            self_employment_step(rules, graph.SELF_INCOME, graph.INCOME_COLUMNS)
-            check_mapped_income(rules)
-            fixed = [
-                "person_id",
-                "age",
-                graph.JOB_FLAG,
-                graph.MAIN_WORK_FLAG,
-                graph.SIDE_WORK_FLAG,
-                graph.RECEIPT,
-                *graph.PROFIT_CENTS,
-            ]
-            if any(not np.array_equal(rules[c], person[c]) for c in fixed):
-                raise ValueError("A map rerun changed the people, order or activities.")
+            _check_rerun(rules, person)
         result, means = _map_checks(
             person, weights, signed, seeds, variant=variant, rules=rules
         )
