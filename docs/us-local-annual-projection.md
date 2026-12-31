@@ -97,7 +97,8 @@ Static aging changes two things, as on the national line
 - **Monetary amounts.** Each independent column uses the same national
   factors in every county. As in the [national build](us-annual-static-aging.md),
   a listed part uses its whole's factor for the part's sign when both
-  columns are present. This keeps each person's share for same-sign amounts
+  columns are present and the whole is nonzero on at least one person with
+  nonzero weight. This keeps each person's share for same-sign amounts
   up to storage rounding. The part's national share can change. For each
   independent column the factor depends on the kind of series:
   - **A national total** (a CBO or IRS SOI aggregate). The factor is

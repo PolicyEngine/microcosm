@@ -194,14 +194,15 @@ Local files still scale Social Security payments separately. Both backcast
 tools keep per-column factors.
 
 In national and local annual files, a part listed in `PART_TO_WHOLE` uses
-its whole's factor when both columns are present. For example, tips and
+its whole's factor when both columns are present and the whole is nonzero
+on at least one person with nonzero weight. For example, tips and
 overtime premiums grow with wages. The whole's weighted total follows its
 national series. Each person's part keeps its share up to storage rounding,
 so its national share can shift with the weights. When gains and losses
 have separate factors, the part's own sign selects the factor. The share
 is preserved when the part and whole have the same sign.
 
-A part without its whole keeps its own factor. A pair with different
+A part without a weighted whole keeps its own factor. A pair with different
 series stops the build. Each `projection_<year>.json` lists the active
 pairs in `part_to_whole`. `base_rows_part_outside_whole` counts the base rows
 whose part isn't zero and is larger than its whole or has the other sign. The

@@ -690,3 +690,38 @@ def test_rows_outside_their_whole():
         1,
     ]
     assert annual._outside_whole(part, whole) == 4
+
+
+@pytest.mark.parametrize("wages", [[0.0, 0.0], [0.0, 100.0]])
+def test_part_without_weighted_whole(wages):
+    whole = "employment_income_before_lsr"
+    person = pd.DataFrame({"tip_income": [10.0, 0.0], whole: wages})
+    mapping = dict.fromkeys(person, "wages")
+    assert annual._part_columns(person, mapping, np.array([1.0, 0.0])) == {}
+
+
+def test_zero_wages_leave_tips_on_their_own_series(inputs):
+    base = inputs["base_h5"]
+    with pd.HDFStore(base, "a") as store:
+        person = read_frame_table(store, "person")
+        person["employment_income_before_lsr"] = 0.0
+        person["tip_income"] = [10.0, 0.0, 0.0]
+        put_frame_table(
+            store, "person", person, preferred_format="table", data_columns=True
+        )
+    inputs["base_sha256"] = annual._sha256(base)
+    inputs.pop("epochs")
+    annual.build_annual_static_aging(
+        **inputs, aging_method="raking", raking_bounds="fixed"
+    )
+    output = inputs["output_dir"]
+    for year in (2025, 2026):
+        receipt = json.loads((output / f"projection_{year}.json").read_text())
+        assert "tip_income" not in receipt["part_to_whole"]
+        series = receipt["totals"][receipt["column_series"]["tip_income"]]
+        with pd.HDFStore(output / f"microcosm_us_{year}.h5", "r") as store:
+            tips = read_frame_table(store, "person")["tip_income"]
+            weights = read_frame_table(store, "household")["household_weight"]
+        assert weights @ tips == pytest.approx(
+            10.0000 * series[str(year)] / series["2024"]
+        )

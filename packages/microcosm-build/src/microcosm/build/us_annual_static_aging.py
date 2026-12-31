@@ -42,8 +42,8 @@ and the ``max_weight_ratio`` cap; under ``aging_method="raking"`` each target
 the year keeps is met to ``margin_tolerance`` or the year fails. It
 then scales each monetary column that follows an engine uprating series by
 one national factor per independent column, pooling the four Social Security
-payments on the national line. On both lines a listed part with its whole
-present uses the whole's factor for the part's sign. For amounts of the same
+payments on the national line. On both lines a listed part with a weighted
+whole uses the whole's factor for the part's sign. For amounts of the same
 sign this preserves each person's share up to storage rounding. Reweighting
 can change the part's national share.
 
@@ -1607,7 +1607,9 @@ def _outside_whole(part: pd.Series, whole: pd.Series) -> int:
     return int(((part != 0) & beyond).sum())
 
 
-def _part_columns(person: pd.DataFrame, mapping: Mapping[str, str]) -> dict[str, str]:
+def _part_columns(
+    person: pd.DataFrame, mapping: Mapping[str, str], weights: np.ndarray | None = None
+) -> dict[str, str]:
     pairs = {}
     for part, whole in PART_TO_WHOLE.items():
         if part not in person or whole not in person:
@@ -1617,6 +1619,10 @@ def _part_columns(person: pd.DataFrame, mapping: Mapping[str, str]) -> dict[str,
                 f"{part} ({mapping.get(part)}) and {whole} ({mapping.get(whole)}) "
                 "must follow the same series."
             )
+        # Gains and losses can cancel even when both have weighted amounts.
+        amounts = person[whole].to_numpy(dtype=float)
+        if not np.any(amounts if weights is None else amounts[weights != 0]):
+            continue
         # Keep the solver's input check for columns it no longer sees.
         if not np.isfinite(person[part].to_numpy(dtype=float)).all():
             raise ValueError(f"Column {part!r} contains non-finite values.")
@@ -2398,7 +2404,9 @@ def build_annual_static_aging(
         totals, tuple(range(base_year, end_year + 1)), system=system
     )
     benefits = _benefit_columns(frame.person, mapping, local=local)
-    part_to_whole = _part_columns(frame.person, mapping)
+    part_to_whole = _part_columns(
+        frame.person, mapping, frame.resolve_weights("person").values
+    )
     outside_rows = {
         part: _outside_whole(frame.person[part], frame.person[whole])
         for part, whole in part_to_whole.items()
