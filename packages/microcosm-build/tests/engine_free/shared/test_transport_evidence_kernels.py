@@ -197,6 +197,14 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1765: us_runtime.asec_pool runs on the shared year-pool
         # core.
         "microcosm.build.source_pool",
+        # microcosm#2466: gate_bindings binds the build commit check and the
+        # comparison with a release's current build for the countries whose
+        # check file declares them. The comparison imports the stored-target
+        # comparison, which imports the head-to-head one.
+        "microcosm.build.build_commit_check",
+        "microcosm.build.current_build_comparison",
+        "microcosm.build.head_to_head",
+        "microcosm.build.stored_target_comparison",
         # microcosm#1686: the five SIPP donor modules import the shared read
         # of the SIPP person file.
         "microcosm.build.us_runtime.sipp_december_person_rows",

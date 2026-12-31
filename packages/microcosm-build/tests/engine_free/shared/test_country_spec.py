@@ -1014,8 +1014,29 @@ class TestBelgianPackage:
         )
 
     def test_gates_declare_their_phase_order(self, spec) -> None:
-        assert spec.gates.phases == ("build.end",)
-        assert {gate.phase for gate in spec.gates.gates} == {"build.end"}
+        # The build part runs in the graph; the release part as the folder is
+        # assembled; the promotion part when the build is verified.
+        after_the_graph = (
+            "national_release.final",
+            "national_promotion.provenance",
+            "national_promotion.current_build",
+        )
+        assert spec.gates.phases == ("build.end", *after_the_graph)
+        assert {
+            gate.id: gate.phase
+            for gate in spec.gates.gates
+            if gate.phase != "build.end"
+        } == dict(
+            zip(
+                (
+                    "be_national_source_coverage",
+                    "be_national_build_commit_on_main",
+                    "be_national_current_build_comparison",
+                ),
+                after_the_graph,
+                strict=True,
+            )
+        )
 
     def test_fingerprint_is_stable_across_loads(self, spec) -> None:
         assert load_country_spec("be").fingerprint == spec.fingerprint
