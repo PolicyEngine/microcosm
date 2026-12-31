@@ -11,9 +11,11 @@ the draws pass ``interpolation="linear"``, the definition 1.4 used by default.
 These tests pin that the fit builds the library's own class and that a pickled
 ``_Forest`` loads as it; that each tree stores exactly its bootstrap draws,
 without padding; that every grid prediction behind a draw asks for linear
-interpolation, which here gives other values than the library's default; and
-that a missing predictor value among the rows a forest is grown on is still
-refused, as quantile-forest 1.4.2 refused it, although 1.5 would fit with it.
+interpolation, which here gives other values than the library's default; that
+the draw passes the library the rows sorted by their first four fitted columns,
+which changes no draw and no located quantile; and that a missing predictor value
+among the rows a forest is grown on is still refused, as quantile-forest 1.4.2
+refused it, although 1.5 would fit with it.
 """
 
 from __future__ import annotations
@@ -28,41 +30,53 @@ from quantile_forest import RandomForestQuantileRegressor
 from microcosm.fit import qrf
 
 PREDICTORS = ("first", "second", "third")
+#: More columns than the draw's sort key, so that a fifth column tells a key of
+#: the first four columns from a key of every column.
+SIX_PREDICTORS = ("first", "second", "third", "fourth", "fifth", "sixth")
+#: The draw sorts the rows it queries by this many leading fitted columns.
+SORT_KEY_COLUMNS = 4
 DONOR_ROWS = 600
 N_ESTIMATORS = 6
 SEED = 13
 
 
-def _donors() -> tuple[np.ndarray, np.ndarray]:
+def _donors(
+    columns: tuple[str, ...] = PREDICTORS,
+) -> tuple[np.ndarray, np.ndarray]:
     """Coarse predictors, so leaves hold several donor rows, and a target."""
 
     generator = np.random.default_rng(SEED)
-    predictors = generator.integers(0, 8, size=(DONOR_ROWS, len(PREDICTORS)))
+    predictors = generator.integers(0, 8, size=(DONOR_ROWS, len(columns)))
     predictors = predictors.astype(np.float64)
     target = np.exp(generator.normal(2.5, 0.6, DONOR_ROWS)) + predictors[:, 0]
     return predictors, target
 
 
-def _fitted_forest(predictors: np.ndarray | None = None) -> qrf._Forest:
-    donor_predictors, target = _donors()
+def _fitted_forest(
+    predictors: np.ndarray | None = None,
+    *,
+    max_samples_leaf: int | None = None,
+    columns: tuple[str, ...] = PREDICTORS,
+) -> qrf._Forest:
+    donor_predictors, target = _donors(columns)
     if predictors is None:
         predictors = donor_predictors
     return qrf._fit_forest(
         predictors,
         target,
-        PREDICTORS,
+        columns,
         None,
         seed=SEED,
         n_estimators=N_ESTIMATORS,
-        max_samples_leaf=None,
+        max_samples_leaf=max_samples_leaf,
         rng=np.random.default_rng(SEED),
     )
 
 
-def _recipients() -> pd.DataFrame:
+def _recipients(columns: tuple[str, ...] = PREDICTORS) -> pd.DataFrame:
     generator = np.random.default_rng(SEED + 1)
-    values = generator.integers(0, 8, size=(200, len(PREDICTORS)))
-    return pd.DataFrame(values.astype(np.float64), columns=list(PREDICTORS))
+    values = generator.integers(0, 8, size=(200, len(columns)))
+    return pd.DataFrame(values.astype(np.float64), columns=list(columns))
 
 
 def _quantiles(rows: int) -> np.ndarray:
@@ -147,6 +161,121 @@ def test_the_draw_predicts_the_grid_with_linear_interpolation(
     assert drawn.tobytes() == expected.tobytes()
     library_default = np.asarray(library_predict(features, quantiles=grid))
     assert library_default.tobytes() != linear.tobytes()
+
+
+@pytest.mark.parametrize(
+    "columns", [PREDICTORS, SIX_PREDICTORS], ids=["3-columns", "6-columns"]
+)
+def test_the_draw_queries_the_library_in_sorted_row_order(
+    columns: tuple[str, ...], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The library receives the rows sorted by the first four fitted columns.
+
+    The first fitted column is the first sort key and the next three break
+    ties, so rows that share their leading values are queried one after
+    another; rows equal in all four keep the caller's order. With six columns,
+    rows that tie in the first four differ in a later one, so the received
+    order tells the four-column key from a key of every column. With three
+    columns, every column is a key.
+    """
+    forest = _fitted_forest(columns=columns)
+    library_predict = forest.model.predict
+    received_rows: list[np.ndarray] = []
+
+    def recording_predict(features, *args, **kwargs):
+        received_rows.append(np.array(features, dtype=np.float64, copy=True))
+        return library_predict(features, *args, **kwargs)
+
+    monkeypatch.setattr(forest.model, "predict", recording_predict)
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    recipients = _recipients(columns)
+    features = recipients.to_numpy()
+    key = features[:, :SORT_KEY_COLUMNS]
+    sorted_rows = features[np.lexsort(key.T[::-1])]
+    sorted_by_every_column = features[np.lexsort(features.T[::-1])]
+
+    forest.draw(recipients, _quantiles(len(recipients)))
+
+    assert len(received_rows) > 1
+    assert sorted_rows.tobytes() != features.tobytes()
+    if len(columns) > SORT_KEY_COLUMNS:
+        assert sorted_rows.tobytes() != sorted_by_every_column.tobytes()
+    assert np.concatenate(received_rows).tobytes() == sorted_rows.tobytes()
+
+
+@pytest.mark.parametrize("workers", ["1", "3"])
+@pytest.mark.parametrize("max_samples_leaf", [None, 1])
+def test_sorted_queries_keep_every_draw_and_position(
+    max_samples_leaf: int | None,
+    workers: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each row's draw and located quantile are read from its own grid row.
+
+    The expected values read the library's grid predicted for the rows in the
+    caller's order, so querying the rows sorted changes no byte. A leaf cap of
+    1 takes quantile-forest's NumPy path; no cap takes its compiled one, which
+    every larger cap takes too.
+    """
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", workers)
+    forest = _fitted_forest(max_samples_leaf=max_samples_leaf)
+    recipients = _recipients()
+    shuffle = np.random.default_rng(SEED + 3).permutation(len(recipients))
+    shuffled = recipients.iloc[shuffle]
+    quantiles = _quantiles(len(shuffled))
+    placement = np.random.default_rng(SEED + 4).random(len(shuffled))
+    grid = np.asarray(
+        forest.model.predict(
+            shuffled.to_numpy(),
+            quantiles=list(qrf._QUANTILE_GRID),
+            interpolation="linear",
+        )
+    )
+
+    drawn = forest.draw(shuffled, quantiles)
+    located = forest.quantile_positions(shuffled, drawn, placement)
+
+    expected_draws = qrf._interp_rows(quantiles, qrf._QUANTILE_GRID, grid)
+    assert drawn.tobytes() == expected_draws.tobytes()
+    expected_located = qrf._locate_rows(drawn, placement, qrf._QUANTILE_GRID, grid)
+    assert located.tobytes() == expected_located.tobytes()
+
+
+@pytest.mark.parametrize(
+    "fault", ["columns", "no_columns", "one_dimensional", "infinite", "too_large"]
+)
+def test_the_sorted_query_refuses_rows_as_the_library_refuses_them(
+    fault: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The query refuses the rows the library refuses, with the library's message.
+
+    The library's message for rows that are not a table with columns names
+    their shape or values, so those faults use one row: the draw's one chunk
+    and the whole table are then the same rows.
+    """
+    monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
+    forest = _fitted_forest()
+    features = _recipients().to_numpy(copy=True)
+    if fault == "columns":
+        features = features[:, :-1]
+    elif fault == "no_columns":
+        features = features[:1, :0]
+    elif fault == "one_dimensional":
+        features = features[:1, 0]
+    else:
+        features[-1, 0] = np.inf if fault == "infinite" else 1e300
+
+    def ignore(positions: np.ndarray, predictions: np.ndarray) -> None:
+        del positions, predictions
+
+    with pytest.raises(ValueError) as library:
+        forest.model.predict(
+            features, quantiles=list(qrf._QUANTILE_GRID), interpolation="linear"
+        )
+    with pytest.raises(ValueError) as sorted_query:
+        forest._grid_predictions(features, ignore)
+
+    assert str(sorted_query.value) == str(library.value)
 
 
 def test_a_missing_predictor_value_is_refused_before_the_forest_grows() -> None:

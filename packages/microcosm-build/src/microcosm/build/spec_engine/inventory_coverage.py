@@ -565,8 +565,11 @@ EXPECTED_HASHES = {
     # Taking the log of the weight caps once per solve, and building the sparse
     # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
     # both again through its attested bytes; no draw or solve changes.
-    "seed_map": "e888a05d632586bded9bd7f3b7281b49b19a302de872bacbbcd63b7b1f6a4918",
-    "seed_protocol": "459d7afdbfc747efec34ac4e1702e5993e06ea9d207d4d0272d9c6362455ccff",
+    # Querying quantile-forest with the QRF's recipient rows sorted by their
+    # feature values, in microcosm.fit.qrf (microcosm#2453), moves both again:
+    # the seed protocol hashes that module's source. No imputed value changes.
+    "seed_map": "116ef282754c405d707540b8bde144c68c983453e583ba207bc92f61c4070e84",
+    "seed_protocol": "9f433b2661556f2710f9458ad883cf8405eeaec839d6f04d2c970165f7a64a56",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
