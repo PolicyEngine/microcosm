@@ -4,7 +4,9 @@
 scikit-learn and quantile-forest start save it, empty it and put it back, and
 threads that overlap can put it back in the wrong order. A build step that hides
 a pandas warning while it fits would then lose that setting. Here every library
-call ends with the list emptied, as such an overlap can leave it.
+call ends with the list emptied, as such an overlap can leave it. scikit-learn
+warns that "`delayed` should be used with `Parallel`" when it finds the list
+empty, so these tests print that warning.
 """
 
 from __future__ import annotations
@@ -62,12 +64,13 @@ def test_a_forest_s_fit_and_draw_keep_the_callers_filters(
         rng=np.random.default_rng(0),
     )
     after_the_fit = list(warnings.filters)
+    assert "fit" in emptied_after
+    emptied_after.clear()
     forest.draw(pd.DataFrame(features, columns=["x", "z"]), np.full(ROWS, 0.5))
 
     assert after_the_fit == filters
     assert list(warnings.filters) == filters
-    query = "predict" if values == "varied" else "apply"
-    assert {call.rsplit(".")[-1] for call in emptied_after} >= {"fit", query}
+    assert ("predict" if values == "varied" else "apply") in emptied_after
 
 
 @pytest.mark.parametrize("rows", [ROWS, 4], ids=["held_out_rows", "no_held_out_rows"])

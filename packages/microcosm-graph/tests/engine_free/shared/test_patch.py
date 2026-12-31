@@ -188,7 +188,7 @@ def _array_bytes_held() -> int:
 
     NumPy marks its arrays' memory with its own ``tracemalloc`` domain, so this
     leaves out what Python itself allocates in the meantime, such as its table
-    of interned strings, which grows by 15 MB at once.
+    of interned strings, which can grow by 15 MB at once.
     """
 
     arrays = tracemalloc.DomainFilter(True, np.lib.tracemalloc_domain)

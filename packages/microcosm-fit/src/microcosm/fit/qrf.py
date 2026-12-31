@@ -540,7 +540,7 @@ def _fit_gate_classifier(
     (:func:`_make_gate`).
     """
     held = _gate_validation(labels, weights, seed, groups)
-    # The library's threads change the process's warning filters (_fit_forest).
+    # scikit-learn's threads change the process's warning filters (_fit_forest).
     with warnings.catch_warnings():
         if held is None:
             return _make_gate(seed, len(labels), stop_early=False).fit(
@@ -1508,7 +1508,8 @@ class _Forest:
                 predictions = np.full((stop - start, len(grid)), only_value)
             consume(positions, predictions)
 
-        # The library's threads change the process's warning filters (_fit_forest).
+        # The threads that run the chunks, this method's or the library's own,
+        # change the process's warning filters (_fit_forest).
         with warnings.catch_warnings():
             if workers <= 1 or len(bounds) <= 1:
                 for bound in bounds:
@@ -1557,10 +1558,10 @@ _PREDICT_CHUNK_ROWS = 10_000
 #: for a draw and for ``quantile_positions`` alike. The sort runs on one thread
 #: before the prediction threads start, and ``np.lexsort`` runs one stable sort
 #: of the rows per key column, so each further key column adds elapsed time that
-#: the prediction threads cannot share. At the US base build's
-#: size (421,119 rows, 32 trees), a key of every column made a draw with 55
-#: columns take longer in elapsed time than no sort, while the first 4 columns
-#: made it faster with 7, 30 and 55 columns (microcosm#2453).
+#: the prediction threads cannot share. At the US base build's size (421,119
+#: rows, 32 trees), a key of every column made a draw with 55 columns take
+#: longer in elapsed time than no sort, while the first 4 columns made it faster
+#: with 7, 30 and 55 columns (microcosm#2453).
 _SORT_KEY_COLUMNS = 4
 
 #: Environment override for the parallel draw's worker count. A build tool sets
@@ -1769,7 +1770,9 @@ def _fit_forest(
     )
     # Each thread the library starts saves, empties and restores the one list of
     # warning filters the process has, and overlapping threads can restore it
-    # wrongly. Leaving this block puts the caller's own list back.
+    # wrongly. Leaving this block after a fit that finished puts the caller's own
+    # list back. When one thread raises, the others can still be running as the
+    # block ends, and can change the list after it.
     with warnings.catch_warnings():
         model.fit(x_fit, y_fit)
     return _Forest(model=model, columns=columns)
