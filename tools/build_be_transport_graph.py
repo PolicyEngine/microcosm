@@ -5894,7 +5894,7 @@ def check_rule_dates(bindings):
         )
 
 
-def describe_mapped_income(bindings, holdouts):
+def describe_mapped_income(bindings):
     """Describe the switched-on suppliers in the generated copies."""
     notes = {
         CONTRIBUTION_RULE: (
@@ -5911,12 +5911,6 @@ def describe_mapped_income(bindings, holdouts):
     for binding in bindings["bindings"]:
         if binding["id"] in notes:
             binding["notes"] = notes[binding["id"]]
-    for row in holdouts["target_references"]:
-        if row["measure"] == GROSS_INCOME:
-            row["notes"] = (
-                "Held out of calibration. The Planning Bureau's net mixed income includes "
-                "returns on capital. The comparison uses mapped Belgian gross income."
-            )
 
 
 def documents():
@@ -5997,10 +5991,8 @@ def documents():
             f"{holdouts}.json": compared[holdouts],
         }
     if state == SELF_INCOME:
-        holdouts = "holdout_references"
-        describe_mapped_income(bindings, compared[holdouts])
+        describe_mapped_income(bindings)
         merged[f"{RULES_BINDINGS}.json"] = bindings
-        merged[f"{holdouts}.json"] = compared[holdouts]
     pensions = pension_nodes(receipt, amounts, parked, state != SELF_OFF)
     work = []
     if not released:

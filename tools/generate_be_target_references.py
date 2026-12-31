@@ -3843,6 +3843,26 @@ def _surface_evidence(inventory, wage_rows, wages, pension_rows, pensions):
     }
 
 
+def mixed_income_compared():
+    """What the comparison with FPB's net mixed income reads in each state."""
+    if SELF_INCOME_STATUS == "active":
+        return (
+            "They only rank the self-employed. be.self.gross writes the Belgian income "
+            "that is mapped to them, and be.evidence.work_income_holdouts compares that. "
+            "FPB's net mixed income also includes returns on capital. "
+        )
+    if SELF_STATUS != SELF_PARKED:
+        return (
+            "Neither part reaches the rules while a Belgian draw says who is "
+            "self-employed and nothing says what they earn, so "
+            "be.evidence.work_income_holdouts compares zero. "
+        )
+    return (
+        "be.encode.work adds them, and "
+        "be.evidence.work_income_holdouts compares the total. "
+    )
+
+
 def holdout_references(inventory, pairs):
     """Eight rows, compared and never fitted: none carries a tolerance.
 
@@ -3935,16 +3955,7 @@ def holdout_references(inventory, pairs):
             "BE-MC3",
             "FPB household net mixed income, 2025",
             "be.money.normalize converts and ages the two parts, non-farm and farm "
-            "profit (choices 10, 20 and M4). "
-            + (
-                "be.encode.work adds them, and "
-                "be.evidence.work_income_holdouts compares the total. "
-                if SELF_STATUS == SELF_PARKED
-                else "Neither part reaches the rules while a Belgian draw says who is "
-                "self-employed and nothing says what they earn, so "
-                "be.evidence.work_income_holdouts compares zero. "
-            )
-            + "FPB "
+            "profit (choices 10, 20 and M4). " + mixed_income_compared() + "FPB "
             "gross wages grew 3.1993% and its mixed income 8.6046%. From an equal "
             "2024 base, the wage-indexed 2025 level is 4.98% below the "
             "mixed-income-indexed one. No comparison of real donor totals has "

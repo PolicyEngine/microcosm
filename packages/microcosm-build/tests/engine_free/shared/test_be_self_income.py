@@ -106,6 +106,29 @@ def test_income_graph(income):
     ]
 
 
+def test_one_generator_writes_the_holdout_note(income, monkeypatch):
+    """Two writers would each find the other's file stale once incomes are on."""
+    _, made, _ = income
+    assert "holdout_references.json" not in made
+    texts = {}
+    for state, work_status, income_status in (
+        ("off", gen.SELF_PARKED, gen.SELF_PARKED),
+        ("who", "active", gen.SELF_PARKED),
+        ("income", "active", "active"),
+    ):
+        monkeypatch.setattr(gen, "SELF_STATUS", work_status)
+        monkeypatch.setattr(gen, "SELF_INCOME_STATUS", income_status)
+        texts[state] = gen.mixed_income_compared()
+    assert "be.encode.work adds them" in texts["off"]
+    assert "compares zero" in texts["who"]
+    assert b.GROSS_NODE in texts["income"] and "zero" not in texts["income"]
+    packaged = {
+        row["name"]: row["notes"]
+        for row in b.read("holdout_references")["target_references"]
+    }
+    assert texts["off"] in packaged["fpb_net_mixed_income"]
+
+
 @pytest.fixture(scope="module")
 def surface():
     rows = on.income_rows()
