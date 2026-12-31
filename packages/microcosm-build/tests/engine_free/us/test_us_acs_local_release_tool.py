@@ -16526,3 +16526,59 @@ def test_output_paths_checked_before_materialize(tmp_path, monkeypatch, output):
         module.main([])
     assert events == ["git"]
     assert not (root / "untracked").exists()
+
+
+@requires_pytables
+def test_package_records_dirty_solver_after_clean_export(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    clean = {**_writer_code(module), "dirty": False}
+    monkeypatch.setattr(module, "_repo_code_identity", lambda allow_dirty: dict(clean))
+    args = _package_args_with_hours(module, tmp_path, monkeypatch, gate_state="passed")
+    path = args.checkpoint_dir / "consumer_export.json"
+    export = json.loads(path.read_text())
+    solver = {**_STARTED_CODE, "dirty": True}
+    export["weights_solved_by"] = solver
+    path.write_text(json.dumps(export))
+
+    args.allow_dirty = False
+    with pytest.raises(SystemExit, match="weights_solved_by.*--allow-dirty"):
+        module.do_package(args)
+    args.allow_dirty = True
+    release = Path(module.do_package(args)["release_dir"])
+    build = json.loads((release / "build_manifest.json").read_text())
+    assert build["weights_solved_by"] == solver
+    assert build["code"]["git_commit"] == clean["commit"]
+    assert build["build_dirty"] is True
+
+
+@pytest.mark.parametrize("dirty", [False, True])
+def test_unfinished_resume_same_identity(tmp_path, monkeypatch, dirty):
+    module = _load_tool_module()
+    code = {**_STARTED_CODE, "dirty": dirty}
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [code] * 4
+    )
+    module.do_calibrate(args)
+    args.resume = True
+    args.epochs += 2
+    module.do_calibrate(args)
+    assert events.count("solve") == 2
+    with np.load(args.checkpoint_dir / "weights_latest.npz") as saved:
+        assert int(saved["epochs_done"]) == args.epochs
+        assert json.loads(str(saved["weights_solved_by"])) == code
+
+
+def test_unfinished_resume_dirty_state_only(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    dirty = {**_STARTED_CODE, "dirty": True}
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [dirty, dirty, _STARTED_CODE]
+    )
+    module.do_calibrate(args)
+    args.resume = True
+    args.epochs += 2
+    with pytest.raises(
+        SystemExit, match=r"dirty=True.*dirty=False.*continue with --resume"
+    ):
+        module.do_calibrate(args)
+    assert events.count("solve") == 1

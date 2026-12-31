@@ -10915,11 +10915,12 @@ def _check_output_paths(args, code: dict | None) -> None:
     directories = [args.checkpoint_dir]
     files = []
     if "calibrate" in args.stages:
-        files.append(args.out_h5)
+        files.append(getattr(args, "out_h5", None))
     if "finalize" in args.stages:
-        files.extend([args.out_summary, args.gate_report])
+        files.append(getattr(args, "out_summary", None))
+        files.append(getattr(args, "gate_report", None))
     if "package" in args.stages:
-        directories.append(args.out)
+        directories.append(getattr(args, "out", None))
     root = _REPO_ROOT.resolve()
     for path in directories + files:
         if path is None:

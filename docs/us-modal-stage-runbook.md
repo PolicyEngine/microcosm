@@ -858,7 +858,7 @@ beside the packaging commit. The solver and writer must both explicitly
 record a clean tree for a clean build. Otherwise packaging requires
 `--allow-dirty` and records `build_dirty: true`. If the solver commit is
 missing, run calibrate without `--resume`, then qa and finalize.
-The build's ID names the packaging commit, which must match the H5 writer
+The build's ID names the packaging code, which must match the H5 writer
 (microcosm#1263). A commit landing between the two stages means
 re-running calibrate, qa and finalize at the new commit, or packaging at the
 old one.
