@@ -10699,6 +10699,8 @@ def _soi_component_row(
     entry on the line, net income or net loss (HT2 N00900 = Table 1.4
     col 31 + col 33, microcosm#1228).
     """
+    if indicator and not np.isfinite(values).all():
+        raise ValueError(f"Non-finite calculated amount for {source_name}")
     component = _signed_component(values, source_name)
     if indicator:
         if source_name in SOI_NET_INCOME_LESS_LOSS_VARIABLES:

@@ -27634,3 +27634,13 @@ def test_blank_export_comparison(monkeypatch, tmp_path, observed, expected):
         builder._assert_export_matches_calibration(
             tmp_path / "candidate.h5", SimpleNamespace(diagnostics=[diagnostic]), ()
         )
+
+
+@pytest.mark.parametrize(
+    "source", ["business_net_income_less_loss", "capital_gains_gross"]
+)
+@pytest.mark.parametrize("amount", [np.nan, -np.inf])
+def test_blank_return_indicator(source, amount):
+    builder = _load_builder_module()
+    with pytest.raises(ValueError, match=source):
+        builder._soi_component_row(np.array([amount]), source, indicator=True)
