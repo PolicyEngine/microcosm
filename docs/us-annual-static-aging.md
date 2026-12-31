@@ -206,7 +206,7 @@ A part without a weighted whole keeps its own factor. A pair with different
 series stops the build. Each `projection_<year>.json` lists the active
 pairs in `part_to_whole`. `base_rows_part_outside_whole` counts the base rows
 whose part isn't zero and is larger than its whole or has the other sign. The
-build leaves those rows uncapped.
+comparison uses the part's stored precision. The build leaves those rows uncapped.
 
 Each annual H5 uses root entity tables and an explicit `_time_period` equal to its
 year. Logical and native-loader round trips compare all table values. Consumers

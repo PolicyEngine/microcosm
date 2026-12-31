@@ -725,3 +725,9 @@ def test_zero_wages_leave_tips_on_their_own_series(inputs):
         assert weights @ tips == pytest.approx(
             10.0000 * series[str(year)] / series["2024"]
         )
+
+
+def test_outside_whole_uses_part_precision():
+    part = pd.Series([0.1, -0.1, 0.11], dtype=np.float32)
+    whole = pd.Series([0.1, -0.1, 0.1], dtype=np.float64)
+    assert annual._outside_whole(part, whole) == 1

@@ -1602,7 +1602,8 @@ PART_TO_WHOLE = {
 
 def _outside_whole(part: pd.Series, whole: pd.Series) -> int:
     """Rows whose part, not zero, is larger than the whole or has its other sign."""
-    part, whole = part.to_numpy(dtype=float), whole.to_numpy(dtype=float)
+    whole = whole.astype(part.dtype).to_numpy(dtype=float)
+    part = part.to_numpy(dtype=float)
     beyond = (np.abs(part) > np.abs(whole)) | (np.sign(part) != np.sign(whole))
     return int(((part != 0) & beyond).sum())
 
