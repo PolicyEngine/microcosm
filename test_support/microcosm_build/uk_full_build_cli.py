@@ -662,11 +662,11 @@ def part_stage_payloads(
     settings and conditions every run of the build's part states."""
     from microcosm.build.country_spec import load_country_spec
     from microcosm.build.gate_battery import EvidenceContext, part_manifest
-    from microcosm.build.uk_runtime.full_gates import uk_full_build_part_conditions
-    from microcosm.build.uk_runtime.graph_check_runs import (
+    from microcosm.build.graph_check_runs import (
         NODE_RUN_RELEASE_ID,
         run_stage_in_node,
     )
+    from microcosm.build.uk_runtime.full_gates import uk_full_build_part_conditions
     from microcosm.build.uk_runtime.graph_terminal import full_gate_step_stages
 
     gates = load_country_spec("uk").gates

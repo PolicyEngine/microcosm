@@ -5007,7 +5007,7 @@ def test_uk_spine_build_blocks_after_the_assembled_stage(
         gate_phase_report_payload,
     )
     from microcosm.build.gates import GateResult
-    from microcosm.build.uk_runtime.graph_check_runs import run_stage_in_node
+    from microcosm.build.graph_check_runs import run_stage_in_node
     from microcosm.build.uk_runtime.graph_evidence import (
         require_uk_spine_gate_admission,
     )
@@ -8284,7 +8284,7 @@ def test_uk_spine_build_writes_its_part(tmp_path: Path) -> None:
         gate_phase_report_payload,
         part_manifest,
     )
-    from microcosm.build.uk_runtime.graph_check_runs import run_stage_in_node
+    from microcosm.build.graph_check_runs import run_stage_in_node
     from microcosm.build.uk_runtime.spine_build import write_spine_check_part
     from microcosm.diagnostics.check_results import CheckResultsV1
     from test_support.microcosm_build.uk_household_base import passing_registry

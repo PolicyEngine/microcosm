@@ -37,6 +37,12 @@ from ..gate_battery import (
     gate_phase_report_from_payload,
     gate_phase_report_payload,
 )
+from ..graph_check_runs import (
+    CHECK_RESULTS_STAGE_TYPE,
+    NODE_RUN_RELEASE_ID,
+    run_stage_in_node,
+    saved_without_stages,
+)
 from ..stage_evidence import (
     STAGE_EVIDENCE_TYPE,
     decode_stage_evidence,
@@ -48,12 +54,6 @@ from .cgt_asset_type import CGT_ASSET_TYPE_DOMAIN
 from .frs_relationships import CHRONICLE_ONS_HOUSEHOLD_TYPE_VALUE_IDS
 from .geography_first_roster import ATOMIC_AREA_ASSIGN_STAGE
 from .graph import UK_SPINE_ASSEMBLED_FINAL_STAGE
-from .graph_check_runs import (
-    CHECK_RESULTS_STAGE_TYPE,
-    NODE_RUN_RELEASE_ID,
-    run_stage_in_node,
-    saved_without_stages,
-)
 
 #: The spine checkpoint's build state the terminal gates read as the spine
 #: frame: household weight kind, period and mass log (microcosm#1115).
@@ -501,6 +501,7 @@ class UKSpineGateKernel(KernelBase):
             atomic_support_conditioning,
             check_run,
             gates,
+            graph_check_runs,
             input_mass,
             source_lineage,
             stage_evidence,
@@ -512,7 +513,6 @@ class UKSpineGateKernel(KernelBase):
             brma_area_layer,
             council_tax_constants,
             frs_area_draw_columns,
-            graph_check_runs,
             graph_kernels,
             household_lineage,
             national_frame,

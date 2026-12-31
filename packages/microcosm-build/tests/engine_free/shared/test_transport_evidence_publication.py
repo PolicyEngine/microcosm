@@ -112,6 +112,7 @@ def test_real_manifest_constructor_to_preflight_with_draft_receipt(
         spec_resource_hashes={},
         run={"key": "synthetic-run", "finished_at": "2026-01-01T00:00:00Z"},
         created_at="2026-01-01T00:00:00Z",
+        check_parts={"build": "b" * 64, "national_release": "c" * 64},
     )
     assert EVIDENCE_FIELD not in manifest  # Producer integration remains #2039.
     add_evidence(manifest, build_manifest)

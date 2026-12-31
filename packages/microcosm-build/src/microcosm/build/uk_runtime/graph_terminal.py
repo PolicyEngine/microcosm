@@ -705,7 +705,7 @@ def check_results_outputs(step: str) -> tuple[ArtifactOutput, ...]:
     """The full check node's outputs of its parts' saved stages, one per part
     of ``step`` (:func:`full_gate_step_parts`)."""
 
-    from .graph_check_runs import CHECK_RESULTS_STAGE_TYPE
+    from ..graph_check_runs import CHECK_RESULTS_STAGE_TYPE
 
     return tuple(
         ArtifactOutput(check_results_artifact(part), CHECK_RESULTS_STAGE_TYPE)
@@ -1284,8 +1284,8 @@ class UKFullGateKernel(KernelBase):
                 # (graph_check_runs; 2.1 · 2).
                 from ..country_spec import load_country_spec
                 from ..gate_battery import ReducedBuild, part_manifest
+                from ..graph_check_runs import NODE_RUN_RELEASE_ID, run_stage_in_node
                 from .full_gates import uk_full_build_part_conditions
-                from .graph_check_runs import NODE_RUN_RELEASE_ID, run_stage_in_node
 
                 part = stage.split(".", 1)[0]
                 fraction = float(context.params["sample_fraction"])

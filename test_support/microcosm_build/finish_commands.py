@@ -23,6 +23,7 @@ from microcosm.build import (
     release_publication,
 )
 from microcosm.build.release_publication import WriteAccessCheck
+from microcosm.data import releases_record
 
 VERIFY = "verify"
 STAGE = "stage"
@@ -106,7 +107,7 @@ class FakeCommands:
         self._raise_for(STAGED_STATE)
         return self.staged_state
 
-    def current_build_of(self, repository, release):
+    def current_build_of(self, repository, release, *, hub_download):
         return self.current_build
 
     def checks(self, releases, *, staging, upload):
@@ -130,7 +131,7 @@ def install_fake_commands(monkeypatch: pytest.MonkeyPatch, **answers) -> FakeCom
         lambda folder, *, artifact_root=None: "a-build-vfake",
     )
     monkeypatch.setattr(release_publication, "main", fakes.upload)
-    monkeypatch.setattr(release_publication, "_current_build", fakes.current_build_of)
+    monkeypatch.setattr(releases_record, "current_build", fakes.current_build_of)
     monkeypatch.setattr(
         release_publication, "release_write_access_checks", fakes.checks
     )

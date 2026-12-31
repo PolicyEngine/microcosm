@@ -19,7 +19,7 @@ import pytest
 from microcosm.build.check_run import StageBlockedError
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import EvidenceContext, ReducedBuild, part_manifest
-from microcosm.build.uk_runtime.graph_check_runs import finish_part, run_stage_in_node
+from microcosm.build.graph_check_runs import finish_part, run_stage_in_node
 from microcosm.diagnostics.check_results import CheckResultsV1
 from test_support.microcosm_build.uk_household_base import passing_registry
 
@@ -143,7 +143,7 @@ def test_a_stage_saved_under_another_reduction_is_missing_evidence(
 
 
 def _recorded_stage(manifest, stage: str, outcomes):
-    from microcosm.build.uk_runtime.graph_check_runs import saved_stage_from_outcomes
+    from microcosm.build.graph_check_runs import saved_stage_from_outcomes
 
     return saved_stage_from_outcomes(
         manifest,

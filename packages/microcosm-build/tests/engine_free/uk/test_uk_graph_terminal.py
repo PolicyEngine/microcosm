@@ -1644,14 +1644,11 @@ def test_an_edit_to_the_check_runner_re_keys_only_the_post_solve_checks(
     import hashlib
 
     import microcosm.build.check_run as check_run_module
+    import microcosm.build.graph_check_runs as graph_check_runs
     import microcosm.build.trace as trace_module
     import microcosm.diagnostics.check_results as check_results_module
     import microcosm.diagnostics.schema as diagnostics_schema_module
-    from microcosm.build.uk_runtime import (
-        gate_phase_codes,
-        graph_check_runs,
-        graph_terminal,
-    )
+    from microcosm.build.uk_runtime import gate_phase_codes, graph_terminal
 
     check_runner = {
         check_run_module.__name__,

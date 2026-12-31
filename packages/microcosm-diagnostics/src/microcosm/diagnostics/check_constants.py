@@ -93,8 +93,9 @@ def least_strict_check_group_mode(modes: Iterable[str]) -> CheckGroupMode:
 
 
 #: The part whose run decides whether each release's build is a release
-#: candidate: for the two national releases the part certification runs, for
-#: the two local-area releases the local-area build's own part, and for a
+#: candidate: for the US and UK national releases the part certification
+#: runs, for the two local-area releases the local-area build's own part, for
+#: Belgium's two national releases the part their assembly runs, and for a
 #: source enrichment of either kind (``release_type`` ``source_enrichment``)
 #: the part its tool runs. Keyed by the release and the release manifest's
 #: ``release_type``; a key whose ``release_type`` is ``None`` holds for every
@@ -112,6 +113,8 @@ RELEASE_CANDIDACY_PARTS: Final[Mapping[tuple[str, str | None], str]] = MappingPr
         ("microcosm-us-2024-local", None): "local",
         ("microcosm-uk-2024-25-national", None): "national_release",
         ("microcosm-uk-2024-25-dense", None): "local",
+        ("microcosm-be-2025-national", None): "national_release",
+        ("microcosm-be-2026-national", None): "national_release",
     }
 )
 

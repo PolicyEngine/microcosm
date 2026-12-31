@@ -5010,7 +5010,8 @@ _SOURCE_ENRICHMENT_RELEASE_TYPE = "source_enrichment"
 #: release manifest's ``release_type``; a key whose ``release_type`` is
 #: ``None`` holds for every ``release_type`` the release has no key of its own
 #: for (:func:`_build_manifest_check_parts`). A source enrichment of either
-#: kind runs one part, ``source_enrichment``. A part of ``check_results.json``
+#: kind runs one part, ``source_enrichment``. A Belgian build runs ``build``
+#: in its graph and ``national_release`` in its assembly. A part of ``check_results.json``
 #: in neither this list nor :data:`_PROMOTION_CHECK_PARTS` ran in another run
 #: (the US ``base``, ``pool`` and ``release_check_preflight``, the UK
 #: ``spine``), and its digest is compared with nothing.
@@ -5038,6 +5039,10 @@ _BUILD_MANIFEST_CHECK_PARTS: Mapping[tuple[str, str | None], tuple[str, ...]] = 
                 "local_diagnostic",
                 "local_release",
             ),
+            **{
+                (release, None): ("build", "national_release")
+                for release in sorted(BE_RELEASES)
+            },
         }
     )
 )
@@ -5246,7 +5251,12 @@ def _check_check_results_and_report(
         "a verification report",
         failures,
     )
-    release_country = "us" if is_us_release(release_id) else "uk"
+    if is_us_release(release_id):
+        release_country = "us"
+    elif is_be_release(release_id):
+        release_country = "be"
+    else:
+        release_country = "uk"
     report_file = _VERIFICATION_REPORT_FILE
     if loaded_report is not None:
         report, _ = loaded_report

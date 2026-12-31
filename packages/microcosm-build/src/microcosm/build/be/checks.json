@@ -5,6 +5,17 @@
   "stages": [
     {
       "name": "build.end"
+    },
+    {
+      "name": "national_release.final"
+    },
+    {
+      "name": "national_promotion.provenance",
+      "group": "promotion"
+    },
+    {
+      "name": "national_promotion.current_build",
+      "group": "promotion"
     }
   ],
   "checks": [
@@ -333,6 +344,37 @@
       },
       "evidence_absent_blocks": true,
       "notes": "BE-MC6, adopted (Max, 2026-12-07, d3517), requires source-household ESS of at least 100, contribution CV of at most 2 and largest single-donor share of at most 10% per cell. Suppress or merge failing cells before reporting. The binding's tracked ESS and donor-share parameters repeat the ruled limits. The graph has no cell-diagnostics producer yet, so this gate blocks the build with evidence_absent."
+    },
+    {
+      "id": "be_national_source_coverage",
+      "check": "release_source_coverage",
+      "stage": "national_release.final",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "BE national release: the release's source coverage passes its own rule (gate in source_coverage.json, which the assembly of the release folder computes from the build's target references and diagnostics). A coverage that fails is refused before the release folder, the dataset or the weights are written. The assembly's part holds this entry, as a release candidate."
+    },
+    {
+      "id": "be_national_build_commit_on_main",
+      "check": "build_commit_on_main",
+      "stage": "national_promotion.provenance",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "evidence_absent_blocks": true,
+      "notes": "BE national release promotion: the commit the build was made at (code.git_commit in build_manifest.json) is in the history of origin/main, as the verifying checkout fetches it. A commit that is not, or that the checkout does not hold, fails the entry; a fetch that fails records evidence_absent, which blocks the promotion."
+    },
+    {
+      "id": "be_national_current_build_comparison",
+      "check": "current_build_comparison",
+      "stage": "national_promotion.current_build",
+      "criticality": "release_blocking",
+      "parameters": {
+        "release": "be_national",
+        "tolerance": 0.02,
+        "minimum_current_target_share": 0.8
+      },
+      "evidence_absent_blocks": true,
+      "notes": "BE national release promotion: the candidate build's total capped loss on every target it calibrates is at most 1.02 times the current build's, both read from the stored files of the two builds by the reader of BE's national releases (release). The build must also store at least 80% of the current build's targets with the same value (minimum_current_target_share; targets only the build adds don't count; Anthony, 2026-12-24). A build that stores fewer, or a comparison that finds no target row the two builds share, records evidence_absent, which blocks the promotion; so does a current build whose calibration diagnostics are not schema 9, as those of the builds published on 2026-08-23 are not."
     }
   ]
 }

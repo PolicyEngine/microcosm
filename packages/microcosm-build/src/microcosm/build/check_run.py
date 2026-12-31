@@ -87,6 +87,7 @@ from microcosm.diagnostics.check_results import (
 )
 
 __all__ = [
+    "CHECKS_FILE_PATH",
     "CHECK_RESULTS_FILENAME",
     "SKIPPED_CHECK_LINE",
     "STEP_CHECK_RESULTS_DIRECTORY",
@@ -108,7 +109,7 @@ CHECK_RESULTS_FILENAME = "check_results.json"
 STEP_CHECK_RESULTS_DIRECTORY = "check_results"
 
 #: The repository path of a country's check file, from the repository root.
-_CHECKS_FILE_PATH = "packages/microcosm-build/src/microcosm/build/{country}/checks.json"
+CHECKS_FILE_PATH = "packages/microcosm-build/src/microcosm/build/{country}/checks.json"
 
 #: The failure line of each entry a skipped run's stage call names.
 SKIPPED_CHECK_LINE = "skipped: the run's build checks are skipped (--checks skip)"
@@ -162,7 +163,7 @@ def checks_file_record(country: str) -> dict[str, object]:
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise ValueError(f"{source} holds no positive integer version.")
     return {
-        "path": _CHECKS_FILE_PATH.format(country=country),
+        "path": CHECKS_FILE_PATH.format(country=country),
         "sha256": hashlib.sha256(content).hexdigest(),
         "version": version,
     }
@@ -369,6 +370,7 @@ class CheckRun:
         conditions: Mapping[str, bool] | None,
         waivers: Mapping[str, Sequence[str]] | None,
         mode: CheckGroupMode,
+        checks_file: Mapping[str, object] | None = None,
     ) -> None:
         if mode not in CHECK_GROUP_MODES:
             raise ValueError(
@@ -399,7 +401,11 @@ class CheckRun:
             waivers=waivers,
             reduced_build=reduced_build,
         )
-        self._checks_file = checks_file_record(manifest.country)
+        self._checks_file = (
+            checks_file_record(manifest.country)
+            if checks_file is None
+            else dict(checks_file)
+        )
         self._entries: dict[str, tuple[GateSelectionSpec, ...]] = {
             name: tuple(entry for entry in manifest.gates if entry.phase == name)
             for name in manifest.phases
@@ -1211,6 +1217,7 @@ def open_check_run(
     conditions: Mapping[str, bool] | None = None,
     waivers: Mapping[str, Sequence[str]] | None = None,
     mode: CheckGroupMode = "enforce",
+    checks_file: Mapping[str, object] | None = None,
 ) -> CheckRun:
     """Open the check run of one part of a country's ``checks.json``.
 
@@ -1256,6 +1263,11 @@ def open_check_run(
             evidence build, or a build run with ``--checks report``);
             ``skip`` evaluates nothing, saves and carries nothing, and
             finishes the part with no stages (``--checks skip``).
+        checks_file: The check file ``manifest`` was read from, as the
+            results record it (:func:`checks_file_record`'s ``path``,
+            ``sha256`` and ``version``), for a caller that holds the file's
+            document and digest itself; by default the country's packaged
+            file.
 
     Raises:
         ValueError: As :class:`~microcosm.build.gate_battery.GateBatteryRun`
@@ -1284,6 +1296,7 @@ def open_check_run(
         conditions=conditions,
         waivers=waivers,
         mode=mode,
+        checks_file=checks_file,
     )
     run.results_path.unlink(missing_ok=True)
     if save_path is not None:

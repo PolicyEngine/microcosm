@@ -46,6 +46,8 @@ report's verdict. A folder without a report is refused, with or without
 with this command. The US source-enrichment tools verify their builds with
 the promotion group skipped and then stage them
 ([us-native-spm-role-source-enrichment.md](us-native-spm-role-source-enrichment.md#one-run-certify-verify-stage-and-upload)).
+`tools/assemble_spec_release_dir.py` stages each BE build once it has
+verified it.
 
 The run ID is `<build>-v<verified_at>`, the report's verification time as
 `YYYYMMDDTHHMMSSZ`, unless `--run-id` names another. A build verified again
@@ -102,7 +104,7 @@ the wait ends makes it exit 1; the next day's run asks for
 a pending deletion again, since the runner's hand-over queue is discarded.
 
 The job's token, the GitHub environment secret `HF_STAGING_CLEANUP_TOKEN` of
-the `staging-cleanup` environment, can write only the two staging
+the `staging-cleanup` environment, can write only the three staging
 repositories, and the environment admits runs from `main` only. Only the
 step that runs the command receives it, as `HF_TOKEN`; the emitter that
 step starts inherits it.

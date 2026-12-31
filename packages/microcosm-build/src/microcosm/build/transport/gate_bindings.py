@@ -80,6 +80,17 @@ over ``weights_audit_gate`` are their own (``us_weights_audit``,
 context artifacts of their names below; no transport country declares them
 today.
 
+Three checks run outside the graph, on the release folder a build is
+assembled into, for a country whose ``checks.json`` declares them (Belgium).
+``release_source_coverage`` runs as the folder is assembled and reads
+``source_coverage``, the document the folder ships. ``build_commit_on_main``
+and ``current_build_comparison`` run when ``microcosm-verify-release-build``
+runs the promotion part, over the evidence it gives every country's
+promotion entries. The comparison looks its release's reader up by name when
+it runs (:data:`microcosm.build.current_build_comparison.RELEASE_READERS`),
+so a binding's identity does not cover that reader; no graph node runs the
+check, and a node's identity needs only the checks it runs.
+
 Every binding is a frozen dataclass over top-level functions, so
 ``gates.battery@1`` can describe it exactly
 (:mod:`~microcosm.build.transport.binding_identity`). Failure lines and
@@ -101,7 +112,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from microcosm.build.build_commit_check import build_commit_on_main
 from microcosm.build.country_spec import GatesManifest
+from microcosm.build.current_build_comparison import current_build_comparison
 from microcosm.build.gate_battery import (
     EvidenceContext,
     FunctionBinding,
@@ -1925,6 +1938,27 @@ def _cell_diagnostics_evidence(
 # ---------------------------------------------------------------------------
 
 
+def release_source_coverage(*, source_coverage: Mapping[str, Any]) -> GateResult:
+    """The release's source coverage passes its own rule.
+
+    ``source_coverage`` is the document the release folder ships as
+    ``source_coverage.json``; its ``gate`` holds the rule's verdict and, when
+    it fails, a failure for each part of it.
+    """
+
+    verdict = source_coverage["gate"]
+    passed = verdict.get("passed") is True
+    failures = tuple(str(failure) for failure in verdict.get("failures", ()))
+    if not passed and not failures:
+        failures = ("the source coverage does not say it passed",)
+    return GateResult(
+        name="release_source_coverage",
+        passed=passed,
+        failures=() if passed else failures,
+        details={},
+    )
+
+
 def _parameters(gate: object) -> frozenset[str]:
     """Every keyword the evaluator takes that no artifact or frame supplies."""
 
@@ -2130,6 +2164,37 @@ SHARED_CHECK_BINDINGS: tuple[GateBinding, ...] = (
         ),
         frame_argument="frame",
         evidence=_release_input_coverage_evidence,
+    ),
+    FunctionBinding(
+        name="release_source_coverage",
+        gate=release_source_coverage,
+        artifact_arguments=MappingProxyType({"source_coverage": "source_coverage"}),
+    ),
+    FunctionBinding(
+        name="build_commit_on_main",
+        gate=build_commit_on_main,
+        artifact_arguments=MappingProxyType({"evidence": "build_commit_evidence"}),
+    ),
+    FunctionBinding(
+        name="current_build_comparison",
+        gate=current_build_comparison,
+        parameter_keys=frozenset(
+            {
+                "release",
+                "tolerance",
+                "strictly_lower",
+                "same_target_rows",
+                "minimum_current_target_share",
+            }
+        ),
+        artifact_arguments=MappingProxyType(
+            {
+                "candidate_folder": "candidate_build_folder",
+                "current_build_folder": "current_build_folder",
+                "current_build_absent_reason": "current_build_absent_reason",
+                "candidate_check_results": "build_check_results",
+            }
+        ),
     ),
 )
 

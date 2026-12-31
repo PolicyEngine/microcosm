@@ -1,10 +1,13 @@
 """Check stages that run inside graph nodes, and the parts they finish.
 
-A UK check node runs inside ``run_graph``, which keeps its result and reuses
-it when a build resumes, so the node cannot stop the build itself. It runs
-its stage in a check run of its own that records the stage without stopping
-(:func:`run_stage_in_node`) and returns the stage's saved results as bytes,
-which the node stores as an artifact. A stage a node evaluated outside any
+A check node (the UK builds' own, and ``gates.battery@1``, the check node of
+the countries built from specifications) runs inside ``run_graph``, which
+keeps its result and reuses it when a build resumes, so the node cannot stop
+the build itself. It runs its stage in a check run of its own that records
+the stage without stopping (:func:`run_stage_in_node`) and returns the
+stage's saved results as bytes, which the node stores as an artifact. A node
+whose stage an earlier block stops saves none (:func:`saved_without_stages`).
+A stage a node evaluated outside any
 check run, such as the UK source preflight whose key the dense solve's
 holds, is saved after the graph from its outcomes
 (:func:`saved_stage_from_outcomes`). After the graph the build hands those
@@ -50,7 +53,7 @@ NODE_RUN_RELEASE_ID = "graph-check-node"
 
 #: A check node's saved stage (:func:`run_stage_in_node`): one unfinished part
 #: file holding the node's stage, which the build carries into the part it
-#: finishes after the graph. The spine and national check nodes both output it.
+#: finishes after the graph. Every check node outputs it.
 CHECK_RESULTS_STAGE_TYPE = ArtifactType("microcosm.check-results-stage", 1)
 
 
@@ -68,6 +71,7 @@ def run_stage_in_node(
     artifacts: Mapping[str, object] | None = None,
     registry: Mapping[str, GateBinding] | None = None,
     waivers: Mapping[str, Sequence[str]] | None = None,
+    checks_file: Mapping[str, object] | None = None,
 ) -> tuple[StageResult, bytes]:
     """Run ``stage`` of ``part`` in a run that records without stopping.
 
@@ -89,6 +93,9 @@ def run_stage_in_node(
             its own; by default the country's.
         waivers: The entries the run waives, each with the options that
             waive it, as the build states them.
+        checks_file: The check file ``manifest`` was read from, for a node
+            that holds its document and digest as parameters; by default the
+            country's packaged file (``open_check_run``).
 
     Returns:
         The stage's :class:`~microcosm.build.check_run.StageResult` and the
@@ -110,6 +117,7 @@ def run_stage_in_node(
             conditions=conditions,
             waivers=waivers,
             mode="report",
+            checks_file=checks_file,
         )
         # The run is not entered: a node's run is its own, never the open
         # run of its part that ``check_run.run_stage`` finds by name.
@@ -180,9 +188,11 @@ def saved_without_stages(
     reduced_build: ReducedBuild | None,
     synthetic_smoke: bool,
     conditions: Mapping[str, bool] | None,
+    checks_file: Mapping[str, object] | None = None,
 ) -> bytes:
     """A saved file of ``part`` that holds no stage, for a node that ran
-    none: carried into the part, it adds nothing."""
+    none: carried into the part, it adds nothing. ``checks_file`` is
+    :func:`run_stage_in_node`'s."""
 
     with tempfile.TemporaryDirectory(prefix="microcosm-check-stage-") as folder:
         save_path = Path(folder) / "no-stage.json"
@@ -198,6 +208,7 @@ def saved_without_stages(
             synthetic_smoke=synthetic_smoke,
             conditions=conditions,
             mode="report",
+            checks_file=checks_file,
         )
         run.save()
         return save_path.read_bytes()

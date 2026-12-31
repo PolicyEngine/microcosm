@@ -86,6 +86,12 @@ from microcosm.graph import (
 from microcosm.graph.canonical import canonical_json
 
 from ..check_registry import check_bindings
+from ..graph_check_runs import (
+    CHECK_RESULTS_STAGE_TYPE,
+    NODE_RUN_RELEASE_ID,
+    finish_part,
+    run_stage_in_node,
+)
 from . import (
     calibration_run,
     full_measure,
@@ -108,12 +114,6 @@ from .graph_calibration import (
     UKCalibrationNodes,
     UKGraphCalibrationConfig,
     uk_calibration_nodes,
-)
-from .graph_check_runs import (
-    CHECK_RESULTS_STAGE_TYPE,
-    NODE_RUN_RELEASE_ID,
-    finish_part,
-    run_stage_in_node,
 )
 from .graph_population import context_frame, population_columns, population_slices
 from .graph_targets import (
@@ -1270,7 +1270,13 @@ class UKNationalGateKernel(_NationalKernel):
         from microcosm.diagnostics import check_constants, check_results
         from microcosm.frame import table_copies as frame_table_copies
 
-        from .. import check_run, declared_registers, gate_battery, gates
+        from .. import (
+            check_run,
+            declared_registers,
+            gate_battery,
+            gates,
+            graph_check_runs,
+        )
         from . import (
             battery_bindings,
             cgt_projection,
@@ -1278,7 +1284,6 @@ class UKNationalGateKernel(_NationalKernel):
             donor_aging,
             etb_services,
             geographic_clones,
-            graph_check_runs,
             graph_population,
             graph_targets,
             national_frame,

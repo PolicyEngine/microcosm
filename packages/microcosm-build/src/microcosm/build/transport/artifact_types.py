@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from microcosm.build.graph_check_runs import CHECK_RESULTS_STAGE_TYPE
 from microcosm.calibrate.artifacts import PROBLEM_TYPE
 from microcosm.diagnostics import CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION
 from microcosm.graph import ArtifactType
@@ -76,7 +77,12 @@ KERNEL_OUTPUTS: Mapping[str, Mapping[str, ArtifactType]] = MappingProxyType(
         "diagnostics.calibration@1": MappingProxyType(
             {"diagnostics": DIAGNOSTICS_TYPE}
         ),
-        "gates.battery@1": MappingProxyType({"gate_report": GATE_REPORT_TYPE}),
+        "gates.battery@1": MappingProxyType(
+            {
+                "gate_report": GATE_REPORT_TYPE,
+                "check_results": CHECK_RESULTS_STAGE_TYPE,
+            }
+        ),
         "export.prepare@1": MappingProxyType(
             {"export_descriptor": EXPORT_DESCRIPTOR_TYPE}
         ),

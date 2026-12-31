@@ -42,6 +42,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from microcosm.data import releases_record
 from microcosm.data.release import build_folder_identity
 
 __all__ = ["FinishedBuild", "finish_verified_build"]
@@ -276,10 +277,12 @@ def finish_verified_build(
         )
     _, release, build = build_folder_identity(folder)
     # None when releases.json can't be read: not current, as far as is known.
-    made_current = release_publication._current_build(repository, release) == build
+    current = releases_record.current_build(
+        repository, release, hub_download=release_publication.download_afresh
+    )
     return FinishedBuild(
         verdict=verdict,
         staged_run_id=staged_run_id,
         uploaded=True,
-        made_current=made_current,
+        made_current=current == build,
     )

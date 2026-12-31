@@ -26,9 +26,20 @@ demographics and the reform validation), puts the H5 and a weights file
 beside the build under the names the manifests give them, runs the build
 checks on the directory (:func:`microcosm.data.build_checks.complete_build_checks`:
 the release contract, data checks included, then the record in the build
-manifest that they ran) and prints the ``microcosm-publish-release-build``
-commands that publish the build and then make it current. Nothing is
-uploaded.
+manifest that they ran).
+
+The build's checks go into two part files beside the build. ``build`` holds
+the stage the run's check node evaluated and stored
+(``<country>.gates.terminal.check_results.json``, whose digest
+``evidence-index.json`` records); ``national_release`` holds the check of the
+release's source coverage, which runs here as a release candidate. A check
+that blocks refuses the build with only the part files written. The build
+manifest records both parts' policy digests (``code.check_parts``).
+
+The command then finishes the build (:func:`finish_spec_release`): it
+verifies the folder, stages it for the diagnostics pages and uploads it
+through ``microcosm-publish-release-build``, which makes the build its
+release's current one when its verification report passes.
 
 The release is ``microcosm-<country>-<year>-national`` for the export's
 period, refused unless :func:`microcosm.data.contract.publishes_to_build_folder`
@@ -43,10 +54,10 @@ Run it as ``python -m microcosm.build.spec_release_assembly --build-dir
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import re
-import shlex
 import shutil
 import sys
 import uuid
@@ -57,6 +68,16 @@ from pathlib import Path
 
 import numpy as np
 
+from microcosm.build.build_verification import parse_check_group_modes
+from microcosm.build.check_registry import shared_check_bindings
+from microcosm.build.check_run import (
+    StageBlockedError,
+    open_check_run,
+    recorded_part_policy,
+)
+from microcosm.build.country_spec import load_gates_manifest
+from microcosm.build.gate_battery import part_manifest
+from microcosm.build.graph_check_runs import finish_part
 from microcosm.build.spec_release_files import (
     SPEC_RELEASE_FILES,
     ReferenceDocumentError,
@@ -67,6 +88,7 @@ from microcosm.build.spec_release_files import (
 from microcosm.build.transport.cli import EXPORT_FILENAME
 from microcosm.build.transport.compose import load_transport_spec
 from microcosm.build.transport.terminal_kernels import validate_export
+from microcosm.build.verified_build_finish import FinishedBuild, finish_verified_build
 from microcosm.data.build_checks import complete_build_checks
 from microcosm.data.contract import (
     REQUIRED_RELEASE_FILES,
@@ -79,10 +101,13 @@ from microcosm.frame.adapters.axiom import AxiomEntityTableDataset
 from microcosm.graph import Capabilities, KernelRole, NodeReceipt, RunManifest
 
 __all__ = [
+    "BUILD_PART",
     "BUILD_STATUS_FILE",
+    "RELEASE_PART",
     "AssembledRelease",
     "SpecReleaseAssemblyError",
     "assemble_spec_release",
+    "finish_spec_release",
     "main",
     "spec_release_identity",
     "spec_release_manifests",
@@ -93,6 +118,13 @@ BUILD_STATUS_FILE = "build-status.json"
 RUN_MANIFEST_FILE = "manifest.json"
 EXPORT_DESCRIPTOR_FILE = "export-descriptor.json"
 BUILD_DIAGNOSTICS_FILE = "calibration-diagnostics.json"
+EVIDENCE_INDEX_FILE = "evidence-index.json"
+#: The part a build's check node ran, and its one stage.
+BUILD_PART = "build"
+_BUILD_STAGE = "build.end"
+#: The part this step runs, and its one stage.
+RELEASE_PART = "national_release"
+_RELEASE_STAGE = "national_release.final"
 #: The release directory's name for the calibration diagnostics.
 RELEASE_DIAGNOSTICS_FILE = "calibration_diagnostics.json"
 _GIT_COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -108,7 +140,7 @@ class SpecReleaseAssemblyError(ValueError):
 
 @dataclass(frozen=True)
 class AssembledRelease:
-    """An assembled release build and the commands that publish it."""
+    """An assembled release build, and what finishing it takes."""
 
     release: str
     build: str
@@ -116,8 +148,8 @@ class AssembledRelease:
     artifact_root: Path
     dataset: Path
     calibration: Path
-    publish_command: str
-    promote_command: str
+    repository: str
+    part_results: tuple[Path, ...]
 
     def summary(self) -> dict[str, object]:
         """What the command prints, as JSON."""
@@ -131,8 +163,8 @@ class AssembledRelease:
                 "path": str(self.calibration),
                 "sha256": _sha256(self.calibration),
             },
-            "publish_command": self.publish_command,
-            "promote_command": self.promote_command,
+            "repository": self.repository,
+            "part_results": [str(path) for path in self.part_results],
         }
 
 
@@ -379,6 +411,7 @@ def spec_release_manifests(
     spec_resource_hashes: Mapping[str, str],
     run: Mapping[str, object],
     created_at: str,
+    check_parts: Mapping[str, str],
     release_manifest_country: str | None = None,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """The build's build manifest and release manifest: a pure function.
@@ -387,7 +420,8 @@ def spec_release_manifests(
     SHA-256. A transport build runs its population through the Axiom rules
     engine, so the build manifest records that engine with the packages the
     build recorded (``engines``), as a BE build's manifest must; it records
-    no PolicyEngine package.
+    no PolicyEngine package. ``check_parts`` maps each part the build's
+    checks ran in to its policy digest, which ``code.check_parts`` records.
     """
     dataset_key = dataset_filename.removesuffix(".h5")
     packages = {name: version for name, version in runtime.items() if name != "python"}
@@ -395,7 +429,7 @@ def spec_release_manifests(
         "release": release,
         "build": build,
         "country": country,
-        "code": dict(code),
+        "code": {**code, "check_parts": dict(check_parts)},
         "build_sha": str(code["git_commit"])[:7],
         "runtime": dict(runtime),
         "engines": {
@@ -541,6 +575,96 @@ def _weights(dataset: Path, weight_entity: str) -> dict[str, np.ndarray]:
     }
 
 
+def _stored_check_stage(build_dir: Path, country: str) -> bytes:
+    """The stage the build's check node evaluated and stored, checked against
+    the digest the build recorded for it."""
+
+    node = f"{country}.gates.terminal"
+    path = build_dir / f"{node}.check_results.json"
+    index = _load_json(build_dir / EVIDENCE_INDEX_FILE)
+    entry = index.get(f"{node}/check_results")
+    if not isinstance(entry, Mapping):
+        raise SpecReleaseAssemblyError(
+            f"{EVIDENCE_INDEX_FILE} lists no {node}/check_results: the build's "
+            "check node stored no results of its checks, as builds made before it "
+            "stored them did not. Run the build again."
+        )
+    try:
+        content = path.read_bytes()
+    except OSError as error:
+        raise SpecReleaseAssemblyError(
+            f"{path.name}, the results the build's check node stored, could not be "
+            f"read: {error}."
+        ) from error
+    observed = hashlib.sha256(content).hexdigest()
+    if observed != entry.get("sha256"):
+        raise SpecReleaseAssemblyError(
+            f"{path.name} has SHA-256 {observed}, but {EVIDENCE_INDEX_FILE} records "
+            f"{entry.get('sha256')}: the file changed after the build wrote it."
+        )
+    return content
+
+
+def _run_check_parts(
+    build_dir: Path,
+    *,
+    country: str,
+    release: str,
+    source_coverage: object | None,
+) -> tuple[tuple[Path, ...], dict[str, str]]:
+    """Finish part ``build`` from the check node's stored stage, then run part
+    ``national_release``; the two part files, and each part's policy digest.
+
+    Raises:
+        SpecReleaseAssemblyError: The stored stage can't be taken, or a check
+            blocks; the part files written until then are left, the last one
+            holding the outcome that blocks.
+    """
+
+    stored = _stored_check_stage(build_dir, country)
+    checks = load_gates_manifest(country)
+    build_results = build_dir / f"{BUILD_PART}.check_results.json"
+    release_results = build_dir / f"{RELEASE_PART}.check_results.json"
+    bindings = shared_check_bindings()
+    try:
+        # The settings the check node ran under, which a carried stage keeps.
+        finish_part(
+            part_manifest(checks, BUILD_PART),
+            BUILD_PART,
+            release_id=release,
+            results_path=build_results,
+            carried=[(_BUILD_STAGE, stored)],
+            release_candidate=False,
+            reduced_build=None,
+            synthetic_smoke=False,
+            conditions=None,
+            registry=bindings,
+        )
+        with open_check_run(
+            part_manifest(checks, RELEASE_PART),
+            RELEASE_PART,
+            release_id=release,
+            results_path=release_results,
+            release_candidate=True,
+            registry=bindings,
+            mode="enforce",
+        ) as run:
+            run.run_stage(
+                _RELEASE_STAGE,
+                None,
+                artifacts=(
+                    {}
+                    if source_coverage is None
+                    else {"source_coverage": source_coverage}
+                ),
+            )
+            run.finish()
+    except StageBlockedError as blocked:
+        raise SpecReleaseAssemblyError(str(blocked)) from blocked
+    parts = (build_results, release_results)
+    return parts, dict(recorded_part_policy(path) for path in parts)
+
+
 def assemble_spec_release(
     build_dir: Path | str,
     *,
@@ -554,11 +678,13 @@ def assemble_spec_release(
         SpecReleaseAssemblyError: If the build cannot be published: it owes
             outputs; records no clean commit, no runtime or no spec digests;
             ran on another spec; a file changed after the build wrote it; a
-            gate failed; its year has no release; its source coverage fails;
+            check of the build failed or its stored results can't be read;
+            its year has no release; its source coverage fails;
             an earlier assembly is in the way; or the release contract
             refuses the assembled directory. Nothing is left in the build
-            folder or the release directory then; ``out_dir`` itself may
-            have been created.
+            folder or the release directory then, except the part files of
+            the checks when one of them blocks the build; ``out_dir`` itself
+            may have been created.
     """
     build_dir = Path(build_dir).absolute()
     out_dir = Path(out_dir).absolute()
@@ -712,12 +838,6 @@ def assemble_spec_release(
             )
         except ReferenceDocumentError as error:
             raise SpecReleaseAssemblyError(str(error)) from error
-        gate = _mapping(coverage["gate"], "The source coverage gate")
-        if gate.get("passed") is not True:
-            raise SpecReleaseAssemblyError(
-                "The build's source coverage fails, and it is a release gate: "
-                + " ".join(str(failure) for failure in gate.get("failures", ()))
-            )
         payloads["source_coverage"] = coverage
     if SPEC_RELEASE_FILES["demographics"] in required:
         payloads["demographics"] = demographics_payload(
@@ -746,6 +866,12 @@ def assemble_spec_release(
             )
     weights = _weights(dataset_source, weight_entity)
     created_at = created_at or datetime.now(UTC).isoformat()
+    part_results, check_parts = _run_check_parts(
+        build_dir,
+        country=country,
+        release=release,
+        source_coverage=payloads.get("source_coverage"),
+    )
 
     # Nothing is written in place, as in the UK assemblers: the release
     # directory is staged and validated, then renamed into a destination
@@ -800,6 +926,7 @@ def assemble_spec_release(
             # the stored graph, not of the build, so it is not recorded.
             run={"key": run.key, "finished_at": run.finished_at},
             created_at=created_at,
+            check_parts=check_parts,
             release_manifest_country=(
                 country_label if isinstance(country_label, str) else None
             ),
@@ -824,34 +951,15 @@ def assemble_spec_release(
         except BaseException:
             calibration_destination.unlink(missing_ok=True)
             raise
+    except BaseException:
+        for path in part_results:
+            path.unlink(missing_ok=True)
+        raise
     finally:
         shutil.rmtree(staging_parent, ignore_errors=True)
         staged_dataset.unlink(missing_ok=True)
         staged_calibration.unlink(missing_ok=True)
 
-    publish_command = shlex.join(
-        [
-            "uv",
-            "run",
-            "microcosm-publish-release-build",
-            str(destination),
-            "--repo-id",
-            repository,
-            "--artifact-root",
-            str(build_dir),
-        ]
-    )
-    promote_command = shlex.join(
-        [
-            "uv",
-            "run",
-            "microcosm-publish-release-build",
-            str(destination),
-            "--repo-id",
-            repository,
-            "--promote",
-        ]
-    )
     return AssembledRelease(
         release=release,
         build=build,
@@ -859,13 +967,39 @@ def assemble_spec_release(
         artifact_root=build_dir,
         dataset=dataset_destination,
         calibration=calibration_destination,
-        publish_command=publish_command,
-        promote_command=promote_command,
+        repository=repository,
+        part_results=part_results,
     )
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    """Run the command; return 0 on an assembled build and 1 on a refusal."""
+def finish_spec_release(
+    assembled: AssembledRelease, *, checks: Sequence[str], staging: bool
+) -> FinishedBuild:
+    """Verify the assembled build, stage it and upload it
+    (:func:`microcosm.build.verified_build_finish.finish_verified_build`).
+
+    A failed report doesn't stop the staged bundle; the upload needs the
+    report's build group to have passed, and makes the build its release's
+    current one, which notifies the collector, only when the whole report
+    passed.
+
+    Args:
+        assembled: What :func:`assemble_spec_release` returned.
+        checks: ``--checks``' values, passed to verification.
+        staging: Whether to stage the build.
+    """
+
+    return finish_verified_build(
+        assembled.release_dir,
+        artifact_root=assembled.artifact_root,
+        part_results=assembled.part_results,
+        checks=checks,
+        staging=staging,
+        repository=assembled.repository,
+    )
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--build-dir",
@@ -882,7 +1016,48 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path("releases"),
         help="Where the release directory is written (default: releases).",
     )
+    parser.add_argument(
+        "--checks",
+        nargs="+",
+        action="extend",
+        default=[],
+        metavar="MODE",
+        help=(
+            "The mode the promotion checks run in: promotion=enforce (the "
+            "default), promotion=report or promotion=skip. The build's own "
+            "checks always enforce."
+        ),
+    )
+    parser.add_argument(
+        "--no-staging",
+        action="store_true",
+        help="Verify and upload the build without staging it.",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Assemble the build, then verify, stage and upload it.
+
+    Prints one JSON record on standard output: what was assembled, with
+    :meth:`FinishedBuild.as_record`'s fields; the commands' own output goes
+    to standard error. Returns 0 when the report passed and the build became
+    its release's current one, and 1 when the assembly refuses the build,
+    the report fails or a step fails.
+    """
+
+    parser = _parser()
     args = parser.parse_args(argv)
+    try:
+        modes = parse_check_group_modes(args.checks)
+    except ValueError as error:
+        parser.error(str(error))
+    if modes.build not in (None, "enforce"):
+        parser.error(
+            f"--checks {' '.join(args.checks)}: the build's own checks and the "
+            "release's always run before anything is written, so the build mode is "
+            "enforce; only the promotion mode can be report or skip."
+        )
     try:
         assembled = assemble_spec_release(
             args.build_dir, country=args.country, out_dir=args.out_dir
@@ -890,7 +1065,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SpecReleaseAssemblyError as error:
         print(f"release assembly refused: {error}", file=sys.stderr)
         return 1
-    print(json.dumps(assembled.summary(), indent=2, sort_keys=True))
+    # The commands print their own records; this command's is the one
+    # document on standard output.
+    with contextlib.redirect_stdout(sys.stderr):
+        finished = finish_spec_release(
+            assembled, checks=args.checks, staging=not args.no_staging
+        )
+    record = {**assembled.summary(), **finished.as_record()}
+    print(json.dumps(record, indent=2, sort_keys=True))
+    if finished.failure is not None:
+        print(f"release not finished: {finished.failure}", file=sys.stderr)
+        for command in finished.not_done:
+            print(f"  not done: {command}", file=sys.stderr)
+        return 1
+    if finished.verdict != "passed":
+        return 1
+    if not finished.made_current:
+        print(
+            f"{assembled.build} was uploaded, but releases.json in "
+            f"{assembled.repository} does not name it as the current build of "
+            f"{assembled.release}, or could not be read.",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

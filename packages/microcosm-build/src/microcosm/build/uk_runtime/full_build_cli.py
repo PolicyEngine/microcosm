@@ -1416,7 +1416,7 @@ def _recorded_preflight_stages(
     from microcosm.build.country_spec import load_country_spec
     from microcosm.build.gate_battery import part_manifest
 
-    from .graph_check_runs import saved_stage_from_outcomes
+    from ..graph_check_runs import saved_stage_from_outcomes
     from .graph_terminal import decode_full_gate_report
 
     document = json.loads(preflight_report)
@@ -1472,7 +1472,7 @@ def _finish_local_parts(
     from microcosm.build.country_spec import load_country_spec
     from microcosm.build.gate_battery import part_manifest
 
-    from .graph_check_runs import finish_part
+    from ..graph_check_runs import finish_part
     from .household_base_checks import HOUSEHOLD_BASE_PART, HOUSEHOLD_BASE_STAGE
 
     carried: dict[str, list[tuple[str, bytes | Path]]] = {

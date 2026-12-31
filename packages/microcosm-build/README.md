@@ -47,6 +47,11 @@ a country declares and what its build supplies — is
   bundle, and `microcosm-delete-expired-bundles` deletes staged bundles whose
   expiry has passed
   ([docs/staged-bundles.md](../../docs/staged-bundles.md)).
+- `tools/assemble_spec_release_dir.py` (`microcosm.build.spec_release_assembly`)
+  turns the finished build of a country built from specifications, such as
+  Belgium, into its release folder, then runs the verification, staging and
+  upload commands on it
+  ([docs/agent-guide.md](../../docs/agent-guide.md)).
 - `microcosm-publish-release-build`, `microcosm-promote-release-build` and
   `microcosm-withdraw-release-build` publish a build into its own folder,
   make it its release's current build, and withdraw it.
