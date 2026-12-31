@@ -15899,3 +15899,22 @@ def test_donor_record_layout(tmp_path, layout):
             module._require_donor_snap_origin(report, payload, staged)
         assert str(source) in str(exc.value)
         assert str(sibling) in str(exc.value)
+
+
+def test_unversioned_core_dependency_requires_one_locked_core(tmp_path, monkeypatch):
+    from microcosm.build.us_runtime import local_engine
+
+    path = tmp_path / "uv.lock"
+    engine = (
+        '[[package]]\nname="policyengine-us"\n'
+        'dependencies=[{name="policyengine-core"}]\n'
+    )
+    core = '[[package]]\nname="policyengine-core"\nversion="1.2.3"\n'
+    monkeypatch.setattr(local_engine, "version", lambda _: "1.2.3")
+    monkeypatch.delitem(sys.modules, "policyengine_core", raising=False)
+    path.write_text(engine + core)
+    assert local_engine.checked_core(path, stage="staging") == "1.2.3"
+    for packages in ("", core + core.replace("1.2.3", "2.0.0")):
+        path.write_text(engine + packages)
+        with pytest.raises(SystemExit, match="Restore the lock"):
+            local_engine.checked_core(path, stage="staging")

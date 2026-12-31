@@ -9,16 +9,21 @@ from pathlib import Path
 
 @lru_cache(maxsize=1)
 def _us_core(contents: bytes) -> str:
+    packages = tomllib.loads(contents.decode())["package"]
     (engine,) = (
-        package
-        for package in tomllib.loads(contents.decode())["package"]
-        if package["name"] == "policyengine-us"
+        package for package in packages if package["name"] == "policyengine-us"
     )
-    (pin,) = (
-        dependency["version"]
+    (core,) = (
+        dependency
         for dependency in engine["dependencies"]
         if dependency["name"] == "policyengine-core"
     )
+    # uv can omit the edge version when the lock has only one core.
+    if "version" not in core:
+        (core,) = (
+            package for package in packages if package["name"] == "policyengine-core"
+        )
+    pin = core["version"]
     if not isinstance(pin, str) or not pin.strip():
         raise ValueError(f"invalid version {pin!r}")
     return pin
