@@ -1140,7 +1140,10 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # Legacy materializer version 6 (microcosm#767) moves it again, so
         # checkpoints written before the humanitarian immigration statuses
         # rebuild on resume; pool_h5 and agreement remain unchanged.
-        "manifest": "600c2d3f195a7d08cbb53c36c57f9260ce76f2f4ee4a725114ec487b3f851983",
+        # The take-up contract the identity binds gains the Medicaid workers'
+        # buy-in rule and its exception, which moves it again; pool_h5 and
+        # agreement remain unchanged.
+        "manifest": "90a6cf891d6e9d8ceb5bf00cc8149009b316a44a12879012305148e117232177",
     }
 
 

@@ -59,8 +59,9 @@ model, and a saturated state would enroll all of them.
 order while the state's published count has room, and leaves the rest out with
 the flag ``False``. The people it signs up enter the stage as anchors, so they
 count toward the state's CMS total and everyone else fills what is left of it.
-A state with such people and no published count keeps the steps above, and the
-diagnostics list it.
+The flag has no route or year, so those left out also stay out under a reform
+that gives them another way in. A state with such people and no published count
+keeps the steps above, and the diagnostics list it.
 
 CHIP is deliberately not assigned here: CMS ``total_chip_enrollment`` mixes
 M-CHIP into a concept the model does not materialize (microcosm #321); CHIP
@@ -520,6 +521,9 @@ def with_us_medicaid_take_up(
             table, state_population_targets
         )
         weights_basis = "state_population_scaled_pre_calibration_weights"
+    # The rate is over everyone eligible, those left out below included, so
+    # people outside modeled eligibility draw against the same rate as before.
+    table = with_us_medicaid_take_up_rate(table, state_targets)
     signed_up, left_out = us_medicaid_buy_in_sign_ups(
         table, us_medicaid_buy_in_counts()
     )
@@ -531,7 +535,7 @@ def with_us_medicaid_take_up(
     output = run_source_stage(
         stage,
         tables={
-            "person": with_us_medicaid_take_up_rate(stage_table, state_targets),
+            "person": stage_table,
             US_MEDICAID_ENROLLMENT_TARGET_TABLE: state_targets,
         },
         operation_handlers=us_source_operation_handlers(),
@@ -641,8 +645,8 @@ def us_medicaid_take_up_diagnostics(
         target = targets_by_state.get(state_code)
         saturated = target is not None and target >= reachable_weight
         raw_rate = (
-            float(target / reachable_weight)
-            if target is not None and reachable_weight > 0
+            float(target / eligible_weight)
+            if target is not None and eligible_weight > 0
             else None
         )
         if raw_rate is not None and not math.isfinite(raw_rate):
@@ -830,10 +834,9 @@ def us_medicaid_take_up_gate(
             and floor < reachable_weight - granularity
         ):
             failures.append(
-                f"state {state}: enrollment equals eligibility while the "
-                f"reachable floor {floor:.0f} sits below eligible weight "
-                f"{reachable_weight:.0f} — the universal-take-up landmine "
-                "(#170)."
+                f"state {state}: enrollment equals the reachable weight "
+                f"{reachable_weight:.0f} while the floor {floor:.0f} sits "
+                "below it — the universal-take-up landmine (#170)."
             )
             continue
         allowed_miss = max(tolerance * floor, max_person_weight)

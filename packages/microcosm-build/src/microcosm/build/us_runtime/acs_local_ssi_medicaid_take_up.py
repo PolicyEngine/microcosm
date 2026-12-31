@@ -661,12 +661,18 @@ def _medicaid_assignment(
     keep, kept = thinning.keep_probability, thinning.kept | (hins4 & buy_in)
     table[US_MEDICAID_TAKE_UP_ANCHOR] = stored_true | kept
     fixed_true = stored_true | kept | signed_up
-    stage_table = table.assign(**{US_MEDICAID_TAKE_UP_ANCHOR: fixed_true}).loc[staged]
+    # The rate is over everyone eligible, those left out included, as in the
+    # donor stage.
+    rated = with_us_medicaid_take_up_rate(
+        table.assign(**{US_MEDICAID_TAKE_UP_ANCHOR: fixed_true}).loc[staged | left_out],
+        stage_targets,
+    )
+    stage_table = rated.loc[~left_out[staged | left_out]]
     stage = US_SOURCE_MANIFEST.stage_map()[US_MEDICAID_TAKE_UP_STAGE]
     output = run_source_stage(
         stage,
         tables={
-            "person": with_us_medicaid_take_up_rate(stage_table, stage_targets),
+            "person": stage_table,
             US_MEDICAID_ENROLLMENT_TARGET_TABLE: stage_targets,
         },
         operation_handlers=us_source_operation_handlers(),

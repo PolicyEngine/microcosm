@@ -410,12 +410,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23",
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": "50b9cb5e1d1b1aec6425a29344d3adfb42527d49f8c5089e503dbb48f29a969c",
+    "full_checkpoint": 'd635a5eddbfc50594904274b23c2c158b3ccdf3c2b29cbf994f25d77bbffbe28',
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
     "graph_nodes": "6e6be57a957995b1c21168d214451301938969ea20251b5780373091c1b07c50",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": "e06819b6fd824fb83193cb4194a3a16eda5af3ec7c3dfac9e4dfc40ce41f1f4b",
+    "late_resource_semantics": 'd19bc57d71caa720993f72e83bccd8d4ee23c67c92707fe7bba70fd88abf1729',
     "late_schedule": "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -575,9 +575,9 @@ EXPECTED_HASHES = {
     # its own published counts, in medicaid_take_up, an attested module, moves
     # both again, and the Medicaid stage's new source and the contract's notes
     # move the source manifest and take-up digests. No seed or draw changes.
-    "seed_map": "a6065131841331a0a1dfe6fccfb53d914ddd38ef420ea69274681c47a01ad162",
-    "seed_protocol": "9a1dbe04e3228fdaf778134d3ff3fba7001282812e565eb3493551231a10b550",
-    "source_manifest": "9372ed307aa8746edcbadb5a497eb2b38caddc51c5842f398bd8c7e55edef0ca",
+    "seed_map": 'c6f35b7fd4beff92ef43e3685bc3b0c6a3003b2ee103a1eb7f3f3bec92de164a',
+    "seed_protocol": '3007f4fa7fe9a72480b0529f65fc38c185090c48ee5e391d0928934938fd35aa',
+    "source_manifest": 'abd1e15b72b199c1166567f175f90f17c121bac771d4dc967c4c286844b7f375',
     "take_up": "2abc642565d30b5181cc83e0ec1060519efefedb379b7a029b52872c51371002",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }

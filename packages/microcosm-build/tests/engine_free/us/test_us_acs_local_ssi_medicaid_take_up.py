@@ -652,7 +652,8 @@ def test_workers_buy_in_people_sign_up_to_what_the_donors_leave_of_the_count(
     """ACS people whose only way in is a workers' buy-in sign up to the
     state's published count less the donors' sign-ups. HINS4 reporters among
     them always stay, also where the state's other anchors are thinned, and
-    the state still reaches its CMS count."""
+    the state still reaches its CMS count. Nobody outside modeled eligibility
+    is moved, apart from the anchors the thinning reaches."""
 
     monkeypatch.setattr(
         ssi_medicaid_stage, "us_medicaid_buy_in_counts", lambda: {"06": published}
@@ -686,6 +687,13 @@ def test_workers_buy_in_people_sign_up_to_what_the_donors_leave_of_the_count(
     assert signed_up == pytest.approx(left if added else reported, abs=0.021)
     pooled = weights[np.isin(codes, (1, 3)) & medicaid].sum()
     assert pooled == pytest.approx(EXAMPLE_COUNT, rel=0.02)
+
+    person[ELIGIBLE] = codes & 1
+    usual, _ = _assign_to(_with_person(base, person), EXAMPLE_SSI, _example_medicaid())
+    outside = acs & (codes == 0) & person["HINS4"].ne(1).to_numpy()
+    without_group = usual.table("person")[MEDICAID].to_numpy(dtype=bool)
+    assert (medicaid[outside] == without_group[outside]).all()
+    assert 0.0 < medicaid[outside].mean() < 1.0
 
     assert _state(receipt)["donor_buy_in_weight"] == pytest.approx(4.0)
     (row,) = receipt["medicaid"]["diagnostics"]["states"]

@@ -1627,9 +1627,32 @@ class TestWorkersBuyIn:
         assert flags[self.BUY_IN].sum() == 10
         assert row["reachable_weight"] == 150 * UNIT_WEIGHT
         assert row["saturated"] is True
-        assert row["fill_rate_unclipped"] == pytest.approx(170 / 150)
         gate = us_medicaid_take_up_gate(diagnostics)
         assert gate.passed, gate.failures
+
+    def test_people_outside_modeled_eligibility_keep_their_flags(
+        self, monkeypatch
+    ) -> None:
+        # The first 100 people are eligible: the 60 in the group and 40 others.
+        # A CMS count of 60 gives a rate of 0.6. Over the 50 who can sign up it
+        # would be 1, and a reform that widens Medicaid would then enroll all
+        # of the 100 people who are not eligible today.
+        inputs = {
+            "n": self.N,
+            "eligible": np.arange(self.N) < 100,
+            "anchor": np.arange(self.N) == 0,
+            "target": 60 * UNIT_WEIGHT,
+            "count": 1_000.0,
+        }
+        flags, row, _ = _buy_in_run(monkeypatch, buy_in=self.BUY_IN, **inputs)
+        usual, _, _ = _buy_in_run(
+            monkeypatch, buy_in=np.zeros(self.N, dtype=bool), **inputs
+        )
+        outside = ~inputs["eligible"]
+        assert (flags[outside] == usual[outside]).all()
+        assert 0.4 < flags[outside].mean() < 0.8
+        assert row["fill_rate_unclipped"] == pytest.approx(0.6)
+        assert row["enrolled_weight"] == row["reachable_weight"] == 50 * UNIT_WEIGHT
 
     def test_the_gate_still_catches_everyone_else_enrolled(self, monkeypatch) -> None:
         # The universal-take-up check must not be blinded by the people left out.

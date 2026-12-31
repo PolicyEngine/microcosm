@@ -14931,7 +14931,9 @@ def test_materialize_records_the_donor_limitations_in_its_saved_stages(
 #: The digests of each serial configuration's outputs, recorded on main at
 #: e97a918a7 with this test's stand-ins, before the take-up steps'
 #: callables took a mask and columns. A pooled configuration writes what
-#: the serial one of its fraction and --hh-chunk writes.
+#: the serial one of its fraction and --hh-chunk writes. The SSI and Medicaid
+#: receipts were recorded again when they gained the workers' buy-in fields;
+#: the assignments beside them did not move.
 _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
     "f001": {
         "acs_local_aca_take_up": (
@@ -14947,7 +14949,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "b7f9d743b927a2119ad0fc33c5b36f858b6c4197816c97b47c1c0d76791e8db4"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "516d16035652e9174b7ac7670ae0087e10930bb9a4aeafb75287bcdfcc0f863c"
+            "b94f09cddde6448494b50ba90b54e4f187b45d50581929983989cd62289c2dde"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
             "9ff4f958f7379d68ebcbf17c451b261bcad3b1ce196d3d3995f04f76ce4a95cf"
@@ -14985,7 +14987,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "3a3bef80141420f7c752c609e6ebe6ebbb2ef278b30854f99f27eebcca990de6"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "bd28de5af4182a38a885670ba0ec93954efceac31c16de0d5f14faff72bc7c25"
+            "72f0123a5fac67a3ec2ee1c2958263779d1895af09a758ebece0fb14b6182ade"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
             "99408e5ad55a5821a44427c86f6b24c936e7555afe388acb3ee039b14519d399"
@@ -15023,7 +15025,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "596cd3a208db3940eba2ff608c7e1676c9117db3b0fe2454d6df40d66f51a6f2"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "2dc42d6c9fce4fb74fb06a8ad9ce26b50fc1705f024f166eb53cb8a66c174a5b"
+            "282cb1ea2d78502c717323232571d42c3dc5909a70f54997be34d5d17c1544c6"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
             "e68d7c9d4863f7145e0119ed7be839909a591d5925e08090dc9c0f727cf8f1af"
@@ -15061,7 +15063,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "af68d5b2a618d5dc8c9a65bf15b1eea6d464fa15b47ef60957938c710a0e25b1"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "4bc4f9cffe4d7be7545e9615ec2875486d222bbafc032ea82074d864c356e7c8"
+            "cee95690f09ba169db204965044f6962744652061f860188e7741cfbdfeb1334"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
             "d3a45adb88eda7af2ed090c1a3f775c7936eb0ec5cc7722e6c376ec174b40c3b"
@@ -15099,7 +15101,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "7ad83b2e937865be2fe0565f3a42f251bebef5b821703622d51e867099ba3008"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "518ec24f889d7ce8a21dd3f2f1fdc4f802ad7d6ca05990d7ee0457ad04003b0d"
+            "bdd1e8cc01ddaa7562d58b4b159a602a768089bfe48c1c4b70bbe425a6fb31b5"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
             "ef236b0f9e7bf940c1f400425b960306c1d8d0fc91408c7b420cbe63eb6359c7"
@@ -15137,7 +15139,7 @@ _MATERIALIZE_OUTPUT_DIGESTS: dict[str, dict[str, str]] = {
             "af68d5b2a618d5dc8c9a65bf15b1eea6d464fa15b47ef60957938c710a0e25b1"
         ),
         "acs_local_ssi_medicaid_take_up": (
-            "4bc4f9cffe4d7be7545e9615ec2875486d222bbafc032ea82074d864c356e7c8"
+            "cee95690f09ba169db204965044f6962744652061f860188e7741cfbdfeb1334"
         ),
         "acs_local_ssi_medicaid_take_up.npz": (
             "d3a45adb88eda7af2ed090c1a3f775c7936eb0ec5cc7722e6c376ec174b40c3b"

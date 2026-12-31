@@ -655,7 +655,7 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # in medicaid_take_up, moves it again: its bytes change, and no draw does.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "aba5001f0877b25af3b072fff7341057024b27b46f712c619c2c0a990bfa329c"
+        == '99fa83a5a59b95055a4584284495972f0159f3d6315b069d0287c8b94a982e2e'
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

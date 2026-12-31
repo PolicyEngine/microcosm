@@ -333,8 +333,8 @@ def test_pooled_take_up_runs_give_the_serial_values_and_assignment_with_the_real
     # views, so the comparison is not of zeros.
     assert uncapped_donor.dtype == np.float64 and (uncapped_donor > 0).any()
     assert uncapped_acs.dtype == np.float64 and (uncapped_acs > 0).any()
-    assert eligible_donor.dtype == np.bool_ and eligible_donor.any()
-    assert eligible_acs.dtype == np.bool_ and eligible_acs.any()
+    assert eligible_donor.dtype == np.uint8 and eligible_donor.any()
+    assert eligible_acs.dtype == np.uint8 and eligible_acs.any()
     # The engine's ACA tables over the donor tax units, then the ACS ones,
     # with each unit's benchmark premium.
     donor_table, acs_table = serial["aca_engine_tables"]
