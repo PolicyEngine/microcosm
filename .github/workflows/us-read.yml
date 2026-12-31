@@ -1,0 +1,34 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  table:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: uv sync --all-packages --locked
+      - run: |
+          set -euo pipefail
+          t=$RUNNER_TEMP; mkdir -p "$t/up"
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" -o "$t/csv_hus.zip" https://www2.census.gov/programs-surveys/acs/data/pums/2024/1-Year/csv_hus.zip
+          r=packages/microcosm-build/src/microcosm/build/us_runtime
+          uv run --no-sync python tools/build_us_heating_cost_reference.py "$t/csv_hus.zip"
+          sha256sum $r/heating_cost_2024.csv $r/heating_cost_2024.json; cp $r/heating_cost_2024.* "$t/up/"
+          # The same archive gives the same pair again.
+          uv run --no-sync python tools/build_us_heating_cost_reference.py "$t/csv_hus.zip"
+          cmp $r/heating_cost_2024.csv "$t/up/heating_cost_2024.csv"; cmp $r/heating_cost_2024.json "$t/up/heating_cost_2024.json"; echo "same pair twice"
+          ls $r | grep heating_cost
+      - uses: actions/upload-artifact@v4
+        with:
+          name: heating-table
+          path: ${{ runner.temp }}/up
+          retention-days: 60
