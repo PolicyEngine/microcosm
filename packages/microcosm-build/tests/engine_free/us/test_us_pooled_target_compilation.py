@@ -416,7 +416,8 @@ def test_reform_values_the_cache_holds_make_no_branch(
     assert record["units"] == {"batches": 5}
     assert record["pool"]["units_completed"] == 5
     (events,) = engine_log(log).values()
-    assert [event["event"] for event in events] == ["system"] + ["engine"] * 5
+    # The worker reads the fake engine's shared system and builds none.
+    assert [event["event"] for event in events] == ["engine"] * 5
 
 
 def test_serial_compiles_in_the_build_process(builder, monkeypatch, tmp_path) -> None:
