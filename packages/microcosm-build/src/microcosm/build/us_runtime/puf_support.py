@@ -56,6 +56,7 @@ from microcosm.build.us_runtime.puf_e01000_reconciliation import (
 )
 from microcosm.build.us_runtime.puf_interest_components import (
     split_us_puf_e19200_by_agi_band,
+    validated_puf_agi,
 )
 from microcosm.build.us_runtime.puf_source_schedule_e import (
     PUF_PARTNERSHIP_PASSIVE_INCOME,
@@ -1853,48 +1854,11 @@ def puf_tax_unit_donor_from_arrays(
         }
     )
     if adjusted_gross_income is not None:
-        # Strict conversion (PR #561 review findings, rounds 1-2):
-        # _numeric_array coerces nonnumeric/NaN to 0.0, and errors="raise"
-        # alone is parse-strict but not real-number-strict — datetime and
-        # timedelta arrays (including NaT) convert to finite epoch/sentinel
-        # integers, complex drops its imaginary part, and booleans pass.
-        # Any of those would route records to the wrong AGI band with the
-        # finiteness check below none the wiser, so non-real dtypes are
-        # rejected up front. NaN/inf survive strict conversion and fail the
-        # explicit check.
-        agi_series = pd.Series(adjusted_gross_income)
-        if agi_series.dtype.kind not in "iufO":
-            raise TypeError(
-                "adjusted_gross_income must be real-valued; got dtype "
-                f"{agi_series.dtype}."
-            )
-        if agi_series.dtype.kind == "O":
-            # Element screen (PR #561 review, round 3): object and
-            # categorical arrays reach the strict parse below with kind
-            # "O", where object-wrapped booleans become 1.0/0.0 and
-            # object-wrapped complex keeps its real part with only a
-            # warning. Allow only element types whose float conversion is
-            # faithful: real numbers, Decimal, strings (strict-parsed),
-            # and missing values (which fail the finiteness check).
-            inferred = pd.api.types.infer_dtype(agi_series, skipna=True)
-            if inferred not in {
-                "integer",
-                "floating",
-                "mixed-integer-float",
-                "decimal",
-                "string",
-                "empty",
-            }:
-                raise TypeError(
-                    f"adjusted_gross_income must be real-valued; got {inferred} values."
-                )
-        agi = pd.to_numeric(agi_series, errors="raise").to_numpy(dtype=np.float64)
+        agi = validated_puf_agi(adjusted_gross_income)
         if len(agi) != len(tax_unit_id):
             raise ValueError(
                 "adjusted_gross_income must align one-for-one with tax_unit_id."
             )
-        if not np.isfinite(agi).all():
-            raise ValueError("adjusted_gross_income must contain only finite values.")
         tax_unit[_E19200_AGI_BAND_COLUMN] = agi
         # Preserve the source-year value solely as donor provenance for the
         # post-QRF capital-gains tail transfer. QRF preparation selects an

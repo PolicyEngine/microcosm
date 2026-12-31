@@ -10,6 +10,7 @@ from importlib.resources import files
 from typing import Any
 
 import numpy as np
+import pandas as pd
 
 _SOURCE_ASSET = "soi_table_2_1_interest_components_ty2015.json"
 _AMOUNT_COLUMNS = {
@@ -246,6 +247,35 @@ def puf_e19200_agi_bands_runtime_identity(
     return payload
 
 
+def validated_puf_agi(adjusted_gross_income: Any) -> np.ndarray:
+    """Reject non-real AGI before conversion can turn it into a band value."""
+    if np.ndim(adjusted_gross_income) != 1:
+        raise ValueError("adjusted_gross_income must be one-dimensional.")
+    series = pd.Series(adjusted_gross_income)
+    if series.dtype.kind not in "iufO":
+        raise TypeError(
+            f"adjusted_gross_income must be real-valued; got dtype {series.dtype}."
+        )
+    if series.dtype.kind == "O":
+        # Object and categorical wrappers can hide booleans and complex values.
+        inferred = pd.api.types.infer_dtype(series, skipna=True)
+        if inferred not in {
+            "integer",
+            "floating",
+            "mixed-integer-float",
+            "decimal",
+            "string",
+            "empty",
+        }:
+            raise TypeError(
+                f"adjusted_gross_income must be real-valued; got {inferred} values."
+            )
+    agi = pd.to_numeric(series, errors="raise").to_numpy(dtype=np.float64)
+    if not np.isfinite(agi).all():
+        raise ValueError("adjusted_gross_income must contain only finite values.")
+    return agi
+
+
 def split_us_puf_e19200_by_agi_band(
     total_interest_paid: Any,
     adjusted_gross_income: Any,
@@ -261,8 +291,8 @@ def split_us_puf_e19200_by_agi_band(
     """
 
     total = np.asarray(total_interest_paid, dtype=np.float64)
-    agi = np.asarray(adjusted_gross_income, dtype=np.float64)
-    if total.ndim != 1 or agi.ndim != 1:
+    agi = validated_puf_agi(adjusted_gross_income)
+    if total.ndim != 1:
         raise ValueError("E19200 and adjusted_gross_income must be one-dimensional.")
     if len(total) != len(agi):
         raise ValueError(
@@ -270,8 +300,6 @@ def split_us_puf_e19200_by_agi_band(
         )
     if not np.isfinite(total).all():
         raise ValueError("E19200 must contain only finite values.")
-    if not np.isfinite(agi).all():
-        raise ValueError("adjusted_gross_income must contain only finite values.")
     if (total < 0).any():
         raise ValueError("E19200 must be nonnegative.")
 

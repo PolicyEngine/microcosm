@@ -499,3 +499,46 @@ def test_donor_api_rejects_non_real_agi_through_a_valid_fixture() -> None:
         call(np.asarray([1.0 + 2.0j], dtype=object))
     with _pytest.raises(TypeError, match="real-valued"):
         call(pd.Categorical([True]))
+
+
+@pytest.mark.parametrize(
+    "agi",
+    [
+        [True],
+        np.array([True], dtype=object),
+        np.array(["2020-01-01"], dtype="datetime64[D]"),
+        np.array([np.timedelta64(1, "D")]),
+        np.array([1 + 2j]),
+    ],
+)
+def test_exported_splitter_rejects_non_real_agi(agi) -> None:
+    with pytest.raises(TypeError, match="real-valued"):
+        split_us_puf_e19200_by_agi_band([1_000.0], agi)
+
+
+def test_interest_boundary_across_agi_representations() -> None:
+    from decimal import Decimal
+
+    arrays, _ = _one_record_per_band_arrays()
+    arrays = {key: values[:3] for key, values in arrays.items()}
+    columns = ("home_mortgage_interest", "investment_interest_expense")
+    amounts = ["49999.99", "50000.00", "50000.01"]
+
+    def components(agi):
+        donor = puf_tax_unit_donor_from_arrays(
+            arrays,
+            adjusted_gross_income=agi,
+            person_outputs=columns,
+            tax_unit_outputs=(),
+        )
+        result = donor[list(columns)].to_numpy()
+        direct = split_us_puf_e19200_by_agi_band(arrays[columns[0]], agi)
+        np.testing.assert_array_equal(result, np.column_stack(direct))
+        return result
+
+    expected = components(np.asarray(amounts, dtype=np.float64))
+    assert (expected > 0).all()
+    assert (expected[0] != expected[1]).all()
+    np.testing.assert_array_equal(expected[1], expected[2])
+    np.testing.assert_array_equal(components(list(map(Decimal, amounts))), expected)
+    np.testing.assert_array_equal(components(amounts), expected)
