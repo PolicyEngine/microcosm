@@ -103,6 +103,25 @@ def without_structural_columns[Value](
     }
 
 
+class InputMassTotals(dict[str, float]):
+    """Flat numeric totals with separate, pre-comparison column diagnostics."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.blanks: dict[str, dict[str, object]] = {}
+
+
+def input_mass_blank_details(
+    candidate: Mapping[str, float], reference: Mapping[str, float]
+) -> dict[str, object]:
+    """Saved numeric totals alone cannot establish a blank count."""
+    return {
+        f"{side}_blanks": totals.blanks
+        for side, totals in (("candidate", candidate), ("reference", reference))
+        if isinstance(totals, InputMassTotals)
+    }
+
+
 def input_mass_totals(
     frame: Frame,
     *,
@@ -142,7 +161,7 @@ def input_mass_totals(
     structural = input_mass_structural_columns(frame.schema, identifiers=identifiers)
     requested = None if columns is None else {str(name) for name in columns}
 
-    totals: dict[str, float] = {}
+    totals = InputMassTotals()
     for entity in frame.entities:
         table = frame.table(entity)
         weights = np.asarray(frame.resolve_weights(entity).values, dtype=np.float64)
@@ -160,4 +179,7 @@ def input_mass_totals(
             else:
                 continue
             totals[column] = float(numeric @ weights)
+            totals.blanks[column] = blank_summary(
+                entity, column, values.isna().to_numpy(), weights
+            )
     return totals

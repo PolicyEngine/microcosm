@@ -675,3 +675,34 @@ def test_the_gate_fails_its_own_pair_at_the_proposed_values_only_where_a_receipt
 def test_a_malformed_drift_table_is_refused(rows) -> None:
     with pytest.raises(ValueError):
         propose_input_mass_values(rows)
+
+
+def test_blank_mass_on_both_sides(small_frame):
+    from microcosm.build.gates import input_mass_parity_gate
+    from microcosm.build.input_mass import input_mass_totals
+    from microcosm.build.us_runtime.input_mass import (
+        UsLine32Carriers,
+        us_input_mass_parity_gate,
+    )
+
+    person = small_frame.table("person")
+    person["income"] = [1.0, float("nan"), 0.0, 0.0]
+    reference = input_mass_totals(small_frame)
+    person["income"] = [1.0, 0.0, float("nan"), 0.0]
+    candidate = input_mass_totals(small_frame)
+    assert candidate == reference == {"income": 1000.0000}
+    for gate in (
+        input_mass_parity_gate(candidate, reference),
+        us_input_mass_parity_gate(
+            candidate, reference, carriers=UsLine32Carriers(False, False)
+        ),
+    ):
+        assert gate.passed
+        for side, weight in (("candidate", 2000), ("reference", 1000)):
+            assert gate.details[f"{side}_blanks"]["income"] == {
+                "table": "person",
+                "column": "income",
+                "blank_records": 1,
+                "blank_weight": weight,
+                "blank_weight_share": weight / 6000,
+            }

@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.gates import GateResult, input_mass_parity_gate
-from microcosm.build.input_mass import input_mass_totals
+from microcosm.build.input_mass import input_mass_blank_details, input_mass_totals
 from microcosm.build.input_mass_policy import (
     ComparisonTerms,
     SplitTerm,
@@ -386,10 +386,11 @@ def us_input_mass_parity_gate(
     details say so, because the mass and drift under that column then measure
     all of them.
     """
+    blanks = input_mass_blank_details(candidate_totals, reference_totals)
     candidate_totals, reference_totals, counts = US_INPUT_MASS_TERMS.apply(
         candidate_totals, reference_totals, carriers.term_carriers()
     )
     gate = input_mass_parity_gate(candidate_totals, reference_totals, **gate_terms)
-    if not counts:
+    if not counts and not blanks:
         return gate
-    return replace(gate, details={**gate.details, **counts})
+    return replace(gate, details={**gate.details, **counts, **blanks})

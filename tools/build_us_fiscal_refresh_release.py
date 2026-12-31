@@ -13448,12 +13448,19 @@ def _export_input_mass_gate(
     judges the engine input columns on the comparison terms, at the values
     ``us/checks.json`` pins, with the receipts earned on that build.
     """
-    return us_current_build_input_mass_parity_gate(
-        us_input_mass_totals(export_frame, columns=_engine_input_variables()),
+    from microcosm.build.input_mass import input_mass_blank_details
+
+    totals = us_input_mass_totals(export_frame, columns=_engine_input_variables())
+    gate = us_current_build_input_mass_parity_gate(
+        totals,
         reference,
         term_carriers=us_term_carriers(export_frame, reference),
         policy=us_export_input_mass_policy(reviewed_exclusions),
         candidate_name="export_frame",
+    )
+    return dataclasses.replace(
+        gate,
+        details={**gate.details, **input_mass_blank_details(totals, reference.totals)},
     )
 
 

@@ -48,7 +48,10 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from microcosm.build.input_mass import without_structural_columns
+from microcosm.build.input_mass import (
+    input_mass_blank_details,
+    without_structural_columns,
+)
 from microcosm.build.ledger_targets import ledger_target_registry_parity_report
 from microcosm.calibrate.registry import TargetRegistry, TargetSpec
 from microcosm.calibrate.solve import relative_error_loss
@@ -1820,6 +1823,7 @@ def input_mass_parity_gate(
         passed=not failures,
         failures=tuple(failures),
         details={
+            **input_mass_blank_details(candidate_totals, reference_totals),
             "candidate_name": candidate_name,
             "reference_name": reference_name,
             "relative_tolerance": float(relative_tolerance),
