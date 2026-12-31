@@ -1007,7 +1007,12 @@ def test_main_clears_the_coverage_cache_after_the_start_up_check(builder) -> Non
     """The tax-benefit system the start-up check caches is not kept for the run."""
     main = _main_function(builder)
     statements = [ast.unparse(node) for node in main.body]
-    check = statements.index("assert_release_input_coverage_manifest_current()")
+    # A dry run collects this check's failure instead of stopping at it, and
+    # the cache is cleared in either case.
+    check = statements.index(
+        "with _early_release_check(dry_run, 'release_input_coverage_manifest'):\n"
+        "    assert_release_input_coverage_manifest_current()"
+    )
     assert statements[check + 1] == "clear_installed_list_parameter_baseline_cache()"
     assert statements.count("clear_installed_list_parameter_baseline_cache()") == 1
     # Nothing in the build fills the cache again: neither _main's later
