@@ -38,6 +38,7 @@ def build(path, out=cost.REFERENCE, chunksize=100_000):
         csv = Path(directory) / out.name
         meta = csv.with_suffix(".json")
         totals[["count", "weight", *cost.MODES[1:]]].to_csv(csv)
+        provenance["csv_sha256"] = hashlib.sha256(csv.read_bytes()).hexdigest()
         meta.write_text(json.dumps(provenance, indent=2) + "\n")
         # Keep the previous CSV until both replacements have succeeded.
         backup = Path(directory) / "previous"

@@ -98,7 +98,7 @@ def test_settings_and_conflicts(monkeypatch, tmp_path):
             cost.with_heating_cost(frame, mode)
         with pytest.raises(ValueError, match="Expected complete"):
             cost.validate(frame, mode)
-        for old in ({}, cost.identity(cost.MODES[3 - cost.MODES.index(mode)])):
+        for old in ({}, {"heating_cost": cost.MODES[3 - cost.MODES.index(mode)]}):
             with pytest.raises(ValueError, match="checkpoint"):
                 cost.require_mode(old, mode)
         for name in cost.OTHER:
@@ -200,7 +200,9 @@ def test_the_staging_parser_offers_the_module_s_settings():
 @pytest.mark.parametrize(
     "staged, asked", [("off", "heating"), ("heating", "off")], ids=str
 )
-def test_the_local_build_refuses_a_staging_file_with_another_setting(staged, asked):
+def test_the_local_build_refuses_a_staging_file_with_another_setting(
+    staged, asked, shares
+):
     """Refused before the frame is read, so none is needed here."""
     from tools import build_us_acs_local_release as local
 
@@ -210,7 +212,7 @@ def test_the_local_build_refuses_a_staging_file_with_another_setting(staged, ask
         )
 
 
-def test_setting_is_bound_to_staging_and_export():
+def test_setting_is_bound_to_staging_and_export(shares):
     from tools import build_us_acs_local_release as local
 
     assert cost.FLAG in local._materialize_columns()["spm_unit"]
@@ -220,6 +222,7 @@ def test_setting_is_bound_to_staging_and_export():
         assert cost.contract(mode).required == (cost.FLAG,)
         assert cost.input_list(mode) == {
             "heating_cost": mode,
+            "heating_cost_sha256": hashlib.sha256(shares.read_bytes()).hexdigest(),
             "utility_inputs": [cost.FLAG],
         }
         cost.require_mode(cost.input_list(mode), mode)
@@ -260,3 +263,63 @@ def test_archive_pin_and_interrupted_publication(tmp_path, monkeypatch):
         build(path, out)
     assert out.read_text() == "previous csv"
     assert meta.read_text() == "previous json"
+
+
+@pytest.fixture
+def shares(tmp_path, monkeypatch):
+    from microcosm.calibrate.geography_constants import US_STATE_NUMERIC_FIPS_TO_POSTAL
+
+    path = tmp_path / "csv_hus.zip"
+    out = tmp_path / "shares.csv"
+    keys = pd.MultiIndex.from_product(
+        [list(US_STATE_NUMERIC_FIPS_TO_POSTAL), range(1, 5), [1, 2]],
+        names=["ST", "TEN", "FS"],
+    ).to_frame(index=False)
+    h = homes(len(keys)).assign(**keys, WGTP=1, NP=1, TYPEHUGQ=1)
+    with ZipFile(path, "w") as archive:
+        for key, fuel in (("a", 1), ("b", 9)):
+            archive.writestr(
+                f"psam_hus{key}.csv", h.assign(HFL=fuel).to_csv(index=False)
+            )
+    monkeypatch.setattr(
+        cost, "ARCHIVE_SHA256", hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+    monkeypatch.setattr(cost, "REFERENCE", out)
+    build(path, out)
+    return out
+
+
+def test_verified_table_and_identity(shares):
+    path = shares.with_suffix(".json")
+    meta = json.loads(path.read_text())
+    digest = hashlib.sha256(shares.read_bytes()).hexdigest()
+    assert meta["csv_sha256"] == digest
+    assert cost.input_list("off") == {}
+    for mode in cost.MODES[1:]:
+        assert cost.identity(mode)["heating_cost_sha256"] == digest
+        for old in (
+            {"heating_cost": mode},
+            {**cost.input_list(mode), "heating_cost_sha256": "0" * 64},
+        ):
+            with pytest.raises(ValueError, match="checkpoint"):
+                cost.require_mode(old, mode)
+    for wrong in (dict(meta, year=2023), dict(meta, sha256="0" * 64)):
+        path.write_text(json.dumps(wrong))
+        with pytest.raises(ValueError, match="archive"):
+            cost.reference()
+    path.write_text(json.dumps(meta))
+    shares.write_bytes(shares.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="CSV"):
+        cost.reference()
+
+
+@pytest.mark.parametrize("state", [0, 6])
+def test_missing_fallback_row(shares, state):
+    path = shares.with_suffix(".json")
+    meta = json.loads(path.read_text())
+    table = cost.reference().drop(index=(state, 3, 0, 1))
+    table.to_csv(shares)
+    meta["csv_sha256"] = hashlib.sha256(shares.read_bytes()).hexdigest()
+    path.write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match="Missing state or national"):
+        cost.reference()
