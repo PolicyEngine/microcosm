@@ -65,7 +65,10 @@ export PYTHONUNBUFFERED=1
   H5's SHA-256 against the manifest's one microdata artifact.
 - `us_snap_state_take_up.json` is the donor's SNAP take-up report, which
   certification writes in the same release folder. Keep the national
-  `build_record.json` at the root above `releases/` or beside a copied report.
+  `build_record.json` directly above the nearest `releases/` folder on the
+  report's resolved path. If a second record sits beside the report, the
+  two records must agree. For a report copied outside `releases/`, keep
+  the record beside the copy.
   Materialize checks the dataset digest, the full SNAP record and the
   manifest build ID against that record. It reads
   its `fill_propensity` record, the fill factors the donor's SNAP stage

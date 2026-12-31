@@ -15863,3 +15863,39 @@ def test_package_names_the_net_income_scales_calibrate_recorded(
     assert (parsed.net_income_scale_rows, parsed.net_income_scale_cap) == setting
     assert (parsed.epochs, parsed.epoch_batch) == (17, 4)
     assert parsed.target_loss_cap == 2.0
+
+
+@pytest.mark.parametrize(
+    "layout",
+    ["releases/toy", "releases/national/toy", "copy", "releases/root/releases/a/b"],
+)
+def test_donor_record_layout(tmp_path, layout):
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as national
+
+    folder = tmp_path / layout
+    folder.mkdir(parents=True)
+    report = folder / "us_snap_state_take_up.json"
+    payload = {"state": "06"}
+    report.write_text(json.dumps(payload))
+    staged = (tmp_path / "summary.json", {"sha256": "a" * 64})
+    root = {
+        "copy": folder,
+        "releases/root/releases/a/b": tmp_path / "releases/root",
+    }.get(layout, tmp_path)
+    record = {
+        "kind": national.US_BUILD_RECORD_KIND,
+        "build": "toy",
+        "files": {"dataset": staged[1]},
+        "take_up": {"snap_state": payload},
+    }
+    source = national._write_us_build_record(root, record)
+    module._require_donor_snap_origin(report, payload, staged)
+    if root != folder:
+        sibling = national._write_us_build_record(folder, record)
+        module._require_donor_snap_origin(report, payload, staged)
+        national._write_us_build_record(folder, record | {"build": "other"})
+        with pytest.raises(SystemExit) as exc:
+            module._require_donor_snap_origin(report, payload, staged)
+        assert str(source) in str(exc.value)
+        assert str(sibling) in str(exc.value)

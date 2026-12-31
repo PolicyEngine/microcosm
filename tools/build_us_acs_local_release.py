@@ -1630,14 +1630,22 @@ def _require_donor_snap_origin(
             f"{summary}: expected base.sha256 for {path}, found {expected!r}. "
             "Rerun staging and materialize."
         )
-    root = (
-        path.parent.parent.parent
-        if path.parent.parent.name == "releases"
-        else path.parent
+    report = path.resolve()
+    root = next(
+        (folder.parent for folder in report.parents if folder.name == "releases"),
+        report.parent,
     )
     source = root / national.US_BUILD_RECORD_FILENAME
+    sibling = report.with_name(national.US_BUILD_RECORD_FILENAME)
     try:
         record = json.loads(source.read_text())
+        if sibling != source and sibling.exists():
+            try:
+                other = json.loads(sibling.read_text())
+            except (OSError, ValueError) as exc:
+                raise ValueError(f"cannot verify {sibling}: {exc}") from exc
+            if national._canonical_json(record) != national._canonical_json(other):
+                raise ValueError(f"conflicting build records {source} and {sibling}")
         if not isinstance(record, dict):
             raise ValueError(f"expected an object, found {type(record).__name__}")
         if record.get("kind") != national.US_BUILD_RECORD_KIND:
