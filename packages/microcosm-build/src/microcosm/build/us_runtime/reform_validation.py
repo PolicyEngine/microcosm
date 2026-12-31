@@ -683,7 +683,7 @@ def _capped_weighted_total(
 
     values = simulation.calculate(measure, period)
     caps = simulation.calculate(cap_measure, period)
-    capped = np.minimum(np.asarray(values), np.asarray(caps))
+    capped = np.minimum(np.asarray(values), np.maximum(np.asarray(caps), 0))
     weights = getattr(values, "weights", None)
     if weights is None:
         return float(capped.sum())

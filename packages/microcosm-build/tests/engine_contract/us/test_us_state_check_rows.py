@@ -24,10 +24,11 @@ def test_iowa_hf1020_covers_every_bracket_from_25_000() -> None:
     starts = [bracket.threshold("2025-01-01") for bracket in brackets]
     assert starts[3:] == [25_000, 35_000, 40_000, 45_000, 90_000]
     assert brackets[3].amount("2025-01-01") == 0.5
-    changed = {f"{_IOWA}[{number}].amount": [0.5] for number in range(4, len(brackets))}
-    assert {
-        path: list(change.values()) for path, change in spec.parameter_changes.items()
-    } == changed
+    assert spec.period == 2025
+    assert {path: dict(change) for path, change in spec.parameter_changes.items()} == {
+        f"{_IOWA}[{number}].amount": {"2025-01-01.2100-12-31": 0.5}
+        for number in range(4, len(brackets))
+    }
 
 
 def test_idaho_child_credit_stops_at_the_tax() -> None:
@@ -39,6 +40,8 @@ def test_idaho_child_credit_stops_at_the_tax() -> None:
 
     (level,) = (s for s in state_program_level_specs() if s.id == "state_id_ctc")
     assert level.cap_variable == "id_income_tax_before_non_refundable_credits"
+    # The report leaves the cap out for a row with a state filter.
+    assert level.state is None and level.period == 2024
     credits = system.parameters.get_child(
         "gov.states.id.tax.income.credits.non_refundable"
     )
