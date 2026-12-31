@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_contract/us/test_us_state_check_rows.py
+# rule: the highest band starts a year late
+--- a/packages/microcosm-build/src/microcosm/build/us/state_reforms.json
++++ b/packages/microcosm-build/src/microcosm/build/us/state_reforms.json
+@@ -184,7 +184,7 @@
+      "2025-01-01.2100-12-31": 0.5
+     },
+     "gov.states.ia.tax.income.credits.child_care.fraction[7].amount": {
+-     "2025-01-01.2100-12-31": 0.5
++     "2026-01-01.2100-12-31": 0.5
+     }
+    },
+    "benchmark": {

@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_contract/us/test_us_state_check_rows.py
+# rule: a state filter skips the cap
+--- a/packages/microcosm-build/src/microcosm/build/us/state_program_levels.json
++++ b/packages/microcosm-build/src/microcosm/build/us/state_program_levels.json
+@@ -611,6 +611,7 @@
+    "name": "Idaho Child Tax Credit ($205/child nonrefundable)",
+    "variable": "id_ctc",
+    "cap_variable": "id_income_tax_before_non_refundable_credits",
++   "state": "ID",
+    "period": 2024,
+    "benchmark": {
+     "value": 63962000,
