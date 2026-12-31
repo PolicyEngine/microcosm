@@ -2733,10 +2733,9 @@ def _soi_filed_agi(
                 )[rows]
                 # Separate units follow the original units in person order.
                 # Restore the staging IDs only after applying each filing mask.
-                separate = singles.person.person_tax_unit_id.to_numpy() > len(filed)
-                parents = pd.Index(tax_unit_ids).get_indexer(
-                    frame.person.person_tax_unit_id.to_numpy()[separate]
-                )
+                units = frame.person.person_tax_unit_id.to_numpy()
+                separate = singles.person.person_tax_unit_id.to_numpy() != units
+                parents = pd.Index(tax_unit_ids).get_indexer(units[separate])
                 if (parents < 0).any():
                     raise RuntimeError("Dependent references an absent tax unit.")
                 np.add.at(filed, parents, amounts * files)
