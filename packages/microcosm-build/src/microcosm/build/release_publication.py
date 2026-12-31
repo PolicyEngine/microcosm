@@ -70,8 +70,8 @@ the withdrawn build, the verification report's SHA-256 and the forced reason.
 
 A build of a release whose builds are verified
 (``microcosm.build.build_verification.release_is_verified``: the US national
-and local-area releases and the UK national and dense releases) is uploaded
-only from a folder that
+and local-area releases, the UK national and dense releases and Belgium's two
+national releases) is uploaded only from a folder that
 ``microcosm-verify-release-build`` verified: its ``release_manifest.json``
 lists ``verification_report.json`` and ``check_results.json``, the report
 names the folder's release and build, its digests match

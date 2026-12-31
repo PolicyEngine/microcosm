@@ -623,8 +623,8 @@ def _run_check_parts(
 
     build_results = build_dir / f"{BUILD_PART}.check_results.json"
     release_results = build_dir / f"{RELEASE_PART}.check_results.json"
-    # An earlier refused assembly left its part files here; a refusal of this
-    # one must not leave them looking like its own.
+    # An assembly that a check refused left its part files here; from here on,
+    # a refusal of this one must not leave them looking like its own.
     for path in (build_results, release_results):
         path.unlink(missing_ok=True)
     stored = _stored_check_stage(build_dir, country)

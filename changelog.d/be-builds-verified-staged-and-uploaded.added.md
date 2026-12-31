@@ -2,7 +2,7 @@
 
 `be/checks.json` gains two parts that run after the graph: `national_release`, which holds the release's source coverage, and `national_promotion`, which checks that the build's commit is on `main` and compares the build with its release's current one. The release contract and `microcosm-verify-release-build` read both for `microcosm-be-2025-national` and `microcosm-be-2026-national`, the publication command refuses a Belgian build without a passing report, and the staged-bundle cleanup covers Belgium's staging repository.
 
-The shared check node (`gates.battery@1`) runs its stage through the check runner and stores the stage's results as a second output, `check_results`. Its report's bytes are unchanged. Belgian and New Zealand check nodes run once more. A Belgian build made before this change can't be assembled, because its check nodes stored no results and it read an older check file: build it again.
+The shared check node (`gates.battery@1`) runs its stage through the check runner and stores the stage's results as a second output, `check_results`. Its report's bytes are unchanged. The next Belgian and New Zealand builds compile their targets, calibrate and run their check nodes once more, to the same values. A Belgian build made before this change can't be assembled, because its check nodes stored no results and it read an older check file: build it again.
 
 Belgium's two current builds hold no diagnostics that can be compared with a new build's, so each release's first new build needs `microcosm-promote-release-build --forced-reason`.
 
