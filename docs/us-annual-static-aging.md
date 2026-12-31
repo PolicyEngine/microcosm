@@ -190,6 +190,8 @@ projected sum. It contributes nothing extra to the factor. A nonzero
 payment that scales to zero or a nonfinite value stops the year, even if
 other payments in the same field survive.
 
+Each national `projection_<year>.json` lists the payment columns in
+`pooled_social_security` using the names in `factors`. The stored sum is excluded.
 Local files still scale Social Security payments separately. Both backcast
 tools keep per-column factors.
 

@@ -524,6 +524,7 @@ def test_national_social_security_mix(inputs, suffix):
     for year in (2025, 2026):
         receipt = json.loads((output / f"projection_{year}.json").read_text())
         series = receipt["totals"]["calibration.gov.irs.soi.social_security"]
+        assert receipt["pooled_social_security"] == names
         with pd.HDFStore(output / f"microcosm_us_{year}.h5", "r") as store:
             person = read_frame_table(store, "person")
             weights = read_frame_table(store, "household")["household_weight"]

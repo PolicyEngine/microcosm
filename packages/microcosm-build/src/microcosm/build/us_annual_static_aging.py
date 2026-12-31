@@ -2658,6 +2658,10 @@ def build_annual_static_aging(
                         provenance,
                     ),
                 }
+                if not local:
+                    receipt["pooled_social_security"] = [
+                        name for name in benefits if name != "social_security"
+                    ]
                 if nested:
                     receipt["marital_fit"] = projection.nested_fit[0].to_dict(
                         orient="records"
