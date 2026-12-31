@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_state_check_totals.py
+# rule: a negative tax makes the credit negative
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/reform_validation.py
+@@ -683,7 +683,7 @@
+ 
+     values = simulation.calculate(measure, period)
+     caps = simulation.calculate(cap_measure, period)
+-    capped = np.minimum(np.asarray(values), np.maximum(np.asarray(caps), 0))
++    capped = np.minimum(np.asarray(values), np.asarray(caps))
+     weights = getattr(values, "weights", None)
+     if weights is None:
+         return float(capped.sum())
