@@ -876,6 +876,13 @@ lock unchanged:
     `meta.json` replacement is one `os.replace`, so a conversion that
     stopped finishes when it is run again.
 
+    Convert each existing store once, right after this change merges, while
+    no run uses it. A run refuses an object of the earlier format only when
+    it reads one, so a run whose steps all have new keys finishes and
+    leaves a store that holds both formats. Its earlier objects keep their
+    own copies of their payload files until the store is converted, and the
+    first later run that reads one of them stops there.
+
     A write publishes the payload files before the `meta.json` that names
     them. It keeps an existing payload file only when the same
     `ContentStore` instance wrote or checked that SHA-256; it writes any
