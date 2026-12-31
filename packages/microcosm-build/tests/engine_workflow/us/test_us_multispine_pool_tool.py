@@ -494,7 +494,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # The SSI screen in ssi_disability_criteria reading policyengine-us's
             # own current-law system (tracker task 6.2 · 3) moves it again
             # through the seed protocol; no draw changes.
-            "spec_sha256": "e0ff505565832fdfb5c970f3d3270ce46a6b5cf1b3579484aedeef4475552a59",
+            # Putting the caller's warning filters back after a fit or draw on
+            # several threads, in microcosm.fit.qrf and microcosm.fit.categorical,
+            # moves it again: the seed protocol hashes those modules' source. No
+            # imputed value changes.
+            "spec_sha256": "8ea8820951d13912cee9486d21691736d2a92068a4dff827d3e1700808901493",
         },
     }
 

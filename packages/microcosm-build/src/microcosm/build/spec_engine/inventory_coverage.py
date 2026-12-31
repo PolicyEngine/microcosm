@@ -571,8 +571,12 @@ EXPECTED_HASHES = {
     # The SSI screen in ssi_disability_criteria, an attested module, reads
     # policyengine-us's own current-law system in place of building one
     # (tracker task 6.2 · 3), which moves both again. No seed or draw changes.
-    "seed_map": "99f8dadbea9b122393ad3abdb0ff7ad22a232a992fbcbd6580bb90578737c317",
-    "seed_protocol": "512aa7c4b7297ce2e058724649a898c979d8e43255396de45df1cbf5728ceaa8",
+    # Putting the caller's warning filters back after a fit or draw on several
+    # threads, in microcosm.fit.qrf and microcosm.fit.categorical, moves both
+    # again: the seed protocol hashes those modules' source. No imputed value
+    # changes.
+    "seed_map": "4b888d7e91aa8696d535ac01b4b8947ae330f374ec9dc203d9fc725675b7a507",
+    "seed_protocol": "c56118979be9f8fade1f416ff50db692901a43ac9ade7cca746ee3723aad63e7",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

@@ -109,8 +109,11 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # The SSI screen in ssi_disability_criteria reading policyengine-us's own
     # current-law system (tracker task 6.2 · 3) moves it again through the seed
     # protocol; no draw changes.
+    # Putting the caller's warning filters back after a fit or draw on several
+    # threads, in microcosm.fit.qrf and microcosm.fit.categorical, moves it again:
+    # the seed protocol hashes those modules' source. No imputed value changes.
     assert first.spec_sha256 == (
-        "103de201e391edcb3f6afec0976c4a61c66b9942dbba228d19ca5931a2584a46"
+        "4eedd35cbc152497560873c7f9a8b392f7176bc7a2939882c83e8c29c4b6e470"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
