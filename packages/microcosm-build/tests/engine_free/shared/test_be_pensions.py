@@ -11,6 +11,7 @@ import ast
 import inspect
 import json
 import textwrap
+from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
@@ -32,7 +33,11 @@ from microcosm.graph import compile_graph
 from microcosm.graph.kernel import ArtifactValue, NumericScope
 from test_support.microcosm_build import be_pensions_on as on
 from test_support.microcosm_build.be_jobs_on import turn_jobs_on
-from test_support.microcosm_build.be_pay_off import pay_off_documents
+from test_support.microcosm_build.be_pay_off import (
+    packaged_without_steps,
+    pay_off_documents,
+)
+from test_support.microcosm_build.be_pensions_on import REGIONAL
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -117,121 +122,6 @@ def compiled(generated, facts):
     return _compile(on.activate(deepcopy([*rates, *bands])), facts)
 
 
-# Hand transcription. Each triple is pensioners, residents and PensionStat
-# members, in the order Brussels, Flanders, Wallonia.
-REGIONAL = {
-    ("female", "60_64", "widowed"): (
-        (1248, 2135, 32),
-        (11812, 14415, 35),
-        (8429, 10534, 37),
-    ),
-    ("female", "60_64", "all_others"): (
-        (2653, 28688, 43),
-        (61438, 220062, 60),
-        (24547, 113721, 57),
-    ),
-    ("female", "65_69", "married"): (
-        (7189, 10880, 17),
-        (111509, 132662, 20),
-        (47838, 59633, 20),
-    ),
-    ("female", "65_69", "never_married"): (
-        (3765, 5067, 17),
-        (12150, 14698, 21),
-        (8493, 10023, 19),
-    ),
-    ("female", "65_69", "widowed_or_divorced"): (
-        (8887, 9540, 68),
-        (62623, 63866, 73),
-        (44299, 45361, 73),
-    ),
-    ("female", "70_74", "married"): (
-        (5559, 8462, 16),
-        (83350, 109087, 22),
-        (36948, 49724, 20),
-    ),
-    ("female", "70_74", "never_married"): (
-        (2469, 3437, 16),
-        (7491, 9520, 20),
-        (5181, 6358, 19),
-    ),
-    ("female", "70_74", "widowed_or_divorced"): (
-        (8957, 9766, 66),
-        (60612, 61776, 69),
-        (43467, 44492, 72),
-    ),
-    ("female", "75_79", "married"): (
-        (4125, 6392, 15),
-        (58297, 86502, 22),
-        (26327, 37827, 19),
-    ),
-    ("female", "75_79", "never_married"): (
-        (1762, 2485, 18),
-        (4643, 6115, 19),
-        (3269, 3985, 17),
-    ),
-    ("female", "75_79", "widowed_or_divorced"): (
-        (8801, 9752, 66),
-        (64041, 65274, 68),
-        (43941, 44920, 70),
-    ),
-    ("female", "80_84", "married"): (
-        (2109, 3529, 15),
-        (27209, 46959, 18),
-        (10212, 16481, 21),
-    ),
-    ("female", "80_84", "never_married"): (
-        (1001, 1460, 12),
-        (3110, 3894, 17),
-        (1611, 2044, 13),
-    ),
-    ("female", "80_84", "widowed_or_divorced"): (
-        (7232, 8106, 64),
-        (59192, 60257, 65),
-        (32545, 33333, 64),
-    ),
-    ("female", "85_plus", "married"): (
-        (1202, 2228, 25),
-        (14645, 29197, 33),
-        (5104, 9583, 37),
-    ),
-    ("female", "85_plus", "never_married"): (
-        (1119, 1575, 25),
-        (5750, 6652, 26),
-        (2157, 2641, 26),
-    ),
-    ("female", "85_plus", "widowed_or_divorced"): (
-        (12429, 13443, 127),
-        (110323, 111375, 135),
-        (54305, 55356, 133),
-    ),
-    ("male", "60_64", ""): (
-        (2893, 30365, 63),
-        (85982, 235754, 90),
-        (34505, 119360, 89),
-    ),
-    ("male", "65_69", ""): (
-        (19391, 22253, 83),
-        (199543, 205630, 102),
-        (100101, 104171, 96),
-    ),
-    ("male", "70_74", ""): (
-        (15299, 17169, 85),
-        (164994, 168707, 97),
-        (83393, 86211, 100),
-    ),
-    ("male", "75_79", ""): (
-        (11625, 13042, 84),
-        (135381, 138628, 102),
-        (66459, 68521, 97),
-    ),
-    ("male", "80_84", ""): ((7515, 8447, 81), (84810, 86796, 91), (34284, 35391, 92)),
-    ("male", "85_plus", ""): (
-        (7209, 8018, 128),
-        (82798, 84056, 160),
-        (31764, 32558, 156),
-    ),
-}
 NATIONAL = {
     "65_69": (24408, 29788),
     "70_74": (15141, 19315),
@@ -341,7 +231,7 @@ def test_no_breakdown_changes_no_bytes_but_143_cells_refuse(facts):
     old = [fact for fact in facts if "statbel.marital_status" not in fact["dimensions"]]
     new = [fact for fact in facts if "statbel.marital_status" in fact["dimensions"]]
     assert len(new) == 144
-    document = READ("precal_references")
+    document = packaged_without_steps()["precal_references"]
     before = (
         document["target_references"],
         document["hierarchy"]["target_labels"],
@@ -389,8 +279,8 @@ def test_the_statement_on_aims_is_the_agreed_one():
     assert generator.PENSION_AIMS == (
         "Women's pension rates follow Belgium's published rates by marital status. So "
         "the shares of widows and of married women with a pension are aims, not tests. "
-        "US records only order people inside a cell, and nothing shows that they say "
-        "more about marriage than chance does."
+        "US records set no rate. They order people inside a cell and bar some people "
+        "under 65, and nothing shows that they say more about marriage than chance does."
     )
 
 
@@ -665,12 +555,17 @@ def test_a_band_that_moved_is_refused(facts):
     )
 
 
-def test_the_generator_writes_no_pension_row_into_the_package():
-    """The pinned feed still lacks the marital breakdown."""
+def test_the_package_holds_the_rate_rows_parked_and_no_band_by_sex():
     rows = READ("precal_references")["target_references"]
-    contracts = [row["metadata"]["contract_target_id"] for row in rows]
-    assert not set(contracts) & set(generator.PENSION_STEP_LABELS)
-    assert contracts.count(generator.PENSION_CONTRACT) == 26
+    contracts = Counter(row["metadata"]["contract_target_id"] for row in rows)
+    assert contracts[PENSIONERS] == contracts[RESIDENTS] == 69
+    assert generator.PENSION_BAND_CONTRACT not in contracts
+    assert contracts[generator.PENSION_CONTRACT] == 26
+    assert {
+        row["metadata"]["activation_status"]
+        for row in rows
+        if row["metadata"]["contract_target_id"] in (PENSIONERS, RESIDENTS)
+    } == {generator.PENSION_STEP_STATUS}
 
 
 # ---------------------------------------------------------------------------
@@ -684,8 +579,13 @@ def test_the_packaged_step_is_off():
     assert builder.pension_receipt_released(references, selection) is False
     assert not builder.pension_amounts_released(references, selection, False, parked)
     assert builder.pension_nodes(False, False) == []
+    # The switched self-employment step adds the closure.
     documents = builder.documents()
-    assert set(documents) == {"transport_graph.json", "concept_mapping.json"}
+    assert set(documents) == {
+        "transport_graph.json",
+        "concept_mapping.json",
+        "axiom_input_closure.json",
+    }
     for name, value in documents.items():
         rendered = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
         assert rendered.encode() == (builder.BE / name).read_bytes()

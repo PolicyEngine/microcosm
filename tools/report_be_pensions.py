@@ -618,6 +618,25 @@ def _aims(person, people, weights, groups):
 # The earlier plan already named ages 60 and 61. Never reconstruct the age
 # or marriage comparisons from preview records or the donor check. Read M6
 # only on the first pension build, on the main stream.
+def published_men_gap():
+    """M6's published figure in points, from the same counts as the rates.
+
+    Never married men and husbands from 65: each one's share with a pension, less what
+    all men's rate in their region and age band would give them.
+    """
+    paid, expected, residents = np.zeros(2), np.zeros(2), np.zeros(2)
+    for (_, sex, band), counts in PENSION_COUNTS.items():
+        if sex != "male" or band == "60_64":
+            continue
+        cell = np.array(counts, dtype=float)
+        one, both = cell.sum(axis=0)
+        paid += cell[:2, 0]
+        residents += cell[:2, 1]
+        expected += cell[:2, 1] * one / both
+    single, husbands = 100 * (paid - expected) / residents
+    return single - husbands
+
+
 def _men_verdict(person, people, weights):
     """M6 compares departures from each man's own cell rate, at calibrated weights."""
     men = (people.sex == SEXES.index("male")) & (people.age >= 65)
@@ -641,7 +660,8 @@ def _men_verdict(person, people, weights):
             people.receives[group] - expected[group], weights=weights[group]
         )
 
-    return _reading(100 * (departure(single) - departure(husbands)), -6.57, 3)
+    gap = 100 * (departure(single) - departure(husbands))
+    return _reading(gap, published_men_gap(), 3)
 
 
 def _couples(book, person, people):
@@ -702,6 +722,17 @@ def _three_groups(book, person, people):
                 "contributions": NOT_MEASURED,
                 "note": text,
                 "missing_columns": missing,
+            }
+            for name, text in texts.items()
+        }
+    if people.who:
+        # The rules get no self-employment income, so nobody can be in these groups.
+        # A zero would look like a result.
+        return {
+            name: {
+                "people": NOT_MEASURED,
+                "contributions": NOT_MEASURED,
+                "note": text,
             }
             for name, text in texts.items()
         }

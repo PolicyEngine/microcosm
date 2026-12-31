@@ -33,6 +33,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from microcosm.build.us_runtime.donor_limitations import DONOR_LIMITATION_ENTRIES
 from microcosm.diagnostics.check_results import CheckResultsV1
 from test_support.microcosm_build.us_local_check_places import (
     US_LOCAL_PART,
@@ -76,6 +77,10 @@ _STOPPED_AT = {
 
 #: Finalize's own decisions, entries since 2.1 · 5, after the recording.
 _ADDED_SINCE_THE_RECORDING = ("us_local_calibration", "us_local_consumer_ready")
+#: The donor's five inherited-limitation entries, since 3.1 · 8: diagnostic
+#: stages of materialize that the old runner never ran, left out of the
+#: comparison.
+_DONOR_LIMITATION_ENTRIES = tuple(DONOR_LIMITATION_ENTRIES.values())
 
 
 def _finalize_ran(case: str) -> bool:
@@ -134,6 +139,7 @@ def _decided(document: dict) -> dict[str, dict]:
         outcome["entry"]: {key: outcome[key] for key in _COMPARED}
         for stage in part["stages"]
         for outcome in stage["outcomes"]
+        if outcome["entry"] not in _DONOR_LIMITATION_ENTRIES
     }
 
 
@@ -173,7 +179,9 @@ def _expected(case: str) -> dict[str, dict]:
 def test_the_recording_covers_every_local_entry_and_names_each_stop() -> None:
     for name, case in _RECORDED["cases"].items():
         assert sorted(case["entries"]) == sorted(
-            set(us_local_entries()) - set(_ADDED_SINCE_THE_RECORDING)
+            set(us_local_entries())
+            - set(_ADDED_SINCE_THE_RECORDING)
+            - set(_DONOR_LIMITATION_ENTRIES)
         )
         assert case["blocked_at_phase"] == _STOPPED_AT.get(name, (None, None))[0]
         assert (case["stopped_step"] is not None) is (name in _STOPPED_AT)

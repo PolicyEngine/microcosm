@@ -483,7 +483,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # fences changes ssi_take_up's attested bytes; no draw changes.
             # 2.1 · 5 moves it again: the exact-k build's selection no longer
             # lists the incumbent diagnostics file among its required inputs.
-            "spec_sha256": "a4db98aa156b18c0653bc149302e8c6b7e21ea3eb6a02a4b07f5306e7b2d138d",
+            # Taking the log of the weight caps once per solve, and building
+            # the sparse transpose with SciPy, in microcosm.calibrate.solve
+            # (microcosm#2431) moves it again through its attested bytes; no
+            # draw or solve changes.
+            "spec_sha256": "5e9462b78c71f95aae5368af8301f5a05e743b069232adb0558805d926647217",
         },
     }
 

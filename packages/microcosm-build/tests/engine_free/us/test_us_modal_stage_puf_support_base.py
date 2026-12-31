@@ -1313,17 +1313,122 @@ def _clone_ok(**overrides) -> dict:
     }
 
 
+def _clone_with_another_crosswalk(plan, clone_root: Path) -> dict:
+    """``_git_state`` of a clone at the plan's commit whose crosswalk differs.
+
+    The keys in ``_git_state``'s order, with the real tree-file row, so the
+    state is as long as the one the runner would record.
+    """
+
+    crosswalk = plan.tool.tree_files["cd_vintage_crosswalk"].path
+    (clone_root / crosswalk).parent.mkdir(parents=True)
+    (clone_root / crosswalk).write_text("another version of the crosswalk\n")
+    tree_files = plan_lib.tree_file_rows(plan.tool, clone_root)
+    branch = plan_lib.branch_verdict(
+        plan.branch,
+        plan.commit,
+        fetch_returncode=0,
+        tip=plan.commit,
+        ancestor_returncode=0,
+    )
+    return {
+        "head": plan.commit,
+        "head_matches_plan": True,
+        "tree_clean": True,
+        "branch_checked_out": plan.branch,
+        **branch,
+        "tool_present": True,
+        "tree_files": tree_files,
+        "tree_files_verified": False,
+    }
+
+
 def test_run_stage_refuses_a_clone_whose_crosswalk_differs(
     app, tmp_path: Path, monkeypatch
 ) -> None:
-    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path))
-    monkeypatch.setattr(
-        app, "_git_state", lambda plan: _clone_ok(tree_files_verified=False)
-    )
+    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path / "runs-volume"))
+    plan = plan_lib.parse_plan(base_plan_data())
+    clone = _clone_with_another_crosswalk(plan, tmp_path / "clone")
+    assert clone["branch_verified"] is True
+    monkeypatch.setattr(app, "_git_state", lambda _plan: clone)
     with pytest.raises(plan_lib.PlanError, match="does not match the plan"):
         app._run_stage(base_plan_data())
-    # Refused before an attempt was recorded: nothing charged, nothing staged.
-    assert not (tmp_path / "runs").exists()
+    # Refused after the attempt's first record and before staging: the record
+    # is finished, so nothing is charged, and nothing was staged.
+    run_dir = tmp_path / "runs-volume" / "runs" / plan.run_id
+    records = [
+        json.loads(record_path.read_text())
+        for record_path in (run_dir / "attempts").glob("*.json")
+    ]
+    assert [(item["outcome"], item["finished"]) for item in records] == [
+        ("refused", True)
+    ]
+    # The record keeps only the first ATTEMPT_NOTE_MAX_CHARS of the refusal,
+    # so the failed check and its reason come before the clone's whole state.
+    note = records[0]["note"]
+    assert note.startswith("image clone does not match the plan")
+    assert "tree_files_verified is false" in note
+    assert "cd_vintage_crosswalk: sha256 differs from the registration" in note
+    assert not (run_dir / "state").exists()
+    assert not (run_dir / "receipts").exists()
+
+
+def test_a_refused_clone_s_note_keeps_each_pinned_file_s_reason(
+    app, tmp_path: Path, monkeypatch
+) -> None:
+    # The longest refusal a clone at the plan's commit gives (the image is
+    # built only at that commit): the branch fetch timed out, and the
+    # crosswalk and the pinned facts both differ, for a tool that pins both.
+    # The record keeps the first ATTEMPT_NOTE_MAX_CHARS of it, which must
+    # hold every failed check and each pinned file's reason.
+    path = ROOT / "docs" / "us-modal-stage-route-a-rerun-base-plan.json"
+    data = json.loads(path.read_text())
+    data["source"]["commit"] = _committed_plan().commit
+    plan = plan_lib.parse_plan(data)
+    clone_root = tmp_path / "clone"
+    crosswalk = plan.tool.tree_files["cd_vintage_crosswalk"].path
+    (clone_root / crosswalk).parent.mkdir(parents=True)
+    (clone_root / crosswalk).write_text("another version of the crosswalk\n")
+    (pinned,) = plan.tool.tree_pins
+    (clone_root / pinned.path).parent.mkdir(parents=True, exist_ok=True)
+    (clone_root / pinned.path).write_text(json.dumps({pinned.key: "a" * 64}))
+    tree_files = [
+        *plan_lib.tree_file_rows(plan.tool, clone_root),
+        *plan_lib.tree_pin_rows(plan, clone_root),
+    ]
+    _init, fetch, _rev_parse, _ancestry = plan_lib.branch_check_argvs(
+        plan.repo_url, plan.branch, plan.commit, str(tmp_path / "scratch.git")
+    )
+    timeout = subprocess.TimeoutExpired(fetch, 300)
+    clone = {
+        "head": plan.commit,
+        "head_matches_plan": True,
+        "tree_clean": True,
+        "branch_checked_out": plan.branch,
+        # What _verify_branch returns when the fetch passes its time limit.
+        "branch_verified": False,
+        "branch_tip": None,
+        "branch_check": f"{type(timeout).__name__}: {timeout}",
+        "tool_present": True,
+        "tree_files": tree_files,
+        "tree_files_verified": False,
+    }
+    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path / "runs-volume"))
+    monkeypatch.setattr(app, "_git_state", lambda _plan: clone)
+    with pytest.raises(plan_lib.PlanError, match="does not match the plan"):
+        app._run_stage(data)
+    run_dir = tmp_path / "runs-volume" / "runs" / plan.run_id
+    (record_path,) = (run_dir / "attempts").glob("*.json")
+    note = json.loads(record_path.read_text())["note"]
+    assert "branch_verified is false" in note
+    assert "tree_files_verified is false" in note
+    problems = [row for row in tree_files if "problem" in row]
+    assert [row["name"] for row in problems] == [
+        "cd_vintage_crosswalk",
+        "base_ledger_facts",
+    ]
+    for row in problems:
+        assert f"{row['name']}: {row['problem']}" in note
 
 
 def test_the_clone_is_unverified_when_its_commit_pins_another_facts_file(

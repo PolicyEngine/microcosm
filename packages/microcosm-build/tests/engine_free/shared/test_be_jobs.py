@@ -204,13 +204,13 @@ def test_the_packaged_step_is_off():
     assert builder.pay_nodes(True, False) == builder.pay_nodes(True)
 
 
-def test_the_helper_takes_out_the_two_steps_rows_and_nothing_else():
+def test_the_helper_takes_out_the_four_steps_rows_and_nothing_else():
     documents = packaged_without_steps()
     made, packaged = documents["precal_references"], READ("precal_references")
-    assert len(packaged["target_references"]) == 596 + 360 + 21
+    assert len(packaged["target_references"]) == 596 + 360 + 21 + 545 + 138
     assert made["target_references"] == packaged["target_references"][:596]
     taken = {row["name"] for row in packaged["target_references"][596:]}
-    assert len(taken) == 360 + 21
+    assert len(taken) == 360 + 21 + 545 + 138
 
     # Put back what a step adds, and the rest is the package's.
     said, job, rate = (
@@ -222,12 +222,22 @@ def test_the_helper_takes_out_the_two_steps_rows_and_nothing_else():
     )
     assert job not in said and rate not in said
     said = said.replace(generator.IDENTITY_SENTENCE, rate) + job
+    said += generator.work_sentence()
+    said += f" {generator.PENSION_AIMS} {generator.PENSION_LIMITS}"
     assert said == packaged["description"]
     assert made["allowed_value_operations"] == ["identity", "sum"]
     assert packaged["hierarchy"]["target_labels"] == (
         made["hierarchy"]["target_labels"]
         | generator.JOB_LABELS
         | generator.UNEMPLOYMENT_LABELS
+        | generator.SELF_LABELS
+        | {
+            name: generator.PENSION_STEP_LABELS[name]
+            for name in (
+                generator.PENSIONERS_CONTRACT,
+                generator.PENSION_RESIDENTS_CONTRACT,
+            )
+        }
     )
     changed = {
         "description",
@@ -238,6 +248,7 @@ def test_the_helper_takes_out_the_two_steps_rows_and_nothing_else():
     assert {key for key in packaged if made[key] != packaged[key]} == changed
 
     reads = READ("reference_inventory")
+    del reads["self_employment"]
     kept = [entry for entry in reads["resolved_reads"] if entry["name"] not in taken]
     assert len(reads["resolved_reads"]) - len(kept) == len(taken)
     assert documents["reference_inventory"] == reads | {"resolved_reads": kept}
@@ -1802,11 +1813,15 @@ def test_the_report_reads_what_the_kernels_write(composed, surface, chosen):
 
 @pytest.fixture(scope="module")
 def two_draws(tmp_path_factory):
-    """The graph with a first job draw. No test here changes it."""
+    """The graph with a first job draw, by the rule for all mothers together.
+
+    ``test_be_mothers.py`` tests the split. The rule stays as long as the graph.
+    """
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generator, "SPLIT_MOTHERS", False)
         path = tmp_path_factory.mktemp("two")
         self_on.turn_self_employment_on(patch, path, unemployment=False)
-        return builder.documents()["transport_graph.json"]
+        yield builder.documents()["transport_graph.json"]
 
 
 def test_the_first_draw_and_the_order_of_the_second(two_draws):

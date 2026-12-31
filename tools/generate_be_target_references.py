@@ -10,7 +10,7 @@ earnings_bands.json holds the annual pay bands, which be.earnings.map reads. The
 pay runs go to tools/be_pay_scenarios.json, outside the package. The job step's rows
 come only with a feed that holds ONSS's table 6. The pinned one does. The
 self-employment step's rows, and self_employment_bands.json, come only with a feed that
-holds ten more packages. The pinned one doesn't yet.
+holds twelve more packages. The pinned one does.
 
 The policy year is 2025. The Belgium session decided it on Max's delegation
 (d4540, 2026-12-22), replacing the 2026 of BE-MC0. Max adopted BE-MC0's method
@@ -19,8 +19,9 @@ under d1902, and BE-MC6 (2026-12-07, d3517). The Belgium session decided the don
 money choices (2026-12-22), except pay and legal pensions. Max decided both on
 2026-12-23. Pay is on (d4552). The legal-pension step exists but stays
 off: PENSION_WAIT says what it lacks. The Belgium session decided
-which five rows are compared. No decision on the other reference rows is recorded
-here yet, and each such row's label says whose it is.
+which five rows are compared, and how self-employment income will be mapped (d4718,
+not built yet). No decision on the other reference rows is recorded here yet, and
+each such row's label says whose it is.
 
 The references come in four files by role. Calibration and pre-calibration rows
 may feed a build once active. Holdouts are compared and never fitted, and no
@@ -87,8 +88,8 @@ SESSION_DECISION = "pending_session_decision"
 SESSION_REVIEWED = "session_reviewed_pr2338"
 PENSION_WAIT = (
     "Max decided d4553 on 2026-12-23. The legal-pension step exists but stays off: "
-    "the donor profile lacks the US pension record and rank, the package lacks the "
-    "step's rates and its amount bands by sex, and holiday pay isn't in the taxed "
+    "the donor profile lacks the US pension record and rank, its rates are parked, "
+    "the package lacks its amount bands by sex, and holiday pay isn't in the taxed "
     "pension yet."
 )
 # One file per role, in the order the inventory lists their rows.
@@ -813,8 +814,8 @@ PENSION_COUNTS = {
 PENSION_AIMS = (
     "Women's pension rates follow Belgium's published rates by marital status. "
     "So the shares of widows and of married women with a pension are aims, not tests. "
-    "US records only order people inside a cell, and nothing shows that they say "
-    "more about marriage than chance does."
+    "US records set no rate. They order people inside a cell and bar some people "
+    "under 65, and nothing shows that they say more about marriage than chance does."
 )
 PENSION_LIMITS = (
     "An earlier rule did no better on wives and widows than chance (mark M4, missed). "
@@ -948,7 +949,9 @@ UNEMPLOYMENT_LABELS = {
 SELF_PARKED = "requires_self_employment_step"
 SELF_STATUS = SELF_PARKED
 SELF_INCOME_STATUS = SELF_PARKED
-SELF_DECISION, SELF_INCOME_DECISION = SESSION_DECISION, "pending_d4718"
+SELF_DECISION = SESSION_DECISION
+# The method is decided. The step that uses it isn't in the package yet.
+SELF_INCOME_DECISION = "decided_d4718_not_built"
 WOMEN_EMPLOYEES_CONTRACT = "rsz_employees_by_residence_region_women_group_age"
 WOMEN_RESIDENTS_CONTRACT = "statbel_residents_by_region_women_group_age"
 MAIN_WORK_CONTRACT = "eurostat_self_employed_main_work_by_region_group_age"
@@ -959,6 +962,14 @@ WOMEN_RESIDENTS_USE = "women_job_rate:residents"
 MAIN_WORK_USE = "main_work_rate:self_employed"
 MAIN_WORK_RESIDENTS_USE = "main_work_rate:residents"
 SELF_INCOME_USE = "quantile_surface:self_employment"
+#: What each of these rows says it is for.
+SELF_USES = {
+    WOMEN_EMPLOYEES_CONTRACT: WOMEN_EMPLOYEES_USE,
+    WOMEN_RESIDENTS_CONTRACT: WOMEN_RESIDENTS_USE,
+    MAIN_WORK_CONTRACT: MAIN_WORK_USE,
+    MAIN_WORK_RESIDENTS_CONTRACT: MAIN_WORK_RESIDENTS_USE,
+    SELF_INCOME_CONTRACT: SELF_INCOME_USE,
+}
 SELF_LABELS = {
     WOMEN_EMPLOYEES_CONTRACT: (
         "RSZ/ONSS women employees living in Belgium at each quarter end of 2025, by "
@@ -994,8 +1005,8 @@ SELF_NOTE = (
 )
 SELF_INCOME_REASON = (
     "Nothing maps what self-employed people earn yet. The builder refuses these 14 "
-    "rows while they are active, because the state that reads them isn't built and "
-    "waits for a decision (d4718)."
+    "rows while they are active, because the state that reads them isn't in the "
+    "package. The Belgium session decided its method on December 30, 2026 (d4718)."
 )
 SELF_INCOME_NOTE = (
     "The map of self-employment income reads this class after calibration."
@@ -1022,7 +1033,7 @@ OTHER_MOTHERS = "other_mothers"
 
 # Keep the old rule until the feed has both household tables by number of children.
 # The builder and the report read the same choice. No draw chooses from its people.
-SPLIT_MOTHERS = False
+SPLIT_MOTHERS = True
 YOUNG, LARGE, OLDER = "young", "young_large", "older"
 CHILD_GROUPS = (YOUNG, LARGE, OLDER)
 FIVE_YEARS = (25, 30, 35, 40, 45, 50)
@@ -5094,24 +5105,28 @@ def check_self_rows(references):
     The kernels compare only units. A row could read another sex or age, a quarter
     twice, residents for self-employed people, or carry another region's or group's
     weight, and nothing else would stop it. The work rows come together, and so do the
-    14: a part of them is refused.
+    14: a part of them is refused. A row counts by its contract, its use or its name,
+    as in the builder's switch, so losing one of them can't hide it from this check.
     """
 
     income = {SELF_INCOME_CONTRACT}
     cells = self_row_cells()
     for contracts in (SELF_LABELS.keys() - income, income):
-        rows = [
-            row
-            for row in references["target_references"]
-            if row["metadata"].get("contract_target_id") in contracts
-        ]
-        if not rows:
-            continue
+        uses = {SELF_USES[contract] for contract in contracts}
         expected = {
             name: cell
             for name, cell in cells.items()
             if name.partition("__")[0] in contracts
         }
+        rows = [
+            row
+            for row in references["target_references"]
+            if row["metadata"].get("contract_target_id") in contracts
+            or row["metadata"].get("precal_use") in uses
+            or row["name"] in expected
+        ]
+        if not rows:
+            continue
         names = Counter(row["name"] for row in rows)
         wanted_names = Counter(list(expected))
         if names != wanted_names:
@@ -5121,6 +5136,15 @@ def check_self_rows(references):
                 f"not {len(rows)}. On one side only: {one_side[:3]}."
             )
         for row in rows:
+            contract = row["name"].partition("__")[0]
+            stated = tuple(
+                row["metadata"].get(field)
+                for field in ("contract_target_id", "precal_use")
+            )
+            if stated != (contract, SELF_USES[contract]):
+                raise ValueError(
+                    f"{row['name']} must state its own contract and use, not {stated}."
+                )
             cell = expected[row["name"]]
             weight, members = cell["weight"], cell["members"]
             operation = "sum" if members > 1 else None
@@ -5397,8 +5421,9 @@ def self_employment_bands_document():
         "description": (
             "Yearly bands of self-employment income in euros of "
             f"{POLICY_YEAR}, from INASTI's classes of {SELF_INCOME_YEAR}. No node reads "
-            "them yet: the step that maps what self-employed people earn isn't built "
-            "and waits for a decision (d4718). The income is after costs and social "
+            "them yet: the step that maps what self-employed people earn isn't in the "
+            "package. The Belgium session decided its method on December 30, 2026 "
+            "(d4718). The income is after costs and social "
             "contributions and before income tax. Counts stay in Chronicle."
         ),
         "surface_resource": SURFACE_RESOURCE,
@@ -6825,6 +6850,32 @@ def build_reference_documents(artifact, *, package_dir=SPEC, feed_pin=None):
     return documents
 
 
+def _method_card_status(counts):
+    """Who decided what. ``counts`` says which rows the feed gives."""
+    held = counts[REFERENCE_FILES["precal"]]["by_contract"]
+    exceptions = (
+        "yet, with two exceptions. Legal pensions and GRAPA (pending_d4553) wait for a "
+        "step that is off. The Belgium session decided on December 30, 2026 how "
+        "self-employment income will be mapped (decided_d4718_not_built): its 14 rows "
+        "stay parked, because the step that reads them isn't in the package. "
+        if SELF_INCOME_CONTRACT in held
+        else "yet, except that legal pensions and GRAPA (pending_d4553) wait for a step "
+        "that is off. "
+    )
+    return (
+        "The policy year is 2025, decided by the Belgium session on Max's delegation "
+        "(d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and "
+        "BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). Max "
+        "decided pay on 2026-12-23 (adopted_d4552). The Belgium session decided which "
+        "five rows are compared, and session_reviewed_pr2338 names the pull request "
+        "that puts them on, subject to an independent review of each row. No decision "
+        "on the parked rows of BE-MC3 to BE-MC6 is recorded here "
+        + exceptions
+        + PENSION_WAIT
+        + " pending_session_decision is the Belgium session's."
+    )
+
+
 def _inventory(inventory, pairs, documents, feed_pin, members, communes, surfaces):
     counts = {}
     for filename in REFERENCE_FILES.values():
@@ -6980,7 +7031,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         ),
         (
             "eurostat_survey_and_social_protection",
-            "Eurostat ilc_* survey aggregates and spr_exp_func expenditure are excluded: surveys are validation-only and outside the card's holdouts, and ESSPROS overlaps FPB's T24 rows.",
+            "Eurostat ilc_* survey aggregates and spr_exp_func expenditure are excluded. The ilc_* aggregates come from a survey's incomes, which already contain taxes and benefits, and no target may come from those. They are outside the card's holdouts, and ESSPROS overlaps FPB's T24 rows.",
         ),
         (
             "fpb_projections_as_direct_targets",
@@ -6997,18 +7048,7 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         "generated_by": "tools/generate_be_target_references.py",
         "feed_identity": feed_pin,
         "policy_year": POLICY_YEAR,
-        "method_card_status": (
-            "The policy year is 2025, decided by the Belgium session on Max's delegation "
-            "(d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and "
-            "BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). Max "
-            "decided pay on 2026-12-23 (adopted_d4552). The Belgium session decided which "
-            "five rows are compared, and session_reviewed_pr2338 names the pull request "
-            "that puts them on, subject to an independent review of each row. No decision "
-            "on the parked rows of BE-MC3 to BE-MC6 is recorded here yet, except that legal "
-            "pensions and GRAPA (pending_d4553) wait for a step that is off. "
-            + PENSION_WAIT
-            + " pending_session_decision is the Belgium session's."
-        ),
+        "method_card_status": _method_card_status(counts),
         "reference_counts": counts,
         "regions": list(REGIONS),
         "age_bands": list(AGE_BANDS),

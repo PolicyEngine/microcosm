@@ -235,7 +235,10 @@ rejected before remote storage is called.
 Telemetry is not the dataset. The build command (`microcosm-build-uk`; dense
 exact-count `--dataset-households` and national runs alike) also stages the bundle its
 manifest vouches for, so a run can be inspected by the team without being
-published. The two destinations share one run id:
+published. A local-area (`--release-role dense`) build stages its bundle only
+when its checks blocked it; a finished one stages its run files only, and
+`tools/run_uk_cut.py local`'s `stage` step stages the verified release folder
+with its verification report. The two destinations share one run id:
 
 ```text
 policyengine/populace-uk-staging   runs/<run_id>/...          telemetry (above)

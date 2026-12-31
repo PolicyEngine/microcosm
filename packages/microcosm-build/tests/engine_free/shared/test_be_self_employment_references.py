@@ -232,7 +232,7 @@ def test_the_rows_go_at_the_end_and_nothing_else_changes(pooled):
 
 @pytest.mark.parametrize("found", ["nothing", "the job step's", "lfst_hhindws too"])
 def test_a_feed_without_the_ten_packages_makes_no_row(pooled, found):
-    """Today's pinned feed is one of these. lfst_hhindws may reach it first."""
+    """An earlier pin was one of these. lfst_hhindws may reach a feed first."""
     facts = {
         "nothing": [],
         "the job step's": job_facts(),
@@ -640,6 +640,21 @@ def test_none_of_the_rows_may_read_its_neighbours_cell(pooled):
     assert refused >= 120 + 78 + 14
 
 
+@pytest.mark.parametrize("which", [slice(0, 306), slice(306, 320), slice(7, 8)])
+@pytest.mark.parametrize(
+    "lost",
+    [("contract_target_id",), ("precal_use",), ("contract_target_id", "precal_use")],
+)
+def test_rows_that_lose_their_labels_are_still_checked(pooled, which, lost):
+    """A row counts by its name too, so nothing hides it from the check."""
+    rows = generated_rows()
+    for row in rows[which]:
+        for field in lost:
+            row["metadata"][field] = "obsolete"
+    with pytest.raises(ValueError, match="must state its own contract and use"):
+        generator.check_self_rows(_references(rows))
+
+
 @pytest.mark.parametrize("which", [0, 119, 150, 305, 306, 319])
 def test_one_row_short_is_refused(pooled, which):
     rows = generated_rows()
@@ -799,7 +814,20 @@ def test_the_income_rows_keep_every_known_person(pooled):
 def test_the_bands_document(pooled):
     document = generator.self_employment_bands_document()
     assert not _carried_value_keys(document)
-    assert document["status"] == "pending_d4718"
+    assert document["status"] == "decided_d4718_not_built"
+    # The packaged summary says the same: decided, and still parked.
+    inventory = builder.read("reference_inventory")
+    summary, counts = inventory["method_card_status"], inventory["reference_counts"]
+    assert "(decided_d4718_not_built): its 14 rows stay parked" in summary
+    assert "pending_d4718" not in summary
+    # A feed from before the step gives no such rows, and the summary names none.
+    assert summary == generator._method_card_status(counts)
+    counts = deepcopy(counts)
+    held = counts["precal_references.json"]["by_contract"]
+    assert held.pop(generator.SELF_INCOME_CONTRACT) == 14
+    older = generator._method_card_status(counts)
+    assert "d4718" not in older and "14 rows" not in older
+    assert "recorded here yet, except that legal pensions" in older
     names = {row["name"] for row in income_rows()}
     for activity, last in (("main", 6), ("side", 8)):
         made = document["activities"][activity]

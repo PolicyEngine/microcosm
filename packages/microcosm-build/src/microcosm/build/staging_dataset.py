@@ -995,6 +995,7 @@ def write_access_problem(
     action: str = "remote dataset staging",
     emitter_task: str = "the build's emitter, which uploads the bundle",
     proof: str = "the upload at the end of the run",
+    unread_scope: Literal["warn", "refuse"] = "warn",
 ) -> str | None:
     """Why a remote stage to ``repository`` could not complete, or None.
 
@@ -1004,7 +1005,10 @@ def write_access_problem(
     command), an emitter that did not start, one that did not answer the
     check, or the emitter's own check of the credential, the repository and
     the credential's write scope (``check_write_access``). A scope the Hub
-    does not describe is a warning: only the upload itself proves it.
+    does not describe is a warning: only the upload itself proves it. With
+    ``unread_scope="refuse"`` it is a refusal instead: the drivers' start
+    check (``release_write_access_checks``) runs before any upload that
+    could prove it.
 
     Another hand-over to the Hub, such as a release change, names itself in
     the messages: ``action`` is what needs the access, ``emitter_task`` the
@@ -1048,12 +1052,20 @@ def write_access_problem(
         reason = error_type if isinstance(error_type, str) else "no answer"
         return f"{action} cannot reach {repository} ({reason})"
     can_write = access.get("can_write")
+    owner = repository.split("/", 1)[0]
     if can_write is False:
         return (
             f"{action} to {repository} needs a write credential: "
-            "the ambient Hugging Face token is read-only or is not scoped to this "
-            "repository or its owner (a fine-grained token needs repo.write on "
-            f"{repository} or on {repository.split('/', 1)[0]})"
+            "the ambient Hugging Face token is read-only, is not scoped to this "
+            "repository or its owner, or its account has no write or admin role "
+            f"in {owner} (a fine-grained token needs repo.write on "
+            f"{repository} or on {owner})"
+        )
+    if can_write is None and unread_scope == "refuse":
+        return (
+            f"{action} to {repository} needs a write credential the Hub "
+            "describes: the Hub did not describe the token's write scope for "
+            f"{repository}, so nothing shows that it can write there"
         )
     if can_write is None:
         _warn(

@@ -1586,7 +1586,14 @@ def test_the_report_needs_everybodys_seed(lost):
 
 @pytest.mark.parametrize(
     ("share", "verdict"),
-    [(90.4299, "miss"), (90.43, "pass"), (96.43, "pass"), (96.4301, "miss")],
+    [
+        (90.42388, "miss"),
+        (90.42389, "pass"),
+        (96.42388, "pass"),
+        (96.42389, "miss"),
+        # Rounded to 6.57 points, the published gap would let this one pass.
+        (96.43, "miss"),
+    ],
 )
 def test_m6_includes_the_limits_and_never_shows_a_number(share, verdict):
     people = [
@@ -1606,6 +1613,16 @@ def test_m6_includes_the_limits_and_never_shows_a_number(share, verdict):
         assert found["marks"]["M6"] == {"verdict": verdict}
     people[999]["seed"] = 999
     assert _report(people)["marks"]["M6"] == {"verdict": "not measured"}
+
+
+def test_m6_reads_the_published_gap_from_the_counts():
+    """By hand: never married men 74,852 of 83,437, husbands 698,127 of 719,689."""
+    single, husbands = 100 * 74_852 / 83_437, 100 * 698_127 / 719_689
+    # What all men's rates by region and age band would give the two groups.
+    expected = {"single": 96.105201809485, "husbands": 96.822268615515}
+    gap = (single - expected["single"]) - (husbands - expected["husbands"])
+    assert report.published_men_gap() == pytest.approx(gap, abs=1e-8)
+    assert report.published_men_gap() == pytest.approx(-6.576117094, abs=1e-8)
 
 
 @pytest.mark.parametrize("other", [{"age": 70}, {"region": "BE3"}])
@@ -1655,6 +1672,20 @@ def test_the_three_groups_of_self_employed_people():
     assert "nothing under EUR 3,763.51" in json.dumps(groups)
     groups = _report(people, amounts=False)["self_employed_contributions"]
     assert {group["people"] for group in groups.values()} == {"not measured"}
+
+
+def test_no_contributions_of_groups_that_must_be_empty():
+    """With ``who`` the rules get no self-employment income, so a zero says nothing."""
+    people = [
+        {"age": 63, "pension": True, "calibrated": 2},
+        {"calibrated": 5},
+        {"pension": True, "pay": 1, "job": True, "calibrated": 7},
+    ]
+    found = _report(people, state="who", change=_main_work(people))
+    assert found["notice"] == "Internal: not for publication"
+    for group in found["self_employed_contributions"].values():
+        assert group["people"] == group["contributions"] == "not measured"
+        assert "missing_columns" not in group
 
 
 # ---------------------------------------------------------------------------
