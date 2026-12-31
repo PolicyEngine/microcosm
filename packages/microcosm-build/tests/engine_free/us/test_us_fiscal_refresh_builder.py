@@ -27691,3 +27691,49 @@ def test_saved_reference_blank_counts_are_unknown(monkeypatch, small_frame):
     assert gate.passed, gate.failures
     assert gate.details["candidate_blanks"]["income"]["blank_records"] == 0
     assert gate.details["reference_blanks"] is None
+
+
+@pytest.mark.parametrize("enforce", [False, True])
+def test_huge_miscellaneous_draw_is_private_and_opt_in(tmp_path, capsys, enforce):
+    builder = _load_builder_module()
+    extra = ["--enforce-qrf-record-limit"] if enforce else []
+    args = builder._parse_args(_l0_builder_argv(*extra))
+    # A tiny weight keeps this draw out of the legacy largest-weighted-mass
+    # diagnostic. Its unweighted size alone must trigger the new warning.
+    amount, weight, person_id = 795_123_456, 0.000012379, 9837214
+    frame = _qrf_person_frame(
+        builder,
+        {
+            "person_id": np.array([person_id, 2, 3]),
+            "miscellaneous_income": np.array([amount, 40_000, 40_000]),
+            "taxable_interest_income": np.array([0, 100_000_000, 0]),
+        },
+        np.array([weight, 1.0, 1.0]),
+    )
+    failures = []
+    recorder = _RecordingTelemetry()
+    with open_national_check_run(builder, tmp_path / "out"):
+        builder._record_qrf_tail_concentration_gate(
+            frame,
+            base_frame=frame,
+            base_dataset_sha256=_QRF_TEST_BASE,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(recorder, failures),
+            enforce_record_limit=args.enforce_qrf_record_limit,
+        )
+    payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
+    line = "Oversized QRF record in person.miscellaneous_income"
+    assert payload["oversized_records"] == [line]
+    assert payload["tail_concentration"]["passed"] is True
+    assert failures == ([line] if enforce else [])
+    error = str(builder._BuildFailedReleaseGatesError(failures)) if enforce else ""
+    if enforce:
+        assert line in error
+    captured = capsys.readouterr()
+    output = line + error + captured.out + captured.err + repr(recorder.events)
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            output += path.read_text()
+    for private in (str(amount), f"{amount:,}", str(weight), str(person_id)):
+        assert private not in output

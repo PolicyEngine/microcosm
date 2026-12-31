@@ -2181,6 +2181,14 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="Override the staging run id. Defaults to the candidate release id.",
     )
     parser.add_argument(
+        "--enforce-qrf-record-limit",
+        action="store_true",
+        help=(
+            "Fail the build when an exported QRF draw exceeds $100 million "
+            "in absolute value. By default only report the table and column."
+        ),
+    )
+    parser.add_argument(
         "--checks",
         choices=CHECK_GROUP_MODES,
         default="enforce",
@@ -13477,6 +13485,9 @@ US_QRF_TAIL_CONCENTRATION_TOP_K = 100
 US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE = 0.75
 US_QRF_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS = 500
 US_QRF_SPARSE_NONZERO_SHARE_MAX = 0.05
+# A nine-figure draw merits review even in a dense column or at tiny weight.
+# Legitimate gains can reach this scale, so enforcement requires opting in.
+US_QRF_RECORD_LIMIT = 100_000_000
 
 
 def _qrf_imputed_source_outputs() -> frozenset[str]:
@@ -13946,6 +13957,7 @@ def _decide_qrf_tail_register_without_a_mismatch() -> None:
 def _record_qrf_tail_concentration_gate(
     export_frame: Frame,
     *,
+    enforce_record_limit: bool = False,
     base_frame: Frame,
     base_dataset_sha256: str,
     terminal_gate_failures: list[str],
@@ -14053,6 +14065,21 @@ def _record_qrf_tail_concentration_gate(
         checked_columns=surface.get("checked_sparse_columns", ()),
         single_record_columns=tuple(surface.get("nonzero_shares", ())),
     )
+    # Check the released amounts independently of carrier counts and weights.
+    # Only the table and column may travel into evidence or failure messages.
+    oversized_records = []
+    # Use the same numeric columns as the final-weight report, including
+    # dense columns and columns with too few carriers for the sparse gate.
+    for column in sorted(surface.get("nonzero_shares", ())):
+        try:
+            entity = export_frame.column_entity(column)
+        except ValueError:
+            continue  # This output is absent from the export.
+        amounts = _qrf_numeric_values(export_frame.table(entity)[column])
+        if np.any(np.abs(amounts) > US_QRF_RECORD_LIMIT):
+            oversized_records.append(f"Oversized QRF record in {entity}.{column}")
+    if enforce_record_limit:
+        terminal_gate_failures.extend(oversized_records)
     qrf_tail_path = release_dir / "qrf_tail_concentration.json"
     qrf_tail_path.write_text(
         json.dumps(
@@ -14065,6 +14092,7 @@ def _record_qrf_tail_concentration_gate(
                 ),
                 "weight_basis": "base",
                 "final_weight_report": final_weight_report,
+                "oversized_records": oversized_records,
                 "surface": surface,
                 "tail_concentration": {
                     "passed": gate.passed,
@@ -25460,6 +25488,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # an evidence-tier certification refuses to own it (microcosm#1585 item 11).
     _record_qrf_tail_concentration_gate(
         export_frame,
+        enforce_record_limit=args.enforce_qrf_record_limit,
         base_frame=base_frame,
         base_dataset_sha256=base_dataset_sha256,
         terminal_gate_failures=terminal_gate_failures,
