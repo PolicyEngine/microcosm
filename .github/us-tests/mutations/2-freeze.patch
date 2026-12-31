@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_workflow/us/test_us_annual_static_aging.py::test_zero_wages_leave_tips_on_their_own_series
+# rule: an empty whole still leads its part
+--- a/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
++++ b/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
+@@ -1619,8 +1619,6 @@
+         if not mapping.get(part) and not mapping.get(whole):
+             continue
+         # Gains and losses can cancel even when both have weighted amounts.
+-        if not np.any(person[whole].to_numpy(dtype=float)[weights != 0]):
+-            continue
+         if mapping.get(part) != mapping.get(whole):
+             raise ValueError(
+                 f"{part} ({mapping.get(part)}) and {whole} ({mapping.get(whole)}) "

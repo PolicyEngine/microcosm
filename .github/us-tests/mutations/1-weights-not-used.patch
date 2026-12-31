@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_workflow/us/test_us_annual_static_aging.py::test_zero_wages_leave_tips_on_their_own_series
+# rule: the build counts wages on weightless people
+--- a/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
++++ b/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
+@@ -2408,7 +2408,7 @@
+     )
+     benefits = _benefit_columns(frame.person, mapping, local=local)
+     part_to_whole = _part_columns(
+-        frame.person, mapping, frame.resolve_weights("person").values
++        frame.person, mapping, np.ones(len(frame.person))
+     )
+     outside_rows = {
+         part: _outside_whole(frame.person[part], frame.person[whole])
