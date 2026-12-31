@@ -266,8 +266,8 @@ def test_export_audit_reads_the_target_rows_and_matches_the_columns_exactly(
     compares each target's value with the calibration's final estimate. It
     takes the values from the target rows, and they equal each target's
     ``achieved_value`` on the computed columns. With no tolerance it accepts
-    those final estimates and refuses one estimate a single float step
-    away."""
+    exact finite estimates and refuses one estimate a single float step
+    away. Non-finite values are refused even when both sides agree."""
 
     builder = _load_builder_module()
     frame = _nested_frame()
@@ -300,12 +300,21 @@ def test_export_audit_reads_the_target_rows_and_matches_the_columns_exactly(
     exported = _ExportedValues(builder)
     monkeypatch.setattr(builder, "_exported_target_values", exported)
 
-    builder._assert_export_matches_calibration(
-        tmp_path / "candidate.h5",
-        _calibration_result(exact),
-        _TARGETS,
-        maximum_microsim_batch_size=batch_size,
-    )
+    def audit_exact():
+        builder._assert_export_matches_calibration(
+            tmp_path / "candidate.h5",
+            _calibration_result(exact),
+            _TARGETS,
+            maximum_microsim_batch_size=batch_size,
+        )
+
+    if non_finite:
+        with pytest.raises(RuntimeError) as error:
+            audit_exact()
+        expected = {name for name, value in exact.items() if not np.isfinite(value)}
+        assert {name for name in exact if name in str(error.value)} == expected
+    else:
+        audit_exact()
     assert materialize_calls == [batch_size]
     (exported_values,) = exported.returned
     np.testing.assert_array_equal(
