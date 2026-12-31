@@ -1,0 +1,56 @@
+FL baseline -1.03 reform world -3.78 effect change -2.74
+  by channel {'acs': {'d_base': -0.17, 'd_ref': -0.2, 'd_eff': -0.03}, 'donor': {'d_base': -0.86, 'd_ref': -3.58, 'd_eff': -2.71}}
+  units whose status changes: baseline 114 reform world 143
+  top 6 source households by size of effect change; their totals: d_ref -2.57, d_base -0.38, d_eff -2.19, share_child_weight 3.37 (rows by source household removed)
+  top 1, 5, 10, 25 clusters of gross change [31, 69, 90, 95] gross 3.89 n 182
+NH baseline -0.14 reform world -1.75 effect change -1.61
+  by channel {'acs': {'d_base': -0.14, 'd_ref': -0.06, 'd_eff': 0.08}, 'donor': {'d_base': 0.0, 'd_ref': -1.69, 'd_eff': -1.69}}
+  units whose status changes: baseline 3 reform world 3
+  top 6 source households by size of effect change; their totals: d_ref -1.75, d_base -0.14, d_eff -1.61, share_child_weight 3.0 (rows by source household removed)
+  top 1, 5, 10, 25 clusters of gross change [90, 100, 100, 100] gross 1.89 n 4
+WI baseline -1.68 reform world -0.21 effect change 1.47
+  by channel {'acs': {'d_base': -0.08, 'd_ref': -0.21, 'd_eff': -0.13}, 'donor': {'d_base': -1.6, 'd_ref': 0.0, 'd_eff': 1.6}}
+  units whose status changes: baseline 18 reform world 10
+  top 6 source households by size of effect change; their totals: d_ref -0.14, d_base -1.61, d_eff 1.47, share_child_weight 1.81 (rows by source household removed)
+  top 1, 5, 10, 25 clusters of gross change [55, 97, 100, 100] gross 1.85 n 16
+VA baseline -1.35 reform world -2.76 effect change -1.41
+  by channel {'acs': {'d_base': -0.07, 'd_ref': -0.14, 'd_eff': -0.07}, 'donor': {'d_base': -1.28, 'd_ref': -2.62, 'd_eff': -1.34}}
+  units whose status changes: baseline 29 reform world 30
+  top 6 source households by size of effect change; their totals: d_ref -2.67, d_base -1.28, d_eff -1.39, share_child_weight 3.95 (rows by source household removed)
+  top 1, 5, 10, 25 clusters of gross change [38, 95, 97, 99] gross 4.15 n 47
+NV baseline -0.13 reform world -1.41 effect change -1.28
+  by channel {'acs': {'d_base': -0.13, 'd_ref': 0.07, 'd_eff': 0.19}, 'donor': {'d_base': -0.0, 'd_ref': -1.48, 'd_eff': -1.48}}
+  units whose status changes: baseline 28 reform world 27
+  top 6 source households by size of effect change; their totals: d_ref -1.34, d_base 0.08, d_eff -1.42, share_child_weight 1.86 (rows by source household removed)
+  top 1, 5, 10, 25 clusters of gross change [57, 81, 89, 99] gross 2.24 n 37
+DE baseline -0.85 reform world 0.36 effect change 1.21
+  by channel {'acs': {'d_base': 0.0, 'd_ref': -0.06, 'd_eff': -0.06}, 'donor': {'d_base': -0.85, 'd_ref': 0.42, 'd_eff': 1.27}}
+  units whose status changes: baseline 1 reform world 4
+  top 6 source households by size of effect change; their totals: d_ref 0.36, d_base -0.85, d_eff 1.21, share_child_weight 3.37 (rows by source household removed)
+  top 1, 5, 10, 25 clusters of gross change [43, 100, 100, 100] gross 3.37 n 5
+AZ baseline -0.84 reform world -1.95 effect change -1.11
+  by channel {'acs': {'d_base': -0.13, 'd_ref': -0.18, 'd_eff': -0.04}, 'donor': {'d_base': -0.71, 'd_ref': -1.77, 'd_eff': -1.06}}
+  units whose status changes: baseline 28 reform world 35
+  top 6 source households by size of effect change; their totals: d_ref -1.18, d_base -0.02, d_eff -1.16, share_child_weight 2.84 (rows by source household removed)
+  top 1, 5, 10, 25 clusters of gross change [77, 85, 90, 98] gross 1.39 n 49
+GA baseline -0.19 reform world 0.91 effect change 1.11
+  by channel {'acs': {'d_base': -0.19, 'd_ref': -0.09, 'd_eff': 0.1}, 'donor': {'d_base': -0.0, 'd_ref': 1.0, 'd_eff': 1.0}}
+  units whose status changes: baseline 49 reform world 52
+  top 6 source households by size of effect change; their totals: d_ref 1.01, d_base -0.09, d_eff 1.1, share_child_weight 1.1 (rows by source household removed)
+  top 1, 5, 10, 25 clusters of gross change [77, 84, 88, 95] gross 1.31 n 76
+NJ baseline 0.79 reform world -0.24 effect change -1.03
+  by channel {'acs': {'d_base': -0.15, 'd_ref': -0.24, 'd_eff': -0.09}, 'donor': {'d_base': 0.94, 'd_ref': -0.0, 'd_eff': -0.94}}
+  units whose status changes: baseline 47 reform world 53
+  top 6 source households by size of effect change; their totals: d_ref -0.08, d_base 0.98, d_eff -1.06, share_child_weight 1.82 (rows by source household removed)
+  top 1, 5, 10, 25 clusters of gross change [60, 76, 82, 90] gross 1.82 n 80
+
+state  effect_change  donor_part  acs_part  gross  clusters  top1_pct  top10_pct  donor_gross_pct
+   FL          -2.74       -2.71     -0.03   3.89       182        31         90               89
+   NH          -1.61       -1.69      0.08   1.89         4        90        100               90
+   WI           1.47        1.60     -0.13   1.85        16        55        100               87
+   VA          -1.41       -1.34     -0.07   4.15        47        38         97               94
+   NV          -1.28       -1.48      0.19   2.24        37        57         89               66
+   DE           1.21        1.27     -0.06   3.37         5        43        100               98
+   AZ          -1.11       -1.06     -0.04   1.39        49        77         90               77
+   GA           1.11        1.00      0.10   1.31        76        77         88               77
+   NJ          -1.03       -0.94     -0.09   1.82        80        60         82               68
