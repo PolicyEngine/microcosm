@@ -487,10 +487,14 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # the sparse transpose with SciPy, in microcosm.calibrate.solve
             # (microcosm#2431) moves it again through its attested bytes; no
             # draw or solve changes.
+            # Querying quantile-forest with the QRF's recipient rows sorted by
+            # their feature values, in microcosm.fit.qrf (microcosm#2453), moves
+            # it again: the seed protocol hashes that module's source. No
+            # imputed value changes.
             # The SSI screen in ssi_disability_criteria reading policyengine-us's
             # own current-law system (tracker task 6.2 · 3) moves it again
             # through the seed protocol; no draw changes.
-            "spec_sha256": "b2a757e848739da88311f02114475e49335328618f4365c3694a08777de8ae8c",
+            "spec_sha256": "64dcdead565a1a9fead4e6c8dc5423a64590ce5ac875c274839377ce7f1db08b",
         },
     }
 

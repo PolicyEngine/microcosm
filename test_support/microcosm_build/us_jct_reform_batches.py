@@ -332,7 +332,7 @@ def _income_tax_given_reform_argument(
             dataset=builder._dataset_from_frame(
                 batch_frame,
                 assert_no_formula_owned_columns=False,
-                period_only=True,
+                through_year=builder.PERIOD,
             ),
             reform=reform,
         )

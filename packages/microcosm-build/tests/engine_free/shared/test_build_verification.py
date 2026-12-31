@@ -757,6 +757,101 @@ def test_a_source_enrichment_build_is_not_verified(tmp_path):
     assert not release_is_verified(folder.release_dir)
 
 
+def _as_source_enrichment(folder: BuildFolder, release: str) -> BuildFolder:
+    """The folder as a source-enrichment build of ``release``: its one part
+    is ``source_enrichment``, which its build manifest lists."""
+
+    import shutil
+
+    from test_support.microcosm_build.verification_folders import _ledger
+
+    release_dir = folder.release_dir
+    if release != folder.release:
+        release_dir = folder.release_dir.parent / release
+        shutil.copytree(folder.release_dir, release_dir)
+    manifest_path = release_dir / "release_manifest.json"
+    manifest = _json(manifest_path)
+    manifest.update(release=release, release_type="source_enrichment")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    document = part_document(folder.release, "source_enrichment")
+    part_file = release_dir.parent / "parts" / "source_enrichment.check_results.json"
+    part_file.write_text(json.dumps(document, indent=2) + "\n")
+    build_manifest_path = release_dir / "build_manifest.json"
+    build_manifest = _json(build_manifest_path)
+    build_manifest["release"] = release
+    build_manifest["release_type"] = "source_enrichment"
+    build_manifest["code"]["check_parts"] = {
+        "source_enrichment": document["parts"][0]["run"]["policy_sha256"]
+    }
+    build_manifest_path.write_text(json.dumps(build_manifest, indent=2) + "\n")
+    _ledger(release_dir)
+    return BuildFolder(
+        release=release,
+        release_dir=release_dir,
+        artifact_root=folder.artifact_root,
+        part_files={"source_enrichment": part_file},
+        hub=folder.hub,
+        checkout=folder.checkout,
+        commit=folder.commit,
+    )
+
+
+@pytest.mark.parametrize(
+    "release", ["microcosm-us-2024-national", "microcosm-us-2024-receipt-donor"]
+)
+def test_a_source_enrichment_report_skips_promotion(tmp_path, verify, release):
+    """A source-enrichment build of either kind is verified with its promotion
+    group skipped: no promotion part runs, so the report fails, and its
+    build group decides the upload (tracker task 3.1 · 10)."""
+
+    folder = _as_source_enrichment(write_build_folder(tmp_path, "us_national"), release)
+
+    assert verify(folder, "--checks", "build=enforce", "promotion=skip") == 1
+
+    results = CheckResultsV1.model_validate(_results(folder))
+    report = VerificationReportV1.model_validate(_report(folder))
+    assert [part.part for part in results.parts] == ["source_enrichment"]
+    assert (report.release, report.country) == (release, "us")
+    assert report.verdict == "failed"
+    assert report.release_candidate is True
+    assert report.groups.build.verdict == "passed"
+    assert report.groups.promotion.model_dump() == {
+        "mode": "skip",
+        "verdict": "failed",
+        "entries": 0,
+        "blocking": [],
+        "waived": [],
+    }
+
+
+@pytest.mark.parametrize("checks", [(), ("promotion=enforce",), ("report",)])
+def test_a_source_enrichment_whose_promotion_is_not_skipped_is_refused(
+    tmp_path, verify, capsys, checks
+):
+    folder = _as_source_enrichment(
+        write_build_folder(tmp_path, "us_national"), "microcosm-us-2024-national"
+    )
+    before = (folder.release_dir / "release_manifest.json").read_bytes()
+
+    assert verify(folder, *(("--checks", *checks) if checks else ())) == 2
+
+    error = capsys.readouterr().err
+    assert "--checks promotion=skip" in error
+    assert "microcosm-promote-release-build" in error
+    _nothing_written(folder, before)
+
+
+def test_a_source_enrichment_build_is_still_not_a_verified_release(tmp_path):
+    """Upload and promotion keep treating it as before (3.1 · 4): it is never
+    made current without --make-current or a forced promotion."""
+
+    folder = _as_source_enrichment(
+        write_build_folder(tmp_path, "us_national"), "microcosm-us-2024-receipt-donor"
+    )
+
+    assert not release_is_verified(folder.release_dir)
+
+
 @pytest.mark.parametrize(
     "release",
     [

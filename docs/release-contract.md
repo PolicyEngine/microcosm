@@ -565,6 +565,14 @@ file recorded, which the build's writer copied (US national `national` and
 `national_release`; US local-area `local`; UK national `calibration`,
 `national_feed`, `national` and `national_release`; UK dense `calibration`,
 `national`, `local`, `local_diagnostic` and `local_release`).
+The map is keyed by release and `release_type`; the key with no
+`release_type` covers every `release_type` the release has no key of its
+own for. A source enrichment (`release_type` `source_enrichment`) of the US
+national release or of `microcosm-us-2024-receipt-donor` has one part,
+`source_enrichment`, and the source-enrichment branch of `validate_release_dir`
+checks its two files the same way, after `validate_source_enrichment_candidate`
+(`_check_source_enrichment_check_results`); an enrichment that lists neither
+is checked as before.
 `_check_check_results_and_report` requires that:
 
 - both files parse with `CheckResultsV1` and `VerificationReportV1`

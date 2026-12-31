@@ -101,6 +101,34 @@ def test_a_use_that_is_switched_off_is_not_checked(
     assert started == ([True] if checked else [])
 
 
+@pytest.mark.parametrize(
+    ("staging", "upload", "checked"),
+    [
+        (True, True, [US_RELEASE_REPOSITORY, US_STAGING_REPOSITORY]),
+        (False, True, [US_RELEASE_REPOSITORY]),
+        (True, False, [US_STAGING_REPOSITORY]),
+    ],
+)
+def test_the_receipt_donor_writes_the_us_repositories(
+    online, monkeypatch, staging, upload, checked
+) -> None:
+    """The reported-receipt donor release has no registry entry: its builds
+    upload to the US release repository and stage to the US staging
+    repository (tracker task 3.1 · 10)."""
+
+    emitter = FakeEmitterClient()
+    _with_emitter(monkeypatch, emitter)
+
+    checks = release_publication.release_write_access_checks(
+        ("microcosm-us-2024-receipt-donor",), staging=staging, upload=upload
+    )
+
+    assert [check.name for check in checks] == [
+        f"write {repository}" for repository in checked
+    ]
+    assert all(check.ok for check in checks), checks
+
+
 def test_a_missing_token_is_named(online, monkeypatch) -> None:
     monkeypatch.delenv("HF_TOKEN")
     started = _with_emitter(monkeypatch, FakeEmitterClient())

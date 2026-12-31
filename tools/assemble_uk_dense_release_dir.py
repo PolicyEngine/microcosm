@@ -63,7 +63,9 @@ from microcosm.build.uk_runtime.spi_dependency import (
 from microcosm.data.build_checks import ALLOW_MISSING_STAGING, complete_build_checks
 from microcosm.data.contract import (
     _UK_DENSE_SIGNED_EXCLUSION_GATES,
+    ORRERY_INPUT_ARTIFACT_KIND,
     _check_uk_incumbent_surface_evaluation,
+    orrery_input_role,
     release_artifact_role,
 )
 from microcosm.diagnostics import (
@@ -805,10 +807,6 @@ def _assemble(args: argparse.Namespace) -> dict[str, object]:
         shutil.rmtree(staging_parent, ignore_errors=True)
 
 
-#: The release manifest's kind for the Orrery inputs: the release contract
-#: gives an ``orrery_input`` the role its file name names (3.1 · 6), the one
-#: ``staging_dataset.output_role`` gives it.
-_ORRERY_INPUT_KIND = "orrery_input"
 #: The roles of the Orrery inputs, and the release manifest's key for each:
 #: with these roles the emitter submits a staged bundle's graph schema,
 #: execution overlay and upstream files to the collector as one
@@ -841,20 +839,20 @@ def _orrery_inputs(
 ) -> dict[str, _OrreryInput]:
     """The build's Orrery inputs, by file name: the graph schema, the
     execution overlay and each upstream file its manifest registers under
-    ``orrery/``, each checked against its recorded SHA-256. The build's
-    other graph files are not release artifacts."""
-
-    from microcosm.build.staging_dataset import output_role
+    ``orrery/``, each checked against its recorded SHA-256, and each
+    upstream file against the SHA-256 its name carries, which keys it in
+    the release manifest, as the national assembler checks them. The
+    build's other graph files are not release artifacts."""
 
     found: dict[str, _OrreryInput] = {}
     for key in sorted(outputs):
         if not key.startswith("orrery/"):
             continue
-        role = output_role(key)
-        if role not in _ORRERY_INPUT_KEYS:
+        name = Path(key).name
+        role = orrery_input_role(name)
+        if role is None:
             continue
         path = output_path(key)
-        name = Path(key).name
         if not path.is_file():
             raise SystemExit(f"error: Orrery input {name} missing: {path}")
         sha256 = _sha256(path)
@@ -863,6 +861,11 @@ def _orrery_inputs(
             sha256,
             _mapping(outputs.get(key), key).get("sha256"),
         )
+        if role == "orrery_upstream" and Path(name).stem != f"upstream-{sha256}":
+            raise SystemExit(
+                f"error: the build's Orrery input {name} is not named for its "
+                f"SHA-256 {sha256}"
+            )
         found[name] = _OrreryInput(path, role, sha256)
     return found
 
@@ -1197,7 +1200,7 @@ def _stage_and_finalize(
             # them to the emitter, which submits them to the collector.
             **{
                 _orrery_input_key(name, orrery_input.role): {
-                    "kind": _ORRERY_INPUT_KIND,
+                    "kind": ORRERY_INPUT_ARTIFACT_KIND,
                     "path": name,
                     "repo_id": _REPO_ID,
                     "sha256": orrery_input.sha256,

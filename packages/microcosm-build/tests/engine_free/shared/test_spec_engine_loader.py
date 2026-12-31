@@ -103,11 +103,14 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # Taking the log of the weight caps once per solve, and building the sparse
     # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
     # it again through its attested bytes; no draw or solve changes.
+    # Querying quantile-forest with the QRF's recipient rows sorted by their
+    # feature values, in microcosm.fit.qrf (microcosm#2453), moves it again: the
+    # seed protocol hashes that module's source. No imputed value changes.
     # The SSI screen in ssi_disability_criteria reading policyengine-us's own
     # current-law system (tracker task 6.2 · 3) moves it again through the seed
     # protocol; no draw changes.
     assert first.spec_sha256 == (
-        "524459bfb398b43a1c21ac5ca0ea7bc7db2bd9c1f2694de13e5b594033dee36d"
+        "375361c3e6fbfd0899c81e93b8eaeaf503620fa0b505e304af724f89d62bab17"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")

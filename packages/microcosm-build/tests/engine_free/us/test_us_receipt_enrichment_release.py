@@ -501,3 +501,196 @@ def test_the_shared_verifier_is_the_one_the_qualification_calls() -> None:
     assert qualification.DonorQualificationError is (
         h5_boolean_append.BooleanAppendError
     )
+
+
+# --------------------------------------------------------------------------
+# The tool's end: certification, verification, staging and upload (3.1 · 10)
+# --------------------------------------------------------------------------
+
+#: Where both enrichment kinds upload: the US national release's repository.
+US_RELEASE_REPOSITORY = "policyengine/populace-us"
+#: Every entry of part source_enrichment, and its status on a receipt
+#: candidate that passes.
+RECEIPT_STATUSES = {
+    "us_source_enrichment_release_layout": "passed",
+    "us_source_enrichment_parent_pins": "passed",
+    "us_source_enrichment_added_columns": "passed",
+    "us_source_enrichment_preservation": "passed",
+    "us_source_enrichment_receipt_qualification": "passed",
+    "us_source_enrichment_spm_role_evidence": "not_applicable",
+    "us_source_enrichment_compatibility": "passed",
+    "us_source_enrichment_producer_identity": "passed",
+}
+
+
+def _tool_arguments(lineage, *extra):
+    return [
+        "--parent-h5",
+        str(lineage.parent),
+        "--parent-release-dir",
+        str(lineage.parent_release),
+        "--qualification-dir",
+        str(lineage.qualified),
+        "--output-dir",
+        str(lineage.output),
+        "--release-id",
+        _RELEASE_ID,
+        *extra,
+    ]
+
+
+def _wheel_arguments():
+    return [
+        argument
+        for wheel in _WHEELS
+        for argument in ("--compatibility-wheel", str(wheel))
+    ]
+
+
+@pytest.fixture
+def receipt_tool(lineage, monkeypatch):
+    """The loader probe and the producer checks replaced, as ``_certify``
+    replaces them."""
+
+    def probe(path, *, require_wheels, compatibility_wheels, native_inputs):
+        return {
+            "status": "passed",
+            "dataset_sha256": file_sha256(path),
+            "packages": {
+                "policyengine-us": {"version": "2.2.1"},
+                "policyengine-core": {"version": "3.32.5"},
+                "policyengine": {"version": "5.99.0"},
+                "spm-calculator": {"version": "1.0.0"},
+            },
+        }
+
+    monkeypatch.setattr(contract, "run_native_loader_compatibility", probe)
+    monkeypatch.setattr(
+        contract, "_check_producer_source_identity", lambda code, **_: None
+    )
+    monkeypatch.setattr(metadata, "version", lambda name: "0.1.0")
+    return lineage
+
+
+def test_the_tool_ends_in_certify_verify_stage_and_upload(
+    receipt_tool, monkeypatch, capsys
+):
+    from test_support.microcosm_build.finish_commands import (
+        STAGE,
+        UPLOAD,
+        VERIFY,
+        install_fake_commands,
+    )
+
+    lineage = receipt_tool
+    fakes = install_fake_commands(monkeypatch)
+
+    assert builder.main(_tool_arguments(lineage, *_wheel_arguments())) == 0
+
+    certified = lineage.output / "certified" / "releases" / US_RECEIPT_DONOR_RELEASE_ID
+    artifacts = _artifacts(lineage)
+    part_file = lineage.output / "check_results.json"
+    assert fakes.write_access_calls == [((US_RECEIPT_DONOR_RELEASE_ID,), True, True)]
+    assert fakes.names() == [VERIFY, STAGE, UPLOAD]
+    assert fakes.argv(VERIFY) == [
+        str(certified),
+        "--artifact-root",
+        str(artifacts),
+        "--part-results",
+        str(part_file),
+        "--checks",
+        "build=enforce",
+        "promotion=skip",
+    ]
+    assert fakes.argv(STAGE) == [str(certified), "--artifact-root", str(artifacts)]
+    upload = fakes.argv(UPLOAD)
+    assert upload == [
+        str(certified),
+        "--repo-id",
+        US_RELEASE_REPOSITORY,
+        "--artifact-root",
+        str(artifacts),
+        "--parent-h5",
+        str(lineage.parent),
+        *_wheel_arguments(),
+    ]
+    assert "--make-current" not in upload
+    (part,) = json.loads(part_file.read_text())["parts"]
+    assert part["part"] == "source_enrichment"
+    assert part["run"]["conditions"] == {
+        "receipt_operation": True,
+        "spm_role_operation": False,
+    }
+    statuses = {
+        outcome["entry"]: outcome["status"]
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
+    assert statuses == RECEIPT_STATUSES
+    build_manifest = json.loads((certified / "build_manifest.json").read_text())
+    assert build_manifest["code"]["check_parts"] == {
+        "source_enrichment": part["run"]["policy_sha256"]
+    }
+    assert json.loads(capsys.readouterr().out)["finished"] == {
+        "verdict": "failed",
+        "staged_run_id": "a-build-vfake",
+        "uploaded": True,
+        "made_current": False,
+        "failure": None,
+        "not_done": [],
+    }
+
+
+def test_without_wheels_it_stops_at_the_candidate(receipt_tool, monkeypatch, capsys):
+    from test_support.microcosm_build.finish_commands import install_fake_commands
+
+    lineage = receipt_tool
+    fakes = install_fake_commands(monkeypatch)
+
+    assert builder.main(_tool_arguments(lineage)) == 0
+
+    assert fakes.calls == []
+    assert fakes.write_access_calls == []
+    assert (_release(lineage) / "release_manifest.json").is_file()
+    assert not (lineage.output / "certified").exists()
+    captured = capsys.readouterr()
+    assert "finished" not in json.loads(captured.out)
+    assert "--compatibility-wheel" in captured.err
+
+
+def test_a_failed_report_is_staged_and_not_uploaded(receipt_tool, monkeypatch, capsys):
+    from test_support.microcosm_build.finish_commands import (
+        STAGE,
+        VERIFY,
+        install_fake_commands,
+    )
+
+    lineage = receipt_tool
+    # The fake verification exits 1 with a failed build group.
+    fakes = install_fake_commands(monkeypatch, build_verdict="failed")
+
+    assert builder.main(_tool_arguments(lineage, *_wheel_arguments())) == 1
+
+    assert fakes.names() == [VERIFY, STAGE]
+    assert json.loads(capsys.readouterr().out)["finished"]["uploaded"] is False
+
+
+def test_a_token_that_cannot_write_stops_before_the_candidate(
+    receipt_tool, monkeypatch, capsys
+):
+    from microcosm.build.release_publication import WriteAccessCheck
+    from test_support.microcosm_build.finish_commands import install_fake_commands
+
+    lineage = receipt_tool
+    fakes = install_fake_commands(
+        monkeypatch,
+        write_access=[WriteAccessCheck("HF_TOKEN", False, "export HF_TOKEN")],
+    )
+
+    with pytest.raises(SystemExit) as stopped:
+        builder.main(_tool_arguments(lineage, *_wheel_arguments()))
+
+    assert stopped.value.code == 2
+    assert "HF_TOKEN" in capsys.readouterr().err
+    assert not lineage.output.exists()
+    assert fakes.calls == []

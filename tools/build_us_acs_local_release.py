@@ -2733,7 +2733,9 @@ def _soi_agi_batch(
 
     simulation = Microsimulation(
         dataset=fiscal._dataset_from_frame(
-            part, assert_no_formula_owned_columns=False, period_only=True
+            part,
+            assert_no_formula_owned_columns=False,
+            through_year=fiscal.PERIOD,
         )
     )
     with checked_batch_engine(

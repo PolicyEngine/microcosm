@@ -645,12 +645,15 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Taking the log of the weight caps once per solve, and building the sparse
     # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
     # it again through its attested bytes; no draw or solve changes.
+    # Querying quantile-forest with the QRF's recipient rows sorted by their
+    # feature values, in microcosm.fit.qrf (microcosm#2453), moves it again: the
+    # seed protocol hashes that module's source. No imputed value changes.
     # The SSI screen in ssi_disability_criteria reading policyengine-us's own
     # current-law system (tracker task 6.2 · 3) moves it again: its bytes
     # change, and no draw does.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "e2e5d8c807b2a91a359f243d59aefa4282782b830a3e1f7adb901a9dfc6738b1"
+        == "6240599346f61b3529a76a584a220e3b21d99b1e53898b94ac17ecb72706e5b4"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

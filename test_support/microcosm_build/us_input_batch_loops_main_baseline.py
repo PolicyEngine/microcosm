@@ -145,7 +145,7 @@ def main_aca_source_tax_unit_table_batched(
                 dataset=builder._dataset_from_frame(
                     batch_frame,
                     assert_no_formula_owned_columns=False,
-                    period_only=True,
+                    through_year=builder.PERIOD,
                 )
             )
             batch_tax_unit = builder._aca_source_tax_unit_table_from_simulation(
@@ -219,7 +219,7 @@ def main_medicaid_person_eligibility(
                 dataset=builder._dataset_from_frame(
                     batch_frame,
                     assert_no_formula_owned_columns=False,
-                    period_only=True,
+                    through_year=builder.PERIOD,
                 )
             )
             batch_eligible = (
@@ -308,7 +308,7 @@ def main_ssi_person_uncapped_amount(
                 dataset=builder._dataset_from_frame(
                     batch_frame,
                     assert_no_formula_owned_columns=False,
-                    period_only=True,
+                    through_year=builder.PERIOD,
                 )
             )
             batch_uncapped = calculate(batch_simulation)
@@ -371,7 +371,7 @@ def main_snap_spm_unit_eligibility(
                 dataset=builder._dataset_from_frame(
                     batch_frame,
                     assert_no_formula_owned_columns=False,
-                    period_only=True,
+                    through_year=builder.PERIOD,
                 )
             )
             batch_eligible = (

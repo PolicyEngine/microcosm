@@ -630,6 +630,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # resolves operator roles through support_role_series and treats no one.
         "social_security_erasure_check.py",
         "source_coverage.py",
+        # The source-enrichment tools' end: runs part source_enrichment of
+        # checks.json on a candidate and its certified folder, then verifies,
+        # stages and uploads it. Reads manifests and reports, never a
+        # population or a provenance column.
+        "source_enrichment_publication.py",
         "source_runtime.py",
         # Restamped-fact period correction over compiled target specs
         # (chronicle#117); reads Ledger facts only, no population treatment.
