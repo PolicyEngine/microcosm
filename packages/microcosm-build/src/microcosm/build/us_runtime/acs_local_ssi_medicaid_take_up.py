@@ -82,16 +82,17 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
   children already fall outside the measured (Medicaid-eligible) anchor
   mass, and the ledger has no child/adult split of the Medicaid counts to
   stratify against.
-- **Workers' buy-ins.** ACS persons whose only way into Medicaid is a buy-in
-  for workers with disabilities sign up first, by the donor stage's rule
-  (:func:`~microcosm.build.us_runtime.medicaid_take_up.us_medicaid_buy_in_sign_ups`),
-  against what the donor rows' buy-in sign-ups leave of each state's published
-  buy-in count. Their ``HINS4`` anchors are never thinned. Those signed up
-  count toward the state's residual; the rest stay out of the stage.
 - **Draws** come from seeded blake2b uniforms on the donor stages' streams,
   keyed on ``acs_2024_1yr:SERIALNO:SPORDER``, so a person's draw depends only
   on the build seed and their own record. The HINS4 keep draw has a stream of
   its own.
+- **Workers' buy-ins.** ACS persons whose only way into Medicaid is a buy-in
+  for workers with disabilities sign up first, by the donor stage's rule
+  (:func:`~microcosm.build.us_runtime.medicaid_take_up.us_medicaid_buy_in_sign_ups`),
+  against what the donor rows' buy-in sign-ups leave of the state's published
+  buy-in count. Their ``HINS4`` anchors are never thinned. Those signed up
+  count toward the state's residual; the rest stay out of the stage. A state
+  without a published count keeps the steps above.
 
 The receipt records, per band and state, the count, the donor rows' pooled
 contribution, the residual, the ACS capacity, the ACS assignment, the pooled
