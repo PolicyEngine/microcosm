@@ -542,7 +542,9 @@ def test_soi_counts_a_ptc_only_return_but_not_zero_credit_take_up():
         employment_income_before_lsr=np.zeros(3),
         taxable_interest_income=[200.0, 100.0, 0.0],
     ).with_columns("tax_unit", takes_up_aca_if_eligible=[True, True])
-    sim = Microsimulation(dataset=builder._dataset_from_frame(frame, period_only=True))
+    sim = Microsimulation(
+        dataset=builder._dataset_from_frame(frame, through_year=builder.PERIOD)
+    )
     # Isolate the filing decision from the premium schedule.
     sim.set_input("aca_ptc_before_filing_gate", builder.PERIOD, np.array([500.0, 0.0]))
     np.testing.assert_array_equal(

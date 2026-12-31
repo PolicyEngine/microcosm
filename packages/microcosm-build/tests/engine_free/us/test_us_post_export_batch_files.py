@@ -89,7 +89,7 @@ def _open_scorer(
     Every frame the scorer hands an engine is appended to ``scored_frames``.
     """
 
-    def dataset_from_frame(batch_frame):
+    def dataset_from_frame(batch_frame, *, through_year):
         if scored_frames is not None:
             scored_frames.append(batch_frame)
         return batch_frame

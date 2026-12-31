@@ -5676,7 +5676,7 @@ def _input_batch_engine(batch_frame: Frame, microsimulation_cls=None):
         dataset=_dataset_from_frame(
             batch_frame,
             assert_no_formula_owned_columns=False,
-            period_only=True,
+            through_year=PERIOD,
         )
     )
 
@@ -6994,21 +6994,25 @@ def _dataset_from_frame(
     frame: Frame,
     *,
     assert_no_formula_owned_columns: bool = True,
-    period_only: bool = False,
+    through_year: int,
 ):
-    """The frame as a policyengine-us dataset for ``PERIOD``.
+    """The frame as a policyengine-us dataset for ``PERIOD`` through
+    ``through_year``.
 
-    By default the dataset is the one year, and policyengine-us projects it
-    as a user's load does: it adds an uprated copy of every later year to its
-    last CPI-U year, stores them all, and copies them again into each branch
-    it opens. A read at a later year then gets the engine's own projected
-    inputs; post-export scoring plans keys in later years.
+    Each caller names the last year it reads. The dataset holds ``PERIOD``
+    and policyengine-us's own uprated copy of each later year through
+    ``through_year`` (``us_dataset_through``), which policyengine-us builds
+    in ascending order from the year before, so for a ``through_year`` no
+    later than its last CPI-U year, each year holds what the engine's
+    projection to that last year holds for it. Given one year
+    alone, policyengine-us would add every year to that last one, store them
+    all, and copy them again into each branch it opens. In-build simulations
+    read only ``PERIOD`` (``_calculate_array``, and the December SSI month);
+    post-export scoring reads each pass's keys' years.
 
-    ``period_only`` holds ``PERIOD`` alone (``us_dataset_through``), for an
-    in-build simulation that reads only ``PERIOD`` (``_calculate_array``, and
-    the December SSI month). A later read on that dataset is not refused: the
-    engine carries or uprates leaf inputs itself and reads a stored
-    formula-owned column as its default, so only such a caller may ask.
+    A read after ``through_year`` is not refused: the engine carries or
+    uprates leaf inputs itself and reads a stored formula-owned column as its
+    default, so a caller names the last year it reads.
     """
     if assert_no_formula_owned_columns:
         _assert_no_formula_owned_columns(frame)
@@ -7029,9 +7033,7 @@ def _dataset_from_frame(
         marital_unit=tables["marital_unit"],
         time_period=PERIOD,
     )
-    if not period_only:
-        return dataset
-    return us_dataset_through(dataset, PERIOD)
+    return us_dataset_through(dataset, through_year)
 
 
 def _calculate_array(
@@ -8035,7 +8037,11 @@ class _HouseholdBatchedPostExportScorer:
         """``baseline_plans`` registers consumers' recorded baseline plans by
         name: the first of them opened scores the union of every registered
         plan in one batch-outer pass, and each is served its own keys from it
-        (``_baseline_for``)."""
+        (``_baseline_for``). ``dataset_from_frame`` is called as
+        ``dataset_from_frame(batch_frame, through_year=...)`` for each batch
+        engine, with the last year its pass reads
+        (``_score_post_export_batches``); ``None`` keeps
+        :func:`_post_export_dataset`."""
         self.dataset_path = Path(dataset_path)
         self.maximum_batch_size = maximum_microsim_batch_size
         # The scored bytes are bound to this digest: the loader refuses a file
@@ -8300,10 +8306,10 @@ class _HouseholdBatchedPostExportScorer:
             # full collection frees any held in a cycle.
             collect_pass_garbage()
 
-    def _construct(self, batch_frame: Frame, *, reform_system):
+    def _construct(self, batch_frame: Frame, *, reform_system, through_year: int):
         return _construct_post_export_engine(
             self._microsimulation_cls,
-            self._dataset_from_frame(batch_frame),
+            self._dataset_from_frame(batch_frame, through_year=through_year),
             reform_system=reform_system,
         )
 
@@ -8486,14 +8492,17 @@ def _score_post_export_batches(
     values for a batch come from the same engine construction and the same
     calls in either. Each engine computes the keys in their order (ascending
     periods), refuses the formulas batching would score wrongly, and is
-    released before the next batch is read. ``batched`` says whether the H5
-    has more than one batch, whichever of its batches are scored here.
-    Returns each key's ``(values, weights)`` per batch, in batch order;
-    ``advance(position)`` runs after each batch.
+    released before the next batch is read. Each engine's dataset holds
+    PERIOD through the last year the keys read (``construct``'s
+    ``through_year``). ``batched`` says whether the H5 has more than one
+    batch, whichever of its batches are scored here. Returns each key's
+    ``(values, weights)`` per batch, in batch order; ``advance(position)``
+    runs after each batch.
     """
     watched = _post_export_watched_variables(
         batched=batched, reform=reform_system is not None
     )
+    through_year = max([PERIOD, *(int(period) for _, period, _ in keys)])
     parts: dict[PostExportKey, list[tuple[np.ndarray, np.ndarray]]] = {
         key: [] for key in keys
     }
@@ -8502,7 +8511,9 @@ def _score_post_export_batches(
         # previous batch's frame would stay alive while the next is read.
         batch_frame = batches[position]
         with automatic_gc_suspended():
-            simulation = construct(batch_frame, reform_system=reform_system)
+            simulation = construct(
+                batch_frame, reform_system=reform_system, through_year=through_year
+            )
             # The engine holds its own copy of the batch; the frame read from
             # the batch's file is freed before the next one is read.
             del batch_frame
@@ -8559,14 +8570,24 @@ def _refuse_moved_behavioral_responses(
         )
 
 
-def _post_export_dataset(batch_frame: Frame):
+def _post_export_dataset(batch_frame: Frame, *, through_year: int):
     """The dataset a batch engine scores (``_HouseholdBatchedPostExportScorer``).
 
-    Consumer plans read years after PERIOD (reform validation reaches past
-    2025), so the scorer keeps the engine's projection: it does not ask for
-    PERIOD alone.
+    The pass names the last year its keys read (``_score_post_export_batches``),
+    and the dataset holds PERIOD through that year: reform validation and the
+    reform-coverage check read up to 2027 in the shipped plans. While that
+    year is no later than policyengine-us's last CPI-U year (2036 in
+    policyengine-us 2.180.7), each year the dataset holds equals that year of
+    the projection to the last CPI-U year, which every pass used before.
+    The engine test
+    ``test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projection_does``
+    compares the scored bytes with that projection, and
+    ``test_forward_reads_match_the_reviewed_engine_sources`` lists the
+    policyengine-us formulas that read a later period, by source pattern.
     """
-    return _dataset_from_frame(batch_frame, assert_no_formula_owned_columns=False)
+    return _dataset_from_frame(
+        batch_frame, assert_no_formula_owned_columns=False, through_year=through_year
+    )
 
 
 def _open_post_export_scorer(
@@ -8986,7 +9007,9 @@ class _PostExportWorker:
     one :meth:`score`. ``microsimulation_cls``, ``dataset_from_frame`` and
     ``reform_builder`` are policyengine-us's ``Microsimulation``,
     :func:`_post_export_dataset` and ``build_post_export_reform`` unless the
-    parent passed others (tests do).
+    parent passed others (tests do); ``dataset_from_frame`` is called as
+    ``dataset_from_frame(batch_frame, through_year=...)``, with the last year
+    the pass reads.
     """
 
     def __init__(
@@ -9015,10 +9038,10 @@ class _PostExportWorker:
         self._dataset_from_frame = dataset_from_frame or _post_export_dataset
         self._build_reform = reform_builder or build_post_export_reform
 
-    def _construct(self, batch_frame: Frame, *, reform_system):
+    def _construct(self, batch_frame: Frame, *, reform_system, through_year: int):
         return _construct_post_export_engine(
             self._microsimulation_cls,
-            self._dataset_from_frame(batch_frame),
+            self._dataset_from_frame(batch_frame, through_year=through_year),
             reform_system=reform_system,
         )
 
@@ -9133,7 +9156,8 @@ class _PostExportPooling:
     ``microsimulation_cls``, ``dataset_from_frame`` and ``reform_builder``
     replace, in every worker and for the scorer's own checks, the engine, the
     batch dataset and the reform builder; each must be importable by name in a
-    spawned worker. ``None`` keeps policyengine-us's ``Microsimulation``,
+    spawned worker, and ``dataset_from_frame`` must take ``through_year`` as a
+    keyword (:class:`_PostExportWorker`). ``None`` keeps policyengine-us's ``Microsimulation``,
     :func:`_post_export_dataset` and ``build_post_export_reform``. The plan
     the settings came from is the run's resource plan's
     (``post_export_workers``, tracker task 1.8 · 4), not this class's. (A
@@ -11167,7 +11191,7 @@ def _jct_branch_income_tax(
       calculates them again from the same inputs.
     - No formula draws random numbers (policyengine-core raises from
       ``random()``), and both simulations hold ``PERIOD`` alone
-      (``period_only``), so a kept value is the one a new simulation
+      (``through_year=PERIOD``), so a kept value is the one a new simulation
       calculates. A frame input of the variable (of the shipped reforms, only
       ``health_savings_account_ald``) is replaced by the zeros set here, as
       the replaced construction set the dataset's column to 0.
@@ -11473,7 +11497,7 @@ def _batch_target_columns(
         dataset=_dataset_from_frame(
             batch_frame,
             assert_no_formula_owned_columns=False,
-            period_only=True,
+            through_year=PERIOD,
         )
     )
     try:
