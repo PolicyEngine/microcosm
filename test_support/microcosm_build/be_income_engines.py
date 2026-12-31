@@ -395,12 +395,15 @@ def run_node(row, tables, documents, engines=None):
     return result.receipt
 
 
-def supply(rows, documents, receipt="all_past_pension_age"):
-    """The first four work nodes on in-memory people."""
+def supply(rows, documents, receipt="all_past_pension_age", state=builder.SELF_OFF):
+    """The first four work nodes on in-memory people.
+
+    ``state`` is that of the self-employment step in these documents.
+    """
     tables = people(rows)
     nodes = nodes_by_id(documents)
     for row in (
-        builder.work_flags_node(2025, receipt),
+        builder.work_flags_node(2025, receipt, state=state),
         *(nodes[name] for name in SUPPLY_NODES[1:]),
     ):
         run_node(row, tables, documents)

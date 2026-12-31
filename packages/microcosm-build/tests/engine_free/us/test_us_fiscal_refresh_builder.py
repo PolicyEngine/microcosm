@@ -14,6 +14,7 @@ import sys
 import time
 import weakref
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13775,6 +13776,8 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     )
     datasets = []
     simulations = []
+    branches = []
+    branch_inputs = []
     reform_systems = []
     formula_owned_assertions: list[int] = []
     behavioral_response_checks: list[tuple[object, object, int]] = []
@@ -13802,22 +13805,54 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
             self.reform = reform
             self.tax_benefit_system = tax_benefit_system
             self.cache_invalidations = 0
+            self.branches = {}
+            self.neutralized = None
+            self.calculated: set[str] = set()
             simulations.append(self)
+
+        @contextmanager
+        def temporary_branch(self, name):
+            branch = object.__new__(FakeMicrosimulation)
+            branch.dataset = self.dataset
+            branch.reform = self.reform
+            branch.tax_benefit_system = self.tax_benefit_system
+            branch.cache_invalidations = 0
+            branch.branches = {}
+            branch.neutralized = None
+            branch.calculated = set(self.calculated)
+            branch.parent_branch = self
+            branches.append((name, self, branch))
+            self.branches[name] = branch
+            try:
+                yield branch
+            finally:
+                if self.branches.get(name) is branch:
+                    del self.branches[name]
+
+        def set_input(self, variable, period, value):
+            assert period == builder.PERIOD
+            values = np.asarray(value)
+            branch_inputs.append((variable, values.dtype.str, values.tolist()))
+            self.neutralized = variable
 
         def calculate(self, variable, *, period, **kwargs):
             assert period == builder.PERIOD
             tax_unit_ids = (
                 self.dataset["frame"].table("tax_unit")["tax_unit_id"].to_numpy()
             )
-            # A reform engine computes under the reform its system was built
-            # with, as policyengine-us does when given that system alone.
-            if getattr(self.tax_benefit_system, "reform", None) is not None:
+            # A branch whose reform variable is set to zero computes income
+            # tax under that reform.
+            if self.neutralized is not None:
+                assert self.neutralized == "mock_credit"
                 assert variable == "income_tax"
                 assert kwargs == {}
                 reform_income_tax_by_id = {10: 90.0, 20: 25.0, 30: 40.0}
                 return np.asarray(
                     [reform_income_tax_by_id[id_] for id_ in tax_unit_ids]
                 )
+            if variable == "income_tax":
+                # Income tax calculates the credit on its way.
+                self.calculated.add("mock_credit")
             arrays_by_id = {
                 "income_tax": {10: 100.0, 20: 30.0, 30: 70.0},
                 "taxable_income": {10: 1000.0, 20: 2000.0, 30: 3000.0},
@@ -13830,8 +13865,10 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
 
         def get_holder(self, variable):
             # The batched base pass reads each population-aggregate holder;
-            # this engine never computes one.
-            return SimpleNamespace(get_known_periods=lambda: [])
+            # this engine never computes one. It holds the credit once it has
+            # calculated income tax.
+            periods = [str(builder.PERIOD)] if variable in self.calculated else []
+            return SimpleNamespace(get_known_periods=lambda: list(periods))
 
         def _invalidate_all_caches(self):
             self.cache_invalidations += 1
@@ -13839,27 +13876,13 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     def fake_dataset_from_frame(
         frame_arg,
         *,
-        zero_variables=(),
-        system=None,
         assert_no_formula_owned_columns=True,
         period_only=False,
     ):
-        # The base simulation and the reform read PERIOD alone.
+        # The batch simulation reads PERIOD alone.
         assert period_only
-        datasets.append(
-            (
-                frame_arg,
-                tuple(zero_variables),
-                system,
-                assert_no_formula_owned_columns,
-            )
-        )
-        return {"frame": frame_arg, "zero_variables": tuple(zero_variables)}
-
-    def fake_make_zero_variable_reform(system, variable_name):
-        assert isinstance(system, FakeSystem)
-        assert variable_name == "mock_credit"
-        return object()
+        datasets.append((frame_arg, assert_no_formula_owned_columns))
+        return {"frame": frame_arg}
 
     def fake_assert_no_formula_owned_columns(frame_arg):
         formula_owned_assertions.append(frame_arg.n("household"))
@@ -13884,9 +13907,6 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
         fake_assert_no_formula_owned_columns,
     )
     monkeypatch.setattr(builder, "_dataset_from_frame", fake_dataset_from_frame)
-    monkeypatch.setattr(
-        builder, "_make_zero_variable_reform", fake_make_zero_variable_reform
-    )
     monkeypatch.setattr(
         builder,
         "_moved_behavioral_response_parameters",
@@ -13936,39 +13956,36 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     assert dropped["target_materialization_cache"]["writes"] == 1
     assert len(list(tmp_path.glob("*.json"))) == 1
     assert len(list(tmp_path.glob("*.npy"))) == 1
-    # The base simulation runs over the same one-household batches as the
-    # reform family, so both build one dataset per household.
-    assert [dataset[1] for dataset in datasets] == [
-        (),
-        (),
-        ("mock_credit",),
-        ("mock_credit",),
+    # One simulation, with one dataset, per one-household batch; the reform
+    # runs in a branch of each, which sets the credit to zero for each of
+    # the batch's tax units (two in household 1, one in household 2).
+    assert [dataset[0].n("household") for dataset in datasets] == [1, 1]
+    assert [dataset[1] for dataset in datasets] == [False, False]
+    assert formula_owned_assertions == [2]
+    assert len(simulations) == 2
+    assert [(name, parent) for name, parent, _ in branches] == [
+        ("jct_jct_mock_tax_expenditure", simulations[0]),
+        ("jct_jct_mock_tax_expenditure", simulations[1]),
     ]
-    assert [dataset[0].n("household") for dataset in datasets] == [1, 1, 1, 1]
-    assert [dataset[3] for dataset in datasets] == [False, False, False, False]
-    assert formula_owned_assertions == [2, 2]
-    assert len(simulations) == 4
-    # microcosm#456: one reform system per target family (the metadata system
-    # plus one family system), shared by every batch simulation of the family
-    # — not one engine build per batch.
-    assert len(reform_systems) == 2
-    assert [system.reform is not None for system in reform_systems] == [False, True]
+    assert branch_inputs == [
+        ("mock_credit", "<f8", [0.0, 0.0]),
+        ("mock_credit", "<f8", [0.0]),
+    ]
+    # No reform system: the metadata system alone, and each engine is given
+    # neither a system nor ``reform=``.
+    assert len(reform_systems) == 1
+    assert reform_systems[0].reform is None
     assert [simulation.tax_benefit_system for simulation in simulations] == [
         None,
         None,
-        reform_systems[1],
-        reform_systems[1],
     ]
-    # Each reform batch engine gets the family system alone, not ``reform=``
-    # as well, which would make policyengine-us clone that system per batch.
-    assert [simulation.reform for simulation in simulations] == [None] * 4
-    assert behavioral_response_checks == [
-        (reform_systems[1], shared_baseline_system, builder.PERIOD)
-    ]
-    # Each simulation was released (dataset reference severed), not merely
-    # cache-invalidated.
-    assert [simulation.dataset for simulation in simulations] == [None] * 4
-    assert [simulation.cache_invalidations for simulation in simulations] == [0] * 4
+    assert [simulation.reform for simulation in simulations] == [None] * 2
+    assert behavioral_response_checks == []
+    # Each simulation and branch was released (dataset reference severed),
+    # not merely cache-invalidated.
+    assert [simulation.dataset for simulation in simulations] == [None] * 2
+    assert [branch.dataset for _, _, branch in branches] == [None] * 2
+    assert [simulation.cache_invalidations for simulation in simulations] == [0] * 2
     assert dropped["target_materialization_batching"]["batches"] == 2
     assert (
         dropped["target_materialization_batching"]["jct_reform_families_simulated"] == 1
@@ -13993,29 +14010,18 @@ def test_jct_materialization_collapses_reform_tax_units_and_clears_caches(
     assert dropped_again["target_materialization_cache"]["hits"] == 1
     assert dropped_again["target_materialization_cache"]["misses"] == 0
     assert dropped_again["target_materialization_cache"]["writes"] == 0
-    assert [dataset[1] for dataset in datasets] == [
-        (),
-        (),
-        ("mock_credit",),
-        ("mock_credit",),
-        (),
-        (),
-    ]
-    assert [dataset[0].n("household") for dataset in datasets] == [1] * 6
-    assert [dataset[3] for dataset in datasets] == [False] * 6
-    assert formula_owned_assertions == [2, 2, 2]
-    assert len(simulations) == 6
-    # The cache hit skips reform materialization entirely, so the second run
-    # adds only its metadata system — no new family system is built.
-    assert len(reform_systems) == 3
-    assert [system.reform is not None for system in reform_systems] == [
-        False,
-        True,
-        False,
-    ]
-    assert len(behavioral_response_checks) == 1
-    assert [simulation.dataset for simulation in simulations] == [None] * 6
-    assert [simulation.cache_invalidations for simulation in simulations] == [0] * 6
+    assert [dataset[0].n("household") for dataset in datasets] == [1] * 4
+    assert [dataset[1] for dataset in datasets] == [False] * 4
+    assert formula_owned_assertions == [2, 2]
+    assert len(simulations) == 4
+    # The cache hit makes no branch, and the second run adds only its
+    # metadata system.
+    assert len(branches) == 2
+    assert len(reform_systems) == 2
+    assert [system.reform for system in reform_systems] == [None, None]
+    assert behavioral_response_checks == []
+    assert [simulation.dataset for simulation in simulations] == [None] * 4
+    assert [simulation.cache_invalidations for simulation in simulations] == [0] * 4
     assert (
         dropped_again["target_materialization_batching"][
             "jct_reform_families_simulated"
@@ -14048,10 +14054,12 @@ def test_target_materialization_cache_rejects_value_hash_mismatch(tmp_path) -> N
 
 
 def test_target_materialization_cache_rejects_pre_557_identities(tmp_path) -> None:
-    """Schema-2 and pre-preservation materializer vectors cannot serve."""
+    """Vectors of schema 3 and earlier (schema 3 held the reform vectors of
+    the per-reform simulations before 6.2 · 1) and pre-preservation
+    materializer vectors cannot serve."""
 
     builder = _load_builder_module()
-    assert builder.TARGET_MATERIALIZATION_CACHE_SCHEMA_VERSION == 3
+    assert builder.TARGET_MATERIALIZATION_CACHE_SCHEMA_VERSION == 4
     reform_spec = SimpleNamespace(
         measure="jct_mock_tax_expenditure",
         neutralized_variable="mock_credit",
@@ -14065,7 +14073,7 @@ def test_target_materialization_cache_rejects_pre_557_identities(tmp_path) -> No
         n_households=2,
     )
 
-    for stale_schema in (2, 1):
+    for stale_schema in (3, 2, 1):
         stale_identity = {
             **current_identity,
             "schema_version": stale_schema,
@@ -19461,10 +19469,10 @@ def _install_multi_reform_fakes(
 
     ``reforms`` is a tuple of ``(measure, neutralized_variable)`` pairs.
     ``reform_income_tax_by_id`` maps ``neutralized_variable -> {tax_unit_id: tax}``.
-    Every real reform simulation appends its ``neutralized_variable`` to
-    ``reform_sim_calls``; if the resulting call count equals ``raise_on_call`` the
-    fake raises ``_ReformKillError`` before returning (simulating a kill while that
-    reform is being materialized, so it is never cached).
+    Each reform's branch of a batch simulation appends its
+    ``neutralized_variable`` to ``reform_sim_calls``; if the resulting call count
+    equals ``raise_on_call`` the fake raises ``_ReformKillError`` before the branch
+    computes (simulating a kill while that batch is being compiled).
     """
     reform_specs = tuple(
         SimpleNamespace(measure=measure, neutralized_variable=variable)
@@ -19495,19 +19503,47 @@ def _install_multi_reform_fakes(
             self.reform = reform
             self.tax_benefit_system = tax_benefit_system
             self.cache_invalidations = 0
+            self.branches = {}
+            self.neutralized = None
+            self.calculated: set[str] = set()
+
+        @contextmanager
+        def temporary_branch(self, name):
+            branch = object.__new__(FakeMicrosimulation)
+            branch.dataset = self.dataset
+            branch.reform = self.reform
+            branch.tax_benefit_system = self.tax_benefit_system
+            branch.cache_invalidations = 0
+            branch.branches = {}
+            branch.neutralized = None
+            branch.calculated = set(self.calculated)
+            branch.parent_branch = self
+            self.branches[name] = branch
+            try:
+                yield branch
+            finally:
+                if self.branches.get(name) is branch:
+                    del self.branches[name]
+
+        def set_input(self, variable, period, value):
+            assert period == builder.PERIOD
+            assert not np.any(value)
+            self.neutralized = variable
 
         def calculate(self, variable, *, period, **kwargs):
             assert period == builder.PERIOD
             tax_unit_ids = (
                 self.dataset["frame"].table("tax_unit")["tax_unit_id"].to_numpy()
             )
-            # A reform engine computes under the reform its system was built
-            # with, as policyengine-us does when given that system alone.
-            policy_reform = getattr(self.tax_benefit_system, "reform", None)
-            if policy_reform is not None:
+            # A branch whose reform variable is set to zero computes income
+            # tax under that reform.
+            if self.neutralized is not None:
                 assert variable == "income_tax"
-                lookup = reform_income_tax_by_id[policy_reform]
+                lookup = reform_income_tax_by_id[self.neutralized]
                 return np.asarray([lookup[id_] for id_ in tax_unit_ids])
+            if variable == "income_tax":
+                # Income tax calculates each reform's credit on its way.
+                self.calculated.update(variable for _, variable in reforms)
             arrays_by_id = {
                 "income_tax": base_income_tax_by_id,
                 "taxable_income": {10: 1000.0, 20: 2000.0, 30: 3000.0},
@@ -19520,7 +19556,8 @@ def _install_multi_reform_fakes(
         def get_holder(self, variable):
             # The batched base pass reads each population-aggregate holder;
             # this engine never computes one.
-            return SimpleNamespace(get_known_periods=lambda: [])
+            periods = [str(builder.PERIOD)] if variable in self.calculated else []
+            return SimpleNamespace(get_known_periods=lambda: list(periods))
 
         def _invalidate_all_caches(self):
             self.cache_invalidations += 1
@@ -19528,17 +19565,10 @@ def _install_multi_reform_fakes(
     def fake_dataset_from_frame(
         frame_arg,
         *,
-        zero_variables=(),
-        system=None,
         assert_no_formula_owned_columns=True,
         period_only=False,
     ):
-        return {"frame": frame_arg, "zero_variables": tuple(zero_variables)}
-
-    def fake_make_zero_variable_reform(system, variable_name):
-        # The loop passes the neutralized variable straight through; the fake sim
-        # keys its reform result off this value.
-        return variable_name
+        return {"frame": frame_arg}
 
     monkeypatch.setitem(
         sys.modules,
@@ -19554,32 +19584,27 @@ def _install_multi_reform_fakes(
         lambda frame_arg: None,
     )
     monkeypatch.setattr(builder, "_dataset_from_frame", fake_dataset_from_frame)
-    monkeypatch.setattr(
-        builder, "_make_zero_variable_reform", fake_make_zero_variable_reform
-    )
-    # No fake reform moves a behavioral-response parameter.
-    monkeypatch.setattr(
-        builder,
-        "_moved_behavioral_response_parameters",
-        lambda reform_system, baseline_system, period: [],
-    )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", reform_specs)
     monkeypatch.setattr(builder, "SOI_VARIABLE_MAP", {})
 
-    real_reform_household_income_tax = builder._reform_household_income_tax
+    real_jct_branch_income_tax = builder._jct_branch_income_tax
 
-    def counting_reform_household_income_tax(*, reform_spec, **kwargs):
+    def counting_jct_branch_income_tax(
+        simulation, batch_frame, *, reform_spec, **kwargs
+    ):
         reform_sim_calls.append(reform_spec.neutralized_variable)
         if raise_on_call is not None and len(reform_sim_calls) == raise_on_call:
             raise _ReformKillError(
                 f"killed while materializing {reform_spec.measure!r}"
             )
-        return real_reform_household_income_tax(reform_spec=reform_spec, **kwargs)
+        return real_jct_branch_income_tax(
+            simulation, batch_frame, reform_spec=reform_spec, **kwargs
+        )
 
     monkeypatch.setattr(
         builder,
-        "_reform_household_income_tax",
-        counting_reform_household_income_tax,
+        "_jct_branch_income_tax",
+        counting_jct_branch_income_tax,
     )
 
     targets = tuple(
@@ -19611,7 +19636,7 @@ def _base_cache_context(builder):
     }
 
 
-def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
+def test__given_kill_before_the_last_batch__then_no_reform_is_cached(
     monkeypatch,
     tmp_path,
 ) -> None:
@@ -19629,8 +19654,9 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
     context = _base_cache_context(builder)
     frame = _multi_reform_frame(builder)
 
-    # First pass: die while materializing the 3rd reform. Reforms 1 and 2 complete
-    # and are written to the durable cache; reform 3 never is.
+    # First pass: die in the second (last) batch, at its first reform's branch.
+    # Every reform's values are written to the cache only once the last batch
+    # is placed, so none is written.
     first_calls: list[str] = []
     _, targets = _install_multi_reform_fakes(
         builder,
@@ -19638,7 +19664,7 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
         reforms=reforms,
         reform_income_tax_by_id=reform_income_tax_by_id,
         reform_sim_calls=first_calls,
-        raise_on_call=3,
+        raise_on_call=4,
     )
     with pytest.raises(_ReformKillError):
         builder._materialize_target_frame_and_rows(
@@ -19648,14 +19674,14 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
             target_materialization_cache_dir=tmp_path,
             target_materialization_cache_context=context,
         )
-    # Exactly three reform sims were attempted (1, 2 succeeded; 3 raised).
-    assert first_calls == ["credit_a", "credit_b", "credit_c"]
-    # Two durable cache entries exist on disk (reforms 1 and 2 only).
-    assert len(list(tmp_path.glob("*.npy"))) == 2
-    assert len(list(tmp_path.glob("*.json"))) == 2
+    # The first batch made a branch for each reform; the second raised at its
+    # first.
+    assert first_calls == ["credit_a", "credit_b", "credit_c", "credit_a"]
+    assert list(tmp_path.glob("*.npy")) == []
+    assert list(tmp_path.glob("*.json")) == []
 
-    # Restart: same inputs, no kill. Reforms 1 and 2 must load from cache; only
-    # reform 3 recomputes.
+    # Restart: same inputs, no kill. Every reform is computed again, in every
+    # batch, and written to the cache.
     second_calls: list[str] = []
     _install_multi_reform_fakes(
         builder,
@@ -19675,12 +19701,12 @@ def test__given_kill_after_two_reforms__then_restart_only_recomputes_the_third(
         )
     )
 
-    # ONLY the third reform recomputed on restart.
-    assert second_calls == ["credit_c"]
+    assert second_calls == ["credit_a", "credit_b", "credit_c"] * 2
     stats = compilation["target_materialization_cache"]
-    assert stats["hits"] == 2
-    assert stats["misses"] == 1
-    assert stats["writes"] == 1
+    assert stats["hits"] == 0
+    assert stats["misses"] == 3
+    assert stats["writes"] == 3
+    assert len(list(tmp_path.glob("*.npy"))) == 3
 
     # Results are correct for all three reforms (reform_income_tax - base).
     household = _household_with_target_rows(target_frame, target_rows)
@@ -19722,7 +19748,7 @@ def test__given_changed_reform_vector__then_stale_checkpoint_is_not_reused(
         target_materialization_cache_dir=tmp_path,
         target_materialization_cache_context=context,
     )
-    assert calls_one == ["credit_a"]
+    assert calls_one == ["credit_a"] * 2
 
     # Now the SAME measure name but a DIFFERENT neutralized variable (the reform
     # vector changed). The old entry must NOT be reused: a different vector means a
@@ -19747,7 +19773,7 @@ def test__given_changed_reform_vector__then_stale_checkpoint_is_not_reused(
         )
     )
     # It recomputed rather than reusing the stale entry.
-    assert calls_two == ["credit_a_v2"]
+    assert calls_two == ["credit_a_v2"] * 2
     assert compilation["target_materialization_cache"]["misses"] == 1
     assert compilation["target_materialization_cache"]["hits"] == 0
     household = _household_with_target_rows(target_frame, target_rows)
@@ -19792,7 +19818,7 @@ def test__given_changed_frame_identity__then_stale_checkpoint_is_not_reused(
         target_materialization_cache_dir=tmp_path,
         target_materialization_cache_context=context_a,
     )
-    assert calls_a == ["credit_a"]
+    assert calls_a == ["credit_a"] * 2
 
     # A different base H5, measured LKWEEKS source, or complete target-frame
     # materializer identity must not share vectors at the same record count.
@@ -19814,7 +19840,7 @@ def test__given_changed_frame_identity__then_stale_checkpoint_is_not_reused(
         target_materialization_cache_dir=tmp_path,
         target_materialization_cache_context=context_b,
     )
-    assert calls_b == ["credit_a"]
+    assert calls_b == ["credit_a"] * 2
     assert compilation["target_materialization_cache"]["misses"] == 1
     assert compilation["target_materialization_cache"]["hits"] == 0
 
@@ -19847,7 +19873,7 @@ def test__given_only_build_commit_changed__then_reform_cache_is_reused(
         target_materialization_cache_dir=tmp_path,
         target_materialization_cache_context=context_a,
     )
-    assert calls_a == ["credit_a"]
+    assert calls_a == ["credit_a"] * 2
 
     # Only build_commit changes. The full materializer identity remains equal,
     # so the reform must load from cache.

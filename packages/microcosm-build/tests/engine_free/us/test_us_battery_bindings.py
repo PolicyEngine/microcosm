@@ -238,14 +238,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # not switched, once every US tool decides its part (2.1 · 3).
         # Moved by 2.1 · 5: finalize's calibration and consumer-readiness
         # entries, and the district ESS entry's notes.
+        # Moved by 3.1 · 8: the five diagnostic entries and stages of the
+        # donor's inherited limitations.
         "gates_manifest_sha256": (
-            "da39da1d28e338ed07498e826750168c5be7404fce7e06ff77934cbac7db36d7"
+            "179cdfbc174c9939cc9e33ddec36b4bc63ca672bc14bb8b985abd4ad74938c66"
         ),
         "policy_sha256": (
-            "87db385a1bd316ecf8965a79d02c8c41856d82fbe5ef13ed8f1c4577422d0c22"
+            "e9060cfd0c0ab182e31b1c9de8d8a3097f3dfb61710317fd6c13087574fc6af5"
         ),
         "spec_fingerprint": (
-            "24108842fb6a3a56061af9b71609863b51c52b807593328525c9e2b930cc5816"
+            "aea57dedd5e546c2c005833d1cef486f570a2c1f154e50b51033c73286ee549d"
         ),
     },
 }
@@ -277,6 +279,10 @@ CHECK_FILE_ONLY_THRESHOLDS: dict[str, frozenset[str]] = {
         }
     ),
     "us_local_snap_take_up_signal": frozenset({"residual_relative_tolerance"}),
+    # The donor-limitation thresholds (3.1 · 8).
+    "us_donor_miscellaneous_loss_returns": frozenset({"loss_return_ratio_ceiling"}),
+    "us_donor_tip_return_count": frozenset({"relative_shortfall_tolerance"}),
+    "us_donor_social_security_erasure": frozenset({"aged_receipt_share_floor"}),
 }
 
 #: The arguments each tool's parser needs to report its defaults.

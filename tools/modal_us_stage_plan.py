@@ -48,6 +48,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from itertools import zip_longest
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import TypedDict
 from urllib.parse import urlsplit
 
@@ -840,6 +841,9 @@ def _acs_local_release_argv(
         ]
     if "donor_snap_take_up" in plan.inputs:
         argv += ["--donor-snap-take-up", input_paths["donor_snap_take_up"]]
+    for name, flag in ACS_LOCAL_DONOR_INPUT_FLAGS.items():
+        if name in plan.inputs:
+            argv += [flag, input_paths[name]]
     if "county_facts" in plan.inputs:
         argv += [
             "--county-facts",
@@ -854,7 +858,11 @@ def _acs_local_release_argv(
         str(state / ACS_LOCAL_RELEASE_ARTIFACT),
     ]
     if plan.stage in {"package", "all"}:
-        argv += ["--out", str(state / "out")]
+        # A Modal run's package step stages nothing (tracker task 3.1 · 9):
+        # the container holds no Hugging Face credential, and the build is
+        # verified, staged and uploaded from a build machine
+        # (docs/us-modal-stage-runbook.md).
+        argv += ["--out", str(state / "out"), "--no-staging"]
     return argv
 
 
@@ -865,6 +873,20 @@ _ACS_BASE_INPUTS = ("staging_h5", "staging_summary", "ladder")
 # the build program refuses a county materialize without it, and the check
 # runs that program's parser.
 _ACS_MATERIALIZE_INPUTS = (*_ACS_BASE_INPUTS, "feed", "donor_snap_take_up")
+#: The national donor's files, which materialize reads to measure the
+#: limitations a release inherits from it (tracker task 3.1 · 8), and the flag
+#: each reaches the program as. Staging records its own container's paths,
+#: so a Modal materialize has the files only as inputs. Each is optional: a
+#: limitation whose figures need a file left out stays in the release's
+#: register as not measured.
+ACS_LOCAL_DONOR_INPUT_FLAGS = MappingProxyType(
+    {
+        "donor_h5": "--donor-h5",
+        "donor_release_manifest": "--donor-release-manifest",
+        "donor_build_manifest": "--donor-build-manifest",
+        "donor_calibration_diagnostics": "--donor-calibration-diagnostics",
+    }
+)
 #: What materialize leaves for every later stage: the digests it built from.
 ACS_RUN_IDENTITY = StateFile("checkpoints/run_identity.json", "materialize")
 US_ACS_LOCAL_RELEASE = ToolSpec(
@@ -877,6 +899,7 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         "ladder",
         "donor_snap_take_up",
         "county_facts",
+        *ACS_LOCAL_DONOR_INPUT_FLAGS,
     ),
     stages={
         "materialize": StageSpec("materialize", LONG, _ACS_MATERIALIZE_INPUTS),
@@ -938,6 +961,7 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
             "--feed",
             "--feed-sha256",
             "--donor-snap-take-up",
+            *ACS_LOCAL_DONOR_INPUT_FLAGS.values(),
             "--county-facts",
             "--county-facts-sha256",
             "--ladder",
@@ -954,6 +978,8 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
             # The mode of the tool's checks. The runner never passes it, so
             # every step of a Modal run stops where its checks block.
             "--checks",
+            # The runner passes it to package and all.
+            "--no-staging",
         }
     ),
     argv_builder=_acs_local_release_argv,

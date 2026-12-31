@@ -121,7 +121,9 @@ def _run_acs_release(
     module = _acs_release()
     ran: list[str] = []
     # sample_fraction: the parser's default, a full-size run; the staging
-    # file has no summary, so no household cap.
+    # file has no summary, so no household cap. no_staging and out: package
+    # stages no run of its own here, and its stand-in writes no package result
+    # for the staging record (test_us_acs_local_release_tool tests both).
     args = SimpleNamespace(
         stages=list(stages),
         checkpoint_dir=tmp_path / "checkpoints",
@@ -129,6 +131,8 @@ def _run_acs_release(
         sample_fraction=1.0,
         staging_h5=tmp_path / "staging.h5",
         staging_summary=None,
+        no_staging=True,
+        out=tmp_path / "out",
     )
     monkeypatch.setattr(module, "_parse_args", lambda argv: args)
     for stage in ACS_RELEASE_STAGES:

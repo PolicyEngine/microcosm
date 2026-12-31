@@ -265,7 +265,6 @@ def test_pooled_target_compilation_shares_the_base_tables(
     _install_fake_engine(
         builder, monkeypatch, reform_specs=POOLED_REFORMS, **fake_options()
     )
-    monkeypatch.setattr(builder, "REFORM_UNIT_BATCHES", 2)
     pooling = builder._TargetCompilationPooling(
         tmp_path / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY,
         environment={_POOL_WORKERS_VARIABLE: "1"},

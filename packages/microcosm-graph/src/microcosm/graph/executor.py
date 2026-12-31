@@ -435,133 +435,132 @@ def _update_array(digest: hashlib._Hash, values: object) -> None:
         for value in array.ravel(order="C"):
             _update_scalar(digest, value)
     else:
-        digest.update(np.ascontiguousarray(array).tobytes())
+        digest.update(_memory_bytes(np.ascontiguousarray(array)))
 
 
-def _framed(payloads: np.ndarray) -> bytes:
-    """Frame equal-width payload rows exactly as ``_update_scalar`` frames one."""
-
-    rows, width = payloads.shape
-    prefix = np.frombuffer(
-        np.full(rows, width, dtype="<u8").tobytes(), dtype=np.uint8
-    ).reshape(rows, 8)
-    return np.concatenate([prefix, payloads], axis=1).tobytes()
+#: Values in each contiguous piece a strided column is copied into while
+#: ``_update_memory`` hashes it: 8 MiB of float64.
+_STRIDED_PIECE_VALUES = 2**20
 
 
-def _object_stream(series: pd.Series) -> bytes | None:
-    """The bytes ``_update_array`` writes for this column's object projection.
+def _update_framed(digest: hashlib._Hash, payload: bytes) -> None:
+    """Add ``payload`` after its length, as 8 bytes, little-endian."""
 
-    ``to_numpy(dtype=object)`` boxes a plain numpy column into one Python object
-    per value, and ``_update_scalar`` then frames each box.  For the three kinds
-    that dominate a survey frame the boxed value is always the same exact type,
-    so the whole framed stream is a pure function of the column's bytes and can
-    be built at C speed.  Byte-for-byte identical output is the contract; any
-    column this cannot reproduce exactly returns None and takes the loop.
+    digest.update(len(payload).to_bytes(8, "little"))
+    digest.update(payload)
+
+
+def _memory_bytes(array: np.ndarray) -> memoryview:
+    """The bytes a C-contiguous array stores, without copying them.
+
+    ``memoryview`` refuses ``datetime64`` and ``timedelta64`` arrays, so those
+    are read through a ``uint8`` view of the same memory.
     """
 
-    dtype = series.dtype
-    if not isinstance(dtype, np.dtype) or dtype.kind not in "fiub":
-        return None
-    values = np.ascontiguousarray(series.to_numpy(copy=False))
-    if values.ndim != 1 or values.dtype != dtype:
-        return None
-    rows = values.shape[0]
-    if rows == 0:
-        return b""
-    if dtype.kind == "b":
-        # bool -> b"b1" / b"b0"; np.bool_ boxes to bool, checked before int.
-        payloads = np.empty((rows, 2), dtype=np.uint8)
-        payloads[:, 0] = ord("b")
-        payloads[:, 1] = np.where(values, ord("1"), ord("0"))
-        return _framed(payloads)
-    if dtype.kind == "f":
-        # Every float width boxes to an exact Python float, which packs to the
-        # same eight native-order IEEE-754 bytes as the float64 cast, NaN
-        # payload, signed zero and infinities included. The cast is to
-        # `np.float64`, whose byte order is the host's, because the loop this
-        # replaces packs `np.asarray([value], dtype=np.float64).tobytes()`: an
-        # explicit `<f8` would agree with it on every little-endian host and
-        # disagree on any other. The length prefixes stay explicitly
-        # little-endian, because the loop writes them with
-        # `int.to_bytes(8, "little")`.
-        wide = np.ascontiguousarray(values, dtype=np.float64)
-        payloads = np.empty((rows, 9), dtype=np.uint8)
-        payloads[:, 0] = ord("f")
-        payloads[:, 1:] = np.frombuffer(wide.tobytes(), dtype=np.uint8).reshape(rows, 8)
-        return _framed(payloads)
-    # Signed and unsigned integers box to Python ints, whose decimal rendering
-    # numpy reproduces exactly; payload width therefore varies per value.
-    text = values.astype("S")
-    width = text.dtype.itemsize
-    raw = np.frombuffer(text.tobytes(), dtype=np.uint8).reshape(rows, width)
-    filled = raw != 0  # 'S' pads the short renderings on the right with NUL
-    # The cast is the last step, not the first: a ufunc result carries the
-    # host's byte order whatever its operands carried, so casting the sum and
-    # then adding the type byte's length would emit big-endian prefixes on a
-    # big-endian host, while the loop this reproduces writes them with
-    # `int.to_bytes(8, "little")`. Casting the finished length pins the order.
-    lengths = (filled.sum(axis=1) + 1).astype("<u8")
-    block = np.empty((rows, 9 + width), dtype=np.uint8)
-    block[:, :8] = np.frombuffer(lengths.tobytes(), dtype=np.uint8).reshape(rows, 8)
-    block[:, 8] = ord("i")
-    block[:, 9:] = raw
-    keep = np.ones((rows, 9 + width), dtype=bool)
-    keep[:, 9:] = filled
-    return block[keep].tobytes()
+    if array.dtype.kind in "mM":
+        array = array.view(np.uint8)
+    return memoryview(array).cast("B")
+
+
+def _update_memory(digest: hashlib._Hash, array: np.ndarray) -> None:
+    """Add the bytes a NumPy array stores, in C order, whatever its layout.
+
+    A C-contiguous array is hashed where it lies. A strided one is copied in
+    contiguous pieces of at most ``_STRIDED_PIECE_VALUES`` values, so it adds
+    the same bytes as its contiguous copy without holding a second copy of the
+    whole column.
+    """
+
+    if array.flags.c_contiguous:
+        digest.update(_memory_bytes(array))
+        return
+    for start in range(0, len(array), _STRIDED_PIECE_VALUES):
+        # No name holds the piece, so it is freed before the next one is made.
+        digest.update(
+            _memory_bytes(
+                np.ascontiguousarray(array[start : start + _STRIDED_PIECE_VALUES])
+            )
+        )
+
+
+def _update_dtype(digest: hashlib._Hash, dtype: object) -> None:
+    """Add a column's dtype: its ``repr``, or a categorical's parts.
+
+    A dtype's ``repr`` names what its ``str`` leaves out, such as a
+    ``StringDtype``'s storage. A categorical dtype's ``repr`` is pandas
+    display text instead, which wraps at ``display.width`` and leaves out
+    categories past ``display.max_seq_items``, so a kernel that sets either
+    option would change it. That dtype adds whether it is ordered, its
+    categories' dtype and every category.
+    """
+
+    if isinstance(dtype, pd.CategoricalDtype):
+        _update_framed(digest, f"category ordered={dtype.ordered}".encode())
+        if dtype.categories is not None:
+            _update_framed(digest, repr(dtype.categories.dtype).encode("utf-8"))
+            _update_array(digest, dtype.categories.to_numpy(copy=False))
+        return
+    _update_framed(digest, repr(dtype).encode("utf-8"))
 
 
 def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
-    digest.update(str(series.dtype).encode("utf-8"))
-    digest.update(b"\0")
+    """Add one column's dtype, its length and its values, but not its index.
+
+    ``_update_dtype`` adds the dtype. A column of a NumPy dtype other than
+    object adds the memory it stores, and a masked column (``Int64``,
+    ``boolean``, ``Float64``) the memories of its values and its mask, so a
+    NaN's payload, the sign of a zero, a value under a null and a bool byte
+    other than 0 or 1 all enter; for these the dtype and the length fix how
+    many bytes follow. Every other column (object, string, categorical, a
+    datetime with a time zone) adds its values one at a time through
+    ``_update_scalar``, which writes each value after its own length.
+    ``_context_digest`` adds each table's index once, before its columns.
+    """
+
+    _update_dtype(digest, series.dtype)
+    digest.update(len(series).to_bytes(8, "little"))
     extension = series.array
     data = getattr(extension, "_data", None)
     mask = getattr(extension, "_mask", None)
     if isinstance(data, np.ndarray) and isinstance(mask, np.ndarray):
-        _update_array(digest, data)
-        _update_array(digest, mask)
+        _update_memory(digest, data)
+        _update_memory(digest, mask)
+    elif isinstance(series.dtype, np.dtype) and not series.dtype.hasobject:
+        _update_memory(digest, series.to_numpy(copy=False))
     else:
-        stream = _object_stream(series)
-        if stream is None:
-            _update_array(digest, series.to_numpy(dtype=object, copy=False))
-        else:
-            # The header the object projection would have written: its dtype is
-            # "object" and its shape is the column's own one-dimensional shape.
-            digest.update(b"object\0")
-            digest.update(f"({len(series)},)".encode("ascii"))
-            digest.update(b"\0")
-            digest.update(stream)
-    _update_array(digest, series.index.to_numpy(copy=False))
-
-
-def _update_bool_bytes(digest: hashlib._Hash, series: pd.Series) -> None:
-    """Add a NumPy bool column's stored bytes, which its value stream loses.
-
-    ``_update_series`` boxes each value, so every non-zero byte reads as
-    ``True``. A kernel input shares the population's memory (amendment 31),
-    and ``np.add.at`` through a ``uint8`` view of it can store a 2 that the
-    value stream would not see.
-    """
-
-    if series.dtype == np.bool_:
-        digest.update(np.ascontiguousarray(series.to_numpy()).view(np.uint8).tobytes())
+        _update_array(digest, series.to_numpy(dtype=object, copy=False))
 
 
 def _context_digest(context: KernelContext) -> bytes:
-    digest = hashlib.sha256(b"microcosm-graph/kernel-context/1\0")
+    """Hash a kernel's input data, to compare before and after its run.
+
+    The digest covers the context's tables, weights, strata, artifacts, frame
+    metadata, frame column order and frame mass log; not its node, params,
+    random generator, source paths, tolerances or numeric scopes. A kernel
+    input shares the population's memory (amendment 31), and ``np.add.at``
+    writes even into a read-only array, so the executor compares this digest
+    before and after each step's ``run`` and refuses the step when they
+    differ. Each entity name and column name is added after its length, each
+    table's column count and row index before its columns, and each column
+    through ``_update_series``.
+    """
+
+    digest = hashlib.sha256(b"microcosm-graph/kernel-context/2\0")
     for entity in sorted(context.tables):
         table = context.tables[entity]
-        digest.update(entity.encode("utf-8") + b"\0")
+        _update_framed(digest, entity.encode("utf-8"))
+        digest.update(len(table.columns).to_bytes(8, "little"))
+        _update_array(digest, table.index.to_numpy(copy=False))
         for column in table.columns:
-            digest.update(str(column).encode("utf-8") + b"\0")
+            _update_framed(digest, str(column).encode("utf-8"))
             _update_series(digest, table[column])
-            _update_bool_bytes(digest, table[column])
     for entity in sorted(context.weights):
         weights = context.weights[entity]
         digest.update(entity.encode("utf-8") + b"\0")
         digest.update(weights.kind.value.encode("ascii") + b"\0")
         _update_array(digest, weights.values)
+    _update_array(digest, context.strata.index.to_numpy(copy=False))
     _update_series(digest, context.strata)
-    _update_bool_bytes(digest, context.strata)
     for name, value in sorted(context.artifacts.items()):
         digest.update(
             canonical_json(
