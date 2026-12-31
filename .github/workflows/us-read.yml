@@ -1,0 +1,21 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [outputs, regions, reforms, charts, repro, years]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: astral-sh/setup-uv@v6
+      - run: uv venv --quiet --python 3.13 "$RUNNER_TEMP/v" && VIRTUAL_ENV="$RUNNER_TEMP/v" uv pip install --quiet "policyengine[us]==6.31.6" plotly
+      - run: '"$RUNNER_TEMP/v/bin/python" -W ignore -B .github/us-read/run_pop.py ${{ matrix.panel }}'
