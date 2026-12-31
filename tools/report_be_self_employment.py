@@ -63,8 +63,9 @@ STREAMS = tuple(f":y{i:02d}" for i in range(1, 21))
 FIXED_ORDERS = ("random", "nonpositive_below", "nonpositive_above")
 MAP_VARIANTS = {
     "even": "Spread each published closed class evenly, keeping its full count.",
-    "tail_lower": "Use the lower Pareto exponent bound in each packaged estimator.",
-    "tail_upper": "Use the upper Pareto exponent bound in each packaged estimator.",
+    "tail_other": "Give main and side work each other's fitted Pareto exponent.",
+    "tail_lower": "Use a Pareto exponent of 1.00000095, the lowest that the estimator may return. An extreme, not a plausible tail.",
+    "tail_upper": "Use a Pareto exponent of 64, the highest that the estimator may return. An extreme, not a plausible tail.",
     "unknown_low": "Put all unknown incomes in the zero class.",
     "unknown_high": "Put all unknown incomes in the open class.",
 }
@@ -74,6 +75,35 @@ RERUN_GRAPH = (
     "be.self.net, be.self.contribution, be.self.gross and all dependent rules "
     "including be.work.contribution_costs, the credit and final work tax, through "
     "be.income_tax.total when pension tax is on."
+)
+
+# What another income order or map can change, in each pension state. Who has side
+# work, employee pay, tariffs, pensions, the unemployment draw and every answer stay.
+# The pensioner tax stays too. Its rule names the credit's three incomes among its
+# inputs, so a change there is refused by name and somebody looks: a run with other
+# pension credits would show up in the same columns.
+REPLAYED = frozenset(
+    {
+        *(set(graph.INCOME_COLUMNS) - {graph.SIDE_WORK_FLAG, graph.SIDE_ORDER}),
+        graph.GROSS_INCOME,
+        graph.HAS_PROFIT,
+        graph.COSTS,
+        graph.SELF_EMPLOYED,
+        graph.CONTRIBUTION_BEFORE,
+        "belgium_pit_article_289ter_activity_income",
+        "belgium_pit_article_289ter_net_professional_income",
+        "belgium_pit_article_289ter_total_net_income",
+        graph.CREDIT,
+        graph.CREDIT_INPUT,
+        "belgium_pit_self_employment_reduced_state_tax_after_autonomy_factor",
+        "belgium_pit_self_employment_regional_additional_tax",
+        "belgium_pit_self_employment_local_additional_tax",
+        graph.WORK_TAX,
+        graph.TAX_BEFORE,
+        graph.TAX_BEFORE_CREDIT,
+        graph.TOTAL_TAX,
+        graph.TOTAL_TAX_FILE,
+    }
 )
 
 
@@ -107,6 +137,8 @@ def _distribution(activity, variant=None):
     alpha = fit.alpha_float
     if variant in ("tail_lower", "tail_upper"):
         alpha = float(bracket[0 if variant == "tail_lower" else 1])
+    if variant == "tail_other":
+        alpha = _distribution("side" if activity == "main" else "main")[1]["alpha"]
     if variant in ("unknown_low", "unknown_high"):
         counts[0 if variant == "unknown_low" else -1] += int(people["unknown"])
     bands = [
@@ -145,20 +177,17 @@ def _relative_to(value, reference):
 
 def _check_rerun(rules, person):
     """A rerun may change incomes and what the rules make of them, nothing else."""
+    if missing := sorted(set(person) - set(rules)):
+        raise ValueError(f"A rerun lacks {missing}.")
     self_employment_step(rules, graph.SELF_INCOME, graph.INCOME_COLUMNS)
     check_mapped_income(rules)
-    fixed = [
-        "person_id",
-        "age",
-        "take_up_seed",
-        graph.JOB_FLAG,
-        graph.MAIN_WORK_FLAG,
-        graph.SIDE_WORK_FLAG,
-        graph.RECEIPT,
-        *graph.PROFIT_CENTS,
-    ]
-    if any(not np.array_equal(rules[c], person[c]) for c in fixed):
-        raise ValueError("A rerun changed the people, their order or activities.")
+    ours, theirs = (table.reset_index(drop=True) for table in (person, rules))
+    if changed := sorted(
+        name
+        for name in set(person) - REPLAYED
+        if not ours[name].equals(theirs[name].astype(ours[name].dtype))
+    ):
+        raise ValueError(f"A rerun changed the people or their answers: {changed}.")
 
 
 def _order_rerun(name, table, person, weights):
@@ -273,12 +302,12 @@ def _component_means(component, net, weights):
 
 
 def y_prices(gap):
-    """Both comparisons must pass, including in controls."""
-    tests = {
-        name: within(abs(gap - target), limit)
-        for name, (target, limit) in Y_PRICES.items()
-    }
-    return {**tests, "passed": all(tests.values())}
+    """Both comparisons must pass, including in controls.
+
+    Give one verdict. Two would place the withheld gap in a narrow range whenever
+    they differ.
+    """
+    return all(within(abs(gap - target), limit) for target, limit in Y_PRICES.values())
 
 
 def _gaps(income, men, weights):
@@ -482,6 +511,8 @@ def _map_comparisons(person, weights, signed, seeds, baseline, map_reruns):
         result, means = _map_checks(
             person, weights, signed, seeds, variant=variant, rules=rules
         )
+        # Only the build's own map can stop it. A comparison misses by design.
+        del result["stop"]
         comparisons[variant] = {
             "assumption": description,
             "status": "reported",

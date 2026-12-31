@@ -1004,9 +1004,10 @@ SELF_NOTE = (
     "who works. It is never fitted."
 )
 SELF_INCOME_REASON = (
-    "Nothing maps what self-employed people earn yet. The builder refuses these 14 "
-    "rows while they are active, because the state that reads them isn't in the "
-    "package. The Belgium session decided its method on December 30, 2026 (d4718)."
+    "The map of self-employment income is off. be.self.map and be.self.side_map read "
+    "this row only when all 14 rows of the map and every row on who works are active "
+    "and none is exempt. The Belgium session decided the method on December 30, 2026 "
+    "(d4718)."
 )
 SELF_INCOME_NOTE = (
     "The map of self-employment income reads this class after calibration."
@@ -5431,9 +5432,10 @@ def self_employment_bands_document():
         "status": SELF_INCOME_DECISION,
         "description": (
             "Yearly bands of self-employment income in euros of "
-            f"{POLICY_YEAR}, from INASTI's classes of {SELF_INCOME_YEAR}. No node reads "
-            "them yet: the step that maps what self-employed people earn isn't in the "
-            "package. The Belgium session decided its method on December 30, 2026 "
+            f"{POLICY_YEAR}, from INASTI's classes of {SELF_INCOME_YEAR}. be.self.map "
+            "and be.self.side_map read them when the map of self-employment income is "
+            f"on. It is {'on' if SELF_INCOME_STATUS == 'active' else 'off'}. The "
+            "Belgium session decided its method on December 30, 2026 "
             "(d4718). The income is after costs and social "
             "contributions and before income tax. Counts stay in Chronicle."
         ),
@@ -5493,8 +5495,11 @@ def _self_surface():
     return {
         "status": SELF_INCOME_DECISION,
         "activation": (
-            f"Parked: its references carry activation_status {SELF_PARKED}. The builder "
-            "refuses them while they are active, because no node maps these incomes."
+            "Active: be.self.map and be.self.side_map read its references."
+            if SELF_INCOME_STATUS == "active"
+            else f"Parked: its references carry activation_status {SELF_PARKED}. The "
+            "builder maps these incomes only when they are active together with the "
+            "rows on who works."
         ),
         "ranked_entity": "person",
         "unit": "eur_per_year",

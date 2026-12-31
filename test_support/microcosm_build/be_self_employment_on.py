@@ -349,7 +349,14 @@ def who_works(graph, made, rates=None, weights=None, stop=None):
 
 
 def assert_income_disclosure(document):
-    """Look for forbidden breakdowns in nested report keys and named lines."""
+    """Look for forbidden breakdowns in nested report keys and named lines.
+
+    Marks I, Y and L compare men with women. Each may give one verdict per run, with
+    no lines and no parts.
+    """
+
+    def one_verdict(mark):
+        assert mark is None or isinstance(mark, bool), "a part of Y or L"
 
     def visit(item, path):
         if isinstance(item, list):
@@ -359,6 +366,10 @@ def assert_income_disclosure(document):
             if isinstance(item.get("name"), str):
                 path = (*path, item["name"])
             for key, value in item.items():
+                if key in ("Y", "L"):
+                    one_verdict(value)
+                if key == "I" and isinstance(value, dict) and "runs" in value:
+                    assert not any(run["lines"] for run in value["runs"].values())
                 here = (*path, str(key))
                 words = set(re.findall("[a-z]+", " ".join(here).lower()))
                 sex = words & {"sex", "gender", "men", "women", "male", "female"}

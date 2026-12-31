@@ -2314,11 +2314,11 @@ def jobs_report(
             report["marks"]["side_people"]["label"] = (
                 "Employees with side work identified from signed US records."
             )
-            report["limits_of_the_count"] = [
-                *LIMITS,
-                WHO_LIMITS[1],
-                "Earned income is Belgian pay plus mapped gross income. A donor loss alone confers no work status.",
-            ]
+            # The rules do get self-employment in this state.
+            report["limits_of_the_count"].remove(WHO_LIMITS[0])
+            report["limits_of_the_count"].append(
+                "Earned income is Belgian pay plus mapped gross income. A donor loss alone confers no work status."
+            )
             return public_copy(report, WHO_PUBLIC)
         if not internal:
             return public_copy(report, WHO_PUBLIC)

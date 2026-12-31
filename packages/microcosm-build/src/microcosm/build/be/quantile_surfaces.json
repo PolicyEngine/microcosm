@@ -442,7 +442,7 @@
   },
   "self_employment": {
     "status": "decided_d4718_not_built",
-    "activation": "Parked: its references carry activation_status requires_self_employment_step. The builder refuses them while they are active, because no node maps these incomes.",
+    "activation": "Parked: its references carry activation_status requires_self_employment_step. The builder maps these incomes only when they are active together with the rows on who works.",
     "ranked_entity": "person",
     "unit": "eur_per_year",
     "source_period": "2022",

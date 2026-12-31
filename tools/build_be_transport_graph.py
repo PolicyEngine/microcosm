@@ -5894,23 +5894,38 @@ def check_rule_dates(bindings):
         )
 
 
+MAPPED_INCOME_NOTES = {
+    CONTRIBUTION_RULE: (
+        "The work draw sets main activity. Employees with either signed component "
+        "nonzero have side activity. The pensioner tariff takes precedence. "
+        "The gross amount adds the contribution on mapped net income once."
+    ),
+    CREDIT_RULE: (
+        "The article 289ter credit requires main activity, adulthood, age below "
+        "pension age and no pension. The calculation omits other income and "
+        "the special cases for public workers and helping spouses."
+    ),
+}
+
+
 def describe_mapped_income(bindings):
     """Describe the switched-on suppliers in the generated copies."""
-    notes = {
-        CONTRIBUTION_RULE: (
-            "The work draw sets main activity. Employees with either signed component "
-            "nonzero have side activity. The pensioner tariff takes precedence. "
-            "The gross amount adds the contribution on mapped net income once."
-        ),
-        CREDIT_RULE: (
-            "The article 289ter credit requires main activity, adulthood, age below "
-            "pension age and no pension. The calculation omits other income and "
-            "the special cases for public workers and helping spouses."
-        ),
-    }
     for binding in bindings["bindings"]:
-        if binding["id"] in notes:
-            binding["notes"] = notes[binding["id"]]
+        if binding["id"] in MAPPED_INCOME_NOTES:
+            binding["notes"] = MAPPED_INCOME_NOTES[binding["id"]]
+
+
+def refuse_mapped_income_notes(bindings):
+    """Nothing writes the old notes back when the income step goes off again."""
+    if stale := [
+        binding["id"]
+        for binding in bindings["bindings"]
+        if binding.get("notes") == MAPPED_INCOME_NOTES.get(binding["id"], ())
+    ]:
+        raise ValueError(
+            f"The income step is off, but {RULES_BINDINGS}.json still describes it at "
+            f"{stale}. Take that file's notes from before the switch."
+        )
 
 
 def documents():
@@ -5993,6 +6008,8 @@ def documents():
     if state == SELF_INCOME:
         describe_mapped_income(bindings)
         merged[f"{RULES_BINDINGS}.json"] = bindings
+    else:
+        refuse_mapped_income_notes(bindings)
     pensions = pension_nodes(receipt, amounts, parked, state != SELF_OFF)
     work = []
     if not released:

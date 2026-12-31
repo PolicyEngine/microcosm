@@ -582,7 +582,7 @@ def test_zero_draw_and_offset_preserve_cent_ties():
 
 
 def test_main_work_requires_an_adult():
-    person = workers(1, 0)
+    person = workers(1, 1)
     person[b.INCOME_DRAW] = 0.5
     person.loc[0, "age"] = 17
     tables = engine.people([(18, 0, 0, 0, "11001", "BE2")] * len(person))
@@ -591,14 +591,58 @@ def test_main_work_requires_an_adult():
         engine.run_node(b.income_order_node(), tables, {})
 
 
+@pytest.mark.parametrize(
+    ("change", "stops"),
+    [
+        ({}, False),
+        ({b.PROFIT_CENTS[0]: b.SIDE_OFFSET}, False),
+        ({b.PROFIT_CENTS[0]: b.SIDE_OFFSET + 1}, True),
+        ({b.PROFIT_CENTS[1]: -b.SIDE_OFFSET - 1}, True),
+        ({b.PROFIT_CENTS[0]: -b.SIDE_OFFSET + 1}, False),
+        ({b.PROFIT_CENTS[0]: -b.SIDE_OFFSET}, True),
+        ({b.PROFIT_CENTS[0]: b.SIDE_OFFSET, b.PROFIT_CENTS[1]: 1}, True),
+        ({b.JOB_FLAG: True}, True),
+    ],
+)
+def test_the_order_stops_where_cents_or_flags_fail(change, stops):
+    person = workers(1, 1)
+    person[b.INCOME_DRAW] = 0.5
+    for column, value in change.items():
+        person.loc[0, column] = value
+    tables = engine.people([(18, 0, 0, 0, "11001", "BE2")] * len(person))
+    tables["person"] = person
+    with np.errstate(over="ignore"):
+        if stops:
+            with pytest.raises(ValueError, match="non-finite"):
+                engine.run_node(b.income_order_node(), tables, {})
+        else:
+            engine.run_node(b.income_order_node(), tables, {})
+
+
+def test_a_pension_below_the_age_bars_the_credit():
+    """With the pension step's own flag, main work and a pension give no credit."""
+    tables = engine.people([(60, 0, 0, 0, "11001", "BE2")] * 2)
+    tables["person"][b.MAIN_WORK_FLAG] = True
+    tables["person"][b.SIDE_WORK_FLAG] = False
+    tables["person"][b.RECEIVES_PENSION] = [True, False]
+    engine.run_node(
+        b.work_flags_node(2025, "boundary", state="income", pensions=True), tables, {}
+    )
+    assert tables["person"][b.CREDIT_CONDITIONS].tolist() == [False, True]
+
+
+def test_the_old_notes_must_come_back_with_the_step_off():
+    bindings = b.read(b.RULES_BINDINGS)
+    b.refuse_mapped_income_notes(bindings)
+    b.describe_mapped_income(bindings)
+    with pytest.raises(ValueError, match="income step is off"):
+        b.refuse_mapped_income_notes(bindings)
+
+
 def test_both_y_prices():
-    assert report.y_prices(12000) == {
-        "cpi": True,
-        "class_edges": False,
-        "passed": False,
-    }
-    assert report.y_prices(8233)["passed"]
-    assert not report.y_prices(4000)["passed"]
+    # 12,000 passes at one price and 4,000 at the other. Only the joint verdict shows.
+    for gap, passed in ((8233, True), (12000, False), (4000, False)):
+        assert report.y_prices(gap) is passed
     assert report._comparison((8000, 12.9), (8000, 12.9))["rule_closer"] == {
         "Y": False,
         "L": False,
@@ -688,11 +732,11 @@ def orders(finished, rule_documents):
     tables = {}
     for i, name in enumerate(ORDERS):
         table = made.iloc[i * size : (i + 1) * size].reset_index(drop=True)
-        table["person_id"] = person.person_id
-        table[b.MAIN_MAP] = maps[i]
-        for column in person.columns.difference(table.columns):
+        for column in set(person) - set(table):
             table[column] = person[column]
-        table["take_up_seed"] = person.take_up_seed
+        table[b.MAIN_MAP] = maps[i]
+        for column in set(person) - report.REPLAYED:
+            table[column] = person[column]
         tables[name] = table
     return tables
 
@@ -709,9 +753,9 @@ def test_order_reruns_are_compared_by_person(finished, orders):
         (b.SELF_EMPLOYED, "contributions"),
         (b.WORK_TAX, "income_tax"),
     ):
-        named = report.fsum(person[column])
+        named = report.fsum(weights * person[column])
         for name, row in results.items():
-            changed = report.fsum(orders[name][column])
+            changed = report.fsum(weights * orders[name][column])
             assert row[key] == report._relative_to(changed, named)
     assert {row["contributions"] for row in results.values()} > {"above"}
 
@@ -724,8 +768,8 @@ def test_contributions_are_weighted():
 def test_each_order_reads_the_forecast_limit(finished, orders, monkeypatch):
     person, weights = finished
     runs = {name: orders[name] for name in ORDERS[1:]}
-    named = report.fsum(person[b.SELF_EMPLOYED])
-    totals = {name: report.fsum(runs[name][b.SELF_EMPLOYED]) for name in runs}
+    named = report.fsum(weights * person[b.SELF_EMPLOYED])
+    totals = {name: report.fsum(weights * runs[name][b.SELF_EMPLOYED]) for name in runs}
     name = max(totals, key=totals.get)
     assert totals[name] > named
     for share, fits in ((1.0859, True), (1.0861, False)):
@@ -777,8 +821,81 @@ def test_a_rerun_may_change_only_incomes(finished, orders, column, row):
     person, weights = finished
     changed = orders["random"].copy()
     changed.loc[row, column] += 1
-    with pytest.raises(ValueError, match="A rerun changed the people"):
+    with pytest.raises(ValueError, match="A rerun changed the people or their answers"):
         report.income_order_comparisons(person, weights, {"random": changed})
+
+
+def test_a_rerun_from_another_scenario_is_refused(finished, orders):
+    """Other pay or pensions change the tax. That's no effect of the order."""
+    person, weights = finished
+    pensions_on = {b.RECEIVES_PENSION: False, b.PENSION_ANNUAL: 100}
+    main = person.assign(**pensions_on)
+    good = {name: orders[name].assign(**pensions_on) for name in ORDERS[1:]}
+    assert len(report.income_order_comparisons(main, weights, good)) == 23
+    for column, value in ((b.PAY[1], 2500.0), (b.PENSION_ANNUAL, 99)):
+        other = good["random"].copy()
+        other.loc[other.index[other[b.JOB_FLAG]][0], column] = value
+        with pytest.raises(ValueError, match="their answers"):
+            report.income_order_comparisons(main, weights, {"random": other})
+    with pytest.raises(ValueError, match="lacks"):
+        report.income_order_comparisons(
+            main, weights, {"random": good["random"].drop(columns=b.PAY[1])}
+        )
+
+
+def test_order_totals_read_the_final_tax_with_pensions(finished, orders):
+    person, weights = finished
+    main = person.assign(**{b.TOTAL_TAX: person[b.WORK_TAX] + 10})
+    runs = {
+        name: orders[name].assign(**{b.TOTAL_TAX: orders[name][b.WORK_TAX] - 1e6})
+        for name in ORDERS[1:]
+    }
+    results = report.income_order_comparisons(main, weights, runs)
+    assert {row["income_tax"] for row in results.values()} == {"below"}
+    with pytest.raises(ValueError, match="same final tax"):
+        report.income_order_comparisons(main, weights, {"random": orders["random"]})
+
+
+def test_other_weights_make_another_map(finished, orders):
+    person, weights = finished
+    with pytest.raises(ValueError, match="another order's incomes"):
+        report.income_order_comparisons(
+            person, weights[::-1].copy(), {"random": orders["random"]}
+        )
+
+
+def test_a_zero_draw_keeps_a_positive_key(monkeypatch):
+    monkeypatch.setattr(report, "_draw", lambda seeds, suffix="": np.array([0.0, 0.5]))
+    signed = np.array([-1, 0])
+    for name in ("", "random", ":y01", "random:y01"):
+        key, _ = report._income_order(name, np.ones(2), signed)
+        assert key.tolist() == [b.MINIMUM_DRAW, 0.5]
+
+
+@pytest.mark.parametrize(
+    "options", [{}, {"pensions": True}, {"pensions": True, "amounts": True}]
+)
+def test_a_rerun_may_change_what_the_graph_replays(monkeypatch, tmp_path, options):
+    """The list in the report is what the graph derives from the two maps."""
+    monkeypatch.setattr(gen, "SPLIT_MOTHERS", True)
+    on.turn_income_on(monkeypatch, tmp_path, **options)
+    # be.self.order also says who has side work and in which order. Neither depends
+    # on the draw or on the variant.
+    written = set(b.INCOME_COLUMNS) - {b.SIDE_WORK_FLAG, b.SIDE_ORDER}
+    for row in b.documents()["transport_graph.json"]["nodes"]:
+        if row["id"] == "be.self.order":
+            continue
+        reads = {c for item in row.get("inputs", ()) for c in item["columns"]}
+        if reads & written:
+            written |= {item["column"] for item in row.get("outputs", ())}
+    held = {name for name in written if name.startswith("belgium_pit_pensioner_")}
+    assert written - held <= report.REPLAYED
+    if options.get("amounts"):
+        # The report refuses a rerun that changes these, on purpose.
+        assert b.PENSIONER_TAX in held and b.PENSIONER_SHARE in held
+        assert written - held == report.REPLAYED
+    else:
+        assert not held
 
 
 def test_a_rerun_keeps_side_income(finished, orders):
@@ -809,7 +926,8 @@ def _finished(rule_documents, variant=None):
     people = workers(100, 100)
     people.loc[200, b.PROFIT_CENTS[0]] = -1
     people.loc[0, "age"] = 70
-    weights = np.ones(len(people))
+    # Unequal weights: a rerun in another row order must not pass unseen.
+    weights = 1.0 + np.arange(len(people)) % 3 / 4
     tables = engine.people([(18, 0, 0, 0, "11001", "BE2")] * len(people))
     tables["person"] = people
     people[b.INCOME_DRAW] = report._draw(people.take_up_seed.to_numpy())
@@ -858,6 +976,11 @@ def test_map_alternatives_keep_the_published_classes_and_use_packaged_bounds():
             assert even[i]["share"] == pytest.approx(total * cut)
             assert even[i + 1]["share"] == pytest.approx(total * (1 - cut))
         bounds = documents[activity]["tail"]["estimator"]["bracket"]
+        other = "side" if activity == "main" else "main"
+        unchanged, changed = report._distribution(activity, "tail_other")
+        assert unchanged == bands and changed == report._distribution(other)[1]
+        for name, bound in zip(("tail_lower", "tail_upper"), bounds, strict=True):
+            assert f"exponent of {float(bound):.9g}," in report.MAP_VARIANTS[name]
         for variant, alpha in zip(("tail_lower", "tail_upper"), bounds, strict=True):
             unchanged, changed = report._distribution(activity, variant)
             assert unchanged == bands
@@ -880,8 +1003,11 @@ def test_map_comparisons_repeat_marks_without_changing_the_named_map(
         person, weights, state="income", map_reruns={"even": other}
     )
     maps = result["map_comparisons"]
+    assert all("stop" not in comparison for comparison in maps.values())
+    assert isinstance(result["stop"], bool)
     assert set(maps) == {
         "even",
+        "tail_other",
         "tail_lower",
         "tail_upper",
         "unknown_low",
@@ -968,6 +1094,8 @@ def test_unknown_high_can_exhaust_the_loss_band(finished):
         {"income_deciles": {"winners": {}}},
         {"losers_by_income": {}},
         {"family_by_earnings_rank": {}},
+        {"Y": {"cpi": True, "class_edges": False}},
+        {"I": {"runs": {"main": {"verdict": "miss", "lines": [{"name": "male"}]}}}},
     ],
 )
 def test_income_disclosure_rejects_forbidden_keys(leak):

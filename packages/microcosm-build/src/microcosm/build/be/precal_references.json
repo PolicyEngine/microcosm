@@ -83125,7 +83125,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "zero_or_less",
@@ -83135,7 +83135,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact"
     },
     {
@@ -83187,7 +83187,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "positive_below_main_minimum",
@@ -83197,7 +83197,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact"
     },
     {
@@ -83218,7 +83218,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "main_minimum_to_intermediate",
@@ -83228,7 +83228,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact",
       "ledger_selector": {
         "source_name": "inasti_self_employed",
@@ -83287,7 +83287,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "main_minimum_to_intermediate",
@@ -83297,7 +83297,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact",
       "ledger_selector": {
         "source_name": "inasti_self_employed",
@@ -83387,7 +83387,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "intermediate_to_maximum",
@@ -83397,7 +83397,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact"
     },
     {
@@ -83445,7 +83445,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "above_maximum",
@@ -83455,7 +83455,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact"
     },
     {
@@ -83503,7 +83503,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "zero_or_less",
@@ -83513,7 +83513,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact"
     },
     {
@@ -83565,7 +83565,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "positive_below_side_threshold",
@@ -83575,7 +83575,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact"
     },
     {
@@ -83596,7 +83596,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "side_threshold_to_main_minimum",
@@ -83606,7 +83606,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact",
       "ledger_selector": {
         "source_name": "inasti_self_employed",
@@ -83665,7 +83665,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "side_threshold_to_main_minimum",
@@ -83675,7 +83675,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact",
       "ledger_selector": {
         "source_name": "inasti_self_employed",
@@ -83734,7 +83734,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "main_minimum_to_intermediate",
@@ -83744,7 +83744,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact",
       "ledger_selector": {
         "source_name": "inasti_self_employed",
@@ -83803,7 +83803,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "main_minimum_to_intermediate",
@@ -83813,7 +83813,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact",
       "ledger_selector": {
         "source_name": "inasti_self_employed",
@@ -83903,7 +83903,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "intermediate_to_maximum",
@@ -83913,7 +83913,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact"
     },
     {
@@ -83961,7 +83961,7 @@
         "reference_set": "precal",
         "method_card_row": "BE-MC3",
         "method_card_status": "decided_d4718_not_built",
-        "parking_reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+        "parking_reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
         "precal_use": "quantile_surface:self_employment",
         "quantile_surface_resource": "quantile_surfaces.json",
         "income_class": "above_maximum",
@@ -83971,7 +83971,7 @@
         "ageing": "none: people counted on 31 December 2022. The band's edges are in euros of 2025",
         "source_snapshot": "INASTI's insured people with a known income on 31 December 2022"
       },
-      "notes": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718).",
+      "notes": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718).",
       "period_match_policy": "exact"
     },
     {

@@ -33,16 +33,20 @@ import pandas as pd
 
 from tools.build_be_transport_graph import (
     BARRED_FROM_POOL,
+    GROSS_INCOME,
     IN_POOL,
     JOB_FLAG,
     JOBSEEKER_FLAG,
     MAIN_WORK_FLAG,
+    NET_CONTRIBUTION,
+    NET_INCOME,
     OTHER_FLAG,
     RECEIVES_PENSION,
     REGIONS,
     SELF_INCOME,
     SELF_OFF,
     SELF_WHO,
+    SIDE_WORK_FLAG,
     UNEMPLOYMENT_AGES,
     UNEMPLOYMENT_FLAG,
     UNEMPLOYMENT_POOL,
@@ -191,6 +195,8 @@ PROFIT_FLAGS = ("has_us_nonfarm_profit", "has_us_farm_profit")
 
 #: What the person table must also hold while the build says who is self-employed.
 WHO_COLUMNS = (MAIN_WORK_FLAG, "take_up_seed", "source_household_id")
+#: And what it must hold too while the build maps what they earn.
+INCOME_STATE_COLUMNS = (SIDE_WORK_FLAG, NET_INCOME, NET_CONTRIBUTION, GROSS_INCOME)
 SHORT = (
     "Stop: too few people may be chosen here. Don't lower a rate and don't try other "
     "random numbers."
@@ -947,7 +953,9 @@ def main(argv=None):
         "mark isn't measured.\nAdd the jobs step's "
         + " and ".join(PROFIT_FLAGS)
         + ".\nIf the build says who is self-employed, add\n"
-        + "\n".join(f"  {name}" for name in WHO_COLUMNS),
+        + "\n".join(f"  {name}" for name in WHO_COLUMNS)
+        + "\nIf it also maps their incomes, add\n"
+        + "\n".join(f"  {name}" for name in INCOME_STATE_COLUMNS),
     )
     parser.add_argument("people", type=Path, help="PEOPLE.parquet, described below")
     parser.add_argument("--out", type=Path, required=True, help="JSON: a new file")
