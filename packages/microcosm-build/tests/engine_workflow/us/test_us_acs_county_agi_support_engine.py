@@ -23,6 +23,7 @@ import pytest
 
 from microcosm.calibrate.target_rows import household_values
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.adapters import policyengine_us as policyengine_us_adapter
 from test_support.microcosm_build.us_acs_local_release_tool import (
     staging_households_of,
 )
@@ -513,9 +514,15 @@ def test_both_agi_passes_require_filer_inputs(tmp_path, monkeypatch, missing):
     release = check._release_tool()
     frame = _frame(with_nulls=False)
     if missing == "files_return_for_aca_ptc":
+        # A system of the test's own without the input: policyengine-us's own
+        # system is shared by every reader in the process.
         system = policyengine_us.CountryTaxBenefitSystem()
         monkeypatch.delitem(system.variables, missing)
-        monkeypatch.setattr(policyengine_us, "CountryTaxBenefitSystem", lambda: system)
+        monkeypatch.setattr(
+            policyengine_us_adapter,
+            "policyengine_us_current_law_system",
+            lambda: system,
+        )
     else:
         frame = frame.replace_tables(
             tax_unit=frame.table("tax_unit").drop(columns=missing)

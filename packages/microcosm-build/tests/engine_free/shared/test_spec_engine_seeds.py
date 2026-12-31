@@ -648,9 +648,12 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # Querying quantile-forest with the QRF's recipient rows sorted by their
     # feature values, in microcosm.fit.qrf (microcosm#2453), moves it again: the
     # seed protocol hashes that module's source. No imputed value changes.
+    # The SSI screen in ssi_disability_criteria reading policyengine-us's own
+    # current-law system (tracker task 6.2 · 3) moves it again: its bytes
+    # change, and no draw does.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "06526b5c984acce4c1f5eebf824db9d2896692f19ee457323f667ee435dbbc09"
+        == "6240599346f61b3529a76a584a220e3b21d99b1e53898b94ac17ecb72706e5b4"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

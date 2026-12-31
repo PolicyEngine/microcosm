@@ -1008,6 +1008,24 @@ class _RecordingMicrosimulation:
         return np.zeros(2)
 
 
+def _record_microsimulations(monkeypatch) -> None:
+    """Put :class:`_RecordingMicrosimulation` in place of
+    ``policyengine_us.Microsimulation``, naming, as the real class does, the
+    system policyengine-us built on import, which the adapter's metadata
+    reads (``policyengine_us_current_law_system``)."""
+
+    import policyengine_us
+
+    _RecordingMicrosimulation.calls = []
+    monkeypatch.setattr(
+        _RecordingMicrosimulation,
+        "default_tax_benefit_system_instance",
+        policyengine_us.Microsimulation.default_tax_benefit_system_instance,
+        raising=False,
+    )
+    monkeypatch.setattr(policyengine_us, "Microsimulation", _RecordingMicrosimulation)
+
+
 class TestSpmSelection:
     """The explicit SPM measurement selection reaches ``Microsimulation``.
 
@@ -1018,12 +1036,7 @@ class TestSpmSelection:
 
     @pytest.fixture(autouse=True)
     def _record(self, monkeypatch) -> None:
-        import policyengine_us
-
-        _RecordingMicrosimulation.calls = []
-        monkeypatch.setattr(
-            policyengine_us, "Microsimulation", _RecordingMicrosimulation
-        )
+        _record_microsimulations(monkeypatch)
 
     def test_none_keeps_the_engine_default_and_omits_the_kwarg(self, us_bundle) -> None:
         engine = PolicyEngineUSEngine()
@@ -1068,13 +1081,9 @@ class TestReadYearWindow:
     def test_the_engine_receives_the_read_year_alone(
         self, adapter, us_bundle, monkeypatch, period
     ) -> None:
-        import policyengine_us
         from policyengine_us.data import USMultiYearDataset
 
-        _RecordingMicrosimulation.calls = []
-        monkeypatch.setattr(
-            policyengine_us, "Microsimulation", _RecordingMicrosimulation
-        )
+        _record_microsimulations(monkeypatch)
 
         adapter.materialize(us_bundle, ["household_net_income"], period=period)
 

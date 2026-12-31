@@ -146,6 +146,7 @@ from microcosm.data.us_stored_names import (
 from microcosm.frame import US_SCHEMA, Frame, SignedScale, WeightKind, Weights
 from microcosm.frame.adapters.policyengine_us import (
     multi_year_dataset,
+    policyengine_us_current_law_system,
     series_provenance,
     uprating_series,
 )
@@ -2284,9 +2285,7 @@ def build_annual_static_aging(
         )
     del person_cells
 
-    from policyengine_us import CountryTaxBenefitSystem
-
-    system = CountryTaxBenefitSystem()
+    system = policyengine_us_current_law_system()
     totals, indices, mapping = uprating_series(
         [column for entity in frame.entities for column in frame.table(entity)],
         tuple(range(base_year, end_year + 1)),

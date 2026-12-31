@@ -568,8 +568,11 @@ EXPECTED_HASHES = {
     # Querying quantile-forest with the QRF's recipient rows sorted by their
     # feature values, in microcosm.fit.qrf (microcosm#2453), moves both again:
     # the seed protocol hashes that module's source. No imputed value changes.
-    "seed_map": "116ef282754c405d707540b8bde144c68c983453e583ba207bc92f61c4070e84",
-    "seed_protocol": "9f433b2661556f2710f9458ad883cf8405eeaec839d6f04d2c970165f7a64a56",
+    # The SSI screen in ssi_disability_criteria, an attested module, reads
+    # policyengine-us's own current-law system in place of building one
+    # (tracker task 6.2 · 3), which moves both again. No seed or draw changes.
+    "seed_map": "d0a1308c2e2296aa06cbedd33f76dc55af22e5cfd9e85d1e28a19c83238b505d",
+    "seed_protocol": "428f6b86160688d0bc17d378102692831df6938b8b19380cc6a7bf01657ad0f0",
     "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
     "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",

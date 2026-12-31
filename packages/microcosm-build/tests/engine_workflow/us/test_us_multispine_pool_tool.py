@@ -491,7 +491,10 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # their feature values, in microcosm.fit.qrf (microcosm#2453), moves
             # it again: the seed protocol hashes that module's source. No
             # imputed value changes.
-            "spec_sha256": "4bee239d85bc5fd2b8e46181ac11fc6503aceeb98815f03374f951b2af7501ac",
+            # The SSI screen in ssi_disability_criteria reading policyengine-us's
+            # own current-law system (tracker task 6.2 · 3) moves it again
+            # through the seed protocol; no draw changes.
+            "spec_sha256": "64dcdead565a1a9fead4e6c8dc5423a64590ce5ac875c274839377ce7f1db08b",
         },
     }
 

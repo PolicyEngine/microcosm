@@ -2143,19 +2143,18 @@ def _engine_parameters(
     The population is the parameter the engine grows every weight by, read
     at each year's January 1 as the engine reads it; it is not the Census
     estimate (needs the engine). ``system`` is a ``CountryTaxBenefitSystem``,
-    built when ``None``.
+    policyengine-us's own current-law system when ``None``.
     """
     from policyengine_core.parameters.operations.get_parameter import get_parameter
 
     from microcosm.frame.adapters.policyengine_us import (
         _POPULATION_SERIES,
+        policyengine_us_current_law_system,
         uprating_series,
     )
 
     if system is None:
-        from policyengine_us import CountryTaxBenefitSystem
-
-        system = CountryTaxBenefitSystem()
+        system = policyengine_us_current_law_system()
     totals, indices, mapping = uprating_series(columns, years, system=system)
     parameter = get_parameter(system.parameters, _POPULATION_SERIES)
     population = {int(year): float(parameter(f"{year}-01-01")) for year in years}
