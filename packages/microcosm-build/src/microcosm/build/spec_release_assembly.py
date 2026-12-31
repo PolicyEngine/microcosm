@@ -640,6 +640,11 @@ def _run_check_parts(
             conditions=None,
             registry=bindings,
         )
+    except StageBlockedError as blocked:
+        raise SpecReleaseAssemblyError(
+            f"The build's own checks don't pass, so it is not publishable. {blocked}"
+        ) from blocked
+    try:
         with open_check_run(
             part_manifest(checks, RELEASE_PART),
             RELEASE_PART,
@@ -660,7 +665,10 @@ def _run_check_parts(
             )
             run.finish()
     except StageBlockedError as blocked:
-        raise SpecReleaseAssemblyError(str(blocked)) from blocked
+        raise SpecReleaseAssemblyError(
+            "The build's source coverage fails, and its release requires it to "
+            f"pass. {blocked}"
+        ) from blocked
     parts = (build_results, release_results)
     return parts, dict(recorded_part_policy(path) for path in parts)
 
