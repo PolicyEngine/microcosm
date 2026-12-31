@@ -12,6 +12,7 @@ import json
 
 import pytest
 
+from microcosm.build import build_verification
 from microcosm.build.verified_build_finish import FinishedBuild, finish_verified_build
 from test_support.microcosm_build.finish_commands import (
     STAGE,
@@ -49,13 +50,13 @@ def folder(tmp_path):
     return release_dir, part_results
 
 
-def _finish(folder, *, staging=True):
+def _finish(folder, *, staging=True, checks=("build=enforce", "promotion=skip")):
     release_dir, part_results = folder
     return finish_verified_build(
         release_dir,
         artifact_root=release_dir.parent.parent / "artifacts",
         part_results=(part_results,),
-        checks=("build=enforce", "promotion=skip"),
+        checks=checks,
         staging=staging,
         repository=REPOSITORY,
         upload_arguments=UPLOAD_ARGUMENTS,
@@ -112,6 +113,20 @@ def test_a_passed_build_group_is_uploaded(folder, monkeypatch):
         uploaded=True,
         made_current=True,
     )
+
+
+def test_verification_takes_its_default_modes_when_none_is_given(folder, monkeypatch):
+    """``--checks`` needs a value, so a caller that gives none leaves the
+    option out."""
+
+    parser = build_verification._parser()
+    fakes = install_fake_commands(monkeypatch)
+
+    _finish(folder, checks=())
+
+    arguments = fakes.argv(VERIFY)
+    assert "--checks" not in arguments
+    assert parser.parse_args(arguments).checks == []
 
 
 def test_a_report_that_names_no_release_candidate_is_not_uploaded(folder, monkeypatch):

@@ -756,7 +756,9 @@ def test_an_assembled_be_build_is_verified(
 
     exit_code = _command(build, tmp_path / "releases")
 
-    record = json.loads(capsys.readouterr().out)
+    printed = capsys.readouterr()
+    record = json.loads(printed.out)
+    assert record["failure"] is None, printed.err
     assert exit_code == 0
     folder = tmp_path / "releases" / release_machine.release
     assert record["release_dir"] == str(folder)
@@ -787,7 +789,9 @@ def test_a_passing_be_build_is_staged_and_made_current(
     exit_code = _command(build, tmp_path / "releases")
 
     # Standard output is the command's one record; no command is left to run.
-    record = json.loads(capsys.readouterr().out)
+    printed = capsys.readouterr()
+    record = json.loads(printed.out)
+    assert record["failure"] is None, printed.err
     assert exit_code == 0
     assert (record["uploaded"], record["made_current"]) == (True, True)
     assert (record["failure"], record["not_done"]) == (None, [])
@@ -818,7 +822,9 @@ def test_a_be_build_failing_its_promotion_checks_is_uploaded_and_not_made_curren
 
     exit_code = _command(build, tmp_path / "releases")
 
-    record = json.loads(capsys.readouterr().out)
+    printed = capsys.readouterr()
+    record = json.loads(printed.out)
+    assert record["failure"] is None, printed.err
     assert exit_code == 1
     assert record["verdict"] == "failed"
     assert record["staged_run_id"] is not None
@@ -838,7 +844,9 @@ def test_no_staging_leaves_out_only_the_staged_bundle(
 
     exit_code = _command(build, tmp_path / "releases", "--no-staging")
 
-    record = json.loads(capsys.readouterr().out)
+    printed = capsys.readouterr()
+    record = json.loads(printed.out)
+    assert record["failure"] is None, printed.err
     assert exit_code == 0
     assert release_machine.bundle_requests() == []
     assert record["staged_run_id"] is None
