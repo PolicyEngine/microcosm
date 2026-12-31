@@ -14,7 +14,6 @@ import threading
 import time
 import weakref
 from collections import Counter
-from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import numpy as np
@@ -30,6 +29,7 @@ from microcosm.build.worker_pool import (
     process_memory_bytes,
 )
 from test_support.microcosm_build import worker_pool_units as units
+from test_support.microcosm_build.processes import process_running
 from test_support.microcosm_build.worker_pool_identity import (
     assert_identical_across_worker_counts,
     canonical_result_bytes,
@@ -490,24 +490,6 @@ def test_a_pool_dropped_without_closing_stops_its_workers() -> None:
     assert multiprocessing.active_children() == []
 
 
-def _process_running(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    if not Path("/proc/self/stat").exists():
-        # No /proc on this platform: the signal is the only evidence.
-        return True
-    try:
-        # An exited process its new parent has not reaped yet is a zombie.
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, ProcessLookupError):
-        # The process ended after the signal: its /proc entry went away before
-        # or during the read.
-        return False
-    return state != "Z"
-
-
 @pytest.mark.parametrize("fork_holder", [False, True], ids=["alone", "forked-child"])
 def test_busy_workers_exit_when_their_parent_is_killed(tmp_path, fork_holder) -> None:
     """With ``forked-child``, a child the parent forked keeps copies of the
@@ -544,17 +526,17 @@ def test_busy_workers_exit_when_their_parent_is_killed(tmp_path, fork_holder) ->
     try:
         deadline = time.monotonic() + 20
         while (
-            any(_process_running(pid) for pid in worker_pids)
+            any(process_running(pid) for pid in worker_pids)
             and time.monotonic() < deadline
         ):
             time.sleep(0.2)
-        still_running = [pid for pid in worker_pids if _process_running(pid)]
+        still_running = [pid for pid in worker_pids if process_running(pid)]
         for pid in still_running:
             os.kill(pid, signal.SIGKILL)
     finally:
         if holder_file.exists():
             holder = int(holder_file.read_text())
-            if _process_running(holder):
+            if process_running(holder):
                 os.kill(holder, signal.SIGKILL)
     assert still_running == []
 
