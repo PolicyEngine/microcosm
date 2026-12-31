@@ -177,3 +177,33 @@ def test_pinned_feed_targets_and_the_public_factor_agree(
         leg = factors.for_soi_measure(measure, source_period=2023, build_period=2024)
         assert leg.factor == business.factor
         assert leg.income_source == "net_business_income"
+
+
+@pytest.mark.parametrize("bad", [None, "missing", float("nan")])
+@pytest.mark.parametrize(
+    "link", ["cbo_build", "cbo_source", "cbo_bridge", "soi_source", "soi_bridge"]
+)
+def test_invalid_projection_names_fact_before_fallback(link, bad):
+    from test_support.microcosm_build.us_fiscal_targets import _soi_national_actual_fact
+
+    facts = {
+        "cbo_build": _facts()[3],
+        "cbo_source": _facts()[2],
+        "cbo_bridge": _facts()[0],
+        "soi_source": _soi_national_actual_fact(2022, value=80),
+        "soi_bridge": _soi_national_actual_fact(2023, value=100),
+    }
+    facts[link]["value"] = bad
+    with pytest.raises(ValueError, match="finite number") as error:
+        TargetProjectionFactors([*facts.values(), _facts()[1]])
+    assert facts[link]["lineage"]["source_record_id"] in str(error.value)
+
+
+def test_zero_projection_still_allows_agi_fallback():
+    facts = _facts()
+    facts[3]["value"] = 0
+    result = TargetProjectionFactors(facts).for_soi_measure(
+        "business_net_income_amount", source_period=2023, build_period=2024
+    )
+    assert result.fell_back
+    assert result.factor == 1.0800  # 108 / 100

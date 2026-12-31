@@ -46,6 +46,9 @@ level from one basis:
   `us_runtime/target_aging.py` gives the same factor, series and lineage that
   `age_us_dollar_targets` gives an SOI row of that measure. So the aged donor
   carries the published level, whatever factor its file carried before.
+  Each CBO projection and national SOI bridge observation must contain a
+  finite number. A blank or invalid value stops the build and identifies
+  the fact. A genuine zero still makes that ratio unavailable.
 - **Residual.** The factor that brings a published parent line to its level,
   given the factors of the parent's other members. This is for a column that
   SOI reports only inside a total.

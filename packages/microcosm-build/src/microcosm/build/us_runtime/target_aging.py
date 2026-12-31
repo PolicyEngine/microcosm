@@ -975,9 +975,15 @@ def _str_at(obj: object, *path: str) -> str:
 def _numeric_value(fact: object) -> float:
     value = _at(fact, "value")
     try:
-        return float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return 0.0
+        if not isinstance(value, bool) and isfinite(value):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        pass
+    record_id = _str_at(fact, "lineage", "source_record_id")
+    raise ValueError(
+        f"Expected a finite number for {record_id or _measure_id(fact)!r} "
+        f"in {_at(fact, 'period', 'value')}, got {value!r}"
+    )
 
 
 def _source_name(fact: object) -> str:
