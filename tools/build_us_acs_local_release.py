@@ -10853,11 +10853,8 @@ def _require_artifact_written_by(
     ``consumer_export.json``; the build's ID names the packaging code. They
     must be the same commit, so the build's ID names the code that produced
     the artifact. A checkpoint that records no writer is refused, not
-    trusted. A writer record that does not say ``dirty: false`` counts as
-    dirty, so it needs ``allow_dirty``.
-
-    Returns whether the writer's tree counts as dirty, so the build can
-    record it even when packaging runs from a clean tree.
+    trusted. Finished weights may come from a different commit. Return
+    whether either tree lacks an explicit ``dirty: false`` record.
     """
 
     written_by = consumer_export.get("code")
@@ -10888,7 +10885,21 @@ def _require_artifact_written_by(
             "a build's ID names a committed code vintage. Re-run --stage "
             "calibrate from a clean tree, or pass --allow-dirty."
         )
-    return writer_dirty
+    solved_by = consumer_export.get("weights_solved_by")
+    solver_commit = solved_by.get("commit") if isinstance(solved_by, dict) else None
+    if not isinstance(solver_commit, str) or not solver_commit:
+        raise SystemExit(
+            "consumer_export.json lacks a weights_solved_by commit. Re-run "
+            "--stage calibrate without --resume, then qa and finalize."
+        )
+    solver_dirty = solved_by.get("dirty") is not False
+    if solver_dirty and not allow_dirty:
+        raise SystemExit(
+            "weights_solved_by does not confirm a clean solver tree. Re-run "
+            "calibrate without --resume from a clean tree, then qa and finalize, "
+            "or pass --allow-dirty."
+        )
+    return writer_dirty or solver_dirty
 
 
 def _repo_code_identity(allow_dirty: bool) -> dict[str, object]:
@@ -14910,7 +14921,7 @@ def do_package(
     )
 
     code = _repo_code_identity(args.allow_dirty)
-    writer_dirty = _require_artifact_written_by(
+    artifact_dirty = _require_artifact_written_by(
         consumer_export, code, allow_dirty=args.allow_dirty
     )
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -15207,9 +15218,8 @@ def do_package(
     build_manifest = {
         "build_id": build_id,
         "build_sha": code["sha"],
-        # Dirty if either the packaging tree or the tree that wrote the
-        # artifact was.
-        "build_dirty": bool(code["dirty"]) or writer_dirty,
+        "build_dirty": bool(code["dirty"]) or artifact_dirty,
+        "weights_solved_by": consumer_export["weights_solved_by"],
         "created_at": datetime.now(UTC).isoformat(),
         # The build's full commit, which the verification report's
         # build_commit names (tracker task 2.1 · 6).

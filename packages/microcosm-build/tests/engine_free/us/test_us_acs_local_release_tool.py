@@ -2303,7 +2303,10 @@ def test_package_gives_a_build_an_id_only_for_the_code_that_wrote_it(
     # full commit is compared.
     assert (
         module._require_artifact_written_by(
-            {"code": {"sha": "aaaaaaa", "commit": "a" * 40, "dirty": False}},
+            {
+                "code": {"sha": "aaaaaaa", "commit": "a" * 40, "dirty": False},
+                "weights_solved_by": _STARTED_CODE,
+            },
             code,
             allow_dirty=False,
         )
@@ -2311,14 +2314,21 @@ def test_package_gives_a_build_an_id_only_for_the_code_that_wrote_it(
     )
     assert (
         module._require_artifact_written_by(
-            {"code": {"commit": "a" * 40, "dirty": True}}, code, allow_dirty=True
+            {
+                "code": {"commit": "a" * 40, "dirty": True},
+                "weights_solved_by": _STARTED_CODE,
+            },
+            code,
+            allow_dirty=True,
         )
         is True
     )
     # A record that does not say it was clean marks the build dirty.
     assert (
         module._require_artifact_written_by(
-            {"code": {"commit": "a" * 40}}, code, allow_dirty=True
+            {"code": {"commit": "a" * 40}, "weights_solved_by": _STARTED_CODE},
+            code,
+            allow_dirty=True,
         )
         is True
     )
@@ -2448,7 +2458,7 @@ def test_the_writer_binding_returns_only_for_its_own_clean_or_allowed_writer(
     }
     # Half the records name the packaging commit, so the dirty rule is reached.
     records = _records_naming if data.draw(st.booleans()) else _other_records
-    export = data.draw(records(commit))
+    export = {**data.draw(records(commit)), "weights_solved_by": _STARTED_CODE}
     allow_dirty = data.draw(st.booleans())
 
     written_by = export.get("code")
@@ -6961,6 +6971,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
         "consumer_export.json": {
             "staging_sha256": module._sha256(staging),
             "code": _writer_code(module),
+            "weights_solved_by": _STARTED_CODE,
         },
         "held_back_columns.json": {"total": 0},
         "reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
@@ -9382,7 +9393,13 @@ def _with_qa_evidence(module, args) -> None:
         )
     )
     (args.checkpoint_dir / "consumer_export.json").write_text(
-        json.dumps({"staging_sha256": artifact_sha, "code": _writer_code(module)})
+        json.dumps(
+            {
+                "staging_sha256": artifact_sha,
+                "code": _writer_code(module),
+                "weights_solved_by": _STARTED_CODE,
+            }
+        )
     )
 
 
@@ -9727,6 +9744,7 @@ def test_the_district_ess_gate_ships_in_both_manifests(
         "consumer_export.json": {
             "staging_sha256": artifact_sha,
             "code": _writer_code(module),
+            "weights_solved_by": _STARTED_CODE,
         },
         "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
@@ -9780,6 +9798,7 @@ def test_finalize_report_round_trips_into_package(tmp_path, monkeypatch) -> None
         "consumer_export.json": {
             "staging_sha256": artifact_sha,
             "code": _writer_code(module),
+            "weights_solved_by": _STARTED_CODE,
         },
         "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
@@ -9864,6 +9883,7 @@ def test_finalize_names_a_check_an_earlier_step_recorded_as_failed(
         "consumer_export.json": {
             "staging_sha256": artifact_sha,
             "code": _writer_code(module),
+            "weights_solved_by": _STARTED_CODE,
         },
         "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
@@ -9941,6 +9961,7 @@ def test_package_names_the_checks_of_a_step_whose_results_never_arrived(
         "consumer_export.json": {
             "staging_sha256": artifact_sha,
             "code": _writer_code(module),
+            "weights_solved_by": _STARTED_CODE,
         },
         "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
@@ -10007,6 +10028,7 @@ def test_each_checks_mode_through_finalize_and_package(
         "consumer_export.json": {
             "staging_sha256": artifact_sha,
             "code": _writer_code(module),
+            "weights_solved_by": _STARTED_CODE,
         },
         "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
@@ -10106,6 +10128,7 @@ def test_a_sparse_era_calibration_is_bound_through_finalize_and_package(
         "out_h5_sha256": artifact_sha,
         "weights_sha256": "w",
         "code": _writer_code(module),
+        "weights_solved_by": _STARTED_CODE,
     }
     qa = {
         "plain_consumption": True,
@@ -10306,6 +10329,7 @@ def _package_args_with_hours(
         "consumer_export.json": {
             "staging_sha256": artifact_sha,
             "code": _writer_code(module),
+            "weights_solved_by": _STARTED_CODE,
         },
         "consumer_reviewed_null_fills.json": {"columns_filled": 0, "fills": []},
     }
@@ -16451,3 +16475,18 @@ def test_resume_requires_a_known_solver_and_same_code_to_continue(
     with pytest.raises(SystemExit, match="Missing or incompatible solver identity"):
         module.do_calibrate(args)
     assert events.count("solve") == 1
+
+
+@pytest.mark.parametrize("dirty", [True, None, 0, "false"])
+def test_solver_record_requires_explicit_clean(dirty):
+    module = _load_tool_module()
+    export = {"code": _STARTED_CODE}
+    check = module._require_artifact_written_by
+    with pytest.raises(SystemExit, match="weights_solved_by.*calibrate"):
+        check(export, _STARTED_CODE, allow_dirty=True)
+    export["weights_solved_by"] = {"commit": "b" * 40, "dirty": dirty}
+    with pytest.raises(SystemExit, match="weights_solved_by.*--allow-dirty"):
+        check(export, _STARTED_CODE, allow_dirty=False)
+    assert check(export, _STARTED_CODE, allow_dirty=True) is True
+    export["weights_solved_by"]["dirty"] = False
+    assert check(export, _STARTED_CODE, allow_dirty=False) is False

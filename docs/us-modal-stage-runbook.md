@@ -853,9 +853,13 @@ edits in a tree that was dirty all along. `weights_solved_by`, in the same
 file, names the code that solved the weights. It's another commit than the
 writer's when `--resume` only exports finished weights. A solve that isn't
 finished goes on only at the commit and in the dirty state it began with
-(microcosm#1581). The build's ID names the
-packaging code, so package refuses to give a build an ID that names any
-other commit (microcosm#1263). A commit landing between the two stages means
+(microcosm#1581). Package copies `weights_solved_by` into `build_manifest.json`
+beside the packaging commit. The solver and writer must both explicitly
+record a clean tree for a clean build. Otherwise packaging requires
+`--allow-dirty` and records `build_dirty: true`. If the solver commit is
+missing, run calibrate without `--resume`, then qa and finalize.
+The build's ID names the packaging commit, which must match the H5 writer
+(microcosm#1263). A commit landing between the two stages means
 re-running calibrate, qa and finalize at the new commit, or packaging at the
 old one.
 
