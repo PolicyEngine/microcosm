@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py::test_no_mixed_pair_stands_while_the_tool_replaces_one
+# rule: the old JSON stays while the new CSV comes
+--- a/tools/build_us_heating_cost_reference.py
++++ b/tools/build_us_heating_cost_reference.py
+@@ -44,7 +44,7 @@
+         # them leaves a CSV without its JSON, which no build reads.
+         backup = Path(directory) / "previous"
+         backup.mkdir()
+-        previous = [p for p in (out.with_suffix(".json"), out) if p.exists()]
++        previous = [p for p in (out,) if p.exists()]
+         try:
+             for path in previous:
+                 shutil.move(path, backup)

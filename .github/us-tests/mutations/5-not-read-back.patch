@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py::test_the_tool_names_a_missing_state_row
+# rule: the tool doesn't read the pair back
+--- a/tools/build_us_heating_cost_reference.py
++++ b/tools/build_us_heating_cost_reference.py
+@@ -85,8 +85,6 @@
+     parser.add_argument("archive", type=Path)
+     build(parser.parse_args(argv).archive, cost.REFERENCE)
+     # Read the pair back as the builds do. This names a missing state row.
+-    table = cost.reference()
+-    print(f"{len(table)} rows, CSV SHA-256 {table.attrs['csv_sha256']}")
+ 
+ 
+ if __name__ == "__main__":
