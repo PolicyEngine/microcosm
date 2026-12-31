@@ -17,6 +17,13 @@ Cases:
   (1,000,000 people, its 14 input columns, the two structural ones and the
   strata) and prints the median time of ``_context_digest``, the hash the
   executor compares before and after each step's ``run``.
+- ``text`` times two text columns of ``--persons`` values each: a column of
+  the graph's ``string`` dtype token (python storage, ``pd.NA``) holding
+  40,000 distinct labels, 5% of them missing, and the frame's strata, an
+  object column of ``str`` values. For each it prints the median time of
+  storing it with the content store's ``_write_series`` and loading it with
+  ``_read_series``, for the string column also of ``storage_equal`` on two
+  equal copies, and a SHA-256 over the stored files' names and bytes.
 
 To compare a branch with ``main``, run this same file under each checkout's
 environment, one after the other on a quiet machine:
@@ -34,6 +41,7 @@ import argparse
 import hashlib
 import json
 import platform
+import shutil
 import statistics
 import tempfile
 import time
@@ -63,7 +71,8 @@ from microcosm.graph import (
     run_graph,
 )
 from microcosm.graph import executor as graph_executor
-from microcosm.graph.population import Population
+from microcosm.graph import store as graph_store
+from microcosm.graph.population import Population, dtype_for_token, storage_equal
 
 PERSONS = 1_000_000
 FLOAT_COLUMNS = 75
@@ -277,9 +286,99 @@ def context_case(persons: int, repeats: int) -> None:
     )
 
 
+def text_columns(persons: int) -> dict[str, pd.Series]:
+    """The ``text`` case's two columns, with ``persons`` values each.
+
+    The string column's labels come from ``default_rng(0)``. The strata are
+    those of a frame of ``persons`` people with no other column.
+    """
+
+    generator = np.random.default_rng(0)
+    labels = np.char.add(
+        "E0", generator.integers(0, 40_000, persons).astype(str)
+    ).astype(object)
+    labels[generator.random(persons) < 0.05] = None
+    households = persons // 2
+    frame = Frame(
+        {
+            "person": pd.DataFrame(
+                {
+                    "person_id": np.arange(persons, dtype=np.int64),
+                    "person_household_id": np.arange(persons, dtype=np.int64) // 2,
+                }
+            ),
+            "household": pd.DataFrame(
+                {"household_id": np.arange(households, dtype=np.int64)}
+            ),
+        },
+        SCHEMA,
+        {"household": Weights(np.ones(households), WeightKind.DESIGN)},
+    )
+    return {
+        "string": pd.Series(labels, dtype=dtype_for_token("string")),
+        "strata": frame.strata,
+    }
+
+
+def median_seconds(function: Callable[[], object], repeats: int) -> float:
+    timings = []
+    for _ in range(repeats):
+        started = time.perf_counter()
+        function()
+        timings.append(time.perf_counter() - started)
+    return statistics.median(timings)
+
+
+def stored_files_sha256(root: Path) -> str:
+    """One SHA-256 over the names and bytes of the files under ``root``."""
+
+    digest = hashlib.sha256()
+    for path in sorted(item for item in root.rglob("*") if item.is_file()):
+        digest.update(path.relative_to(root).as_posix().encode("utf-8") + b"\0")
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def text_case(persons: int, repeats: int) -> None:
+    with tempfile.TemporaryDirectory(prefix="benchmark-graph-library-") as folder:
+        root = Path(folder)
+        for name, series in text_columns(persons).items():
+            store_timings = []
+            for run in range(repeats):
+                target = root / f"{name}-{run}"
+                started = time.perf_counter()
+                graph_store._write_series(target, series)
+                store_timings.append(time.perf_counter() - started)
+                shutil.rmtree(target)
+            stored = root / name
+            spec = graph_store._write_series(stored, series)
+            load = median_seconds(
+                lambda stored=stored, spec=spec, name=name: graph_store._read_series(
+                    stored, spec, label=name
+                ),
+                repeats,
+            )
+            report = (
+                f"text: {name} ({series.dtype}), {len(series):,} values: "
+                f"store median {statistics.median(store_timings):.3f} s, "
+                f"load median {load:.3f} s"
+            )
+            if name == "string":
+                equal = series.copy(deep=True)
+                compare = median_seconds(
+                    lambda series=series, equal=equal: storage_equal(series, equal),
+                    repeats,
+                )
+                report += f", storage_equal median {compare:.3f} s"
+            print(f"{report}, over {repeats} runs")
+            print(f"text: {name} stored files sha256 {stored_files_sha256(stored)}")
+            shutil.rmtree(stored)
+
+
 CASES: dict[str, Callable[[int, int], None]] = {
     "steps": steps_case,
     "context": context_case,
+    "text": text_case,
 }
 
 
