@@ -1079,3 +1079,17 @@ def test_wait_option(app, capsys, busy):
     line = capsys.readouterr().out.splitlines()[-1]
     assert line.startswith("WAIT:")
     assert line.endswith(shlex.join(["python3", "-I", str(app.SCRIPT), *args]))
+
+
+@pytest.mark.parametrize("command", ["check", "build"])
+def test_restart_message(app, capsys, command):
+    assert app.main(["check"]) == 0
+    if command == "check":
+        change(app.MEMORY, started=True)
+    else:
+        (app.HERE / "exit").write_text("130")
+    assert app.main([command]) == 1
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert line.startswith("STOP: Build")
+    assert "send us" in line and "start nothing" not in line
+    assert line.endswith(app.command_line("build"))

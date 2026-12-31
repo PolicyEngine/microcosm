@@ -46,6 +46,10 @@ class StopError(Exception):
     """Only fixed check names and error kinds may go in the report."""
 
 
+class RestartBuild(StopError):
+    """An interrupted build can be resumed once its steps have stopped."""
+
+
 class BusyError(Exception):
     """Another start holds the lock."""
 
@@ -591,9 +595,7 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         if rc in (-2, 130):
             self.stop()
             if not certify:
-                raise StopError(
-                    "Build interrupted, later you can run " + command_line("build")
-                )
+                raise RestartBuild("Build interrupted")
             raise StopError("Certification interrupted")
         require(rc != 3, f"{self.step} checks failed")
         require(rc != 4, f"{self.step} was blocked")
@@ -796,9 +798,14 @@ def reason(error, step):
     return f"{step} failed ({type(error).__name__})"
 
 
-def finish(code, message):
+def finish(code, message, restart=False):
     if code == 75:
         print(f"WAIT: Another start is running, try later with {message}")
+    elif restart:
+        print(
+            f"STOP: {message}. Please send us {REPORT}. To resume, run "
+            + command_line("build")
+        )
     elif code:
         print(f"STOP: {message}, start nothing and send us {REPORT}")
     else:
@@ -837,19 +844,23 @@ def main(args):
                 return finish(1, "Certification has already started")
             if state.get("go"):
                 return finish(0, next_step("certify"))
+            if not state.get("finished"):
+                return finish(1, "Build unfinished", restart=True)
             return finish(1, "The build has no passing count")
         run = Run(state, command)
+        restart = False
         try:
             message = run.execute(command, again)
             code = 0
         except BusyError:
             code, message = 75, command_line(*args)
         except (Exception, KeyboardInterrupt) as error:
+            restart = isinstance(error, RestartBuild)
             code, message = 1, reason(error, run.step)
         run.event.update(end=time.time(), exit=code, result=message)
         if owner:
             run.save()
-        return finish(code, message)
+        return finish(code, message, restart=restart)
 
 
 if __name__ == "__main__":
