@@ -15913,7 +15913,7 @@ def test_the_staging_command_names_the_family_rules(
         "student_rule": student_rule,
         "own_children_from_relationship": own_children,
     }
-    links = {"enabled": family_links}
+    links = _link_record(family_links)
     command = recipe({"acs_family_rules": rules, "acs_family_links": links})
     if not (student_rule or own_children or family_links):
         assert command == recipe({})
@@ -15971,3 +15971,31 @@ def test_packaged_family_records(tmp_path, monkeypatch, enabled):
         else:
             assert settings[key] == records[key]
         assert key not in manifest["run_identity"]
+
+
+def test_incomplete_family_links():
+    check = _load_tool_module()._family_links
+
+    def reject(record):
+        with pytest.raises(SystemExit) as error:
+            check({"acs_family_links": record})
+        assert (
+            str(error.value) == "Incomplete acs_family_links receipt. Re-run staging."
+        )
+
+    for record in (None, {}, {"enabled": "false"}, {"enabled": 0}, {"enabled": True}):
+        reject(record)
+    for field in ("patterns", "skipped", "people_by_relshipp"):
+        record = _link_record(True)
+        del record[field]
+        reject(record)
+        reject({**record, field: []})
+        for counts in (
+            {"records": 1},
+            {"weighted": 1},
+            {"records": -1, "weighted": 1},
+            {"records": True, "weighted": 1},
+            {"records": 1, "weighted": -1},
+            {"records": 1, "weighted": float("nan")},
+        ):
+            reject({**record, field: {"group": counts}})
