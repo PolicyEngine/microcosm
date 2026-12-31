@@ -23,6 +23,7 @@ from tools import build_be_transport_graph as graph
 from tools import generate_be_target_references as facts
 from tools.report_be_jobs import SIDE_RANGE
 from tools.report_be_work_income import (
+    CENT,
     INTERNAL,
     SMALLEST_GROUP,
     VERDICTS_NOTICE,
@@ -71,7 +72,9 @@ MAP_VARIANTS = {
 }
 RERUN_GRAPH = (
     "On the finished weights, vary be.self.order and be.self.map as in the income "
-    "controls. For streams, suffix only be.self.draw's income stream. Replay "
+    "controls. For streams, suffix only be.self.draw's income stream. In a fixed or "
+    "random order all main workers are one component, 1, and their key is the one that "
+    "_income_order gives. Replay "
     "be.self.net, be.self.contribution, be.self.gross and all dependent rules "
     "including be.work.contribution_costs, the credit and final work tax, through "
     "be.income_tax.total when pension tax is on."
@@ -175,17 +178,73 @@ def _relative_to(value, reference):
     return "above" if value > reference else "below" if value < reference else "equal"
 
 
-def _check_rerun(rules, person):
-    """A rerun may change incomes and what the rules make of them, nothing else."""
+def _same(ours, theirs):
+    """Same kind and same values. Nothing is cast, so 40.9 never passes as 40."""
+    ours, theirs = (values.reset_index(drop=True) for values in (ours, theirs))
+    kinds = {
+        "i" if values.dtype.kind in "iu" else values.dtype.kind
+        for values in (ours, theirs)
+    }
+    if len(kinds) != 1:
+        return False
+    gone = ours.isna().to_numpy()
+    if not np.array_equal(gone, theirs.isna().to_numpy()):
+        return False
+    return bool(np.all((ours[~gone] == theirs[~gone]).to_numpy(dtype=bool)))
+
+
+def _check_taxes(rules):
+    """The final tax follows from its parts, by the graph's own two rules."""
+
+    def numbers(name):
+        return one_per_person(name, rules[name], len(rules), signed=True)
+
+    needed = [graph.WORK_TAX, graph.TAX_BEFORE_CREDIT, graph.CREDIT]
+    total = graph.TOTAL_TAX in rules
+    if total:
+        needed += [
+            graph.TOTAL_TAX_FILE,
+            graph.PENSIONER_TAX,
+            graph.RECEIVES_PENSION,
+            graph.HAS_PROFIT,
+        ]
+    if missing := [name for name in needed if name not in rules]:
+        raise ValueError(f"The tax check of a rerun needs {missing}.")
+    work = numbers(graph.WORK_TAX)
+    before, credit = numbers(graph.TAX_BEFORE_CREDIT), numbers(graph.CREDIT)
+    if (np.abs(before - credit - work) > CENT).any():
+        raise ValueError("A rerun's work tax isn't the tax before the credit less it.")
+    if not total:
+        return
+    # self_employment_step has checked the profit flag against gross income.
+    pensioner = numbers(graph.PENSIONER_TAX)
+    receives, profit = (
+        rules[name].to_numpy(bool)
+        for name in (graph.RECEIVES_PENSION, graph.HAS_PROFIT)
+    )
+    takes = receives & (~profit | (pensioner >= work))
+    if not np.array_equal(
+        numbers(graph.TOTAL_TAX), np.where(takes, pensioner, work)
+    ) or not np.array_equal(
+        rules[graph.TOTAL_TAX_FILE].to_numpy(dtype=object), np.where(takes, "P", "S")
+    ):
+        raise ValueError("A rerun's total tax isn't the one that the graph takes.")
+
+
+def _check_rerun(rules, person, fixed):
+    """A rerun may change incomes and what the rules make of them, nothing else.
+
+    ``fixed`` names what this kind of rerun may not change either.
+    """
     if missing := sorted(set(person) - set(rules)):
         raise ValueError(f"A rerun lacks {missing}.")
     self_employment_step(rules, graph.SELF_INCOME, graph.INCOME_COLUMNS)
     check_mapped_income(rules)
-    ours, theirs = (table.reset_index(drop=True) for table in (person, rules))
+    _check_taxes(rules)
     if changed := sorted(
         name
-        for name in set(person) - REPLAYED
-        if not ours[name].equals(theirs[name].astype(ours[name].dtype))
+        for name in set(person) - (REPLAYED - fixed)
+        if not _same(person[name], rules[name])
     ):
         raise ValueError(f"A rerun changed the people or their answers: {changed}.")
 
@@ -201,14 +260,26 @@ def _order_rerun(name, table, person, weights):
     ):
         raise ValueError("The reruns must have the same people as the main order.")
     rows = rows.loc[ids].reset_index(drop=True)
-    _check_rerun(rows, person)
+    _check_rerun(rows, person, {graph.SIDE_MAP})
     main = person[graph.MAIN_WORK_FLAG].to_numpy(bool)
     signed = sum(person[column].to_numpy(np.int64) for column in graph.PROFIT_CENTS)
     seeds = one_per_person("take_up_seed", person["take_up_seed"], len(person))
-    raw = np.zeros(len(person))
+    raw, keys = np.zeros(len(person)), np.zeros(len(person))
+    component = np.zeros(len(person), dtype=int)
     if main.any():
         order, groups = _income_order(name, seeds[main], signed[main])
         raw[main] = _map(order, weights[main], "main", groups)
+        # The build's rule numbers its groups 1 (positive) and 0. The graph writes 2.
+        keys[main] = order
+        component[main] = 1 if groups is None else np.where(groups == 1, 1, 2)
+    stream = name.partition(":")[2]
+    for column, values in (
+        (graph.INCOME_DRAW, _draw(seeds, stream and ":" + stream)),
+        (graph.MAIN_ORDER, keys),
+        (graph.MAIN_COMPONENT, component),
+    ):
+        if not np.array_equal(rows[column].to_numpy(), values):
+            raise ValueError(f"The rerun {name!r} holds another order's {column}.")
     mapped = one_per_person(graph.MAIN_MAP, rows[graph.MAIN_MAP], len(person))
     if not np.allclose(mapped[main], raw[main], rtol=1e-12, atol=0):
         raise ValueError(f"The rerun {name!r} holds another order's incomes.")
@@ -507,7 +578,11 @@ def _map_comparisons(person, weights, signed, seeds, baseline, map_reruns):
     for variant, description in MAP_VARIANTS.items():
         rules = map_reruns.get(variant)
         if rules is not None:
-            _check_rerun(rules, person)
+            _check_rerun(
+                rules,
+                person,
+                {graph.INCOME_DRAW, graph.MAIN_COMPONENT, graph.MAIN_ORDER},
+            )
         result, means = _map_checks(
             person, weights, signed, seeds, variant=variant, rules=rules
         )

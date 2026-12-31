@@ -2,7 +2,7 @@
   "schema_version": 1,
   "country": "be",
   "generator": "tools/generate_be_target_references.py",
-  "status": "decided_d4718_not_built",
+  "status": "decided_d4718",
   "description": "Yearly bands of self-employment income in euros of 2025, from INASTI's classes of 2022. be.self.map and be.self.side_map read them when the map of self-employment income is on. It is off. The Belgium session decided its method on December 30, 2026 (d4718). The income is after costs and social contributions and before income tax. Counts stay in Chronicle.",
   "surface_resource": "quantile_surfaces.json",
   "source_period": "2022",

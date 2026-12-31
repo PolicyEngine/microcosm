@@ -677,6 +677,16 @@ def test_component_means_use_their_own_weights_and_include_zeros(finished):
     assert (
         report._component_means(np.array([1]), np.zeros(1), np.ones(1))["other"] is None
     )
+    # The limit is 1 percent around the main aim, on both sides.
+    for share, fits in (
+        (0.9901, True),
+        (1.0099, True),
+        (0.9899, False),
+        (1.0101, False),
+    ):
+        net = np.array([share * report.MEANS["main"][0]])
+        found = report._component_means(np.array([2]), net, np.ones(1))["other"]
+        assert found["within_main_limit"] is fits
 
 
 def test_opposite_class_errors_do_not_cancel():
@@ -696,6 +706,7 @@ def test_opposite_class_errors_do_not_cancel():
 
 
 ORDERS = ("", *report.FIXED_ORDERS, *report.STREAMS)
+REPEATED = tuple("random" + tag for tag in report.STREAMS)
 
 
 @pytest.fixture(scope="module")
@@ -705,12 +716,20 @@ def orders(finished, rule_documents):
     main = person[b.MAIN_WORK_FLAG].to_numpy()
     signed = person[b.PROFIT_CENTS[0]].to_numpy()
     seeds = person.take_up_seed.to_numpy()
-    nets, maps = [], []
-    for name in ORDERS:
+    nets, maps, keys = [], [], []
+    for name in (*ORDERS, *REPEATED):
         key, group = report._income_order(name, seeds[main], signed[main])
         raw = np.zeros(len(person))
         raw[main] = report._map(key, weights[main], "main", group)
         maps.append(raw)
+        written = {b.MAIN_ORDER: np.zeros(len(person)), b.MAIN_COMPONENT: main * 1}
+        written[b.MAIN_ORDER][main] = key
+        if group is not None:
+            written[b.MAIN_COMPONENT][main] = np.where(group == 1, 1, 2)
+        written[b.INCOME_DRAW] = report._draw(
+            seeds, ":" + name.partition(":")[2] if ":" in name else ""
+        )
+        keys.append(written)
         nets.append(
             np.where(main, np.where(raw <= report.ZERO, 0, raw), person[b.NET_INCOME])
         )
@@ -730,13 +749,15 @@ def orders(finished, rule_documents):
     made = run_income(rule_documents, cases, engine.stand_ins(), tax=True)
     size = len(person)
     tables = {}
-    for i, name in enumerate(ORDERS):
+    for i, name in enumerate((*ORDERS, *REPEATED)):
         table = made.iloc[i * size : (i + 1) * size].reset_index(drop=True)
         for column in set(person) - set(table):
             table[column] = person[column]
         table[b.MAIN_MAP] = maps[i]
         for column in set(person) - report.REPLAYED:
             table[column] = person[column]
+        tax = table[b.WORK_TAX] + table[b.CREDIT]
+        table = table.assign(**keys[i], **{b.TAX_BEFORE_CREDIT: tax})
         tables[name] = table
     return tables
 
@@ -792,7 +813,7 @@ def test_a_rerun_under_another_name_is_refused(finished, orders):
         ("random", ":y01"),
         ("nonpositive_below", "nonpositive_above"),
     ):
-        with pytest.raises(ValueError, match="another order's incomes"):
+        with pytest.raises(ValueError, match="another order's"):
             compare(**{name: orders[other]})
     with pytest.raises(ValueError, match="same people"):
         compare(random=orders["random"].iloc[1:])
@@ -843,17 +864,164 @@ def test_a_rerun_from_another_scenario_is_refused(finished, orders):
         )
 
 
-def test_order_totals_read_the_final_tax_with_pensions(finished, orders):
+def with_pensions(table):
+    """Three pensioners: one without profit, two whose larger tax differs."""
+    receives = table.person_id.isin(table.person_id.sort_values().iloc[[0, 1, 200]])
+    # The fixture's last person has a side loss, so no profit.
+    profit = table[b.GROSS_INCOME] > 0
+    pensioner = np.where(table.person_id == table.person_id.min(), 1e6, 0.0)
+    work = table[b.WORK_TAX].to_numpy()
+    takes = receives & (~profit | (pensioner >= work))
+    return table.assign(
+        **{
+            b.RECEIVES_PENSION: receives,
+            b.HAS_PROFIT: profit,
+            b.PENSIONER_TAX: pensioner,
+            b.TOTAL_TAX: np.where(takes, pensioner, work),
+            b.TOTAL_TAX_FILE: np.where(takes, "P", "S"),
+        }
+    )
+
+
+def test_order_totals_read_the_final_tax_with_pensions(finished, orders, monkeypatch):
+    # The fixture's credit knows no pension. Its own check isn't the point here.
+    monkeypatch.setattr(report, "check_mapped_income", lambda table: None)
     person, weights = finished
-    main = person.assign(**{b.TOTAL_TAX: person[b.WORK_TAX] + 10})
-    runs = {
-        name: orders[name].assign(**{b.TOTAL_TAX: orders[name][b.WORK_TAX] - 1e6})
-        for name in ORDERS[1:]
-    }
+    main = with_pensions(person)
+    runs = {name: with_pensions(orders[name]) for name in ORDERS[1:]}
+    assert set(main[b.TOTAL_TAX_FILE]) == {"P", "S"}
     results = report.income_order_comparisons(main, weights, runs)
-    assert {row["income_tax"] for row in results.values()} == {"below"}
+    named = report.fsum(weights * main[b.TOTAL_TAX])
+    for name, row in results.items():
+        taxed = report.fsum(weights * runs[name][b.TOTAL_TAX])
+        assert row["income_tax"] == report._relative_to(taxed, named)
     with pytest.raises(ValueError, match="same final tax"):
         report.income_order_comparisons(main, weights, {"random": orders["random"]})
+
+    def refuse(match, **changes):
+        table = runs["random"].copy()
+        for column, value in changes.items():
+            table[column] = value(table[column])
+        with pytest.raises(ValueError, match=match):
+            report.income_order_comparisons(main, weights, {"random": table})
+
+    refuse("total tax", **{b.TOTAL_TAX: lambda x: x - 1e6})
+    refuse("total tax", **{b.TOTAL_TAX_FILE: lambda x: "S"})
+    refuse("profit flag", **{b.HAS_PROFIT: lambda x: ~x})
+    # Another pensioner tax that never decides the total is still refused, by name.
+    others = ~runs["random"][b.RECEIVES_PENSION]
+    refuse(b.PENSIONER_TAX, **{b.PENSIONER_TAX: lambda x: x.mask(others, 5.0)})
+
+
+def test_a_work_tax_alone_cannot_change(finished, orders):
+    person, weights = finished
+    changed = orders["random"].copy()
+    changed[b.WORK_TAX] -= 1
+    with pytest.raises(ValueError, match="work tax"):
+        report.income_order_comparisons(person, weights, {"random": changed})
+    with pytest.raises(ValueError, match="needs"):
+        report._check_taxes(person.drop(columns=b.TAX_BEFORE_CREDIT))
+
+
+def test_nothing_is_cast_before_it_is_compared(finished, orders):
+    person, weights = finished
+    for column, add in (("age", 0.9), ("age", 0.0), ("take_up_seed", 0.5)):
+        changed = orders["random"].copy()
+        changed[column] = changed[column].astype(float) + add
+        with pytest.raises(ValueError):
+            report._check_rerun(changed, person, set())
+        assert not report._same(person[column], changed[column])
+    ids = pd.Series([1, 2, None], dtype="Int64")
+    assert report._same(ids, ids.copy())
+    assert not report._same(ids, pd.Series([1, None, 2], dtype="Int64"))
+    assert not report._same(ids, ids.fillna(3))
+    assert report._same(pd.Series([1, 2], dtype="int32"), pd.Series([1, 2]))
+    assert report._same(pd.Series(["a", None]), pd.Series(["a", None]))
+
+
+def test_equal_incomes_do_not_prove_the_stream(finished, orders):
+    """If every main sum is positive, all repeated draws give the same incomes."""
+    person, weights = finished
+    keep = ~person[b.MAIN_WORK_FLAG] | (person[b.MAIN_COMPONENT] == 1)
+    keep = keep.to_numpy()
+
+    def cut(table, name):
+        table = table[keep].reset_index(drop=True)
+        main = table[b.MAIN_WORK_FLAG].to_numpy()
+        mapped = np.zeros(len(table))
+        mapped[main] = 1
+        return table.assign(
+            **{
+                b.MAIN_MAP: mapped,
+                b.NET_INCOME: np.where(main, 1.0, table[b.NET_INCOME]),
+            }
+        )
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(report, "check_mapped_income", lambda table: None)
+        patch.setattr(report, "self_employment_step", lambda *a: True)
+        patch.setattr(report, "_map", lambda order, *a, **k: np.ones(len(order)))
+        some = cut(person, "")
+        good = cut(orders[":y07"], ":y07")
+        report._order_rerun(":y07", good, some, weights[keep])
+        with pytest.raises(
+            ValueError, match="another order's self_employment_income_draw"
+        ):
+            report._order_rerun(":y08", good, some, weights[keep])
+
+
+def test_repeated_random_orders_come_together(finished, orders):
+    person, weights = finished
+    runs = {name: orders[name] for name in (*ORDERS[1:], *REPEATED)}
+    assert set(report.income_order_comparisons(person, weights, runs)) == set(runs)
+    del runs["random:y20"]
+    with pytest.raises(ValueError, match="Missing"):
+        report.income_order_comparisons(person, weights, runs)
+
+
+def test_no_main_workers_changes_nothing(finished, orders):
+    person, weights = finished
+    keep = ~person[b.MAIN_WORK_FLAG].to_numpy()
+
+    def cut(table):
+        return table[keep].reset_index(drop=True)
+
+    runs = {name: cut(orders[name]) for name in ORDERS[1:]}
+    results = report.income_order_comparisons(cut(person), weights[keep], runs)
+    for row in results.values():
+        assert row["contributions"] == row["income_tax"] == "equal"
+
+
+def test_the_keys_of_each_order_by_hand(monkeypatch):
+    monkeypatch.setattr(
+        report, "_draw", lambda seeds, suffix="": np.array([0.4, 0.1, 0.9, 0.2])
+    )
+    signed = np.array([300, -5, 0, 700])
+
+    def ranks(name):
+        key, groups = report._income_order(name, np.ones(4), signed)
+        return np.argsort(key).tolist(), groups
+
+    assert ranks("nonpositive_below") == ([1, 2, 0, 3], None)
+    assert ranks("nonpositive_above") == ([0, 3, 1, 2], None)
+    assert ranks("random") == ([1, 3, 0, 2], None)
+    key, groups = report._income_order("", np.ones(4), signed)
+    assert key.tolist() == [300, 0.1, 0.9, 700]
+    assert groups.tolist() == [1, 0, 0, 1]
+
+
+def test_a_stream_is_what_the_graph_itself_writes(finished, orders):
+    person, _ = finished
+    keep = [b.MAIN_WORK_FLAG, b.JOB_FLAG, "age", *b.PROFIT_CENTS]
+    for name in (":y01", ":y20"):
+        tables = engine.people([(18, 0, 0, 0, "11001", "BE2")] * len(person))
+        for column in keep:
+            tables["person"][column] = person[column].to_numpy()
+        rerun = orders[name]
+        tables["person"][b.INCOME_DRAW] = rerun[b.INCOME_DRAW].to_numpy()
+        engine.run_node(b.income_order_node(), tables, {})
+        for column in (b.MAIN_ORDER, b.MAIN_COMPONENT, b.SIDE_ORDER, b.SIDE_WORK_FLAG):
+            assert np.array_equal(tables["person"][column], rerun[column]), column
 
 
 def test_other_weights_make_another_map(finished, orders):
@@ -960,7 +1128,11 @@ def _finished(rule_documents, variant=None):
         sex=np.where(result.person_id % 2, "male", "female"),
         partner_person_id=pd.array([None] * len(result), dtype="Int64"),
         legal_marital_status="single",
-        **{work.BEFORE: 1.0, work.BONUS: 0.0},
+        **{
+            work.BEFORE: 1.0,
+            work.BONUS: 0.0,
+            b.TAX_BEFORE_CREDIT: result[b.WORK_TAX] + result[b.CREDIT],
+        },
     )
     return result, weights
 

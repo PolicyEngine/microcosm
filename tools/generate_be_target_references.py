@@ -950,8 +950,7 @@ SELF_PARKED = "requires_self_employment_step"
 SELF_STATUS = SELF_PARKED
 SELF_INCOME_STATUS = SELF_PARKED
 SELF_DECISION = SESSION_DECISION
-# The method is decided. The step that uses it isn't in the package yet.
-SELF_INCOME_DECISION = "decided_d4718_not_built"
+SELF_INCOME_DECISION = "decided_d4718"
 WOMEN_EMPLOYEES_CONTRACT = "rsz_employees_by_residence_region_women_group_age"
 WOMEN_RESIDENTS_CONTRACT = "statbel_residents_by_region_women_group_age"
 MAIN_WORK_CONTRACT = "eurostat_self_employed_main_work_by_region_group_age"
@@ -1434,10 +1433,13 @@ _MONEY_NOTES = (
     "public_pension_income is dropped at CREATE and isn't declared (choice M11, "
     "card d4553)."
 )
-# Who tells the rules what self-employed people earn. With the draw of main work on,
-# nobody does yet: both gross-income inputs default to zero (be.work.no_self_employment).
+# Who tells the rules what self-employed people earn. With only the draw of main work
+# on, nobody does: both gross-income inputs default to zero (be.work.no_self_employment).
 _MONEY_SELF_ROUTE = (
-    "be.encode.work passes the two self-employment columns to the contribution and "
+    "No rule reads the two self-employment columns: be.self.gross gives the rules the "
+    "Belgian income that is mapped, and FPB net mixed income is compared with that."
+    if SELF_INCOME_STATUS == "active"
+    else "be.encode.work passes the two self-employment columns to the contribution and "
     "tax rules, and FPB net mixed income is compared with their sum."
     if SELF_STATUS == SELF_PARKED
     else "No rule reads the two self-employment columns: the rules' gross-income "
@@ -3848,8 +3850,10 @@ def mixed_income_compared():
     """What the comparison with FPB's net mixed income reads in each state."""
     if SELF_INCOME_STATUS == "active":
         return (
-            "They only rank the self-employed. be.self.gross writes the Belgian income "
-            "that is mapped to them, and be.evidence.work_income_holdouts compares that. "
+            "Neither part reaches the rules. The signed US parts say which employees "
+            "have side work, and give the order of side workers and of main workers with "
+            "a positive sum. be.self.gross writes the Belgian income that is mapped to "
+            "them, and be.evidence.work_income_holdouts compares that. "
             "FPB's net mixed income also includes returns on capital. "
         )
     if SELF_STATUS != SELF_PARKED:
@@ -6870,10 +6874,14 @@ def _method_card_status(counts):
     """Who decided what. ``counts`` says which rows the feed gives."""
     held = counts[REFERENCE_FILES["precal"]]["by_contract"]
     exceptions = (
-        "yet, with two exceptions. Legal pensions and GRAPA (pending_d4553) wait for a "
+        "yet, with one exception: legal pensions and GRAPA (pending_d4553) wait for a "
         "step that is off. The Belgium session decided on December 30, 2026 how "
-        "self-employment income will be mapped (decided_d4718_not_built): its 14 rows "
-        "stay parked, because the step that reads them isn't in the package. "
+        "self-employment income is mapped (decided_d4718). "
+        + (
+            "Its 14 rows are active: the two maps read them. "
+            if SELF_INCOME_STATUS == "active"
+            else "Its 14 rows stay parked while that step is off. "
+        )
         if SELF_INCOME_CONTRACT in held
         else "yet, except that legal pensions and GRAPA (pending_d4553) wait for a step "
         "that is off. "
