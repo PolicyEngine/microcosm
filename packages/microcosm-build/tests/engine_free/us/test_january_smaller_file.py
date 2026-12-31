@@ -1196,6 +1196,45 @@ def test_a_certification_runs_on_when_no_new_one_can_start(app, fault):
     assert not (app.HERE / "starts").exists()
 
 
+def test_manifests_that_appear_during_the_checks(app, monkeypatch):
+    counted(app)
+    change(app.MEMORY, attempts=1)
+    dump(app.run / "certify-sup/COMMAND.json", {})
+    references = app.Run.references
+
+    def finish(self):
+        references(self)
+        fail_after_scoring(app)
+        (app.run / "certify-sup/RESULT.json").unlink()
+
+    monkeypatch.setattr(app.Run, "references", finish)
+    assert app.main(["certify", "--again-after-we-wrote"]) == 1
+    assert "no result was written" in app.REPORT.read_text()
+    assert not (app.HERE / "stopped").exists()
+    assert not (app.HERE / "starts").exists()
+
+
+@pytest.mark.parametrize("command", ["check", "certify"])
+def test_no_stop_after_the_last_attempt(app, capsys, command):
+    counted(app)
+    change(app.MEMORY, started=True, attempts=2)
+    assert app.main([command]) == 1
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert line.startswith("STOP: The extra attempt was used, start nothing")
+
+
+def test_stop_leaves_the_lock_to_the_other_window(app):
+    assert app.main(["check"]) == 0
+    pid = app.root / ".route_a.lock/pid"
+    pid.parent.mkdir()
+    pid.write_text(str(os.getpid()))
+    with app.SCRIPT.open() as stream:
+        app.fcntl.flock(stream, app.fcntl.LOCK_EX)
+        assert app.main(["stop"]) == 0
+    assert (app.HERE / "stopped").exists()
+    assert pid.is_file()
+
+
 def test_missing_helper(app):
     for name in (app.LOGIN, app.STOP):
         text = (app.HERE / name).read_text()

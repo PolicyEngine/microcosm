@@ -370,8 +370,9 @@ def archive(root, certified):
 
 
 class Run:
-    def __init__(self, state, command):
+    def __init__(self, state, command, owner=True):
         self.state = state
+        self.owner = owner  # No other window runs this program.
         self.event = {"command": command, "start": time.time(), "exits": []}
         state.setdefault("history", []).append(self.event)
         self.step = command
@@ -726,9 +727,9 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         self.step = "Earlier certification"
         if not late:
             manifests(folder, state["digest"])
+        require(started < 2 or late, USED)
         if started and not again:
             raise StartedError(STARTED)
-        require(started < 2 or late, "The extra attempt was used")
         self.step = "Counted files"
         dataset(self.root, state, late)
         require(
@@ -738,11 +739,14 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         self.references()
         if started:
             # The supervisor can be gone while its step goes on. End the step
-            # only here, where nothing else can prevent the new start.
-            self.stop()
-            self.step = "Earlier certification"
-            if not scored(run):
-                manifests(folder, state["digest"])
+            # only here, where nothing else can prevent the new start. It can
+            # have finished since the look above.
+            for end in (True, False):
+                self.step = "Earlier certification"
+                if not scored(run):
+                    manifests(folder, state["digest"])
+                if end:
+                    self.stop()
         idle(self.root)
         state["attempts"] = started + 1
         try:
@@ -788,7 +792,10 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
                     self.root = None
             if command == "stop":
                 try:
-                    idle(self.root)  # The helper trusts a number used again.
+                    # The helper trusts a number used again. A driver that
+                    # another window starts now takes the lock itself.
+                    if self.owner:
+                        idle(self.root)
                 except (BusyError, StopError, OSError, ValueError):
                     pass  # The helper looks for steps whatever the lock says.
                 return self.stop(asked=True)
@@ -842,6 +849,7 @@ def reason(error, step):
 
 
 STARTED = "Certification was started before, wait for our reply"
+USED = "The extra attempt was used"
 
 
 def finish(code, message, error=None):
@@ -896,6 +904,8 @@ def main(args):
             idle(Path(state["root"]))
             if state.get("certified"):
                 return finish(0, next_step("pack"))
+            if state.get("attempts", 0) > 1:
+                return finish(1, USED)
             if state.get("attempts"):
                 return finish(1, STARTED, StartedError())
             if state.get("go"):
@@ -905,7 +915,7 @@ def main(args):
             if not state.get("finished"):
                 return finish(1, "The build stopped with an error")
             return finish(1, "The build has no passing count")
-        run = Run(state, command)
+        run = Run(state, command, owner)
         error, before = None, state.get("resume", True)
         try:
             message = run.execute(command, again)
