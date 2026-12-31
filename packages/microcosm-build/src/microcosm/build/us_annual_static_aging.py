@@ -1615,7 +1615,9 @@ def _part_columns(
     for part, whole in PART_TO_WHOLE.items():
         if part not in person or whole not in person:
             continue
-        if not mapping.get(part) or mapping[part] != mapping.get(whole):
+        if not mapping.get(part) and not mapping.get(whole):
+            continue
+        if mapping.get(part) != mapping.get(whole):
             raise ValueError(
                 f"{part} ({mapping.get(part)}) and {whole} ({mapping.get(whole)}) "
                 "must follow the same series."

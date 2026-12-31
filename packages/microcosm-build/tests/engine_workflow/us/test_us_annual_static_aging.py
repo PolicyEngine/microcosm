@@ -731,3 +731,11 @@ def test_outside_whole_uses_part_precision():
     part = pd.Series([0.1, -0.1, 0.11], dtype=np.float32)
     whole = pd.Series([0.1, -0.1, 0.1], dtype=np.float64)
     assert annual._outside_whole(part, whole) == 1
+
+
+def test_pair_without_series_is_carried():
+    person = pd.DataFrame({"tip_income": [10.0], "employment_income_before_lsr": [50.0]})
+    assert annual._part_columns(person, {}) == {}
+    for name in person:
+        with pytest.raises(ValueError, match="must follow the same series"):
+            annual._part_columns(person, {name: "wages"})

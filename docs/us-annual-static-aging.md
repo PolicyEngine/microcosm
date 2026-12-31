@@ -202,8 +202,9 @@ so its national share can shift with the weights. When gains and losses
 have separate factors, the part's own sign selects the factor. The share
 is preserved when the part and whole have the same sign.
 
-A part without a weighted whole keeps its own factor. A pair with different
-series stops the build. Each `projection_<year>.json` lists the active
+A part without a weighted whole keeps its own factor. If neither column has
+a series, both pass through unchanged. Different series or a series on only
+one of the two columns stops the build. Each `projection_<year>.json` lists the active
 pairs in `part_to_whole`. `base_rows_part_outside_whole` counts the base rows
 whose part isn't zero and is larger than its whole or has the other sign. The
 comparison uses the part's stored precision. The build leaves those rows uncapped.
