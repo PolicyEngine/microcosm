@@ -36,6 +36,7 @@ from microcosm.build.gate_battery import (
     evaluate_phase,
     gate_phase_report_from_payload,
     gate_phase_report_payload,
+    part_manifest,
     reduced_build_record,
     validate_gate_parameters,
 )
@@ -758,9 +759,11 @@ class TestReleaseEvidence:
 
 class TestBelgianCompatibility:
     def test_the_be_spec_runs_as_declared_with_named_gaps(self, tmp_path):
-        spec = load_country_spec("be")
+        # The part the graph's check nodes evaluate; the others run once the
+        # build folder is assembled.
+        gates = part_manifest(load_country_spec("be").gates, "build")
         run = GateBatteryRun(
-            spec.gates,
+            gates,
             release_id="be-test-build",
             report_path=tmp_path / "terminal_gates.json",
             release_candidate=True,
@@ -768,8 +771,8 @@ class TestBelgianCompatibility:
         )
         run.run_phase("build.end", EvidenceContext())
         report = json.loads((tmp_path / "terminal_gates.json").read_text())
-        assert set(report["gates"]) == {gate.id for gate in spec.gates.gates}
-        declared = {gate.id: gate.not_applicable for gate in spec.gates.gates}
+        assert set(report["gates"]) == {gate.id for gate in gates.gates}
+        declared = {gate.id: gate.not_applicable for gate in gates.gates}
         assert all(
             gate["status"] == "evidence_absent"
             or (

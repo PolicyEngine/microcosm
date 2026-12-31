@@ -2,10 +2,10 @@
 
 A build of one of the releases whose builds are verified (the US and UK
 national releases, their local-area releases and Belgium's two national
-releases) runs its checks in parts: each build tool writes its own part's check results file. This
-command gathers those parts for one build folder, runs the release's
-promotion part (``national_promotion`` or ``local_promotion``), and writes
-two files into the folder:
+releases) runs its checks in parts: each build tool writes its own part's
+check results file. This command gathers those parts for one build folder,
+runs the release's promotion part (``national_promotion`` or
+``local_promotion``), and writes two files into the folder:
 
 - ``check_results.json``: every build part exactly as its own file recorded
   it, in the order the build manifest lists them (``code.check_parts``),
@@ -150,10 +150,9 @@ class CurrentBuildFile(NamedTuple):
 #: readers share); the US local-area reader also reads the folder's check
 #: results for the build's effective sample sizes. Belgium's reader
 #: (``spec_stored_builds``) reads the release manifest and the diagnostics
-#: only. They are read by their
-#: paths in the folder, whether or not that build's release manifest lists
-#: them: the release manifests of UK builds and of US local-area builds
-#: don't list ``build_manifest.json``.
+#: only. The files are read by their paths in the folder, whether or not that
+#: build's release manifest lists them: the release manifests of UK builds and
+#: of US local-area builds don't list ``build_manifest.json``.
 CURRENT_BUILD_FILES: Final[Mapping[str, tuple[CurrentBuildFile, ...]]] = {
     "microcosm-us-2024-national": (
         CurrentBuildFile(_RELEASE_MANIFEST, required=True),
@@ -229,8 +228,9 @@ def release_is_verified(release_dir: Path | str) -> bool:
     True for a build of a release that ``report_release_candidate`` has a
     deciding part for whatever its ``release_type``
     (``release_candidacy_part``: the US and UK national and local-area
-    releases and Belgium's two national releases), except a source-enrichment build (``release_type``
-    ``source_enrichment``), which is uploaded and promoted as before, though
+    releases and Belgium's two national releases), except a
+    source-enrichment build (``release_type`` ``source_enrichment``), which
+    is uploaded and promoted as before, though
     this command verifies it (:func:`source_enrichment_is_verified`). False
     for every other release, and for a folder whose release manifest can't
     be read.
@@ -600,7 +600,7 @@ def current_build_folder(
         Path(into) / "releases-record-cache",
     )
     read_current = (
-        _be_current_build if is_be_release(release) else (_registered_current_build)
+        _be_current_build if is_be_release(release) else _registered_current_build
     )
     current = read_current(release, download=download)
     if current is None:
