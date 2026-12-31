@@ -823,6 +823,7 @@ def test_the_bands_document(pooled):
         patch.setattr(generator, "SELF_INCOME_STATUS", "active")
         on = generator._method_card_status(counts)
     assert "Its 14 rows are active" in on and "stay parked" not in on
+    assert "two exceptions" in summary and "two exceptions" not in on
     assert "pending_d4718" not in summary
     # A feed from before the step gives no such rows, and the summary names none.
     assert summary == generator._method_card_status(counts)

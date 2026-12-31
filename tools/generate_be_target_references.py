@@ -6874,13 +6874,16 @@ def _method_card_status(counts):
     """Who decided what. ``counts`` says which rows the feed gives."""
     held = counts[REFERENCE_FILES["precal"]]["by_contract"]
     exceptions = (
-        "yet, with one exception: legal pensions and GRAPA (pending_d4553) wait for a "
-        "step that is off. The Belgium session decided on December 30, 2026 how "
-        "self-employment income is mapped (decided_d4718). "
-        + (
-            "Its 14 rows are active: the two maps read them. "
+        (
+            "yet, except that legal pensions and GRAPA (pending_d4553) wait for a step "
+            "that is off. The Belgium session decided on December 30, 2026 how "
+            "self-employment income is mapped (decided_d4718). Its 14 rows are active: "
+            "the two maps read them. "
             if SELF_INCOME_STATUS == "active"
-            else "Its 14 rows stay parked while that step is off. "
+            else "yet, with two exceptions. Legal pensions and GRAPA (pending_d4553) "
+            "wait for a step that is off. The Belgium session decided on December 30, "
+            "2026 how self-employment income is mapped (decided_d4718). Its 14 rows stay "
+            "parked while that step is off. "
         )
         if SELF_INCOME_CONTRACT in held
         else "yet, except that legal pensions and GRAPA (pending_d4553) wait for a step "

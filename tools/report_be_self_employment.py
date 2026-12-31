@@ -11,6 +11,7 @@ from functools import cache
 from math import fsum
 
 import numpy as np
+from pandas.api.types import infer_dtype
 
 from microcosm.build.tail_estimators import (
     grouped_pareto_mle,
@@ -181,16 +182,20 @@ def _relative_to(value, reference):
 def _same(ours, theirs):
     """Same kind and same values. Nothing is cast, so 40.9 never passes as 40."""
     ours, theirs = (values.reset_index(drop=True) for values in (ours, theirs))
-    kinds = {
-        "i" if values.dtype.kind in "iu" else values.dtype.kind
-        for values in (ours, theirs)
-    }
-    if len(kinds) != 1:
-        return False
     gone = ours.isna().to_numpy()
     if not np.array_equal(gone, theirs.isna().to_numpy()):
         return False
-    return bool(np.all((ours[~gone] == theirs[~gone]).to_numpy(dtype=bool)))
+    ours, theirs = ours[~gone], theirs[~gone]
+    if not len(ours):
+        return True
+    # A file can hand back numbers or flags with gaps as Python objects. So this asks
+    # the values for their kind. True and 1 differ, and so do 40 and 40.0.
+    kind = infer_dtype(ours)
+    if kind != infer_dtype(theirs):
+        return False
+    if kind.startswith("mixed") and list(map(type, ours)) != list(map(type, theirs)):
+        return False
+    return bool(np.all((ours == theirs).to_numpy(dtype=bool)))
 
 
 def _check_taxes(rules):
@@ -209,11 +214,13 @@ def _check_taxes(rules):
             graph.HAS_PROFIT,
         ]
     if missing := [name for name in needed if name not in rules]:
-        raise ValueError(f"The tax check of a rerun needs {missing}.")
+        raise ValueError(f"The tax check needs {missing}.")
     work = numbers(graph.WORK_TAX)
     before, credit = numbers(graph.TAX_BEFORE_CREDIT), numbers(graph.CREDIT)
     if (np.abs(before - credit - work) > CENT).any():
-        raise ValueError("A rerun's work tax isn't the tax before the credit less it.")
+        raise ValueError(
+            "The work tax isn't the tax before the credit less the credit."
+        )
     if not total:
         return
     # self_employment_step has checked the profit flag against gross income.
@@ -228,7 +235,7 @@ def _check_taxes(rules):
     ) or not np.array_equal(
         rules[graph.TOTAL_TAX_FILE].to_numpy(dtype=object), np.where(takes, "P", "S")
     ):
-        raise ValueError("A rerun's total tax isn't the one that the graph takes.")
+        raise ValueError("The total tax isn't the one that the graph takes.")
 
 
 def _check_rerun(rules, person, fixed):
@@ -247,6 +254,17 @@ def _check_rerun(rules, person, fixed):
         if not _same(person[name], rules[name])
     ):
         raise ValueError(f"A rerun changed the people or their answers: {changed}.")
+    # The rules look at one person at a time. So the same net income gives the same
+    # contributions and tax, to the last digit.
+    still = rules[graph.NET_INCOME].to_numpy() == person[graph.NET_INCOME].to_numpy()
+    keys = {graph.INCOME_DRAW, graph.MAIN_COMPONENT, graph.MAIN_ORDER}
+    maps = {graph.MAIN_MAP, graph.SIDE_MAP}
+    if changed := sorted(
+        name
+        for name in (REPLAYED - keys - maps) & set(person)
+        if not _same(person[name][still], rules[name][still])
+    ):
+        raise ValueError(f"A rerun changed {changed} at an unchanged net income.")
 
 
 def _order_rerun(name, table, person, weights):
@@ -322,6 +340,7 @@ def income_order_comparisons(person, weights, reruns):
     if not len(person) or (weights <= 0).any():
         raise ValueError("Each person needs one positive calibrated weight.")
     tax = graph.TOTAL_TAX if graph.TOTAL_TAX in person else graph.WORK_TAX
+    _check_taxes(person)
 
     def totals(table):
         taxes = one_per_person(tax, table[tax], len(table), signed=True)

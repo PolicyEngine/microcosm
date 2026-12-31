@@ -15,11 +15,13 @@ from microcosm.build.transport.compose import (
     TransportGraphConfig,
     compose_transport_graph,
 )
+from microcosm.build.transport.receipt_contract import receipt_draw_key
 from microcosm.build.transport.target_kernels import (
     TARGET_SURFACE_TYPE,
     encode_target_surface,
     parse_reference_document,
 )
+from microcosm.frame.concepts import derive_take_up_draws
 from microcosm.frame.transport import derive_transport_seed
 from microcosm.graph import Owned, compile_graph
 from microcosm.graph.kernel import ArtifactValue, NumericScope
@@ -937,6 +939,16 @@ def test_nothing_is_cast_before_it_is_compared(finished, orders):
     assert not report._same(ids, ids.fillna(3))
     assert report._same(pd.Series([1, 2], dtype="int32"), pd.Series([1, 2]))
     assert report._same(pd.Series(["a", None]), pd.Series(["a", None]))
+    flags = pd.Series([True, None], dtype=object)
+    assert not report._same(flags, pd.Series([1, None], dtype=object))
+    assert report._same(flags, pd.Series([True, None], dtype="boolean"))
+    whole = pd.Series([40, None], dtype=object)
+    assert report._same(whole, pd.Series([40, None], dtype="Int64"))
+    assert not report._same(whole, pd.Series([40.0, None], dtype=object))
+    none = pd.Series([None, None], dtype=object)
+    assert report._same(none, pd.Series([np.nan, np.nan]))
+    mixed = pd.Series(["a", 1], dtype=object)
+    assert not report._same(mixed, pd.Series(["a", True], dtype=object))
 
 
 def test_equal_incomes_do_not_prove_the_stream(finished, orders):
@@ -968,6 +980,67 @@ def test_equal_incomes_do_not_prove_the_stream(finished, orders):
             ValueError, match="another order's self_employment_income_draw"
         ):
             report._order_rerun(":y08", good, some, weights[keep])
+
+
+def test_each_stored_key_belongs_to_its_order(finished, orders):
+    person, weights = finished
+    row = person.index[person[b.MAIN_COMPONENT] == 2][0]
+    for name, column, value in (
+        ("", b.MAIN_COMPONENT, 1),
+        ("random", b.MAIN_COMPONENT, 2),
+        (":y03", b.MAIN_COMPONENT, 1),
+        (":y03", b.MAIN_ORDER, 0.5),
+        (":y03", b.INCOME_DRAW, 0.5),
+    ):
+        changed = orders[name].copy()
+        report._order_rerun(name, changed, person, weights)
+        changed.loc[row, column] = value
+        with pytest.raises(ValueError, match=f"another order's {column}"):
+            report._order_rerun(name, changed, person, weights)
+
+
+def test_the_same_income_gives_the_same_tax(finished, orders):
+    """The order can't touch somebody who isn't a main worker, such as this one."""
+    person, weights = finished
+    row = person.index[person[b.SIDE_WORK_FLAG] & (person[b.NET_INCOME] > 0)][0]
+    for column, add in (
+        ([b.WORK_TAX, b.TAX_BEFORE_CREDIT], 1000),
+        ([b.WORK_TAX], 0.01),
+        ([b.SELF_EMPLOYED], 0.001),
+    ):
+        changed = orders["random"].copy()
+        changed.loc[row, column] += add
+        with pytest.raises(ValueError, match="at an unchanged net income"):
+            report.income_order_comparisons(person, weights, {"random": changed})
+
+
+def test_the_main_run_must_add_up_too(finished, orders):
+    person, weights = finished
+    runs = {name: orders[name] for name in ORDERS[1:]}
+    wrong = person.assign(**{b.WORK_TAX: person[b.WORK_TAX] - 1e6})
+    with pytest.raises(ValueError, match="The work tax isn't"):
+        report.income_order_comparisons(wrong, weights, runs)
+
+
+def test_a_pension_without_profit_takes_the_pensioner_tax():
+    table = pd.DataFrame(
+        {
+            b.RECEIVES_PENSION: [True, True, True, False],
+            b.HAS_PROFIT: [False, True, True, True],
+            b.PENSIONER_TAX: [60.0, 60.0, 100.0, 500.0],
+            b.WORK_TAX: [100.0, 100.0, 100.0, 100.0],
+            b.TAX_BEFORE_CREDIT: 110.0,
+            b.CREDIT: 10.0,
+            b.TOTAL_TAX: [60.0, 100.0, 100.0, 100.0],
+            b.TOTAL_TAX_FILE: ["P", "S", "P", "S"],
+        }
+    )
+    report._check_taxes(table)
+    for row, tax, file in ((0, 100.0, "S"), (1, 60.0, "P"), (2, 100.0, "S")):
+        wrong = table.copy()
+        wrong.loc[row, [b.TOTAL_TAX, b.TOTAL_TAX_FILE]] = [tax, file]
+        with pytest.raises(ValueError, match="total tax"):
+            report._check_taxes(wrong)
 
 
 def test_repeated_random_orders_come_together(finished, orders):
@@ -1013,7 +1086,15 @@ def test_the_keys_of_each_order_by_hand(monkeypatch):
 def test_a_stream_is_what_the_graph_itself_writes(finished, orders):
     person, _ = finished
     keep = [b.MAIN_WORK_FLAG, b.JOB_FLAG, "age", *b.PROFIT_CENTS]
+    seeds = person.take_up_seed.to_numpy()
     for name in (":y01", ":y20"):
+        # Written out here, so that a wrong suffix in the report can't agree with itself.
+        stream = "be:self:income_order:v0" + name
+        assert b.INCOME_STREAM + name == stream
+        assert np.array_equal(
+            orders[name][b.INCOME_DRAW],
+            derive_take_up_draws(seeds, receipt_draw_key(stream, "0")),
+        )
         tables = engine.people([(18, 0, 0, 0, "11001", "BE2")] * len(person))
         for column in keep:
             tables["person"][column] = person[column].to_numpy()
