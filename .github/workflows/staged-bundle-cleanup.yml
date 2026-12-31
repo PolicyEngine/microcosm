@@ -1,6 +1,6 @@
 name: Staged bundle cleanup
 
-# Every day, deletes the staged bundles (staged/<run ID>/) in the US and UK
+# Every day, deletes the staged bundles (staged/<run ID>/) in the US, UK and BE
 # staging repositories whose staged_manifest.json expires_at has passed, with
 # microcosm-delete-expired-bundles. A bundle without an expiry is listed and
 # kept. The emitter deletes each bundle in one commit, which a revert undoes;

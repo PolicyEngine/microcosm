@@ -560,7 +560,11 @@ def _be_current_build(release: str, *, download: HubDownload) -> tuple[str, str]
             f"{RELEASES_RECORD_PATH} of {release} could not be read: "
             f"{_described(error)}"
         ) from error
-    current = None if record is None else record.current_build(release)
+    if record is None:
+        raise EvidenceAbsent(
+            f"the repository of {release} holds no {RELEASES_RECORD_PATH}"
+        )
+    current = record.current_build(release)
     return None if current is None else (repository, current)
 
 
@@ -586,11 +590,11 @@ def current_build_folder(
 
     Returns:
         The build's folder, or ``None`` when ``releases.json`` names no
-        current build of the release, or a Belgian release's repository has
-        no ``releases.json``.
+        current build of the release.
 
     Raises:
-        EvidenceAbsent: The release record, the build's manifest or a file
+        EvidenceAbsent: The repository holds no release record, or the
+            record, the build's manifest or a file
             the comparison needs could not be read; the reason names the
             release, the build and the file.
     """

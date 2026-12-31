@@ -88,8 +88,9 @@ and ``current_build_comparison`` run when ``microcosm-verify-release-build``
 runs the promotion part, over the evidence it gives every country's
 promotion entries. The comparison looks its release's reader up by name when
 it runs (:data:`microcosm.build.current_build_comparison.RELEASE_READERS`),
-so a binding's identity does not cover that reader; no graph node runs the
-check, and a node's identity needs only the checks it runs.
+so a binding's identity does not cover that reader. No graph node runs these
+three checks. The check node's identity describes every binding here all the
+same, so an edit to one of their modules runs the check nodes again.
 
 Every binding is a frozen dataclass over top-level functions, so
 ``gates.battery@1`` can describe it exactly

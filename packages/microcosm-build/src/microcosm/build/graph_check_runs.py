@@ -227,6 +227,7 @@ def finish_part(
     conditions: Mapping[str, bool] | None,
     registry: Mapping[str, GateBinding] | None = None,
     waivers: Mapping[str, Sequence[str]] | None = None,
+    require_carried: bool = False,
 ) -> dict[str, object]:
     """Finish ``part`` with the stages earlier runs saved, and write its file.
 
@@ -238,7 +239,7 @@ def finish_part(
         carried: ``(stage, saved)`` pairs in run order: each saved stage's
             bytes, as :func:`run_stage_in_node` returned them, or the path of
             a file a check run saved. A stage saved under other settings is
-            recorded as missing evidence.
+            recorded as missing evidence, unless ``require_carried``.
         release_candidate, reduced_build, synthetic_smoke, conditions: The
             settings of every run of the part.
         registry: The bindings of the part's checks, for a test that brings
@@ -246,11 +247,15 @@ def finish_part(
         waivers: The entries the run waives, each with the options that
             waive it. A carried stage is decided again under these, not the
             saving run's, so the build passes the waivers it gave the node.
+        require_carried: Refuse a saved stage the part can't take, before the
+            part file is written.
 
     Returns:
         The finished part file's document.
 
     Raises:
+        ValueError: With ``require_carried``, a saved stage can't be taken;
+            the message says why.
         StageBlockedError: A stage blocks; the part file is written first,
             stopped at that stage.
     """
@@ -264,7 +269,7 @@ def finish_part(
             else:
                 source = Path(saved)
             sources.append((stage, source))
-        with open_check_run(
+        run = open_check_run(
             manifest,
             part,
             release_id=release_id,
@@ -276,7 +281,10 @@ def finish_part(
             synthetic_smoke=synthetic_smoke,
             conditions=conditions,
             waivers=waivers,
-        ) as run:
+        )
+        if require_carried and run.missing:
+            raise ValueError("; ".join(run.missing))
+        with run:
             document = run.finish()
     assert document is not None
     return document

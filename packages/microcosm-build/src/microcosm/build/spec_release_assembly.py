@@ -639,7 +639,13 @@ def _run_check_parts(
             synthetic_smoke=False,
             conditions=None,
             registry=bindings,
+            require_carried=True,
         )
+    except ValueError as error:
+        raise SpecReleaseAssemblyError(
+            f"The results the build's check node stored can't be used: {error} Run "
+            "the build again."
+        ) from error
     except StageBlockedError as blocked:
         raise SpecReleaseAssemblyError(
             f"The build's own checks don't pass, so it is not publishable. {blocked}"
