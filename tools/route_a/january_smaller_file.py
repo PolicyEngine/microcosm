@@ -46,7 +46,7 @@ class StopError(Exception):
     """Only fixed check names and error kinds may go in the report."""
 
 
-class RestartBuild(StopError):
+class RestartBuildError(StopError):
     """An interrupted build can be resumed once its steps have stopped."""
 
 
@@ -601,7 +601,7 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         if rc in (-2, 130):
             self.stop()
             if not certify:
-                raise RestartBuild("Build interrupted")
+                raise RestartBuildError("Build interrupted")
             raise StopError("Certification interrupted")
         require(rc != 3, f"{self.step} checks failed")
         require(rc != 4, f"{self.step} was blocked")
@@ -861,7 +861,7 @@ def main(args):
         except BusyError:
             code, message = 75, command_line(*args)
         except (Exception, KeyboardInterrupt) as error:
-            restart = isinstance(error, RestartBuild)
+            restart = isinstance(error, RestartBuildError)
             code, message = 1, reason(error, run.step)
         run.event.update(end=time.time(), exit=code, result=message)
         if owner:

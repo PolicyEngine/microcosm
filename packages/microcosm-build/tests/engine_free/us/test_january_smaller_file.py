@@ -22,6 +22,7 @@ from test_support.microcosm_build.route_a_driver import (
     ROUTE_A_TOOLS,
     write_executable,
 )
+from tools.build_us_fiscal_refresh_release import _us_build_record_digest
 
 COMMIT = "2c8afd253820f6627be7ca404971026cf1732088"
 REF = "populace-us-2024-spm-20260915"
@@ -35,9 +36,7 @@ def dump(path, obj):
 
 
 def seal(record):
-    record.pop("record_sha256", None)
-    body = json.dumps(record, sort_keys=True, allow_nan=False)
-    record["record_sha256"] = hashlib.sha256(body.encode()).hexdigest()
+    record["record_sha256"] = _us_build_record_digest(record)
     return record
 
 
@@ -73,7 +72,7 @@ def sample(home, states):
 # The real driver builds the commands, chooses the release, accepts stages,
 # checks inputs on resumption and writes both receipts. Replace the supervisor.
 SUPERVISOR = """
-import hashlib, json, shutil, sys
+import json, shutil, sys
 from pathlib import Path
 home = Path.home()
 out, config = map(Path, sys.argv[1:])
@@ -89,8 +88,9 @@ if stage == 'release':
     shutil.copy(home / 'sample.h5', folder / 'artifacts/data.h5')
     record = json.loads((home / 'sample.json').read_text())
     record['build'] = folder.name
-    body = json.dumps(record, sort_keys=True).encode()
-    record['record_sha256'] = hashlib.sha256(body).hexdigest()
+    sys.path.insert(0, str((home / 'microcosm/tools/route_a').resolve().parents[1]))
+    from tools.build_us_fiscal_refresh_release import _us_build_record_digest
+    record['record_sha256'] = _us_build_record_digest(record)
     (folder / 'build_record.json').write_text(json.dumps(record))
 if stage == 'certify':
     folder = Path(args[args.index('tools/certify_build.py') + 1])
@@ -1104,3 +1104,29 @@ def test_stop_advice(app, capsys, status):
     assert lines[-2] == advice
     assert lines[-1].startswith("STOP:" if status else "DONE:")
     assert advice not in app.REPORT.read_text() + app.MEMORY.read_text()
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("gate", "Wrong or failed build record"),
+        ("size", "Wrong number of homes"),
+        ("duplicate", "Missing or repeated home ID"),
+    ],
+)
+def test_record_checks(app, fault, reason):
+    state = prepared(app)
+    record = app.read(app.record)
+    if fault == "gate":
+        record["terminal_gate_failures"] = ["failed"]
+    elif fault == "size":
+        record["manifest"]["default_dataset"]["n_exported_households"] = 3
+    else:
+        data = app.folder / "artifacts/data.h5"
+        homes = pd.read_hdf(data, "household")
+        homes["household_id"] = [1, 1]
+        homes.to_hdf(data, key="household", mode="w")
+        record["files"]["dataset"]["sha256"] = app.digest(data)
+    dump(app.record, seal(record))
+    with pytest.raises(app.StopError, match=reason):
+        app.count(app.root, state)
