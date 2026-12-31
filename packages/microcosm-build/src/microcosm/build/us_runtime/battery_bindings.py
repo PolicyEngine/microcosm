@@ -1864,6 +1864,52 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
     )
 
 
+#: The release contract's checks of a source-enrichment candidate.
+_SOURCE_ENRICHMENT = "microcosm.data.source_enrichment"
+
+
+def _source_enrichment_spec(check: str, function: str) -> USGateSpec:
+    """A source-enrichment check: one of the contract's check functions,
+    given the folder it reads (``SourceEnrichmentContext``) and returning
+    its failures."""
+
+    return USGateSpec(
+        check=check,
+        legacy_name=check,
+        gate=f"{_SOURCE_ENRICHMENT}:{function}",
+        positional=("source_enrichment",),
+        returns="failures",
+    )
+
+
+def _us_source_enrichment_specs() -> tuple[USGateSpec, ...]:
+    """The checks the source-enrichment tools run (tracker task 3.1 · 10):
+    the release contract's checks of an enrichment, one entry each.
+
+    ``tools/build_us_spm_role_enrichment.py`` and
+    ``tools/build_us_receipt_enrichment_release.py`` run the first six on
+    the pending candidate, and the compatibility and producer checks on the
+    certified folder, which requires both.
+    """
+
+    return tuple(
+        _source_enrichment_spec(check, function)
+        for check, function in (
+            ("us_source_enrichment_release_layout", "check_release_layout"),
+            ("us_source_enrichment_parent_pins", "check_parent_pins"),
+            ("us_source_enrichment_added_columns", "check_added_columns"),
+            ("us_source_enrichment_preservation", "check_preservation"),
+            (
+                "us_source_enrichment_receipt_qualification",
+                "check_receipt_qualification",
+            ),
+            ("us_source_enrichment_spm_role_evidence", "check_spm_role_evidence"),
+            ("us_source_enrichment_compatibility", "check_compatibility_status"),
+            ("us_source_enrichment_producer_identity", "check_producer_identity"),
+        )
+    )
+
+
 def _us_promotion_specs() -> tuple[USGateSpec, ...]:
     """The promotion parts' checks: where the build came from, and the build
     against its release's current build.
@@ -1925,6 +1971,7 @@ def _check_specs() -> Mapping[str, USGateSpec]:
         *_us_national_specs(),
         *_us_national_release_specs(),
         *_us_local_specs(),
+        *_us_source_enrichment_specs(),
         *_us_promotion_specs(),
     ):
         if spec.check in specs and specs[spec.check] != spec:
@@ -1976,7 +2023,8 @@ def us_declared_thresholds(entry_id: str) -> dict[str, object]:
 @cache
 def us_part_manifest(part: str) -> GatesManifest:
     """One part of ``us/checks.json`` (``base``, ``pool``,
-    ``release_check_preflight``, ``national`` or ``local``): its stages and
+    ``release_check_preflight``, ``national``, ``national_release``,
+    ``local``, ``source_enrichment`` or a promotion part): its stages and
     entries
     (:func:`~microcosm.build.gate_battery.part_manifest`).
 

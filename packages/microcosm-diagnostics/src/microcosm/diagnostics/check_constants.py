@@ -93,39 +93,65 @@ def least_strict_check_group_mode(modes: Iterable[str]) -> CheckGroupMode:
 
 
 #: The part whose run decides whether each release's build is a release
-#: candidate: for the two national releases the part certification runs, and
-#: for the two local-area releases the local-area build's own part. The
-#: release ids and part names copy the build package's check files; a test of
-#: the build package holds them equal.
-RELEASE_CANDIDACY_PARTS: Final[Mapping[str, str]] = MappingProxyType(
+#: candidate: for the two national releases the part certification runs, for
+#: the two local-area releases the local-area build's own part, and for a
+#: source enrichment of either kind (``release_type`` ``source_enrichment``)
+#: the part its tool runs. Keyed by the release and the release manifest's
+#: ``release_type``; a key whose ``release_type`` is ``None`` holds for every
+#: ``release_type`` the release has no key of its own for
+#: (:func:`release_candidacy_part`). The release ids and part names copy the
+#: build package's check files; a test of the build package holds them equal.
+RELEASE_CANDIDACY_PARTS: Final[Mapping[tuple[str, str | None], str]] = MappingProxyType(
     {
-        "microcosm-us-2024-national": "national_release",
-        "microcosm-us-2024-local": "local",
-        "microcosm-uk-2024-25-national": "national_release",
-        "microcosm-uk-2024-25-dense": "local",
+        ("microcosm-us-2024-national", None): "national_release",
+        ("microcosm-us-2024-national", "source_enrichment"): "source_enrichment",
+        (
+            "microcosm-us-2024-receipt-donor",
+            "source_enrichment",
+        ): "source_enrichment",
+        ("microcosm-us-2024-local", None): "local",
+        ("microcosm-uk-2024-25-national", None): "national_release",
+        ("microcosm-uk-2024-25-dense", None): "local",
     }
 )
 
 
-def report_release_candidate(release: str, parts: Iterable[PartResultV1]) -> bool:
-    """A verification report's ``release_candidate``: whether ``release``'s
-    deciding part (:data:`RELEASE_CANDIDACY_PARTS`) is among ``parts`` and ran
-    as a release candidate, with no part of the build reduced.
+def release_candidacy_part(release: str, release_type: str | None = None) -> str | None:
+    """The part that decides whether a build of ``release`` whose release
+    manifest declares ``release_type`` is a release candidate
+    (:data:`RELEASE_CANDIDACY_PARTS`): the pair's own key, else the
+    release's key for every ``release_type``; ``None`` when it has none."""
+
+    deciding = RELEASE_CANDIDACY_PARTS.get((release, release_type))
+    if deciding is None:
+        deciding = RELEASE_CANDIDACY_PARTS.get((release, None))
+    return deciding
+
+
+def report_release_candidate(
+    release: str, parts: Iterable[PartResultV1], *, release_type: str | None = None
+) -> bool:
+    """A verification report's ``release_candidate``: whether the deciding
+    part of ``release``'s builds of ``release_type``
+    (:func:`release_candidacy_part`) is among ``parts`` and ran as a release
+    candidate, with no part of the build reduced.
 
     Parts that never run as a release candidate, such as the US national
     build's ``pool`` or the UK national build's ``calibration``, don't decide
     it. Without the deciding part it is false.
 
     Raises:
-        ValueError: ``release`` has no deciding part, as the US evidence
-            release has none.
+        ValueError: ``release`` has no deciding part for ``release_type``, as
+            the US evidence release has none.
     """
 
-    deciding = RELEASE_CANDIDACY_PARTS.get(release)
+    deciding = release_candidacy_part(release, release_type)
     if deciding is None:
+        having = sorted({name for name, _ in RELEASE_CANDIDACY_PARTS})
         raise ValueError(
             f"release {release!r} has no part that decides release candidacy "
-            f"(the releases that have one: {', '.join(RELEASE_CANDIDACY_PARTS)})."
+            f"for release_type {release_type!r} (the releases that have one: "
+            f"{', '.join(having)})."
         )
     held = list(parts)
     if any(part.run.reduced_build is not None for part in held):
@@ -172,5 +198,6 @@ __all__ = [
     "RELEASE_CANDIDACY_PARTS",
     "SizeDependenceClassification",
     "least_strict_check_group_mode",
+    "release_candidacy_part",
     "report_release_candidate",
 ]

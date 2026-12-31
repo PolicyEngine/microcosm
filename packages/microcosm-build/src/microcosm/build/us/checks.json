@@ -484,6 +484,12 @@
       "name": "local.reviewed_fill_consumers_package"
     },
     {
+      "name": "source_enrichment.candidate"
+    },
+    {
+      "name": "source_enrichment.certified"
+    },
+    {
       "name": "national_promotion.provenance",
       "group": "promotion"
     },
@@ -3441,6 +3447,78 @@
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the reviewed fills against the packaged register. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_source_enrichment_release_layout",
+      "check": "us_source_enrichment_release_layout",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools (tools/build_us_spm_role_enrichment.py and tools/build_us_receipt_enrichment_release.py), on the pending candidate: the release and build manifests and source_enrichment.json read, declare release_type source_enrichment and schema 1, name a new US 2024 build, declare the operation's dataset file outside the release folder, and list every inherited and added artifact with its repository, role and bytes; the national default is the one native H5 (microcosm.data.source_enrichment.check_release_layout)."
+    },
+    {
+      "id": "us_source_enrichment_parent_pins",
+      "check": "us_source_enrichment_parent_pins",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the pending candidate: the parent reference and every inherited file's bytes match the lineage's pinned parent, and the inherited calibration diagnostics keep schema 5 (check_parent_pins)."
+    },
+    {
+      "id": "us_source_enrichment_added_columns",
+      "check": "us_source_enrichment_added_columns",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the pending candidate: source_enrichment.json declares exactly the columns its operation adds, the three reported-receipt bool inputs or the native SPM role (check_added_columns)."
+    },
+    {
+      "id": "us_source_enrichment_preservation",
+      "check": "us_source_enrichment_preservation",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the pending candidate: the parent H5 is the pinned parent, the candidate H5 is a new file with the report's SHA-256, an exhaustive comparison of the two equals the report's preservation record, and the build manifest names the new H5 and inherits the parent's calibration (check_preservation)."
+    },
+    {
+      "id": "us_source_enrichment_receipt_qualification",
+      "check": "us_source_enrichment_receipt_qualification",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "receipt_operation",
+        "otherwise": "a native SPM role enrichment has no qualification receipt"
+      },
+      "notes": "tools/build_us_receipt_enrichment_release.py, on the pending candidate: the qualification receipt binds this release, its parent and its H5, and its per-column totals are recounted from the candidate (check_receipt_qualification)."
+    },
+    {
+      "id": "us_source_enrichment_spm_role_evidence",
+      "check": "us_source_enrichment_spm_role_evidence",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "spm_role_operation",
+        "otherwise": "a reported-receipt enrichment has no SPM role source evidence"
+      },
+      "notes": "tools/build_us_spm_role_enrichment.py, on the pending candidate: the report binds the reviewed Census-derived person table and its provenance, which reconcile with each other and with the candidate H5's persons (check_spm_role_evidence)."
+    },
+    {
+      "id": "us_source_enrichment_compatibility",
+      "check": "us_source_enrichment_compatibility",
+      "stage": "source_enrichment.certified",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the certified folder: compatibility passed, the compatibility receipt is delivered, and the native loader qualification run again with the candidate wheels agrees with it (check_compatibility_status)."
+    },
+    {
+      "id": "us_source_enrichment_producer_identity",
+      "check": "us_source_enrichment_producer_identity",
+      "stage": "source_enrichment.certified",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the certified folder: the build's producer commit and source files (and, for a reported-receipt enrichment, the qualification receipt's) are authenticated against this checkout (check_producer_identity)."
     },
     {
       "id": "us_national_build_commit_on_main",

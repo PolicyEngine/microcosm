@@ -3,9 +3,11 @@
 `microcosm-verify-release-build` writes a build's verification into its
 release folder. It verifies builds of four releases:
 `microcosm-us-2024-national`, `microcosm-us-2024-local`,
-`microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`. A
-source-enrichment build (`release_type` `source_enrichment`) and every other
-release are refused.
+`microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`. It also
+verifies a source-enrichment build (`release_type` `source_enrichment`) of
+`microcosm-us-2024-national` or `microcosm-us-2024-receipt-donor`, only with
+its promotion group skipped ([Source-enrichment
+builds](#source-enrichment-builds)). Every other release is refused.
 
 ```bash
 uv run microcosm-verify-release-build <release folder> \
@@ -77,6 +79,20 @@ stages, in order:
 The run's conditions (the US exact-k arm's `exact_k_arm`) come from the
 build parts' own runs. It is a release candidate when
 `report_release_candidate` says the build's parts are.
+
+## Source-enrichment builds
+
+A source-enrichment build's one part is `source_enrichment`, which the
+enrichment tools run (`tools/build_us_spm_role_enrichment.py`,
+`tools/build_us_receipt_enrichment_release.py`). The command verifies such a
+build only with `--checks promotion=skip` and refuses it, writing nothing
+(exit 2), with any other promotion mode: it runs no promotion part, and the
+report's promotion group is skipped, with no entries, so the report's verdict
+is `failed` and its build group decides the upload. The build is a release
+candidate when part `source_enrichment` says so
+(`release_candidacy_part(release, release_type)`). The upload and promotion
+treat the build as they did before it was verified: the upload never makes
+it current, and a person promotes it.
 
 ## `--checks`
 

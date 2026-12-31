@@ -139,9 +139,11 @@ with a tuple in order and a `frozenset` derived from it beside it:
   parts' modes, the one that comes last in that order; the release contract
   calls it
 - the part whose run decides whether each release's build is a release
-  candidate (`RELEASE_CANDIDACY_PARTS`), and `report_release_candidate`, which
-  gives a verification report's `release_candidate` from the release and its
-  check results' parts
+  candidate (`RELEASE_CANDIDACY_PARTS`, keyed by the release and its release
+  manifest's `release_type`, which `release_candidacy_part` looks up), and
+  `report_release_candidate`, which gives a verification report's
+  `release_candidate` from the release, its `release_type` and its check
+  results' parts
 - the four detail keys the runner writes only when a check could not measure
   (`CHECK_FAIL_CLOSED_DETAIL_KEYS`), which the runner and the release contract
   read to tell a measured failure from one the runner failed closed
