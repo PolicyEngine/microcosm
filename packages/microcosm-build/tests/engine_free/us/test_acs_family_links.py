@@ -429,3 +429,33 @@ def test_seeded_dependent_income_before_and_after(tmp_path):
     )
     assert before.taxable_interest_income[changed].eq(100).all()
     assert after.taxable_interest_income[changed].eq(0).all()
+
+
+PARENTS = [_member(20, 40), _member(29, 70, 1), _member(29, 68, 1, sex=2)]
+MOTHER = [_member(20, 27), _member(29, 52, 3, sex=2), _member(28, 12, 5)]
+
+
+@pytest.mark.parametrize(
+    "home,draw,expected",
+    [
+        (PARENTS, 3, [3, 1, 1]),
+        (MOTHER, 3, [3, 2, 3]),
+        ([*MOTHER, _member(28, 25)], 0, [0, 2, 0, 0]),
+        ([*MOTHER, _member(28, 25)], 3, [3, 3, 3, 3]),
+        ([*PARENTS, _member(28, 25, 3, 2), _member(33, 2, 6, 2)], 2, [2, 2, 2, 1, 2]),
+    ],
+)
+def test_linked_parent_counts(tmp_path, home, draw, expected):
+    from microcosm.build.us_runtime.acs_multispine import _with_linked_own_children
+
+    tables = {}
+    frame, _ = build_acs_pums_unit_frame(
+        _archive(tmp_path, home), family_links=True, family_link_tables=tables
+    )
+    frame = frame.with_columns("person", own_children_in_household=draw)
+    result = _with_linked_own_children(frame, tables["members"])
+    for entity in frame.entities:
+        before = frame.table(entity)
+        if entity == "person":
+            before = before.assign(own_children_in_household=expected)
+        pd.testing.assert_frame_equal(result.table(entity), before)

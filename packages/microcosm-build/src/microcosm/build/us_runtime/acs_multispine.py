@@ -1228,7 +1228,7 @@ def _thawed_metadata(value: Any) -> Any:
 
 
 def _with_linked_own_children(frame: Frame, members: pd.DataFrame) -> Frame:
-    """Replace only linked adults' draws, including zero for childless couples."""
+    """Replace linked adults' draws, keeping larger draws for incomplete counts."""
 
     person = frame.table("person")
     column = "own_children_in_household"
@@ -1240,6 +1240,8 @@ def _with_linked_own_children(frame: Frame, members: pd.DataFrame) -> Frame:
     # the linked adults' counts to the transfer's original dtype.
     linked = counts.notna()
     corrected = person[column].copy()
+    lower_bound = person["source_row_id"].isin(members.index[members["lower_bound"]])
+    linked &= ~(lower_bound & corrected.gt(counts))
     corrected.loc[linked] = counts.loc[linked].astype(corrected.dtype)
     return frame.with_columns("person", own_children_in_household=corrected)
 

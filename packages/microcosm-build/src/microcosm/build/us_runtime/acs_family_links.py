@@ -26,7 +26,13 @@ def _counts(labels: pd.Series, weights: pd.Series) -> dict:
 def link_subfamilies(
     person: pd.DataFrame, household: pd.DataFrame
 ) -> tuple[pd.DataFrame, dict]:
-    """Consume SFN/SFR and fill only absent pointers on the sorted source rows."""
+    """Consume SFN/SFR and fill only absent pointers on the sorted source rows.
+
+    A linked parent coded 29 also has the reference person as a child.
+    RELSHIPP 28 includes half- and step-siblings, so siblings outside the
+    subfamily cannot be assigned to that parent. Flag the count as a lower
+    bound in those homes without changing the reference person's pointers.
+    """
     number = person.pop("SFN").dropna()
     role = person.pop("SFR").loc[number.index].astype(int)
     rows = person.loc[number.index]
@@ -74,7 +80,12 @@ def link_subfamilies(
     second = child & married
     person.loc[second.index[second], "PEPAR2"] = last[second].astype(int)
 
-    members = count(child).where(parent).loc[linked].to_frame("own_children")
+    reference_parent = parent & rows.RELSHIPP.eq(29)
+    own = count(child) + reference_parent
+    siblings = person.loc[person.RELSHIPP.eq(28), "household_id"].value_counts()
+    outside = rows.household_id.map(siblings).fillna(0) > count(rows.RELSHIPP.eq(28))
+    members = own.where(parent).loc[linked].to_frame("own_children")
+    members["lower_bound"] = (reference_parent & outside).loc[linked]
     members.index = pd.Index(rows.loc[linked, "source_row_id"])
     once = ~group.duplicated()
     weights = rows.SERIALNO.map(household.set_index("SERIALNO").WGTP)
