@@ -198,11 +198,30 @@ def idle(root):
     if pid.exists():
         number = int(pid.read_text())
         require(number > 0, "Bad driver lock")
-        try:
-            os.kill(number, 0)
-        except ProcessLookupError:
-            return
-        raise BusyError
+        owner = subprocess.run(
+            ["/bin/ps", "-ww", "-p", str(number), "-o", "uid=,command="],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=ENV,
+        )
+        if owner.returncode == 0:
+            uid, command = owner.stdout.split(maxsplit=1)
+            if int(uid) == os.getuid() and re.search(
+                r"(?:^|[/\s])route_a\.sh(?:\s|$)", command
+            ):
+                raise BusyError
+        else:
+            require(
+                owner.returncode == 1 and not owner.stderr and not owner.stdout,
+                "Cannot inspect the driver lock",
+            )
+        # The driver itself would wait on a reused number. Recheck ownership
+        # in case a new driver took the lock while ps was running.
+        if int(pid.read_text()) != number:
+            raise BusyError
+        pid.unlink()
+        pid.parent.rmdir()
 
 
 def settings(path, extra):

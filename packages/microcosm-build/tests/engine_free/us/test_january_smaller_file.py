@@ -109,7 +109,7 @@ if stage == 'publisher-preflight':
 
 
 @pytest.fixture
-def app(tmp_path, monkeypatch):
+def app(tmp_path, monkeypatch, request):
     home = tmp_path / "January folder"
     repo = home / "microcosm"
     (repo / "tools").mkdir(parents=True)
@@ -140,6 +140,7 @@ def app(tmp_path, monkeypatch):
     m.command = m.run / "release-sup/COMMAND.json"
     m.work = home / "microcosm-route-a-2c8afd253820"
     m.link = link
+    m.cleanup = request.addfinalizer
     write_executable(
         home / "git",
         """#!/bin/bash
@@ -370,9 +371,13 @@ def change(path, **changes):
 
 
 def lock_driver(m):
+    script = m.HERE / "route_a.sh"
+    script.write_text("read -t 30 answer\n")
+    driver = subprocess.Popen(["/bin/bash", script], stdin=subprocess.PIPE)
+    m.cleanup(driver.communicate)
     pid = m.root / ".route_a.lock/pid"
     pid.parent.mkdir()
-    pid.write_text(str(os.getpid()))
+    pid.write_text(str(driver.pid))
 
 
 def fail_after_scoring(m):
@@ -1011,3 +1016,33 @@ def test_login_path(app, capsys):
     assert app.main(["check"]) == 1
     assert "NOT READY: log in again" in capsys.readouterr().out.splitlines()
     assert "log in again" not in app.REPORT.read_text()
+
+
+def test_driver_lock(app, monkeypatch):
+    pid = app.root / ".route_a.lock/pid"
+    pid.parent.mkdir()
+    pid.write_text(str(os.getpid()))
+    app.idle(app.root)
+    assert not pid.parent.exists()
+    lock_driver(app)
+    with pytest.raises(app.BusyError):
+        app.idle(app.root)
+    assert pid.is_file()
+    with monkeypatch.context() as patch:
+
+        def unreadable(self):
+            raise PermissionError
+
+        patch.setattr(Path, "read_text", unreadable)
+        with pytest.raises(PermissionError):
+            app.idle(app.root)
+    assert pid.is_file()
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **kw: SimpleNamespace(
+            returncode=0, stdout=f"{os.getuid() + 1} bash route_a.sh"
+        ),
+    )
+    app.idle(app.root)
+    assert not pid.parent.exists()
