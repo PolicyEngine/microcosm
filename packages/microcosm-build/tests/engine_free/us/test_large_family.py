@@ -191,7 +191,7 @@ def test_households_and_tax_copies():
         )
 
 
-@pytest.mark.parametrize("fault", ["wage", "family", "column"])
+@pytest.mark.parametrize("fault", ["wage", "blank", "age", "family", "column"])
 def test_summary_never_stops_a_build(fault):
     person = pd.DataFrame(
         {
@@ -203,6 +203,10 @@ def test_summary_never_stops_a_build(fault):
     )
     if fault == "wage":
         person.loc[0, "employment_income_before_lsr"] = np.nan
+    elif fault in ("blank", "age"):
+        column = "age" if fault == "age" else "employment_income_before_lsr"
+        person[column] = person[column].astype(object)
+        person.loc[0, column] = pd.NA
     elif fault == "family":
         person.loc[0, "person_spm_unit_id"] = np.nan
     else:
@@ -219,6 +223,7 @@ def test_summary_never_stops_a_build(fault):
 def test_reviewed_support_is_complete():
     surveys = lf.reviewed_counts()[0]["surveys"]
     for survey in surveys.values():
+        assert len(survey["records"]) == len(survey["families"]) == 3
         assert all(
             r >= 4 * f > 0
             for r, f in zip(survey["records"], survey["families"], strict=True)

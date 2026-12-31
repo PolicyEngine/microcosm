@@ -133,6 +133,8 @@ def child_bands(home, unit, age, wages):
 def household_counts(frame):
     person = frame.table("person")
     home = person["person_household_id"]
+    if person[["age", "employment_income_before_lsr"]].isna().any(axis=None):
+        raise ValueError("Missing age or wage")
     masks = child_bands(
         home,
         person["person_spm_unit_id"],
