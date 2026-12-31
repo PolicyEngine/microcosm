@@ -11105,3 +11105,30 @@ def test_benefit_totals_cannot_use_agi_growth(role):
     assert current.specs[0].value == 100
     with pytest.raises(ValueError, match=f"{role}.*program-specific index"):
         age_us_dollar_targets(registry, facts, target_period=2025)
+
+
+def _partial_cms_premium_facts():
+    return [
+        *packaged_reference_facts(),
+        _dynamic_ledger_fact(
+            source_record_id=(
+                "irs_soi.ty2022.historic_table_2.us.all.premium_tax_credit_amount"
+            ),
+            source_name="irs_soi",
+            measure_id="premium_tax_credit_amount",
+            value=1000,
+            period_value=2022,
+            dimensions={"income_range": "all", "filing_status": "all"},
+        ),
+        _cms_aptc_recipients_fact(st="ca", fips="06", value=2),
+        _cms_avg_monthly_fact(st="ca", fips="06", value=10),
+        _cbo_income_source_projection_fact(2022, "adjusted_gross_income", value=100),
+        _cbo_income_source_projection_fact(2024, "adjusted_gross_income", value=110),
+    ]
+
+
+def test_partial_cms_cannot_age_national_premium_credit_by_income():
+    with pytest.raises(ValueError, match="premium_tax_credit_amount.*aca_spending"):
+        compile_us_fiscal_target_registry(
+            _partial_cms_premium_facts(), target_period=2024, age_targets=True
+        )

@@ -114,6 +114,7 @@ _CBO_AGI_INCOME_SOURCE = "adjusted_gross_income"
 # The income projections describe tax bases. None measures growth in
 # these payments, caseloads or premiums.
 _PROGRAM_TOTALS = {
+    "aca_spending",
     "social_security_total",
     "ssa_retirement_total",
     "ssa_disability_total",
