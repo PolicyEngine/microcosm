@@ -1021,11 +1021,14 @@ def test_a_finished_build_lists_its_orrery_inputs(tmp_path: Path, capsys) -> Non
     build registers under ``orrery/`` go into the release folder, listed
     under the roles the emitter submits them with, so ``run_uk_cut.py
     local``'s stage step hands them to the collector; the build's other
-    graph files don't, and the release contract accepts the folder."""
+    graph files don't, and the release contract accepts the folder. An
+    upstream file is named for its SHA-256, as the build names it."""
 
     assembler = _load("assemble_uk_dense_release_dir")
     candidate, spine, _ = _candidate_dir(tmp_path)
-    upstream = f"upstream-{'c' * 64}.json"
+    upstream_body = json.dumps({"file": "upstream"}).encode()
+    upstream_sha256 = hashlib.sha256(upstream_body).hexdigest()
+    upstream = f"upstream-{upstream_sha256}.json"
     roles = {
         "graph.schema.json": "orrery_schema",
         "graph.execution.json": "execution_overlay",
@@ -1036,13 +1039,15 @@ def test_a_finished_build_lists_its_orrery_inputs(tmp_path: Path, capsys) -> Non
     expected_keys = {
         "graph.schema.json": "orrery_schema",
         "graph.execution.json": "orrery_execution_overlay",
-        upstream: f"orrery_upstream_{'c' * 64}",
+        upstream: f"orrery_upstream_{upstream_sha256}",
     }
     manifest_path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(manifest_path.read_text())
     for name in roles:
         path = candidate / name
-        path.write_text(json.dumps({"file": name}))
+        path.write_bytes(
+            upstream_body if name == upstream else json.dumps({"file": name}).encode()
+        )
         manifest["outputs"][f"orrery/{name}"] = {
             "path": str(path),
             "sha256": _sha(path),
@@ -1091,6 +1096,31 @@ def test_a_registered_orrery_input_that_differs_from_its_record_is_refused(
     manifest_path.write_text(json.dumps(manifest))
 
     with pytest.raises(SystemExit, match="graph.schema.json"):
+        assembler.main(_assemble_args(candidate, spine, None, tmp_path / "releases"))
+
+
+def test_an_upstream_orrery_input_not_named_for_its_sha256_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The release manifest keys an upstream file by the SHA-256 its name
+    carries, so a file whose name carries another digest is refused, as the
+    national assembler refuses it."""
+
+    assembler = _load("assemble_uk_dense_release_dir")
+    candidate, spine, _ = _candidate_dir(tmp_path)
+    name = f"upstream-{'a' * 64}.json"
+    path = candidate / name
+    path.write_text("{}")
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["outputs"][f"orrery/{name}"] = {
+        "path": str(path),
+        "sha256": _sha(path),
+        "bytes": 2,
+    }
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(SystemExit, match="not named for its SHA-256"):
         assembler.main(_assemble_args(candidate, spine, None, tmp_path / "releases"))
 
 
