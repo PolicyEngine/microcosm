@@ -325,6 +325,27 @@ def _npy_layout(content: bytearray) -> tuple[np.dtype, tuple[int, ...], int]:
     return dtype, shape, end
 
 
+def _npy_pieces(values: np.ndarray) -> tuple[bytes, np.ndarray]:
+    """The ``.npy`` file the store writes for ``values``: its header and data.
+
+    The same bytes ``np.save(..., allow_pickle=False)`` writes.
+    """
+
+    array = np.asarray(values)
+    if array.dtype.hasobject:
+        raise TypeError("ContentStore never persists object NumPy arrays.")
+    header = _npy_header(array)
+    data = np.ascontiguousarray(array).reshape(-1).view(np.uint8)
+    return header, data
+
+
+def _array_payload_sha256(values: np.ndarray) -> str:
+    """The SHA-256 the store records for the ``.npy`` file of ``values``."""
+
+    sha256, _size = _pieces_digest(_npy_pieces(values))
+    return sha256
+
+
 class _StagedPayloads:
     """Writes one object's payload files into the store's ``payloads/``.
 
@@ -358,12 +379,7 @@ class _StagedPayloads:
     def write_array(self, name: str, values: np.ndarray) -> None:
         """Write ``values`` as ``np.save(..., allow_pickle=False)`` would."""
 
-        array = np.asarray(values)
-        if array.dtype.hasobject:
-            raise TypeError("ContentStore never persists object NumPy arrays.")
-        header = _npy_header(array)
-        data = np.ascontiguousarray(array).reshape(-1).view(np.uint8)
-        self._write(name, (header, data))
+        self._write(name, _npy_pieces(values))
 
     def write_bytes(self, name: str, data: bytes) -> None:
         self._write(name, (data,))

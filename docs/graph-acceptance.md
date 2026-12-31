@@ -889,8 +889,17 @@ lock unchanged:
     other over whatever bytes the file holds, so `resume="forbid"` and a
     run after an eviction still replace a damaged file. Eviction removes the
     object's folder and leaves its payload files, which other objects may
-    name; nothing removes a payload file that no object names. Adopted
-    2026-12-30 for issue #2455.
+    name; nothing removes a payload file that no object names.
+
+    A cache hit of a step that changes rows loads its frame first, which
+    reads and checks the SHA-256 of each of the frame's files. Each of the
+    step's column objects, its weights' included, names only files of that
+    frame, so it is checked with `check_metadata`, its `meta.json` and its
+    files' sizes, and hashed with `metadata` only when it names a payload
+    the frame lacks. The weights come from the loaded frame when the weight
+    column's `values.npy` holds the bytes of the frame's weights for that
+    entity; otherwise the weight column is loaded. Adopted 2026-12-30 for
+    issue #2455.
 
 Adding a normative field with a default changes the canonical projection
 of every node that carries it, so node keys moved with amendments 11 and

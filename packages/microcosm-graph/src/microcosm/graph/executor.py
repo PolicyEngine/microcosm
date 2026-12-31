@@ -88,6 +88,7 @@ from .store import (
     StoreCorrupt,
     StoreMiss,
     StoreUnavailable,
+    _array_payload_sha256,
     _encode_frame_metadata,
 )
 
@@ -2051,12 +2052,83 @@ def _preflight_record(store: ContentStore, record: Mapping[str, object]) -> None
         store.check_metadata(str(entry.get("key")), kind="bytes")
 
 
+def _check_beside_frame(
+    store: ContentStore, key: str, frame_files: frozenset[str]
+) -> Mapping[str, object]:
+    """Check a column object that a step stored beside its frame.
+
+    ``check_metadata`` reads its ``meta.json`` and checks its payload files'
+    sizes. Each file whose SHA-256 the frame's payload table records was read
+    and checked when the frame was loaded, so only an object that names a
+    payload the frame lacks is hashed, with ``metadata``.
+    """
+
+    metadata = store.check_metadata(key, kind="column")
+    payloads = metadata["payloads"]
+    if not isinstance(payloads, Mapping) or any(
+        not isinstance(payload, Mapping) or payload.get("sha256") not in frame_files
+        for payload in payloads.values()
+    ):
+        metadata = store.metadata(key, kind="column")
+    return metadata
+
+
+def _cached_weight_values(
+    store: ContentStore,
+    key: str,
+    entity: str,
+    frame: Frame | None,
+    frame_files: frozenset[str],
+) -> np.ndarray:
+    """The weight values a step's cache hit returns, read once.
+
+    A step that changes rows stores its weights twice: as a column object,
+    and in its frame, into which ``patch`` puts the step's own ``Weights``.
+    When the column's ``values.npy`` holds the bytes of the frame's weights
+    for ``entity``, the values come from the loaded frame and the column is
+    only checked. Otherwise the column is loaded, as for a kernel whose
+    returned frame holds weights equal to its returned weights under
+    ``np.array_equal`` but not byte for byte, such as a ``-0.0``.
+    """
+
+    if frame is not None and entity in frame.weighted_entities:
+        frame_weights = frame.weights_for(entity).values
+        metadata = store.check_metadata(key, kind="column")
+        payloads = metadata["payloads"]
+        values_record = (
+            payloads.get("values.npy") if isinstance(payloads, Mapping) else None
+        )
+        if (
+            metadata.get("declared_dtype") == "float64"
+            and isinstance(values_record, Mapping)
+            and values_record.get("sha256") == _array_payload_sha256(frame_weights)
+        ):
+            _check_beside_frame(store, key, frame_files)
+            return np.array(frame_weights, dtype=np.float64, copy=True)
+    return store.load_column(key).to_numpy(dtype=np.float64, copy=True)
+
+
 def _load_cached_result(
     store: ContentStore,
     node: Node,
     population: Population | None,
     record: Mapping[str, object],
 ) -> tuple[KernelResult, dict[tuple[str, str], str]]:
+    # A step that changes rows comes back whole from its frame, which is
+    # loaded first: the load reads and checks each of the frame's files once.
+    # Its column objects and its weights name those same files.
+    loaded_frame: Frame | None = None
+    frame_files: frozenset[str] = frozenset()
+    frame_artifact = record["frame_key"]
+    if frame_artifact is not None:
+        frame_metadata = store.check_metadata(str(frame_artifact), kind="frame")
+        frame_files = frozenset(
+            str(payload["sha256"]) for payload in frame_metadata["payloads"].values()
+        )
+        loaded_frame = store.load_frame(str(frame_artifact))
+    if node.structural is not StructuralDelta.NONE and loaded_frame is None:
+        raise StoreMiss(f"Cached structural node {node.id!r} has no frame artifact.")
+
     stored_columns: dict[tuple[str, str], pd.Series] = {}
     manifest_artifacts: dict[tuple[str, str], str] = {}
     for entry in _record_entries(record, "columns"):
@@ -2072,10 +2144,10 @@ def _load_cached_result(
         if node.structural is StructuralDelta.NONE:
             stored_columns[coordinate] = store.load_column(output_key)
         else:
-            # A structural version comes back whole from its frame below, so
-            # each of its column objects is only checked here: one read of
-            # each file to compare its SHA-256, and nothing decoded or kept.
-            store.metadata(output_key, kind="column")
+            # A structural version came back whole from its frame above, so
+            # each of its column objects is only checked here, and nothing
+            # is decoded or kept.
+            _check_beside_frame(store, output_key, frame_files)
         manifest_artifacts[coordinate] = output_key
 
     result_columns: dict[tuple[str, str], pd.Series] = {}
@@ -2089,13 +2161,6 @@ def _load_cached_result(
                     f"Cached node {node.id!r} is missing {owned.entity}.{owned.column}."
                 ) from error
 
-    loaded_frame: Frame | None = None
-    frame_artifact = record["frame_key"]
-    if frame_artifact is not None:
-        loaded_frame = store.load_frame(str(frame_artifact))
-    if node.structural is not StructuralDelta.NONE and loaded_frame is None:
-        raise StoreMiss(f"Cached structural node {node.id!r} has no frame artifact.")
-
     loaded_weights: Weights | None = None
     weight = record["weight"]
     if weight is not None:
@@ -2104,7 +2169,7 @@ def _load_cached_result(
         try:
             entity = str(weight["entity"])
             kind = WeightKind(str(weight["kind"]))
-            weight_series = store.load_column(str(weight["key"]))
+            stored_weights_key = str(weight["key"])
         except (KeyError, ValueError) as error:
             raise StoreCorrupt(
                 f"Cached node {node.id!r} weight entry is malformed."
@@ -2121,7 +2186,10 @@ def _load_cached_result(
                 f"Cached node {node.id!r} carries undeclared weights for {entity!r}."
             )
         loaded_weights = Weights(
-            values=weight_series.to_numpy(dtype=np.float64, copy=True), kind=kind
+            values=_cached_weight_values(
+                store, stored_weights_key, entity, loaded_frame, frame_files
+            ),
+            kind=kind,
         )
     elif node.weights is not None or node.structural is StructuralDelta.EXPAND:
         raise StoreMiss(f"Cached node {node.id!r} is missing its weights artifact.")
