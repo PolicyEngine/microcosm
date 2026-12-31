@@ -3780,10 +3780,10 @@ def test_main_forwards_family_switches(tmp_path, monkeypatch, student, children,
     monkeypatch.setattr(builder, "_load_obbba_input_donors", Mock(return_value={}))
     monkeypatch.setattr(builder.acs_sources, "fetch_acs_pums_sources", Mock())
 
-    class ReachedBuilder(Exception):
+    class ReachedBuilderError(Exception):
         pass
 
-    build = Mock(side_effect=ReachedBuilder)
+    build = Mock(side_effect=ReachedBuilderError)
     monkeypatch.setattr(builder, "build_optional_acs_multispine", build)
     argv = ["--base-h5", "dense.h5", "--out-h5", str(tmp_path / "combined.h5")]
     switches = {
@@ -3792,7 +3792,7 @@ def test_main_forwards_family_switches(tmp_path, monkeypatch, student, children,
         "family_links": ("--acs-family-links", links),
     }
     argv.extend(flag for flag, enabled in switches.values() if enabled)
-    with pytest.raises(ReachedBuilder):
+    with pytest.raises(ReachedBuilderError):
         builder.main(argv)
     build.assert_called_once()
     for key, (_, enabled) in switches.items():

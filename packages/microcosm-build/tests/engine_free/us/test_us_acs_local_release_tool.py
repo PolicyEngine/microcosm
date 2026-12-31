@@ -16068,3 +16068,14 @@ def test_family_defaults_preserve_calibration(tmp_path, monkeypatch):
         "final_loss",
     ):
         assert after[key] == before[key]
+
+
+def test_family_staging_documentation():
+    runbook = _TEST_PATHS.repository / "docs" / "us-modal-stage-runbook.md"
+    owned = runbook.read_text().split("The runner owns", 1)[1].split("Plans may set")[0]
+    for flag in ("--acs-student-rule", "--acs-own-children", "--acs-family-links"):
+        assert flag in owned
+    assert "A plan cannot switch on these family rules" in owned
+    doc = _load_tool_module()._family_links.__doc__
+    assert "linked and skipped patterns" in doc
+    assert "before tax units" in doc

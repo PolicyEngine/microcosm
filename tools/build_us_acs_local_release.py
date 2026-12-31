@@ -13608,7 +13608,7 @@ def _require_summary_of_staging(staging_summary: dict, staging_sha256: str) -> N
 
 
 def _family_links(staging_summary: dict) -> dict:
-    """The staging record of the related subfamilies that became own tax units."""
+    """Return counts of linked and skipped patterns before tax units are formed."""
     if "acs_family_links" not in staging_summary:
         return {"enabled": False, "status": "not recorded"}
     record = staging_summary["acs_family_links"]
