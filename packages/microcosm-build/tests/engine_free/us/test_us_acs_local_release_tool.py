@@ -15999,3 +15999,72 @@ def test_incomplete_family_links():
             {"records": 1, "weighted": float("nan")},
         ):
             reject({**record, field: {"group": counts}})
+
+
+@pytest.mark.parametrize("name", ["acs_family_rules", "acs_family_links"])
+@pytest.mark.parametrize("stage", ["package", "resume"])
+def test_changed_family_record(tmp_path, monkeypatch, name, stage):
+    module = _load_tool_module()
+    if stage == "package":
+        args = _package_evidence_args(
+            module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+        )
+        _add_records(
+            args.checkpoint_dir / "calibration_summary.json", _family_records(True)
+        )
+        run = module.do_package
+    else:
+        args, _ = _calibrate_through_the_write(
+            module, tmp_path, monkeypatch, [_STARTED_CODE] * 4
+        )
+        _add_records(module._staging_summary_path(args), _family_records(True))
+        module.do_calibrate(args)
+        args.resume = True
+        run = module.do_calibrate
+    records = _family_records(True)
+    if name == "acs_family_links":
+        records[name]["enabled"] = False
+    else:
+        records[name]["children"] = {
+            "changed": 1,
+            "transitions": [{"old": 0, "new": 1, "records": 1}],
+        }
+    _add_records(module._staging_summary_path(args), records)
+    with pytest.raises(SystemExit, match=f"{name}.*--stage calibrate"):
+        run(args)
+
+
+def test_legacy_family_records():
+    module = _load_tool_module()
+    check = module._require_same_family_records
+    off = _family_records(False)
+    check(off, {})
+    for name, record in _family_records(True).items():
+        with pytest.raises(SystemExit, match=name):
+            check({**off, name: record}, {})
+        with pytest.raises(SystemExit, match=name):
+            check(off, {key: value for key, value in off.items() if key != name})
+
+
+def test_family_defaults_preserve_calibration(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    args, _ = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE] * 4
+    )
+    path = args.checkpoint_dir / "calibration_summary.json"
+    staging = module._staging_summary_path(args)
+    command = module.staging_refresh_recipe(json.loads(staging.read_text()))
+    module.do_calibrate(args)
+    before = json.loads(path.read_text())
+    _add_records(staging, _family_records(False))
+    assert module.staging_refresh_recipe(json.loads(staging.read_text())) == command
+    args.resume = False
+    module.do_calibrate(args)
+    after = json.loads(path.read_text())
+    for key in (
+        "run_identity_sha256",
+        "solver_settings",
+        "weights_sha256",
+        "final_loss",
+    ):
+        assert after[key] == before[key]
