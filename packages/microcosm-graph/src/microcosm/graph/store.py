@@ -215,6 +215,14 @@ def _is_regular_file(path: Path) -> bool:
         return False
 
 
+def _is_regular_file_of_size(path: Path, size: int) -> bool:
+    try:
+        status = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(status.st_mode) and status.st_size == size
+
+
 def _make_folders_durable(folder: Path) -> None:
     """Create ``folder`` and any missing parents, each forced into its parent."""
 
@@ -434,14 +442,14 @@ class _StagedPayloads:
         if name in self._records:
             raise ValueError(f"Store payload {name!r} is already written.")
         sha256, size = _pieces_digest(pieces)
-        self._publish(sha256, pieces)
+        self._publish(sha256, size, pieces)
         self._records[name] = {"sha256": sha256, "size": size}
         if any(name.startswith(prefix) for prefix in self._kept_prefixes):
             self._kept[name] = pieces
 
-    def _publish(self, sha256: str, pieces: tuple[Buffer, ...]) -> None:
+    def _publish(self, sha256: str, size: int, pieces: tuple[Buffer, ...]) -> None:
         target = _payload_file(self._store_root, sha256)
-        if sha256 in self._checked_digests and _is_regular_file(target):
+        if sha256 in self._checked_digests and _is_regular_file_of_size(target, size):
             return
         staged = self.root / f"{uuid.uuid4().hex}.payload"
         try:

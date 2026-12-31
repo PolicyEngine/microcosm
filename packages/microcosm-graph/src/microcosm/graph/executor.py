@@ -90,6 +90,7 @@ from .store import (
     StoreUnavailable,
     _array_payload_sha256,
     _encode_frame_metadata,
+    _require_key,
 )
 
 __all__ = ["NodeRejected", "NodeRejectedError", "run_graph"]
@@ -2053,17 +2054,23 @@ def _preflight_record(store: ContentStore, record: Mapping[str, object]) -> None
 
 
 def _check_beside_frame(
-    store: ContentStore, key: str, frame_files: frozenset[str]
+    store: ContentStore,
+    key: str,
+    frame_files: frozenset[str],
+    checked: Mapping[str, object] | None = None,
 ) -> Mapping[str, object]:
     """Check a column object that a step stored beside its frame.
 
     ``check_metadata`` reads its ``meta.json`` and checks its payload files'
-    sizes. Each file whose SHA-256 the frame's payload table records was read
-    and checked when the frame was loaded, so only an object that names a
-    payload the frame lacks is hashed, with ``metadata``.
+    sizes; ``checked`` is that result when the caller already has it. Each
+    file whose SHA-256 the frame's payload table records was read and checked
+    when the frame was loaded, so only an object that names a payload the
+    frame lacks is hashed, with ``metadata``.
     """
 
-    metadata = store.check_metadata(key, kind="column")
+    metadata = (
+        checked if checked is not None else store.check_metadata(key, kind="column")
+    )
     payloads = metadata["payloads"]
     if not isinstance(payloads, Mapping) or any(
         not isinstance(payload, Mapping) or payload.get("sha256") not in frame_files
@@ -2103,7 +2110,7 @@ def _cached_weight_values(
             and isinstance(values_record, Mapping)
             and values_record.get("sha256") == _array_payload_sha256(frame_weights)
         ):
-            _check_beside_frame(store, key, frame_files)
+            _check_beside_frame(store, key, frame_files, metadata)
             return np.array(frame_weights, dtype=np.float64, copy=True)
     return store.load_column(key).to_numpy(dtype=np.float64, copy=True)
 
@@ -2169,7 +2176,7 @@ def _load_cached_result(
         try:
             entity = str(weight["entity"])
             kind = WeightKind(str(weight["kind"]))
-            stored_weights_key = str(weight["key"])
+            stored_weights_key = _require_key(weight["key"])
         except (KeyError, ValueError) as error:
             raise StoreCorrupt(
                 f"Cached node {node.id!r} weight entry is malformed."

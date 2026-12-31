@@ -898,8 +898,14 @@ lock unchanged:
     files' sizes, and hashed with `metadata` only when it names a payload
     the frame lacks. The weights come from the loaded frame when the weight
     column's `values.npy` holds the bytes of the frame's weights for that
-    entity; otherwise the weight column is loaded. Adopted 2026-12-30 for
-    issue #2455.
+    entity; otherwise the weight column is loaded.
+
+    A source read with the `frame-store` codec is an object folder in its
+    store, and its content key hashes that folder's `meta.json`, which names
+    each payload by SHA-256 and size. Converting the store rewrites the
+    `format` field of each `meta.json`, so the steps that read such a source
+    get new keys and run again once. No graph in this repository reads a
+    `frame-store` source. Adopted 2026-12-30 for issue #2455.
 
 Adding a normative field with a default changes the canonical projection
 of every node that carries it, so node keys moved with amendments 11 and
