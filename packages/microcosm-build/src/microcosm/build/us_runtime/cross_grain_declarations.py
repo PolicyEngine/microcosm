@@ -903,6 +903,13 @@ def us_cross_grain_coverage_violations(
             stale(family, level, str(target))
     for partition in declared["partitions"]:
         key = (str(partition["family"]), str(partition["grain"]))
+        # A registry without the opt-in classes has no national partition
+        # to check. The release gate separately requires every enabled cell.
+        if partition["partition_id"] == NATIONAL_AGI_CLASSES and not any(
+            spec.metadata.get("requires_national_agi_class_rebase") == "true"
+            for spec in rows.get(key, ())
+        ):
+            continue
         covered.add(key)
         prefix = f"{partition['partition_id']}#"
         if not any(

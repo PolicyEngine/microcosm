@@ -394,3 +394,25 @@ def test_the_pinned_feeds_compiled_registry_is_covered() -> None:
                 and row.metadata.get("ledger_geography_level") == level
                 and row.metadata.get("target_role") == role
             ], target
+
+
+def test_national_partition_coverage_follows_the_compiled_classes():
+    off = [
+        spec
+        for spec in _covered_specs()
+        if spec.metadata.get("cross_grain_control")
+        != f"{declarations.NATIONAL_AGI_CLASSES}#0"
+    ]
+    assert declarations.us_cross_grain_coverage_violations(off) == []
+    member = _spec("irs_soi", "country", requires_national_agi_class_rebase="true")
+    on = [*off, member]
+    assert declarations.us_cross_grain_coverage_violations(on) == [
+        {
+            "kind": "partition_without_members",
+            "family": "irs_soi",
+            "level": "country",
+            "where": declarations.NATIONAL_AGI_CLASSES,
+        }
+    ]
+    member.metadata["cross_grain_control"] = f"{declarations.NATIONAL_AGI_CLASSES}#0"
+    assert declarations.us_cross_grain_coverage_violations(on) == []
