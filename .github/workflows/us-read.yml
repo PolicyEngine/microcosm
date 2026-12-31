@@ -1,0 +1,17 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: astral-sh/setup-uv@v6
+      - run: uv venv --quiet --python 3.13 "$RUNNER_TEMP/v" && VIRTUAL_ENV="$RUNNER_TEMP/v" uv pip install --quiet "policyengine[us,uk]==6.31.6"
+      - run: '"$RUNNER_TEMP/v/bin/python" -B .github/us-read/run_all.py'
