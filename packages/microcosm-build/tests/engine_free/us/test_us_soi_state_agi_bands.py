@@ -1462,7 +1462,15 @@ def _national_table(year, *, wide=False):
                 period=year,
                 geography_level="country",
                 geography_id="0100000US",
-                dimensions={"filing_status": "all", "income_range": band},
+                dimensions={
+                    "filing_status": "all",
+                    "income_range": band,
+                    **{
+                        key: str(edge * 1000)
+                        for key, edge in (("agi_lower_usd", lo), ("agi_upper_usd", hi))
+                        if edge is not None
+                    },
+                },
                 groupby_dimension=AGI,
                 groupby_value_id=band,
                 constraints=constraints,
@@ -1561,3 +1569,19 @@ def test_national_agi_class_requires_bound_parent(monkeypatch):
             "test",
         )
     assert not _classes(_national_registry(rows))
+
+
+def test_national_aliases_pass_build_guard():
+    from test_support.microcosm_build.us_fiscal_refresh_builder import load_builder_module
+
+    registry = _national_registry(list(_national_table(2023)))
+    assert len(_classes(registry)) == 16
+    load_builder_module()._assert_supported_ledger_filter_metadata(registry.specs)
+
+
+@pytest.mark.parametrize("edge", ["agi_lower_usd", "agi_upper_usd"])
+def test_national_aliases_must_agree(edge):
+    rows = list(_national_table(2023))
+    rows[4]["dimensions"][edge] = "123"
+    with pytest.raises(ValueError, match=f"conflicting {edge}"):
+        _national_registry(rows)

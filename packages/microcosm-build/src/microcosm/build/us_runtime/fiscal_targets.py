@@ -857,6 +857,16 @@ def compile_us_fiscal_target_registry(
         references,
         country="us",
     )
+    if national_rows:
+        registry = TargetRegistry(
+            [
+                _without_agi_aliases(spec)
+                if spec.metadata.get(_NATIONAL_CLASS_FLAG) == "true"
+                else spec
+                for spec in registry.specs
+            ],
+            country=registry.country,
+        )
     if student_loan_plan is not None:
         # FSA references resolve at their own reference quarter; the plan
         # moves them to the build period at their reconciled values
@@ -4085,7 +4095,7 @@ def _national_class_rows(facts, target_period):
             or _filing_status_label(_dimensions(fact).get("filing_status")) != "All"
         ):
             continue
-        lower, upper = map(float, _agi_bounds(fact))
+        lower, upper = _charity_bounds(fact)
         label = _str_at(fact, "layout", "groupby_value_id")
         if "selected" in label or "subtotal" in label or "selection" in label:
             continue
