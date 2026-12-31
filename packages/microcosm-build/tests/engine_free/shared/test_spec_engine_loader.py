@@ -113,7 +113,7 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # in medicaid_take_up, moves it again through the seed protocol; no draw
     # changes.
     assert first.spec_sha256 == (
-        'ddbafaead0d4cb9186a0817e7ad7f45fce7dff102e8c56187389af4f0afc9233'
+        "ddbafaead0d4cb9186a0817e7ad7f45fce7dff102e8c56187389af4f0afc9233"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
