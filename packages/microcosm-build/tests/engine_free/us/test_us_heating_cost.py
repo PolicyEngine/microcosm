@@ -323,3 +323,11 @@ def test_missing_fallback_row(shares, state):
     path.write_text(json.dumps(meta))
     with pytest.raises(ValueError, match="Missing state or national"):
         cost.reference()
+
+
+def test_heating_build_instructions():
+    guide = Path(__file__).resolve().parents[5] / "docs/us-snap-heating-cost.md"
+    text = " ".join(guide.read_text().split())
+    assert "commit both `heating_cost_2024.csv` and `heating_cost_2024.json`" in text
+    assert "cannot run in the cloud yet" in text
+    assert "regenerate it for comparison" in text
