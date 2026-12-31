@@ -815,6 +815,10 @@ def test_the_bands_document(pooled):
     document = generator.self_employment_bands_document()
     assert not _carried_value_keys(document)
     assert document["status"] == "decided_d4718_not_built"
+    # The packaged summary says the same: decided, and still parked.
+    summary = builder.read("reference_inventory")["method_card_status"]
+    assert "(decided_d4718_not_built): its 14 rows stay parked" in summary
+    assert "pending_d4718" not in summary
     names = {row["name"] for row in income_rows()}
     for activity, last in (("main", 6), ("side", 8)):
         made = document["activities"][activity]

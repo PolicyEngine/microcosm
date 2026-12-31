@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.transport.ordered_take_up import assign_ordered
 from test_support.microcosm_build import be_self_employment_on as self_on
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
@@ -37,6 +38,17 @@ CELLS = list(product(("BE1", "BE2", "BE3"), ("male", "female"), AGES))
 #: EUR 200 a day over 224.1 days, and one cent less.
 HIGH, LOW = 44_820.0, 44_819.99
 CONTRIBUTIONS = "belgium_self_employed_selected_annual_social_contribution"
+REPEAT_ONE_DRAW = report._check_one_draw
+
+
+@pytest.fixture(autouse=True)
+def tables_by_hand(monkeypatch):
+    """The tables here say by hand who works, so no draw can give the same people.
+
+    ``test_the_only_job_draw_is_repeated_for_every_run`` puts the check back, on
+    tables that were really drawn.
+    """
+    monkeypatch.setattr(report, "_check_one_draw", lambda *_: None)
 
 
 def _rates(**changes):
@@ -1085,7 +1097,8 @@ def test_a_small_table_leaves_no_figure_of_its_own():
     # The first had US pay and a profit, and gets no job. The second has a loss, gets a
     # job and owes more than it pays. At these ages, no cell sits on mark A's limit.
     people += [
-        {"sex": "female", "age": 25, "nonfarm": 900},
+        {"sex": "female", "age": 25, "nonfarm": 900}
+        | {"code": {"main": 1, "merged_classes": 1, "random_in_cell": 9}},
         {"age": 35, "pay": 500, "us_pay": False, "farm": -1, "code": code, "owed": 700},
     ]
     others = [
@@ -2115,6 +2128,152 @@ def test_controls_read_original_classes(with_controls):
             report.jobs_report(**changed)
 
 
+def _give_somebody_else_the_job(given):
+    """Two men of one cell and class change places: the job and its pay move."""
+    table = given.copy()
+    men = table[(table["sex"] == "male") & (table["age"] >= 20)]
+    if MAIN in men:
+        men = men[~men[MAIN]]
+    pairs = [
+        (group.index[group[JOB]], group.index[~group[JOB]])
+        for _, group in men.groupby(
+            ["region_nuts1", "us_work_class", "belgian_job_class", men["age"] // 5]
+        )
+    ]
+    winner, loser = next(
+        (won[0], lost[0]) for won, lost in pairs if len(won) and len(lost)
+    )
+    for name in (JOB, "employment_income"):
+        table.loc[[winner, loser], name] = table.loc[[loser, winner], name].to_numpy()
+    return table
+
+
+@pytest.fixture
+def one_draw(who, who_runs):
+    """The arguments of a build without the self-employment step, really drawn."""
+    rates = {
+        name: value
+        for name, value in who["rates"].items()
+        if name.partition("__")[0]
+        in (
+            "rsz_employees_by_residence_region_sex_age",
+            "statbel_residents_by_region_sex_job_age",
+        )
+    }
+    assert len(rates) == 360
+    rows = [
+        SimpleNamespace(
+            name=name,
+            value=value,
+            entity="person",
+            metadata={"ledger_measure_unit": "people"},
+        )
+        for name, value in rates.items()
+    ]
+    tables, receipts = {}, {}
+    for run in RUNS:
+        person = who_runs[run][0]["person"]
+        person = person.drop(
+            columns=[
+                name
+                for name in (
+                    *builder.SELF_READERS,
+                    *builder.job_assignment()["outputs"].values(),
+                )
+                if name in person
+            ]
+        )
+        # Nobody in the made-up country has both US pay and a profit. Some do here: the
+        # job step's classes keep them, and the random run bars them.
+        both = person["has_us_pay"] & (person["age"] >= 18)
+        both &= person["person_id"] % 7 == 0
+        assert both.any() and not person.loc[both, "has_us_nonfarm_profit"].any()
+        person.loc[both, "nonfarm_self_employment_income"] = 900.0
+        person.loc[both, "has_us_nonfarm_profit"] = True
+        if run == "random_in_cell":
+            person.loc[both, "us_work_class"] = 9
+        weights = np.ones(len(person))
+        written, receipts[run] = assign_ordered(
+            person, builder.job_assignment("off"), weights=weights, rows=rows
+        )
+        person = person.assign(**written)
+        pay = np.where(person["person_id"] % 3 == 0, HIGH, LOW)
+        tables[run] = person.assign(
+            employment_income=np.where(person[JOB], pay, 0.0), **{CONTRIBUTIONS: 0.0}
+        )
+    return {
+        **{name: who[name] for name in ("household", "starting", "calibrated")},
+        "person": tables.pop("main"),
+        "controls": tables,
+        "rates": rates,
+        "receipt": receipts["main"],
+        "annual_factor": "224.1",
+        "state": "off",
+        "internal": True,
+    }
+
+
+def test_the_only_job_draw_is_repeated_for_every_run(one_draw, monkeypatch):
+    """Without the self-employment step too, a control must be the run it is called."""
+    monkeypatch.setattr(report, "_check_one_draw", REPEAT_ONE_DRAW)
+    found = report.jobs_report(**one_draw)
+    assert found["against_random"] is not None
+    tables = one_draw["controls"]
+
+    def refused(message, **changed):
+        with pytest.raises(ValueError, match=message):
+            report.jobs_report(**one_draw | {"controls": tables | changed})
+
+    refused(
+        "merged_classes table has other classes",
+        merged_classes=tables["random_in_cell"],
+    )
+    # US pay and a US profit: class 1 to 4 in the main run, and barred at random.
+    both = (
+        one_draw["person"]["has_us_pay"] & one_draw["person"]["has_us_nonfarm_profit"]
+    )
+    table = tables["random_in_cell"].copy()
+    assert (table.loc[both, "us_work_class"] == 9).all()
+    place = both.index[both & (one_draw["person"]["age"] >= 18)][0]
+    table.loc[place, ["us_work_class", "belgian_job_class"]] = 1
+    refused("random_in_cell table has other classes", random_in_cell=table)
+    for run, table in tables.items():
+        changed = _give_somebody_else_the_job(table)
+        refused(f"another has_belgian_job than the {run} run's", **{run: changed})
+        for name in ("take_up_seed", "nonfarm_self_employment_income"):
+            changed = table.copy()
+            changed.loc[changed.index[0], name] = -0.5
+            refused(f"The {run} table has another {name}", **{run: changed})
+        refused(
+            f"The {run} table has another take_up_seed",
+            **{run: table.drop(columns="take_up_seed")},
+        )
+    # The main table is repeated too, and nobody can repeat a draw without seeds.
+    changed = {"person": _give_somebody_else_the_job(one_draw["person"])}
+    with pytest.raises(ValueError, match="another has_belgian_job than the main run's"):
+        report.jobs_report(**one_draw | changed)
+    bare = {
+        run: table.drop(columns="take_up_seed")
+        for run, table in {"main": one_draw["person"], **tables}.items()
+    }
+    with pytest.raises(ValueError, match="main table has no take_up_seed"):
+        report.jobs_report(**one_draw | {"person": bare.pop("main"), "controls": bare})
+
+
+def test_a_control_with_another_loss_is_refused(with_controls):
+    """A loss moves no draw, but it counts as side work."""
+    tables = with_controls["controls"]
+    for run, given in tables.items():
+        table = given.copy()
+        winner = table.index[
+            table[JOB] & (table["nonfarm_self_employment_income"] == 0)
+        ][0]
+        table.loc[winner, "nonfarm_self_employment_income"] = -1.0
+        changed = with_controls | {"controls": {**tables, run: table}}
+        with pytest.raises(ValueError, match=f"{run} table has another nonfarm"):
+            report.jobs_report(**changed)
+
+
 def test_a_control_is_repeated_like_the_main_run(with_controls):
     """Its classes, its answers and its people must all be that control's own."""
     tables = with_controls["controls"]
@@ -2135,23 +2294,7 @@ def test_a_control_is_repeated_like_the_main_run(with_controls):
     refused("random_in_cell table has other classes", random_in_cell=table)
 
     for run, given in tables.items():
-        # Somebody else has the job, with the same classes and the same pay.
-        table = given.copy()
-        men = table[(table["sex"] == "male") & (table["age"] >= 20) & ~table[MAIN]]
-        same = ["region_nuts1", "us_work_class", "belgian_job_class"]
-        pairs = [
-            (
-                group.index[group["has_belgian_job"]],
-                group.index[~group["has_belgian_job"]],
-            )
-            for _, group in men.groupby([*same, men["age"] // 5])
-        ]
-        winner, loser = next(
-            (won[0], lost[0]) for won, lost in pairs if len(won) and len(lost)
-        )
-        for name in ("has_belgian_job", "employment_income"):
-            values = table.loc[[loser, winner], name].to_numpy()
-            table.loc[[winner, loser], name] = values
+        table = _give_somebody_else_the_job(given)
         refused(
             f"another has_belgian_job than the {run} run's|"
             f"another self_employed_main_work_class than the {run} run's|"
@@ -2161,7 +2304,9 @@ def test_a_control_is_repeated_like_the_main_run(with_controls):
 
         table = given.copy()
         table["take_up_seed"] = table["take_up_seed"].to_numpy()[::-1]
-        refused(f"The {run} table has another seeds than the main", **{run: table})
+        refused(
+            f"The {run} table has another take_up_seed than the main", **{run: table}
+        )
 
 
 def test_receipt_reads_second_draw(who):

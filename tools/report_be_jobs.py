@@ -137,6 +137,22 @@ CELLS = [
 MERGED_CODES = (2, 3, 4)
 #: The codes of people who have a job and no US pay.
 LAST_RESORT = (5, 6, 7, 8)
+#: What the job step reads or a mark counts, and no run of it changes.
+DONOR_COLUMNS = (
+    "person_household_id",
+    "region_nuts1",
+    "sex",
+    "age",
+    "partner_person_id",
+    "parent_1_person_id",
+    "parent_2_person_id",
+    "take_up_seed",
+    "labour_force_status",
+    "enrolled_full_time",
+    *JOB_FLAGS,
+    NONFARM[1],
+    FARM[1],
+)
 #: Rows of other survey years may lack the pointer to an unmarried partner.
 MOTHER_YEARS = (2024, 2025)
 HIGH_DAILY_PAY = 200
@@ -998,50 +1014,70 @@ def _draw_all(people, declared, weights, tag=""):
     return found
 
 
-def _check_control_classes(people, codes):
+def _check_control_classes(people, codes, profit):
     """Each control's classes must follow from the main run's, person by person.
 
     A control only regroups the main run's classes, so a table under the wrong name
-    is refused even if it holds nothing that its name rules out.
+    is refused even if it holds nothing that its name rules out. ``profit`` says who
+    has a US farm or business profit, the one thing that bars an adult at random.
     """
     main = codes["main"]
-    counted = people["main"].in_cell
-    merged = np.where(np.isin(main, MERGED_CODES), 1, main)
-    wrong = {MERGED: codes[MERGED] != merged}
-    if hasattr(people["main"], "us_profit"):
-        chance = np.where(people["main"].us_profit, JOB_BARRED, 1)
-        wrong[RANDOM] = codes[RANDOM] != chance
-    else:
-        # The main run gives codes 5 to 8 only to people without a US profit, and
-        # this run bars nobody else from 15.
-        wrong[RANDOM] = np.isin(main, LAST_RESORT) & (codes[RANDOM] != 1)
-        wrong[RANDOM] |= ~np.isin(codes[RANDOM], (1, JOB_BARRED))
-    for run, rows in wrong.items():
-        if (rows & counted).any():
+    for run, expected in {
+        MERGED: np.where(np.isin(main, MERGED_CODES), 1, main),
+        RANDOM: np.where(profit, JOB_BARRED, 1),
+    }.items():
+        if (codes[run] != expected)[people["main"].in_cell].any():
             raise ValueError(
                 f"The {run} table has other classes than that run gives these people. "
                 "Is it another run's?"
             )
 
 
-def _check_control_inputs(people):
-    """A control changes only the classes: every answer and cell is the main run's."""
-    for name in (
-        "age",
-        "seeds",
-        "us_pay",
-        "us_profit",
-        "employed",
-        "student",
-        "first_cell",
-        "job_cell",
-        "main_cell",
-    ):
-        for run in JOB_RUNS:
-            if not np.array_equal(
-                getattr(people[run], name), getattr(people["main"], name)
+def _check_control_inputs(tables):
+    """A control changes who works. What people brought along is the main run's."""
+    main = tables["main"]
+    for run in JOB_RUNS:
+        for name in DONOR_COLUMNS:
+            held = [name in table for table in (main, tables[run])]
+            if not any(held):
+                continue
+            if not all(held) or not np.array_equal(
+                *(
+                    table[name].to_numpy(dtype=object, na_value=None)
+                    for table in (main, tables[run])
+                )
             ):
-                raise ValueError(f"The {run} table has another {name} than the main.")
+                raise ValueError(
+                    f"The {run} table has another {name} than the main run's."
+                )
+
+
+def _check_one_draw(person, people, rates, weights, run):
+    """Repeat the only job draw of a build without the self-employment step."""
+    if "take_up_seed" not in person:
+        raise ValueError(
+            f"The {run} table has no take_up_seed, so nobody can repeat its draw."
+        )
+    numbers = SimpleNamespace(
+        ids=person["person_id"].to_numpy(),
+        seeds=person["take_up_seed"].to_numpy(dtype=float),
+    )
+    chosen, short = _fill(
+        people.job_cell,
+        SimpleNamespace(names=CELLS, rates=rates.ravel()),
+        weights,
+        _numbers(numbers, JOB_STREAM),
+        people.code.astype(int),
+        JOB_BARRED,
+    )
+    if short:
+        raise ValueError(f"The graph would refuse the {run} run's own draw: {short}.")
+    if not np.array_equal(chosen, people.job):
+        raise ValueError(
+            f"Repeating the draw gives another {JOB_FLAG} than the {run} run's. Either "
+            "the tables, rates and weights are of different builds, or this is a "
+            "fault: stop."
+        )
 
 
 def _check_draws(person, people, drawn, run="main"):
@@ -2023,9 +2059,9 @@ def jobs_report(
             "two controls swapped?"
         )
     if controls is not None:
-        _check_control_classes(people, codes)
-        if who:
-            _check_control_inputs(people)
+        _check_control_inputs(tables)
+        _, nonfarm, farm = (_true(person, flag, "main") for flag in JOB_FLAGS)
+        _check_control_classes(people, codes, nonfarm | farm)
     high_pay = float(HIGH_DAILY_PAY * Fraction(str(annual_factor)))
     if who:
         declared = _declared(rates)
@@ -2092,6 +2128,11 @@ def jobs_report(
         _check_receipt(
             receipt, counts[0] / counts[1], people["main"], weights["starting"]
         )
+        if controls is not None:
+            for run, table in tables.items():
+                _check_one_draw(
+                    table, people[run], counts[0] / counts[1], weights["starting"], run
+                )
         home = _homes(person, household)
         shares = {
             run: _share_groups(table, household, home, people[run], high_pay)

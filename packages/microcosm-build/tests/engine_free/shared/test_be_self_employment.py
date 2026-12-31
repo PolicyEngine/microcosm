@@ -129,6 +129,13 @@ def test_the_packaged_step_is_off(monkeypatch):
     precal, selection = READ("precal_references"), READ("reference_selection")
     # The package holds every row of the step, parked. So the closure is returned too.
     assert builder.main_work_rows(precal, selection) is False
+    # Rows without their labels are still the step's rows, by their names.
+    bare = deepcopy(precal)
+    for row in bare["target_references"]:
+        if row["metadata"].get("contract_target_id") in generator.SELF_LABELS:
+            row["metadata"] |= {"contract_target_id": "x", "precal_use": "x"}
+    assert builder.main_work_rows(bare, selection) is False
+    assert builder.self_employment_state(bare, selection) == "off"
     assert builder.self_employment_state(precal, selection) == "off"
     made = builder.documents()
     assert set(made) == {

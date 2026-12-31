@@ -813,8 +813,8 @@ PENSION_COUNTS = {
 PENSION_AIMS = (
     "Women's pension rates follow Belgium's published rates by marital status. "
     "So the shares of widows and of married women with a pension are aims, not tests. "
-    "US records only order people inside a cell, and nothing shows that they say "
-    "more about marriage than chance does."
+    "US records set no rate. They order people inside a cell and bar some people "
+    "under 65, and nothing shows that they say more about marriage than chance does."
 )
 PENSION_LIMITS = (
     "An earlier rule did no better on wives and widows than chance (mark M4, missed). "
@@ -7028,8 +7028,11 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
             "decided pay on 2026-12-23 (adopted_d4552). The Belgium session decided which "
             "five rows are compared, and session_reviewed_pr2338 names the pull request "
             "that puts them on, subject to an independent review of each row. No decision "
-            "on the parked rows of BE-MC3 to BE-MC6 is recorded here yet, except that legal "
-            "pensions and GRAPA (pending_d4553) wait for a step that is off. "
+            "on the parked rows of BE-MC3 to BE-MC6 is recorded here yet, with two "
+            "exceptions. Legal pensions and GRAPA (pending_d4553) wait for a step that is "
+            "off. The Belgium session decided on December 30, 2026 how self-employment "
+            "income will be mapped (decided_d4718_not_built): its 14 rows stay parked, "
+            "because the step that reads them isn't in the package. "
             + PENSION_WAIT
             + " pending_session_decision is the Belgium session's."
         ),

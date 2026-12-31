@@ -279,8 +279,8 @@ def test_the_statement_on_aims_is_the_agreed_one():
     assert generator.PENSION_AIMS == (
         "Women's pension rates follow Belgium's published rates by marital status. So "
         "the shares of widows and of married women with a pension are aims, not tests. "
-        "US records only order people inside a cell, and nothing shows that they say "
-        "more about marriage than chance does."
+        "US records set no rate. They order people inside a cell and bar some people "
+        "under 65, and nothing shows that they say more about marriage than chance does."
     )
 
 
