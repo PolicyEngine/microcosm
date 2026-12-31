@@ -52,7 +52,7 @@ def test_batched_scoring_matches_whole_pool_policyengine_us(builder, tmp_path) -
     two validation reforms score the same totals on batch engines (each given
     the reform's system alone) as on a whole-file engine given ``reform=``, a
     whole-file reform engine scores no behavioral response at the engine's
-    defaults, and the 75-key reform-validation baseline plan runs in ascending
+    defaults, and the 76-key reform-validation baseline plan runs in ascending
     period order. The request-order MD CCS premise is observed, with a warning
     if the engine no longer raises the expected error."""
     from policyengine_us import Microsimulation
@@ -152,7 +152,7 @@ def test_batched_scoring_matches_whole_pool_policyengine_us(builder, tmp_path) -
         )
     )
     periods = [key[1] for key in validation_plan]
-    assert len(validation_plan) == 75
+    assert len(validation_plan) == 76
     assert periods == sorted(periods) and max(periods) > 2025
     # Probe the ascending-order premise on the first batch by requesting a
     # 2025 key after 2024 and 2027 keys. The warning permits an upstream fix
@@ -214,7 +214,7 @@ def test_shipped_baseline_plans_match_whole_file_policyengine_us(
     # scorer measures enrollees (#956).
     assert counts["baseline_keys"] == {
         "reform_coverage_smoke": 19 + 3,
-        "reform_validation": 75,
+        "reform_validation": 76,
         "demographics": 1,
     }
     scorer = builder._HouseholdBatchedPostExportScorer(

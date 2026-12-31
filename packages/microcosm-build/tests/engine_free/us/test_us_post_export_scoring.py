@@ -1781,7 +1781,7 @@ def test_guard_sweep_records_and_scores_shipped_reform_passes(
     # medicaid_enrolled for 2027. They share snap 2026 with the Texas probe.
     assert counts["baseline_keys"] == {
         "reform_coverage_smoke": 19 + 3,
-        "reform_validation": 75,
+        "reform_validation": 76,
         "demographics": 1,
     }
     # The sweep records the release's descriptors: each names its consumer and
