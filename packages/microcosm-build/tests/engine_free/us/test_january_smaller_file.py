@@ -1150,6 +1150,37 @@ def test_check_after_a_failed_build(app, capsys):
         assert ("start nothing" in line) != resume
 
 
+@pytest.mark.parametrize("failed", [False, True])
+def test_waiting_keeps_the_advice(app, capsys, failed):
+    assert app.main(["check"]) == 0
+    if failed:
+        (app.HERE / "exit").write_text("1")
+        assert app.main(["build"]) == 1
+    (app.HERE / "exit").write_text("75")
+    assert app.main(["build"]) == 75
+    assert app.main(["check"]) == 1
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert line.endswith(app.command_line("build")) != failed
+
+
+def test_interrupt_while_the_driver_ends(app, capsys):
+    assert app.main(["check"]) == 0
+    (app.HERE / app.STOP).write_text("exit(1)")
+    (app.HERE / "exit").write_text("130")
+    assert app.main(["build"]) == 1
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert line.startswith("STOP: Build interrupted.")
+    assert line.endswith(app.command_line("build"))
+
+
+def test_interrupted_certification_still_runs(app, capsys):
+    counted(app)
+    (app.HERE / app.STOP).write_text("exit(1)")
+    (app.HERE / "exit").write_text("130")
+    assert app.main(["certify"]) == 1
+    assert "do what the line above says" in capsys.readouterr().out.splitlines()[-1]
+
+
 @pytest.mark.parametrize("fault", ["attempts", "offline", "manifests"])
 def test_a_certification_runs_on_when_no_new_one_can_start(app, fault):
     counted(app)
@@ -1218,6 +1249,10 @@ def test_stop_clears_a_number_used_again(app):
     lock_driver(app)
     assert app.main(["stop"]) == 0
     assert pid.is_file()
+    (app.HERE / "stopped").unlink()
+    pid.write_text("")
+    assert app.main(["stop"]) == 0
+    assert (app.HERE / "stopped").exists()
 
 
 def test_login_warning(app):

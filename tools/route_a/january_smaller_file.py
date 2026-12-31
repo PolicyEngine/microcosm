@@ -631,7 +631,12 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         if rc == 75:
             raise BusyError
         if rc in (-2, 130):
-            self.stop()
+            try:
+                self.stop()
+            except HelperError:
+                # The driver can need a moment longer. The next build looks again.
+                if certify:
+                    raise
             if not certify:
                 raise RestartBuildError("Build interrupted")
             raise StopError("Certification interrupted")
@@ -784,8 +789,8 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
             if command == "stop":
                 try:
                     idle(self.root)  # The helper trusts a number used again.
-                except BusyError:
-                    pass  # The helper says what to do.
+                except (BusyError, StopError, OSError, ValueError):
+                    pass  # The helper looks for steps whatever the lock says.
                 return self.stop(asked=True)
             self.step = "Archive"
             if not MEMORY.exists() or not REPORT.exists():
@@ -901,7 +906,7 @@ def main(args):
                 return finish(1, "The build stopped with an error")
             return finish(1, "The build has no passing count")
         run = Run(state, command)
-        error = None
+        error, before = None, state.get("resume", True)
         try:
             message = run.execute(command, again)
             code = 0
@@ -913,8 +918,9 @@ def main(args):
                 error = RestartBuildError("Build interrupted")
             code, message = 1, reason(error, run.step)
         if command == "build":
-            # A later check repeats the advice of this start.
-            state["resume"] = code == 75 or isinstance(error, RestartBuildError)
+            # A later check repeats the advice of the last start that ran.
+            restart = isinstance(error, RestartBuildError)
+            state["resume"] = before if code == 75 else restart
         run.event.update(end=time.time(), exit=code, result=message)
         if owner:
             run.save()
