@@ -4,8 +4,8 @@ Each part of us/checks.json is evaluated by one build tool whose gate functions 
 bindings call through the tool's own globals, so the tests load the tools
 the way their own tests do: by path, without engines. Every part's tool
 decides its checks through a check run (``check_run``): the base builder,
-the multispine pool, Route A's release-check preflight, the national release
-and the ACS local tool.
+the multispine pool, Route A's release-check preflight, the national release,
+the ACS local tool and the source-enrichment tools.
 """
 
 from __future__ import annotations
@@ -31,6 +31,9 @@ US_GATE_PART_TOOLS = {
     "national": "build_us_fiscal_refresh_release",
     "national_release": "build_us_fiscal_refresh_release",
     "local": "build_us_acs_local_release",
+    # Both source-enrichment tools run it, in the end they share
+    # (``microcosm.build.us_runtime.source_enrichment_publication``).
+    "source_enrichment": "build_us_spm_role_enrichment",
 }
 
 
@@ -73,6 +76,7 @@ def _literal_string(node: ast.AST) -> str | None:
 #: rather than in its tool.
 US_GATE_PART_RUNTIME_SITES = {
     "release_check_preflight": ("microcosm.build.us_runtime.release_gate_preflight",),
+    "source_enrichment": ("microcosm.build.us_runtime.source_enrichment_publication",),
 }
 
 #: The tools' helpers that run a stage at a place of their check run: the

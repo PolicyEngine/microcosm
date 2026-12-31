@@ -10,14 +10,20 @@ calibration trees for the staging pages.
 
 ## Where bundles go
 
-A release's dataset registry entry names the repository its bundles go to
-(`DatasetSpec.staged_bundle_repo` in `microcosm.data.registry`). For the US
-and UK releases it is the country's staging repository, the one that also
-holds the builds' run files under `runs/<run ID>/`:
+`staging_repository(release)` in `microcosm.build.build_folder_staging`
+names the repository a release's bundles go to. For a release with a dataset
+registry entry it is the one the entry names
+(`DatasetSpec.staged_bundle_repo` in `microcosm.data.registry`); for the US
+and UK releases that is the country's staging repository, the one that also
+holds the builds' run files under `runs/<run ID>/`. The receipt donor
+release, which has no registry entry, stages to the US staging repository,
+and a BE release to the staging repository BE's release contract names
+(`hf.staging_repo`). Any other release has none, and staging it needs
+`--repo-id`:
 
 | Releases | Repository | Where its name is set |
 |---|---|---|
-| `microcosm-us-2024-national`, `microcosm-us-2024-local` | The US staging repository | `_US_STAGING_REPOSITORY` in `microcosm.data.registry` |
+| `microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-us-2024-receipt-donor` | The US staging repository | `_US_STAGING_REPOSITORY` in `microcosm.data.registry` (the receipt donor takes the national release's) |
 | `microcosm-uk-2024-25-national`, `microcosm-uk-2024-25-dense`, `populace-uk-2023` | The UK staging repository | `_UK_STAGING_REPOSITORY` in `microcosm.data.registry`, equal to `UK_STAGING_REPOSITORY` in `microcosm.build.uk_runtime.staging` |
 
 Until December 2026 UK bundles went to the UK release repository. Those
@@ -36,8 +42,10 @@ once `microcosm-verify-release-build` has verified it
 manifest must list `verification_report.json`, and the bundle carries the
 report and the `check_results.json` it names. A build is staged whatever its
 report's verdict. A folder without a report is refused, with or without
-`--local-only`; so a build the verification command refuses, such as a
-source-enrichment build, can't be staged with this command.
+`--local-only`; so a build the verification command refuses can't be staged
+with this command. The US source-enrichment tools verify their builds with
+the promotion group skipped and then stage them
+([us-native-spm-role-source-enrichment.md](us-native-spm-role-source-enrichment.md#one-run-certify-verify-stage-and-upload)).
 
 The run ID is `<build>-v<verified_at>`, the report's verification time as
 `YYYYMMDDTHHMMSSZ`, unless `--run-id` names another. A build verified again

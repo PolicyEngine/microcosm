@@ -7,8 +7,9 @@ shows that state. ``turn_pay_off`` undoes the switch in copies.
 Parking the pay rows alone isn't enough: the builder would refuse the active
 compared rows, then the income bindings that no node runs.
 
-``packaged_without_steps`` takes the job and unemployment rows out as well. The tests
-switch a step on by adding its rows, and the package may hold them already.
+``packaged_without_steps`` takes the job, unemployment, self-employment and pension rate
+rows out as well. The tests switch a step on by adding its rows, and the package may hold them
+already.
 """
 
 from __future__ import annotations
@@ -43,14 +44,19 @@ def _park(references, selection, resource, chosen, status):
 
 
 def packaged_without_steps():
-    """The packaged documents without the job and unemployment rows, as copies.
+    """The packaged documents without the rows of the four later steps, as copies.
 
     The package may hold the rows already, parked or active, or none of them. The
     unemployment target stays as it is in ``target_references``: this is right only
     while it is parked.
     """
 
-    contracts = {*generator.JOB_LABELS, *generator.UNEMPLOYMENT_LABELS}
+    contracts = {
+        *generator.JOB_LABELS,
+        *generator.UNEMPLOYMENT_LABELS,
+        *generator.SELF_LABELS,
+        *generator.PENSION_STEP_LABELS,
+    }
     references = builder.read("precal_references")
     ours = {
         row["name"]
@@ -63,15 +69,23 @@ def packaged_without_steps():
         for name, label in references["hierarchy"]["target_labels"].items()
         if name not in contracts
     }
+    description = references["description"]
+    # The sentence names 306 rows or 531, by the rule for mothers.
+    for rows_named in (306, 531):
+        sentence = generator._WORK_SENTENCE.format(rows=rows_named)
+        description = description.replace(sentence, "")
+    for sentence in (generator.PENSION_AIMS, generator.PENSION_LIMITS):
+        description = description.replace(f" {sentence}", "")
     references |= {
-        "description": references["description"]
-        .replace(generator.JOB_SENTENCE, "")
-        .replace(generator.UNEMPLOYMENT_SENTENCE, generator.IDENTITY_SENTENCE),
+        "description": description.replace(generator.JOB_SENTENCE, "").replace(
+            generator.UNEMPLOYMENT_SENTENCE, generator.IDENTITY_SENTENCE
+        ),
         "allowed_value_operations": ["identity", "sum"],
         "hierarchy": generator._hierarchy(rows, labels),
         "target_references": rows,
     }
     inventory = builder.read("reference_inventory")
+    inventory.pop("self_employment", None)
     inventory["resolved_reads"] = [
         entry for entry in inventory["resolved_reads"] if entry["name"] not in ours
     ]

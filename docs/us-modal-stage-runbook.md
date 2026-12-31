@@ -53,11 +53,33 @@ Nothing here uploads to the Hugging Face Hub, changes `releases.json` or
 notifies anyone. The furthest a stage goes is a release directory on the runs
 volume: `package` writes `releases/microcosm-us-2024-local/`, and `certify`
 writes the national or the evidence release into the build folder.
-Publication stays a human step. For the local-area release it is the two
-`microcosm-publish-release-build` commands that the `package` stage's
-`package_result.json` records, one that publishes the build into its folder of
-that release and one that makes it that release's current build. For a
-certified national build, see "Certifying a US national build on Modal".
+Publication stays a human step, run on a build machine with that person's own
+Hugging Face credential. A Modal run's `package` and `all` stages pass
+`--no-staging`, so the run's own files are not staged, and `package_result.json`
+names no command. For the local-area release, copy the run's `state/out/`
+folder (the release folder `releases/microcosm-us-2024-local/` and the
+artifacts beside it) and its `state/checkpoints/check_results.json` to a build
+machine, then verify, stage and upload the build there, as Route A's
+`local-verify`, `local-stage-bundle` and `local-upload` stages do:
+
+```bash
+OUT=<copied state/out folder>
+REL=$OUT/releases/microcosm-us-2024-local
+uv run microcosm-verify-release-build "$REL" --artifact-root "$OUT" \
+  --part-results <copied check_results.json>
+uv run microcosm-stage-release-build "$REL" --artifact-root "$OUT"
+uv run microcosm-publish-release-build "$REL" \
+  --repo-id <US release repository> --artifact-root "$OUT"
+```
+
+The US release repository is the local-area release's `hf_repo` in the dataset
+registry (`microcosm.data.registry`). The upload makes the build the release's
+current build when its verification report's promotion group passed, and
+leaves it not current otherwise. A build it left not current is made current
+with `microcosm-publish-release-build "$REL" --repo-id <US release repository>
+--promote`, adding `--forced-reason "<why>"` where the report does not allow
+it ([automatic promotion](automatic-promotion.md)). For a certified national
+build, see "Certifying a US national build on Modal".
 
 ## How a run works
 
@@ -837,7 +859,9 @@ and receipt code as a real stage.
 
 Next stage: copy the plan, change `stage` and keep the `run_id`. You may drop
 `feed`, which only materialize reads, unless the plan has `county_facts`: the
-release tool refuses the county facts without the feed's digest. Run steps 3 and 4 again. Run
+release tool refuses the county facts without the feed's digest. Drop the four
+`donor_*` file inputs of a `us-acs-local-release` plan too: only materialize
+reads them, and a later stage would download the donor's H5 again. Run steps 3 and 4 again. Run
 one stage of a run at a time, because two concurrent stages would race on the
 same state directory. The attempt ledger enforces this, best effort (see
 "Preemption and restarts").
@@ -2494,6 +2518,14 @@ and options. Its inputs:
 - `donor_snap_take_up`: `us_snap_state_take_up.json` from the release folder of
   the national build that staging took as its donor. Materialize and `all`
   require it (microcosm#1712).
+- `donor_h5`, `donor_release_manifest`, `donor_build_manifest` and
+  `donor_calibration_diagnostics`: that national build's H5 (the one staging
+  recorded), `release_manifest.json`, `build_manifest.json` and
+  `calibration_diagnostics.json`. Materialize measures the five limitations
+  the release inherits from its donor from them (tracker task 3.1 · 8) and
+  checks each against staging's record. Each is optional: a limitation whose
+  figures need a file the plan leaves out stays in the release's register as
+  not measured. The H5 adds its size to what the run downloads.
 
 The options cover the settings of a county build, and those of a district
 build: `soi_mode` `state_cd` with geographies `state,cd`, the loss and weight

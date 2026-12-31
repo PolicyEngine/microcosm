@@ -20,8 +20,9 @@ environment, which spawned workers inherit:
   ``moved_behavioral_response_parameters``);
 - :data:`ENGINE_LOG`: a directory; each worker appends one JSON line to
   ``<pid>.jsonl`` there for each tax-benefit system it builds (with the reform
-  it was built with) and each engine it constructs (with its households and
-  reform);
+  it was built with), each engine it constructs (with its households and
+  reform) and each input set on a branch of one (with its households and
+  variable);
 - :data:`MEMORY_ONCE`: JSON ``{"household": id, "marker": path}``; the first
   engine whose batch holds that household raises ``MemoryError`` when it
   computes, as an engine that ran out of memory would, and writes the marker
@@ -49,8 +50,8 @@ FAKE_OPTIONS = "MICROCOSM_TEST_TARGET_COMPILATION_FAKE"
 ENGINE_LOG = "MICROCOSM_TEST_TARGET_COMPILATION_ENGINE_LOG"
 MEMORY_ONCE = "MICROCOSM_TEST_TARGET_COMPILATION_MEMORY_ONCE"
 
-#: The fixture targets with a second JCT reform target, so that units of two
-#: reforms follow each other on one worker.
+#: The fixture targets with a second JCT reform target, so that each batch
+#: makes a branch for each of two reforms.
 POOLED_TARGETS = (*_TARGETS, _spec("jct_second_credit", "jct"))
 POOLED_REFORMS = (
     *_REFORMS,
@@ -100,6 +101,7 @@ def install_fake_engine_in_worker(tool) -> None:
     build_system = system_class.__init__
     construct = simulation_class.__init__
     calculate = simulation_class.calculate
+    set_input = simulation_class.set_input
 
     def logged_system(self, reform=None):
         _log({"event": "system", "reform": reform})
@@ -120,6 +122,21 @@ def install_fake_engine_in_worker(tool) -> None:
             }
         )
 
+    def logged_input(self, variable, period, value):
+        set_input(self, variable, period, value)
+        _log(
+            {
+                "event": "branch",
+                "households": [
+                    int(household)
+                    for household in self.dataset["frame"].table("household")[
+                        "household_id"
+                    ]
+                ],
+                "variable": variable,
+            }
+        )
+
     def calculate_or_run_out_of_memory(self, variable, **kwargs):
         setting = json.loads(os.environ.get(MEMORY_ONCE) or "null")
         if setting is not None:
@@ -134,3 +151,4 @@ def install_fake_engine_in_worker(tool) -> None:
     system_class.__init__ = logged_system
     simulation_class.__init__ = logged_engine
     simulation_class.calculate = calculate_or_run_out_of_memory
+    simulation_class.set_input = logged_input

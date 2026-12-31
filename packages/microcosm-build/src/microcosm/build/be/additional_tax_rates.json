@@ -10,7 +10,7 @@
         "url": "https://fin.belgium.be/sites/default/files/media/documents/municipal-tax-rate-2026.pdf",
         "source_sha256": "84fd75218ac34f343134dcdcd77272022479a55394ad829975c117c53bf3946a",
         "extracted_at": "2026-10-23",
-        "consumer_facts_sha256": "0112ade95951bbb56351dae974a17b80b625087fd7d6a7bd974ede2055d17aa8",
+        "consumer_facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
         "record_set_spec_id": "spf_finances.municipal_pit_surcharge.income_year2025.by_commune_nis2025.v1"
       },
       "rows": [

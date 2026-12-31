@@ -3,27 +3,27 @@
   "kind": "be_work_income_comparators_fixture",
   "use": "test_be_work_income_report.py compares made-up people with the published totals that these facts give.",
   "source": {
-    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json), facts-be-20261225/consumer-artifact",
+    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json), facts-be-20261230/consumer-artifact",
     "path": "consumer_facts.jsonl",
-    "chronicle_source_commit": "49ebaf3377e2f35eae2c44c661949a1bf022c2af",
-    "facts_sha256": "0112ade95951bbb56351dae974a17b80b625087fd7d6a7bd974ede2055d17aa8",
-    "manifest_sha256": "dfb8a9c4b3e0c0e3189a2ce2aa0d0e9d7cd00be49bfe98ec422291689c243876"
+    "chronicle_source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+    "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+    "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73"
   },
   "selection": "Four consumer_facts.jsonl lines, copied byte for byte in the order below, by aggregate fact key: from FPB's outlook table 11, net mixed income and gross wages and salaries for 2025; from ONSS, worker-borne personal contributions for 2025; and from Eurostat, taxes on individual or household income (D51A_C1) for 2025.",
   "line_sha256": "Each lines entry's sha256 is of that line's bytes without its trailing newline.",
   "lines": [
     {
-      "artifact_line": 1420,
+      "artifact_line": 1586,
       "aggregate_fact_key": "ledger.aggregate_fact.v2:264ca5432f778ed0b3367380",
       "sha256": "9050069ccad8591ea01bcf760f3ccd72b5c280b9bff92067a1730a5f48fcb8ae"
     },
     {
-      "artifact_line": 607,
+      "artifact_line": 741,
       "aggregate_fact_key": "ledger.aggregate_fact.v2:337dc00027bc26bf8ec897ce",
       "sha256": "4f8ca98d13b99bd0a1544d189e04ab46d8206a181a3660ac1dd966493052aa38"
     },
     {
-      "artifact_line": 609,
+      "artifact_line": 743,
       "aggregate_fact_key": "ledger.aggregate_fact.v2:6f2ce9ba247d92e9db540c55",
       "sha256": "7dcd44cd2d522e4da9a0169e47194fbbbca1e125489ab6df1c2f4fb64a3fb471"
     },

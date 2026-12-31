@@ -237,32 +237,6 @@
       },
       "reviewed_limitations": [
         {
-          "id": "ssi_aged_band_collapse_inherited",
-          "status": "reviewed_inherited_defect",
-          "reason": "The donor lineage (base-O via the certified Build O sparse release) carries the microcosm#507 SSI aged-band take-up collapse: the 65+ one-shot Bernoulli seed at 8.4% collapses the aged SSI baseline to roughly 0.94M against SSA's 2.42M. The QRF transfer replicates donor SSI participation onto the ACS spine, so both spines of this artifact inherit the defect by construction.",
-          "treatment": "microcosm#508 owns the fix; when the corrected base certifies, this artifact's refresh_recipe re-runs the chain against the new certified release in one command.",
-          "measured_spine_ssi": {},
-          "calibration_blocker": false
-        },
-        {
-          "id": "miscellaneous_income_loss_side_donor_defect",
-          "status": "reviewed_inherited_distortion",
-          "column": "miscellaneous_income",
-          "affected_spines": [
-            "asec_puf",
-            "acs_2024_1yr"
-          ],
-          "reason": "The donor pool's miscellaneous_income loss side remains distorted (microcosm#393, open at build time; roughly 4.6x SOI's loss-return prevalence measured in the Build J dense remedy experiments). The QRF transfer replicates the donor distribution onto the ACS spine.",
-          "treatment": "Tracked via microcosm#393; propagates on re-transfer.",
-          "calibration_blocker": false
-        },
-        {
-          "id": "tips_return_count_carrier_deficit_inherited",
-          "status": "reviewed_inherited_defect",
-          "reason": "The certified Build O sparse donor under-carries tip-return counts (-50.25% against its ledger target, recorded in its own release evidence). Tip columns transfer from that donor, so the deficit rides this artifact too.",
-          "calibration_blocker": false
-        },
-        {
           "id": "acs_take_up_engine_defaults",
           "status": "reviewed_known_gap",
           "affected_spines": [
@@ -568,12 +542,6 @@
           "calibration_blocker": false
         },
         {
-          "id": "donor_sparse_selection_training_set",
-          "status": "reviewed_construction",
-          "reason": "The QRF transfer donor is the certified Build O sparse release (unknown donor id): the 57,240-household certified selection rather than a dense full-row donor (buildl trained on the June dense artifact). The conditioning set is thinner; per-fit donor row counts are recorded in the staging provenance.",
-          "calibration_blocker": false
-        },
-        {
           "id": "mixed_sub_puma_column_coverage",
           "status": "reviewed_construction",
           "columns": [
@@ -585,20 +553,6 @@
             "sldu"
           ],
           "reason": "Donor rows keep their certified block-ladder geography columns; ACS rows carry no sub-PUMA geography, so these columns are donor-spine-only. Consumers filtering on them must scope to the asec_puf spine.",
-          "calibration_blocker": false
-        },
-        {
-          "id": "social_security_cps_reporters_erased_inherited",
-          "status": "reviewed_inherited_defect",
-          "issue": "microcosm#1178",
-          "fixed_by": "microcosm#1186 (980282520), in the national base build",
-          "donor_release": null,
-          "affected_spines": [
-            "asec_puf",
-            "acs_2024_1yr"
-          ],
-          "reason": "The donor was built before microcosm#1186, so its PUF-support records carry the microcosm#1178 erasure of CPS-reported Social Security: on the national default populace-us-2024-spm-20260915 (the parent of the reported-receipt donor, which keeps every existing field's bytes and adds three receipt columns), 4,495 PUF-support records lost their reported benefit, while no ASEC-arm record did. Donor rows enter this artifact as they are, and the ACS transfer learns the Social Security components from those donor rows, so ACS rows can inherit the distortion; its size on this artifact is not measured.",
-          "treatment": "Refresh this artifact against the first national release built after microcosm#1186 (its refresh_recipe re-runs the chain with that release as the donor), then add the donor's build ID to DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE once its PUF-support CPS reporters are checked.",
           "calibration_blocker": false
         },
         {

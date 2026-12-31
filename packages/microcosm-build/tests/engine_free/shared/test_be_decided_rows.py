@@ -747,8 +747,8 @@ def test_generator_never_touches_the_list():
     assert "be_decided_rows" not in Path(generator.__file__).read_text()
 
 
-def test_decision_without_its_step_is_refused(spec, decided):
-    """Max decided d4553 too, but its step isn't built, so no entry names the rows."""
+def test_unlisted_pension_row_is_refused(spec, decided):
+    """The pension step is off. The list has no entry for this row."""
 
     _switch_on(spec, "precal_references", PENSION, "adopted_d4553")
     assert undecided(spec, decided) == [("unlisted", f"precal_references.{PENSION}")]

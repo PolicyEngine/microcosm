@@ -327,8 +327,7 @@ def test_every_money_choice_has_its_decision_record():
     assert records["decided_by"] == "Belgium session"
     assert records["decided_on"] == "2026-12-22"
     assert records["review"]["sha256"] == _REVIEW
-    # Max decided pay. Max decided legal pensions too, but that step isn't built, so
-    # the column stays out and its record stays open.
+    # Pay is on. The pension step is off, so its column stays out.
     ruled = [row["decision"] for row in records["entries"] if "decision" in row]
     assert ruled == [{"card": "d4552", "decided_by": "Max", "decided_on": "2026-12-23"}]
     opened = [

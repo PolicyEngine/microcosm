@@ -619,7 +619,14 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    release manifest, verification, staging of the verified folder, and the
    upload (step 2) when the verification report's build group passed. The
    dense build is the run's household file: it is named beside the sparse
-   build as `dense_build` in the hand-off, and is never certified. If a
+   build as `dense_build` in the hand-off. Unless `LOCAL_AREA=0`, the run
+   then certifies, verifies, stages and uploads the dense build without
+   making it current, and builds the US local-area release from it
+   ("The US local-area build" in
+   [tools/route_a/README.md](../tools/route_a/README.md#the-us-local-area-build);
+   set `LOCAL_PUMA_LADDER`). That adds the dense build's certification
+   (about 48 hours, as the sparse build's), about 2 hours for the staging
+   and about 12 hours for the local-area tool's steps. If a
    stage stops, `ROUTE_A_FAILED` in `RUN_ROOT` says which; once the cause is
    fixed, the same command resumes and skips every accepted stage, so a
    failed certification reruns alone and the builds are never rerun. An
@@ -629,10 +636,12 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    the build again. The release stage's run already holds the build with
    the first report, so the bundle is staged under its own run ID,
    `<build>-v<verified_at>`, which the staging pages show as an entry of
-   its own, and the run goes on to the upload. The run
-   ends with `ROUTE_A_DONE.json` (or `ROUTE_A_BLOCKED.json`), which records
-   the verification report's verdict, the staged run, and whether the build
-   was uploaded and made the release's current build. Exit 0: the build is
+   its own, and the run goes on to the upload. Once the sparse build's
+   stages end, the run writes `ROUTE_A_DONE.json` (or
+   `ROUTE_A_BLOCKED.json`), which records the verification report's verdict,
+   the staged run, and whether the build was uploaded and made the release's
+   current build; the dense and local-area stages then add their results to
+   it as each ends, and its `local_area.stopped` is null once they have. Exit 0: the build is
    the release's current build. Exit 5: uploaded and not made current. When
    its report's promotion group did not pass, `promote_command` in the
    hand-off makes it current with a reason (none is printed when
@@ -650,7 +659,13 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    a run with stricter checks on the same `RUN_ROOT` stops at its start).
    Exit 4: the release-gate preflight is
    blocked; the build is verified and, unless `ROUTE_A_STAGING=0`, staged;
-   it is not uploaded. Before any
+   it is not uploaded, and no local-area build runs. A blocked run whose
+   report does not allow the upload either exits 3. After a local-area
+   build the exit code is the worse of the two builds' outcomes, in the order
+   3, 4, 5, 0. Exit 6: the local-area build's reviewed-fill check found a
+   fill the register has no ruling for; commit the ruling, then rerun with
+   `LOCAL_COMMIT` set to that pushed commit, which keeps every finished
+   stage. Before any
    stage, the run checks that the builder's token can write the US staging
    and release repositories it stages and uploads to. With changed settings
    at the same commit, a rerun refuses them, except the sparse settings,

@@ -463,6 +463,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # Reviewed held-out district income and poverty diagnostic over
         # household rows its caller built; no population treatment.
         "district_income_poverty_holdout.py",
+        # Read-only measures of a local-area build's national donor (tracker
+        # task 3.1 · 8): counts, weighted totals and shares over the donor
+        # H5, with support roles resolved through support_role_series and the
+        # per-record Social Security check; treats no one.
+        "donor_limitations.py",
         "education_assistance_source.py",
         # Auxiliary attainment class (microcosm#297): an exact (income year,
         # PERIDNUM) join to the pinned ASEC person member through
@@ -625,6 +630,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # resolves operator roles through support_role_series and treats no one.
         "social_security_erasure_check.py",
         "source_coverage.py",
+        # The source-enrichment tools' end: runs part source_enrichment of
+        # checks.json on a candidate and its certified folder, then verifies,
+        # stages and uploads it. Reads manifests and reports, never a
+        # population or a provenance column.
+        "source_enrichment_publication.py",
         "source_runtime.py",
         # Restamped-fact period correction over compiled target specs
         # (chronicle#117); reads Ledger facts only, no population treatment.
@@ -663,6 +673,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # with a release's current build (2.1 · 5): they read written files and
         # never a build stage, so they treat no release population.
         "stored_builds.py",
+        # The result files a US staging run carries and its content policy
+        # (3.1 · 9): names of written files and their size limits, which both
+        # US release tools stage under; it treats no population.
+        "staging_result_files.py",
         # Survey-to-survey backcast reader: reads one observed ASEC year per
         # frame for scoring projection methods; never a build stage, and it
         # treats no release population.

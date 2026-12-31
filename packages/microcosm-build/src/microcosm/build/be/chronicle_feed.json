@@ -3,14 +3,14 @@
   "country": "be",
   "scope": "be_calibration",
   "source_repo": "PolicyEngine/chronicle",
-  "source_commit": "49ebaf3377e2f35eae2c44c661949a1bf022c2af",
+  "source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
   "build": "build-bundle --suite be -> build-consumer-artifact",
   "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
   "consumer_fact_schema_versions": [
     "chronicle.consumer_fact.v5"
   ],
   "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-  "fact_row_count": 91935,
-  "facts_sha256": "0112ade95951bbb56351dae974a17b80b625087fd7d6a7bd974ede2055d17aa8",
-  "manifest_sha256": "dfb8a9c4b3e0c0e3189a2ce2aa0d0e9d7cd00be49bfe98ec422291689c243876"
+  "fact_row_count": 92245,
+  "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+  "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73"
 }

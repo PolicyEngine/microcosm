@@ -1261,13 +1261,16 @@ def test__release__block_v1_limitations_state_the_rule(tmp_path: Path) -> None:
     legacy = {
         entry["id"]: entry
         for entry in release.finalize_reviewed_limitations(
-            {"reviewed_limitations": []}, {}, {}
+            {"reviewed_limitations": []}, {}, {}, donor_outcomes={}
         )
     }
     block = {
         entry["id"]: entry
         for entry in release.finalize_reviewed_limitations(
-            _block_v1_staging_summary(tmp_path / "b.npz", "a" * 64), {}, {}
+            _block_v1_staging_summary(tmp_path / "b.npz", "a" * 64),
+            {},
+            {},
+            donor_outcomes={},
         )
     }
     assert list(legacy) == list(block)
@@ -1290,7 +1293,9 @@ def test__release__block_v1_limitations_state_the_rule(tmp_path: Path) -> None:
     }
     checked = {
         entry["id"]: entry
-        for entry in release.finalize_reviewed_limitations(summary, {}, {})
+        for entry in release.finalize_reviewed_limitations(
+            summary, {}, {}, donor_outcomes={}
+        )
     }["cd_population_marginal_vintage_2020"]
     assert "same PUMAs, states and districts" in checked["reason"]
     assert "difference between them was 0.0." in checked["reason"]
@@ -1345,7 +1350,7 @@ def test__release__block_v1_district_limitation_names_its_population_source(
         return {
             entry["id"]: entry
             for entry in release.finalize_reviewed_limitations(
-                summary, {}, {}, materialize_rss=materialize_rss
+                summary, {}, {}, materialize_rss=materialize_rss, donor_outcomes={}
             )
         }["cd_population_marginal_vintage_2020"]
 
@@ -1439,7 +1444,7 @@ def test__release__block_v1_district_limitation_names_the_acs_district_totals(
         return {
             entry["id"]: entry
             for entry in release.finalize_reviewed_limitations(
-                summary, {}, {}, materialize_rss=materialize_rss
+                summary, {}, {}, materialize_rss=materialize_rss, donor_outcomes={}
             )
         }["cd_population_marginal_vintage_2020"]
 

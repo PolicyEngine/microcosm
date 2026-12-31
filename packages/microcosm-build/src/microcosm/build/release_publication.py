@@ -2531,23 +2531,43 @@ def _error_detail(error: BaseException) -> str:
     )
 
 
+def _release_repository(release: str) -> str:
+    """The repository a release's builds upload to: its registry entry's
+    ``hf_repo``, and the US national release's for the reported-receipt donor
+    release, which has no registry entry."""
+
+    from microcosm.data import registry
+    from microcosm.data.contract import (
+        US_NATIONAL_RELEASE_ID,
+        US_RECEIPT_DONOR_RELEASE_ID,
+    )
+
+    if release == US_RECEIPT_DONOR_RELEASE_ID:
+        release = US_NATIONAL_RELEASE_ID
+    return registry.spec_for_release(release).hf_repo
+
+
 def _run_repositories(
     releases: tuple[str, ...], *, staging: bool, upload: bool
 ) -> list[str]:
     """The repositories a run of ``releases`` writes, each once: for each
-    release, its registry entry's release repository when it uploads, then
-    its staging repository when it stages."""
+    release, its release repository when it uploads
+    (:func:`_release_repository`), then its staging repository when it
+    stages (``build_folder_staging.staging_repository``)."""
 
-    from microcosm.data import registry
+    # build_folder_staging imports this module.
+    from microcosm.build.build_folder_staging import staging_repository
 
     repositories: list[str] = []
     for release in releases:
-        spec = registry.spec_for_release(release)
-        for used, repository in (
-            (upload, spec.hf_repo),
-            (staging, spec.staged_bundle_repo),
+        for used, repository_of in (
+            (upload, _release_repository),
+            (staging, staging_repository),
         ):
-            if used and repository not in repositories:
+            if not used:
+                continue
+            repository = repository_of(release)
+            if repository not in repositories:
                 repositories.append(repository)
     return repositories
 
@@ -2558,8 +2578,10 @@ def release_write_access_checks(
     """Whether the builder's own token writes each repository a run uses.
 
     The repositories are, for each release, its registry entry's ``hf_repo``
-    when the run uploads and its ``staged_bundle_repo`` when it stages, each
-    checked once, in that order; with none, this returns no check and starts
+    when the run uploads and its staging repository when it stages
+    (``build_folder_staging.staging_repository``), each checked once, in that
+    order; the reported-receipt donor release, which has no registry entry,
+    uses the US national release's repositories; with none, this returns no check and starts
     nothing. ``HF_TOKEN`` unset fails ``HF_TOKEN``, naming the repositories;
     an offline Hub (``HF_HUB_OFFLINE`` or ``TRANSFORMERS_OFFLINE``) fails
     ``Hugging Face online`` before any emitter starts. Otherwise one emitter

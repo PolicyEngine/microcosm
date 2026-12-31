@@ -121,7 +121,10 @@ does, leaving out the promotion parts. The report's `release_candidate` is true
 exactly when the release's deciding part ran as a release candidate and no part
 is reduced: `report_release_candidate` gives it, and `RELEASE_CANDIDACY_PARTS`
 names each release's deciding part (`national_release` for the two national
-releases, `local` for the two local-area releases). A skipped group's verdict is `failed`, so a reader that looks
+releases, `local` for the two local-area releases, and `source_enrichment` for
+a source-enrichment build of the US national release or of the
+reported-receipt donor release), keyed by the release and its release
+manifest's `release_type`; `release_candidacy_part` looks it up. A skipped group's verdict is `failed`, so a reader that looks
 only at the verdict never takes it as passed.
 
 `microcosm.diagnostics.check_constants` holds the one definition of the five
