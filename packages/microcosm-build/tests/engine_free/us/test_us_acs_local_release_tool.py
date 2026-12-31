@@ -15925,3 +15925,49 @@ def test_the_staging_command_names_the_family_rules(
     assert staging.acs_student_rule is student_rule
     assert staging.acs_own_children is own_children
     assert staging.acs_family_links is family_links
+
+
+def _link_record(enabled):
+    if not enabled:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "patterns": {"couple": {"records": 1, "weighted": 2.0000}},
+        "skipped": {},
+        "people_by_relshipp": {"29": {"records": 2, "weighted": 4.0000}},
+    }
+
+
+def _family_records(enabled):
+    return {
+        "acs_family_rules": {
+            "student_rule": False,
+            "own_children_from_relationship": enabled,
+            "children": {"changed": 0, "transitions": []} if enabled else None,
+        },
+        "acs_family_links": _link_record(enabled),
+    }
+
+
+def _add_records(path, records):
+    path.write_text(json.dumps({**json.loads(path.read_text()), **records}))
+
+
+@pytest.mark.parametrize("enabled", [None, False, True])
+def test_packaged_family_records(tmp_path, monkeypatch, enabled):
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+    )
+    records = {} if enabled is None else _family_records(enabled)
+    _add_records(module._staging_summary_path(args), records)
+    _add_records(args.checkpoint_dir / "calibration_summary.json", records)
+    directory = Path(module.do_package(args)["release_dir"])
+    manifest = json.loads((directory / "build_manifest.json").read_text())
+    settings = manifest["staging_orchestration"]
+    for key in _family_records(False):
+        if enabled is None:
+            assert key not in settings
+        else:
+            assert settings[key] == records[key]
+        assert key not in manifest["run_identity"]

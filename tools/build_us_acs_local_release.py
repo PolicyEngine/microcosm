@@ -14939,6 +14939,10 @@ def _require_uncapped_staging(staging_summary: dict) -> dict[str, object]:
     household_location = staging_household_location(staging_summary)
     if household_location is not None:
         projected["household_location"] = household_location
+    if "acs_family_rules" in staging_summary:
+        projected["acs_family_rules"] = _family_rules(staging_summary)
+    if "acs_family_links" in staging_summary:
+        projected["acs_family_links"] = _family_links(staging_summary)
     return projected
 
 
