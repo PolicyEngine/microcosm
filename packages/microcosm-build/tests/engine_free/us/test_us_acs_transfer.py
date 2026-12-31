@@ -4953,3 +4953,58 @@ def test_complete_predictors_preserve_draws_and_bank_identity(tmp_path, monkeypa
         _assert_transfer_results_exact(checked, original)
         status = "resumed" if root == tmp_path else "missing"
         assert bank.receipt()["targets"]["0"]["load_status"] == status
+
+
+def test_production_transfers_declare_combined_predictors():
+    runtime = Path(acs_transfer_module.__file__).resolve().parent
+    root = runtime.parents[5]
+    # Match each exception once by module and plan, so a second call even
+    # in the same module needs its own declaration.
+    exceptions = {
+        # The tax-scale split owns its aligned analogs and companion plan.
+        ("acs_local_tax_scale_predictors.py", "tax_plan"),
+        ("acs_local_tax_scale_predictors.py", "other_plan"),
+        # The separate SNAP redraw extends the donor with receipt evidence.
+        ("acs_local_snap_asset_predictors.py", "acs_local_snap_asset_plan(plan)"),
+        # The subsequent weeks pass has its own qualified ASEC donor contract.
+        ("acs_local_weeks_deferrals.py", "plan"),
+    }
+    missing = []
+    for tree in (*root.glob("packages/*/src"), root / "tools"):
+        for path in tree.rglob("*.py"):
+            source = path.read_text()
+            if "transfer_acs_inputs" not in source:
+                continue
+            module = ast.parse(source)
+            names = {"transfer_acs_inputs"}
+            names.update(
+                node.asname
+                for node in ast.walk(module)
+                if isinstance(node, ast.alias)
+                and node.name == "transfer_acs_inputs"
+                and node.asname
+            )
+            for call in ast.walk(module):
+                if not isinstance(call, ast.Call):
+                    continue
+                func = call.func
+                if not (
+                    isinstance(func, ast.Name)
+                    and func.id in names
+                    or isinstance(func, ast.Attribute)
+                    and func.attr in names
+                ):
+                    continue
+                kwargs = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+                key = (path.name, kwargs.get("target_families"))
+                if path.parent == runtime and key in exceptions:
+                    exceptions.remove(key)
+                elif kwargs.get("expected_combined_predictors") in (
+                    None,
+                    "()",
+                    "[]",
+                    "None",
+                ):
+                    missing.append(f"{path.relative_to(root)}:{call.lineno}")
+    assert not missing
+    assert not exceptions
