@@ -7,6 +7,7 @@ import pandas as pd
 
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.acs_pums import UTILITY_ANSWERS as CODES
+from microcosm.build.us_runtime.acs_sources import load_acs_source_manifest
 from microcosm.build.us_runtime.asec_household_type import ASEC_GROUP_QUARTERS_KINDS
 from microcosm.build.us_runtime.household_batches import group_to_household_positions
 from microcosm.frame.rules import ExportContract
@@ -21,6 +22,7 @@ OTHER = (
     "heating_cooling_expense",
 )
 REFERENCE = Path(__file__).with_name("heating_cost_2024.csv")
+ARCHIVE_SHA256 = load_acs_source_manifest().artifact("household").sha256
 KEYS = ["state", "tenure", "building", "snap"]
 ANSWERS = ["HFL", "ELEFP", "GASFP", "FULFP", "BLD", "TEN", "FS"]
 

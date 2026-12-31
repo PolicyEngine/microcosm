@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,7 +34,7 @@ def test_bills():
     ]
 
 
-def test_chunked_reference_and_unknown_limit(tmp_path):
+def test_chunked_reference_and_unknown_limit(tmp_path, monkeypatch):
     path = tmp_path / "csv_hus.zip"
     out = tmp_path / "shares.csv"
     h = (
@@ -50,6 +51,9 @@ def test_chunked_reference_and_unknown_limit(tmp_path):
         with ZipFile(path, "w") as z:
             for key, part in zip("ab", [h.iloc[:100], h.iloc[100:]], strict=True):
                 z.writestr(f"psam_hus{key}.csv", part.to_csv(index=False))
+        monkeypatch.setattr(
+            cost, "ARCHIVE_SHA256", hashlib.sha256(path.read_bytes()).hexdigest()
+        )
 
     archive()
     build(path, out, chunksize=51)
@@ -219,3 +223,40 @@ def test_setting_is_bound_to_staging_and_export():
             "utility_inputs": [cost.FLAG],
         }
         cost.require_mode(cost.input_list(mode), mode)
+
+
+def test_archive_pin_and_interrupted_publication(tmp_path, monkeypatch):
+    from tools.modal_us_stage_plan import ACS_MULTISPINE_ARCHIVE_LINKS
+
+    pins = {link.input: link.sha256 for link in ACS_MULTISPINE_ARCHIVE_LINKS}
+    assert cost.ARCHIVE_SHA256 == pins["acs_household_zip"]
+    path = tmp_path / "csv_hus.zip"
+    out = tmp_path / "shares.csv"
+    meta = out.with_suffix(".json")
+    h = homes(2).assign(ST=6, WGTP=1, NP=1, TYPEHUGQ=1)
+    with ZipFile(path, "w") as archive:
+        for key in "ab":
+            archive.writestr(f"psam_hus{key}.csv", h.to_csv(index=False))
+    with pytest.raises(ValueError, match="SHA-256"):
+        build(path, out)
+    assert not out.exists() and not meta.exists()
+    monkeypatch.setattr(
+        cost, "ARCHIVE_SHA256", hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+    replace = Path.replace
+
+    def interrupt(source, target):
+        if target == meta:
+            raise InterruptedError
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", interrupt)
+    with pytest.raises(InterruptedError):
+        build(path, out)
+    assert not out.exists() and not meta.exists()
+    out.write_text("previous csv")
+    meta.write_text("previous json")
+    with pytest.raises(InterruptedError):
+        build(path, out)
+    assert out.read_text() == "previous csv"
+    assert meta.read_text() == "previous json"
