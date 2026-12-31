@@ -62,7 +62,8 @@ NATIONAL_SOI = "newer_national_soi_control_vs_historic_table_2_states"
 STATE_AGI_BANDS = "historic_table_2_state_agi_bands"
 #: The partitions that the adapter runs. A partition declared outside this
 #: list would run nowhere.
-US_PARTITIONS = (STATE_AGI_BANDS,)
+NATIONAL_AGI_CLASSES = "pub_1304_national_agi_classes"
+US_PARTITIONS = (STATE_AGI_BANDS, NATIONAL_AGI_CLASSES)
 
 _RELATION_KINDS = ("subset", "independent")
 #: What the lower side of a bridge across two years gives: its shares of the
@@ -381,7 +382,7 @@ def _validate_partition(partition: Mapping[str, Any], grains: tuple[str, ...]) -
             f"{US_PARTITIONS}, give {_PARTITION_FIELDS}, one of {PARTITION_KINDS} "
             "as its kind, and a declared grain."
         )
-    if partition_id == STATE_AGI_BANDS:
+    if partition_id in US_PARTITIONS:
         measures = partition.get("measures") or ()
         bound = partition.get("binding_lower_bound")
         if (
@@ -756,12 +757,14 @@ class StateAgiBandPartition:
     binding_lower_bound: float
 
 
-@functools.lru_cache(maxsize=1)
-def us_state_agi_band_partition() -> StateAgiBandPartition:
+@functools.lru_cache(maxsize=2)
+def us_state_agi_band_partition(
+    partition_id: str = STATE_AGI_BANDS,
+) -> StateAgiBandPartition:
     for entry in load_us_cross_grain_declarations()["partitions"]:
-        if entry["partition_id"] == STATE_AGI_BANDS:
+        if entry["partition_id"] == partition_id:
             return StateAgiBandPartition(
-                partition_id=STATE_AGI_BANDS,
+                partition_id=partition_id,
                 family=str(entry["family"]),
                 kind=str(entry["kind"]),
                 grain=str(entry["grain"]),
@@ -770,7 +773,7 @@ def us_state_agi_band_partition() -> StateAgiBandPartition:
                 measures=tuple(str(measure) for measure in entry["measures"]),
                 binding_lower_bound=float(entry["binding_lower_bound"]),
             )
-    raise ValueError(f"Unknown US cross-grain partition {STATE_AGI_BANDS!r}.")
+    raise ValueError(f"Unknown US cross-grain partition {partition_id!r}.")
 
 
 # ---------------------------------------------------------------------------

@@ -73,6 +73,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     DISTRICT_AGE,
     DISTRICT_POPULATION,
     DISTRICT_SOI,
+    NATIONAL_AGI_CLASSES,
     NATIONAL_SOI,
     load_us_cross_grain_declarations,
     us_bridge_selector,
@@ -1217,15 +1218,26 @@ def nest_soi_levels(
         )
     for cell in state_partitions:
         parent_spec = specs[cell.parent]
-        if not state_surface_predicate(parent_spec):
+        national_partition = cell.partition_id == NATIONAL_AGI_CLASSES
+        if national_partition:
+            for index in (cell.parent, *cell.members):
+                spec = specs[index]
+                if (
+                    spec.family != "irs_soi"
+                    or spec.metadata.get("ledger_geography_level") != country_level
+                    or spec.metadata.get("state_fips")
+                ):
+                    raise ValueError(f"{spec.name} must be a national IRS row.")
+        elif not state_surface_predicate(parent_spec):
             raise ValueError(
                 f"{parent_spec.name} is the parent of partition "
                 f"{cell.partition_id!r} and is not a row of the state surface."
             )
-        state = str(parent_spec.metadata["state_fips"])
+        state = str(parent_spec.metadata.get("state_fips", ""))
         for index in cell.members:
-            if not state_surface_predicate(specs[index]) or (
-                str(specs[index].metadata["state_fips"]) != state
+            if not national_partition and (
+                not state_surface_predicate(specs[index])
+                or str(specs[index].metadata["state_fips"]) != state
             ):
                 raise ValueError(
                     f"{specs[index].name} is a member of partition "
@@ -1260,7 +1272,10 @@ def nest_soi_levels(
         partition_id, parent_identity, identities = key
         operator_id = f"{partition_id}#{numbers[partition_id]}"
         numbers[partition_id] += 1
-        parent_id = f"{STATE_SURFACE}|{'|'.join(parent_identity)}"
+        national_partition = partition_id == NATIONAL_AGI_CLASSES
+        surface = COUNTRY_SURFACE if national_partition else STATE_SURFACE
+        level = country_level if national_partition else state_level
+        parent_id = f"{surface}|{'|'.join(parent_identity)}"
         member_id = {
             identity: f"{operator_id}|{'|'.join(identity)}" for identity in identities
         }
@@ -1273,16 +1288,20 @@ def nest_soi_levels(
         )
         for cell in member_sets[key]:
             parent_spec = specs[cell.parent]
-            area = geography_id(state_level, str(parent_spec.metadata["state_fips"]))
+            area = (
+                country_area
+                if national_partition
+                else geography_id(level, str(parent_spec.metadata["state_fips"]))
+            )
             add_row(
                 cell.parent,
-                SurfaceRow(state_level, area, parent_id, float(parent_spec.value)),
+                SurfaceRow(level, area, parent_id, float(parent_spec.value)),
             )
             positions = [
                 add_row(
                     index,
                     SurfaceRow(
-                        state_level,
+                        level,
                         area,
                         member_id[concept_identity(specs[index])],
                         float(specs[index].value),
@@ -1293,9 +1312,7 @@ def nest_soi_levels(
             for identity, value in cell.others:
                 add_row(
                     None,
-                    SurfaceRow(
-                        state_level, area, member_id[tuple(identity)], float(value)
-                    ),
+                    SurfaceRow(level, area, member_id[tuple(identity)], float(value)),
                 )
             state_cells.append((operator_id, cell, positions))
 

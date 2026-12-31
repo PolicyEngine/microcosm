@@ -1916,6 +1916,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--national-agi-class-targets",
+        action="store_true",
+        help="Bind national IRS Table 1.1 return counts and AGI by class from $100,000 up.",
+    )
+    parser.add_argument(
         "--scf-education-debt",
         action="store_true",
         help=(
@@ -3979,6 +3984,7 @@ def _target_frame_checkpoint_identity(
     ssi_take_up_assignment_sha256: str,
     selection_identities_sha256: str | None,
     staged_frame_sha256: str,
+    national_agi_class_targets: bool = False,
     selection_mass_protections: tuple[str, ...] = (),
     ssi_take_up_prior_weight_basis_sha256: object = None,
 ) -> dict[str, object]:
@@ -4033,6 +4039,9 @@ def _target_frame_checkpoint_identity(
             else str(ssi_take_up_prior_weight_basis_sha256)
         ),
     }
+    # Omit the key when off so older checkpoints keep their digest.
+    if national_agi_class_targets:
+        identity["national_agi_class_targets"] = True
     if selection_mass_protections:
         # Key present only when protections are configured, so unprotected
         # runs (the dense arm, every pre-#445 sparse run) keep their legacy
@@ -19311,6 +19320,7 @@ US_BUILD_RECORD_SETTINGS = (
     "checks",
     "cps_educational_attainment",
     "maximum_microsim_batch_size",
+    "national_agi_class_targets",
     "scf_education_debt",
 )
 #: The build's gate verdicts its manifests carry, under the keyword
@@ -19734,6 +19744,7 @@ class _USBuildRecord:
         self.calibration_key = str(layout["calibration_key"])
         self.calibration_filename = str(layout["calibration_filename"])
         self.settings = dict(payload["settings"])
+        self.settings.setdefault("national_agi_class_targets", False)
         self.ledger_facts_path = payload["ledger_facts_path"]
         self.terminal_gate_failures = tuple(
             str(line) for line in payload["terminal_gate_failures"]
@@ -22370,6 +22381,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             # FSA's portfolio binds the stage's balances, so only a build that
             # imputes them compiles the targets (microcosm#1074).
             student_loan_targets=args.scf_education_debt,
+            national_agi_class_targets=args.national_agi_class_targets,
             # Likewise the ACS S1501 cells bind the attainment stage's column, so
             # only a build that runs the stage compiles them, whatever its base
             # carries (microcosm#297).
@@ -24007,6 +24019,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             None if selection_source is None else selection_source.identities_sha256
         ),
         staged_frame_sha256=staged_frame_sha256,
+        national_agi_class_targets=args.national_agi_class_targets,
         selection_mass_protections=selection_mass_protections,
         ssi_take_up_prior_weight_basis_sha256=(
             None

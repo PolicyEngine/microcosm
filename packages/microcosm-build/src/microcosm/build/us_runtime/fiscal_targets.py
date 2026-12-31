@@ -62,6 +62,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     DISTRICT_AGE,
     DISTRICT_POPULATION,
     DISTRICT_SOI,
+    NATIONAL_AGI_CLASSES,
     STATE_AGI_BANDS,
     NationalSoiNesting,
     NationalSoiPair,
@@ -327,6 +328,19 @@ _SOI_TOTAL_UPRATED_DECOMPOSITION_MEASURES = (
 #: The partition of a state's all-returns row by its Historic Table 2 AGI
 #: bands (microcosm#940), as ``us/cross_grain_declarations.json`` declares it.
 _SOI_STATE_AGI_BANDS = us_state_agi_band_partition()
+_NATIONAL_CLASSES = us_state_agi_band_partition(NATIONAL_AGI_CLASSES)
+_NATIONAL_CLASS_FLAG = "requires_national_agi_class_rebase"
+NATIONAL_AGI_CLASS_EDGES = (
+    _NATIONAL_CLASSES.binding_lower_bound,
+    200_000,
+    500_000,
+    1_000_000,
+    1_500_000,
+    2_000_000,
+    5_000_000,
+    10_000_000,
+    math.inf,
+)
 #: Lowest AGI edge a state Historic Table 2 band may have to bind
 #: (microcosm#940). SOI counts and amounts use ``files_return_for_aca_ptc``,
 #: including PTC-only filers (microcosm#1644). Keep this floor and the
@@ -698,6 +712,7 @@ def compile_us_fiscal_target_registry(
     state_age_band_targets: bool = False,
     district_age_band_targets: bool = False,
     student_loan_targets: bool = False,
+    national_agi_class_targets: bool = False,
     attainment_targets: bool = False,
     county_facts: Iterable[Mapping[str, Any]] | None = None,
     population_ladder: object | None = None,
@@ -736,6 +751,7 @@ def compile_us_fiscal_target_registry(
             local-area release sets it; without it the compile drops those
             facts before it selects references, as it drops the Vintage 2025
             groups.
+        national_agi_class_targets: Bind national Table 1.1 shares from $100k.
         student_loan_targets: Bind Federal Student Aid's portfolio facts
             (``ed_fsa``) to the SCF education-debt stage's person balances
             (microcosm#1074; see
@@ -800,6 +816,13 @@ def compile_us_fiscal_target_registry(
         if (state_age_band_targets or not is_us_state_age_band_fact(fact))
         and (district_age_band_targets or not is_us_district_age_band_fact(fact))
     )
+    national_rows = {}
+    if national_agi_class_targets:
+        national_rows = _national_class_rows(reference_facts, target_period)
+        # Even same-year bands must pass the whole-table selection below.
+        reference_facts = tuple(
+            fact for fact in reference_facts if not _national_class_fact(fact)
+        )
     student_loan_plan = (
         plan_fsa_student_loan_targets(materialized_facts, target_period=target_period)
         if student_loan_targets
@@ -826,6 +849,7 @@ def compile_us_fiscal_target_registry(
             target_period=target_period,
         ),
         *(student_loan_plan.references if student_loan_plan is not None else ()),
+        *_national_class_references(national_rows, target_period),
     )
     registry = compile_ledger_target_references(
         materialized_facts,
@@ -867,6 +891,7 @@ def compile_us_fiscal_target_registry(
     registry = _nest_soi_levels(
         registry,
         materialized_facts,
+        national_rows=national_rows,
         crosswalk=crosswalk,
         county_facts=county_facts,
         target_period=target_period,
@@ -3023,6 +3048,7 @@ def _nest_soi_levels(
     registry: TargetRegistry,
     facts: tuple[object, ...],
     *,
+    national_rows: Mapping | None = None,
     crosswalk: object | None,
     county_facts: Iterable[Mapping[str, Any]] | None = None,
     target_period: int | str | None = None,
@@ -3163,6 +3189,13 @@ def _nest_soi_levels(
     ]
     scaled = [plan for plan in plans if plan.shape is _NationalSoiShape.SCALE]
     partitions, band_gone, band_receipt = _state_agi_band_partitions(specs, facts)
+    if national_rows:
+        classes, gone, receipt = _state_agi_band_partitions(
+            specs, facts, national_rows=national_rows
+        )
+        partitions.extend(classes)
+        band_gone.update(gone)
+        target_nesting.record_pass_receipt(NATIONAL_AGI_CLASSES, receipt)
 
     def share_leg(plan: _NationalSoiPlan, concept: str, rows: Sequence[int]):
         control, own = specs[plan.control], specs[plan.own_total]
@@ -3274,7 +3307,7 @@ def _nest_soi_levels(
             ),
             *levels.added,
         ],
-        partition_ids=(STATE_AGI_BANDS,),
+        partition_ids=(STATE_AGI_BANDS, NATIONAL_AGI_CLASSES),
     )
     kept = target_nesting.children_take_parent_periods(kept, level=district_level)
     kept = target_nesting.children_take_parent_periods(kept, level=county_level)
@@ -4027,6 +4060,81 @@ def _itemized_agi_band(
     )
 
 
+def _national_class_fact(fact: object) -> bool:
+    return (
+        _source_name(fact) == _NATIONAL_CLASSES.family
+        and _measure_id(fact) in _NATIONAL_CLASSES.measures
+        and _geography_level(fact) == _NATIONAL_CLASSES.grain
+        and _normalized_record_set_id(_str_at(fact, "layout", "record_set_id"))
+        == _NATIONAL_CLASSES.member_record_set_prefix
+        and not _is_all_agi_range_fact(fact)
+    )
+
+
+def _national_class_rows(facts, target_period):
+    """Choose a complete table before selecting any individual cells."""
+    years = {}
+    for fact in facts:
+        if not _national_class_fact(fact):
+            continue
+        year = str(_period_value(fact))
+        if (
+            _str_at(fact, "period", "type") != "tax_year"
+            or int(year) > int(target_period)
+            or _filing_status_label(_dimensions(fact).get("filing_status")) != "All"
+        ):
+            continue
+        lower, upper = map(float, _agi_bounds(fact))
+        label = _str_at(fact, "layout", "groupby_value_id")
+        if "selected" in label or "subtotal" in label or "selection" in label:
+            continue
+        key = ("", _measure_id(fact), year, _NATIONAL_CLASSES.member_record_set_prefix)
+        years.setdefault(year, {}).setdefault(key, []).append(
+            (fact, (lower, upper, _parsed_value_or_none(fact)))
+        )
+
+    selected = {}
+    for _, groups in sorted(years.items(), reverse=True):
+        complete = {}
+        edges = set()
+        for key, rows in groups.items():
+            # A cumulative selection such as $100k+ can accompany the
+            # individual classes beginning at that same edge.
+            starts = {lo for _, (lo, hi, _) in rows if hi < math.inf}
+            top = max(
+                (lo for _, (lo, hi, _) in rows if hi == math.inf), default=-math.inf
+            )
+            members = [
+                (fact, row)
+                for fact, row in rows
+                if not (row[1] == math.inf and row[0] in starts and row[0] < top)
+            ]
+            tiling = _state_agi_band_tiling(
+                key, [(_source_record_id(f), row) for f, row in members]
+            )
+            if tiling:
+                complete[key] = members
+                edges.add(tuple(sorted((lo, hi) for lo, hi, _ in tiling.values())))
+        if (
+            not selected
+            and len(complete) == len(_NATIONAL_CLASSES.measures)
+            and len(edges) == 1
+        ):
+            selected = complete
+    return selected
+
+
+def _national_class_references(groups, target_period):
+    for rows in groups.values():
+        for fact, (lower, _, _) in rows:
+            if lower >= _NATIONAL_CLASSES.binding_lower_bound:
+                reference = _reference_from_ledger_fact(
+                    fact, target_period=target_period, national_class=True
+                )
+                if reference is not None:
+                    yield reference
+
+
 def _is_state_agi_band_member(spec: TargetSpec) -> bool:
     """Whether a spec is a band of the declared partition that binds (#940)."""
 
@@ -4039,6 +4147,8 @@ def _is_state_agi_band_member(spec: TargetSpec) -> bool:
 def _state_agi_band_partitions(
     specs: Sequence[TargetSpec],
     facts: tuple[object, ...],
+    *,
+    national_rows: Mapping | None = None,
 ) -> tuple[list[Any], set[int], dict[str, Any]]:
     """The declared partition of each state's all-returns row by AGI band (#940).
 
@@ -4091,10 +4201,11 @@ def _state_agi_band_partitions(
     from microcosm.build.us_runtime import target_nesting
     from microcosm.build.us_runtime.ledger_filter_rules import soi_concept_identity
 
-    declared = _SOI_STATE_AGI_BANDS
+    declared = _NATIONAL_CLASSES if national_rows else _SOI_STATE_AGI_BANDS
+    flag = _NATIONAL_CLASS_FLAG if national_rows else _SOI_STATE_AGI_BAND_REBASE_FLAG
     groups: dict[tuple[str, str], list[int]] = {}
     for index, spec in enumerate(specs):
-        if _is_state_agi_band_member(spec):
+        if spec.family == declared.family and spec.metadata.get(flag) == "true":
             groups.setdefault(_state_agi_band_key(spec.metadata), []).append(index)
     receipt: dict[str, Any] = {
         "partition": declared.partition_id,
@@ -4107,11 +4218,20 @@ def _state_agi_band_partitions(
     _rows, totals = _soi_rows_and_totals(specs)
     parents: dict[tuple[str, str], list[int]] = {}
     for measure in declared.measures:
-        for index in totals.get(("state", declared.record_set_family, measure, ""), ()):
+        for index in totals.get(
+            (declared.grain, declared.record_set_family, measure, ""), ()
+        ):
             parents.setdefault(
                 (specs[index].metadata.get("state_fips", ""), measure), []
             ).append(index)
-    band_rows = _soi_state_agi_band_rows(facts)
+    band_rows = (
+        {
+            key: [(_source_record_id(f), row) for f, row in rows]
+            for key, rows in national_rows.items()
+        }
+        if national_rows
+        else _soi_state_agi_band_rows(facts)
+    )
     partitions = []
     gone: set[int] = set()
     left: Counter = Counter()
@@ -4362,6 +4482,11 @@ def _state_agi_band_tiling(
     complete = True
     for lower, upper, _ in sorted(unique.values()):
         if lower < cursor or upper <= lower:
+            if not state_fips:
+                raise ValueError(
+                    f"Overlapping national Table 1.1 AGI classes for {measure_id} "
+                    f"in tax year {period} at {lower}."
+                )
             location = "US" if state_fips == "US" else f"state {state_fips}"
             label = scope if state_fips == "US" else "state"
             raise ValueError(
@@ -5478,6 +5603,7 @@ def _reference_from_ledger_fact(
     fact: object,
     *,
     target_period: int | str,
+    national_class: bool = False,
 ) -> LedgerTargetReference | None:
     source_record_id = _source_record_id(fact)
     if source_record_id in US_FISCAL_TARGET_SUPPORT_EXCLUSIONS:
@@ -5491,6 +5617,7 @@ def _reference_from_ledger_fact(
         return _soi_reference_from_fact(
             fact,
             target_period=target_period,
+            national_class=national_class,
         )
     if source_name == "census_stc":
         return _state_income_tax_reference_from_fact(fact, target_period=target_period)
@@ -5538,6 +5665,7 @@ def _soi_reference_from_fact(
     fact: object,
     *,
     target_period: int | str,
+    national_class: bool = False,
     itemized_agi_parent: str | None = None,
     gift_comparison: bool = False,
 ) -> LedgerTargetReference | None:
@@ -5671,6 +5799,7 @@ def _soi_reference_from_fact(
         and not requires_total_eitc_uprating
         and not requires_total_soi_uprating
         and not requires_state_agi_band_rebase
+        and not national_class
         and not requires_district_agi_class_nesting
         and itemized_agi_parent is None
         and not gift_comparison
@@ -5727,6 +5856,8 @@ def _soi_reference_from_fact(
         metadata["requires_total_soi_uprating"] = "true"
     if requires_state_agi_band_rebase:
         metadata[_SOI_STATE_AGI_BAND_REBASE_FLAG] = "true"
+    if national_class:
+        metadata[_NATIONAL_CLASS_FLAG] = "true"
     if itemized_agi_parent is not None:
         metadata["itemized_agi_parent"] = itemized_agi_parent
     hierarchy = _us_hierarchy_seed("irs_soi", display_variable)

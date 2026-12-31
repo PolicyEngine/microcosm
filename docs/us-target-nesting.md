@@ -77,9 +77,9 @@ coverage check (a test and a receipt).
 | Members | The members that each leg must hold. A member can stand for two geographies | `members`: the districts of the current plan; the counties of the ACS households table of the county facts, with one combined cell |
 | Not reconciled | A pair of levels that is not scaled, with a reason | `relations` (eleven `subset` pairs) and `local_routes` (three families with rows that have no higher control) |
 
-`bridges` (by id) is empty in the US file. `partitions` holds one entry:
-the state AGI bands, which divide a state's all-returns row (see "Rows 1
-to 3 in the one call" below).
+`bridges` (by id) is empty in the US file. The two entries in `partitions`
+divide all-returns rows by AGI. Historic Table 2 divides each state's row
+and the optional Table 1.1 classes divide the national row.
 
 ### What the bound of a bridge does
 

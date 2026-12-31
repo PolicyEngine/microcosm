@@ -318,8 +318,16 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
   artifacts. Release builds always use filers.
   The state floor and the national size-of-AGI floor
   (microcosm#958) stay in place until we measure a build with the filer mask.
-  The HT2 `us` rows stay outside this state rule. Table 1.1 supplies the
-  national AGI shape. The itemized measures above use their own US bands.
+  The HT2 `us` rows stay outside this state rule. By default only the
+  all-returns totals from the previous year's Table 1.1 bind nationally.
+  With `--national-agi-class-targets`, return counts and AGI also bind
+  from $100,000 up for all filing statuses combined. The compiler uses the
+  latest complete tax year through the build year for both measures. A gap
+  sends both back to an earlier year. Overlapping classes are an error.
+  Each class takes its share of the bound national total and its period.
+  The denominator includes lower classes and returns without income, and
+  excludes published subtotals. Counts stay fixed and AGI ages with its
+  parent. The itemized measures above use their own US bands.
 - **The value.** `control x band / partition`. The partition is the sum of
   the state's published bands of the same vintage, measure and record set
   over the whole AGI line, negative AGI under $1 included; HT2 publishes

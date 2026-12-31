@@ -148,11 +148,11 @@ def test_the_declaration_names_the_operators_keys_as_the_uk_file_does() -> None:
     ]
     assert declared["control_grains"] == ["country", "state"]
     assert set(declared["signature_fields"]) <= set(uk["signature_fields"])
-    # No bridge by id: a selector makes the US bridges. The one partition
-    # divides a state's all-returns row by AGI band (row 3 of microcosm#1760).
+    # The AGI partitions divide state and national all-returns rows.
     assert declared["bridges"] == []
     assert [entry["partition_id"] for entry in declared["partitions"]] == [
-        declarations.STATE_AGI_BANDS
+        declarations.STATE_AGI_BANDS,
+        declarations.NATIONAL_AGI_CLASSES,
     ]
     # A relation and a local route read as the UK's do.
     relation_keys = {key for relation in uk["relations"] for key in relation}
@@ -230,7 +230,7 @@ def test_rows_1_to_3_of_the_issue_run_in_the_one_call() -> None:
         if "issue_row" in pair
     )
     assert rows == [1, 1, 2, 2]
-    assert [entry["issue_row"] for entry in declared["partitions"]] == [3]
+    assert [entry["issue_row"] for entry in declared["partitions"]] == [3, 3]
 
 
 def test_a_derived_control_names_a_derivation_that_the_adapter_runs() -> None:

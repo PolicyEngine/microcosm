@@ -1436,3 +1436,128 @@ def test_pinned_feed_state_top_tail_agrees_with_table_1_1(pinned_feed_registry) 
                 if name.endswith(f".{band}.{measure}")
             )
             assert 0.97 <= states / national <= 1.0, (band, measure, states / national)
+
+
+_CLASS_EDGES = (None, 0, 100, 200, 500, 1000, 1500, 2000, 5000, 10000, None)
+_CLASS_MEANS = (-10, 50, 150, 300, 750, 1200, 1700, 3000, 7000, 12000)
+
+
+def _national_table(year, *, wide=False):
+    table = f"irs_soi.ty{year}.table_1_1"
+    edges = tuple(x for x in _CLASS_EDGES if not wide or x != 200)
+    means = (*_CLASS_MEANS[:2], 225, *_CLASS_MEANS[4:]) if wide else _CLASS_MEANS
+    for lo, hi, mean in zip(edges[:-1], edges[1:], means, strict=True):
+        for measure, value in zip(MEASURES, (1, mean * 1000), strict=True):
+            band = f"{lo}_to_{hi}"
+            constraints = [
+                {"variable": AGI, "operator": op, "value": bound * 1000}
+                for op, bound in ((">=", lo), ("<", hi))
+                if bound is not None
+            ]
+            fact = _fact(
+                source_record_id=f"{table}.{band}.{measure}",
+                record_set_id=table,
+                measure_id=measure,
+                value=value,
+                period=year,
+                geography_level="country",
+                geography_id="0100000US",
+                dimensions={"filing_status": "all", "income_range": band},
+                groupby_dimension=AGI,
+                groupby_value_id=band,
+                constraints=constraints,
+            )
+            fact["geography"]["name"] = "Test geography"
+            yield _with_publisher_concept(fact)
+
+
+def _national_registry(rows, *, parents=True, enabled=True):
+    facts = [*_packaged_reference_facts(), *rows]
+    if parents:
+        # Ten returns with $26,140,000 in the classes, double both controls.
+        facts.extend(
+            _us_total_fact("irs_soi.ty2023.table_1_1", 2023, measure, value)
+            for measure, value in zip(MEASURES, (20, 52_280_000), strict=True)
+        )
+    return compile_us_fiscal_target_registry(
+        facts,
+        target_period=2024,
+        allow_unaged_dollar_targets=True,
+        national_agi_class_targets=enabled,
+    )
+
+
+def _classes(registry):
+    return {
+        spec.name: spec.value
+        for spec in registry.specs
+        if spec.metadata.get("requires_national_agi_class_rebase") == "true"
+    }
+
+
+def test_national_agi_class_shares_and_aging():
+    rows = list(_national_table(2022))
+    assert (
+        _national_registry(rows, enabled=False).specs
+        == _national_registry([], enabled=False).specs
+    )
+    subtotal = _us_total_fact("irs_soi.ty2022.table_1_1", 2022, MEASURES[0], 8)
+    subtotal["dimensions"]["income_range"] = "100k_plus"
+    subtotal["layout"]["groupby_value_id"] = "100k_plus"
+    subtotal["lineage"]["source_record_id"] = (
+        "irs_soi.ty2022.table_1_1.100k_plus.return_count"
+    )
+    subtotal["universe_constraints"]["constraints"] = [
+        {"variable": AGI, "operator": ">=", "value": 100000}
+    ]
+    registry = _national_registry([*rows, subtotal])
+    values = _classes(registry)
+    assert len(values) == 16
+    aged = _classes(
+        age_us_dollar_targets(
+            registry,
+            (_cbo_agi_fact(2023, 100), _cbo_agi_fact(2024, 105)),
+            target_period=2024,
+        )
+    )
+    for i in range(2, 10):
+        lo, hi = _CLASS_EDGES[i : i + 2]
+        prefix = f"irs_soi.ty2022.table_1_1.{lo}_to_{hi}."
+        count, amount = (prefix + m for m in MEASURES)
+        assert values[count] == aged[count] == 2.0000
+        assert values[amount] == 2 * _CLASS_MEANS[i] * 1000
+        assert aged[amount] == 2 * _CLASS_MEANS[i] * 1050
+        assert lo * 1000 <= aged[amount] / aged[count] < (hi or math.inf) * 1000
+
+
+def test_national_agi_class_one_complete_year():
+    old = list(_national_table(2022, wide=True))
+    new = list(_national_table(2023))
+    assert _classes(_national_registry(old + new)) == _classes(_national_registry(new))
+    # Only the amount has a gap. Both series must fall back together.
+    fallback = _classes(
+        _national_registry(old + new[:5] + new[6:] + list(_national_table(2025)))
+    )
+    assert len(fallback) == 14
+    assert fallback == _classes(_national_registry(old))
+
+
+def test_national_agi_class_overlap():
+    with pytest.raises(ValueError, match="Overlapping national Table 1.1"):
+        _national_registry(
+            [*_national_table(2023), list(_national_table(2023, wide=True))[4]]
+        )
+
+
+def test_national_agi_class_requires_bound_parent(monkeypatch):
+    from microcosm.build.us_runtime import fiscal_targets
+
+    rows = list(_national_table(2023))
+    assert not _classes(_national_registry(rows, parents=False))
+    for measure in MEASURES:
+        monkeypatch.setitem(
+            fiscal_targets.US_FISCAL_TARGET_SUPPORT_EXCLUSIONS,
+            f"irs_soi.ty2023.table_1_1.all.{measure}",
+            "test",
+        )
+    assert not _classes(_national_registry(rows))

@@ -27480,3 +27480,59 @@ def test_medicaid_and_qrf_lines_are_entries(tmp_path: Path, sample) -> None:
             "us_national_medicaid_final_diagnostics_not_evaluated",
         ):
             assert check_run.outcome(entry_id).status.value == "passed"
+
+
+def test_national_agi_class_build_setting(tmp_path) -> None:
+    builder = _load_builder_module()
+    assert builder._parse_args(_l0_builder_argv()).national_agi_class_targets is False
+    args = builder._parse_args(_l0_builder_argv("--national-agi-class-targets"))
+    assert args.national_agi_class_targets is True
+    path, payload = _build_record_fixture(builder, tmp_path)
+    assert payload["settings"].pop("national_agi_class_targets") is False
+    legacy = builder._USBuildRecord(
+        payload, release_root=path.parent, file_sha256="old"
+    )
+    assert legacy.settings["national_agi_class_targets"] is False
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_national_agi_class_checkpoint_rejects_other_setting(
+    monkeypatch, tmp_path, small_frame, enabled
+) -> None:
+    builder = _load_builder_module()
+    monkeypatch.setattr(builder, "US_SCHEMA", small_frame.schema)
+
+    def identity(setting):
+        return builder._target_frame_checkpoint_identity(
+            base_dataset_sha256="base",
+            policyengine_us_version="1.2.3",
+            seed=0,
+            target_period=builder.PERIOD,
+            target_registry_version="same",
+            weeks_unemployed_source_sha256="weeks",
+            congressional_district_vintage_crosswalk_sha256=None,
+            ssi_take_up_assignment_sha256="flags",
+            selection_identities_sha256=None,
+            staged_frame_sha256="frame",
+            national_agi_class_targets=setting,
+        )
+
+    assert "national_agi_class_targets" not in identity(False)
+    path = tmp_path / "checkpoint.h5"
+    builder._write_target_frame_checkpoint(
+        path,
+        rows=_checkpoint_rows(small_frame),
+        household_weights=small_frame.weights_for("household"),
+        identity=identity(enabled),
+        compilation={"declared_targets": 0},
+        build_commit="fixture",
+    )
+    assert (
+        builder._read_target_frame_checkpoint(
+            path,
+            base_frame=small_frame,
+            identity=identity(not enabled),
+            target_specs=(),
+        )
+        is None
+    )
