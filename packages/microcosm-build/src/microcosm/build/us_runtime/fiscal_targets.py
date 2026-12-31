@@ -4907,6 +4907,7 @@ def _latest_dynamic_target_references(
     # Table 2 row is in the scope (microcosm#1760).
     stale_interest_totals = _soi_taxable_interest_stale_national_totals(facts)
     band_vintages: dict[str, tuple[str, str]] = {}
+    target_period_key = _period_key_from_value(target_period)
     period_types: dict[tuple[str, ...], str] = {}
     jct_periods = {
         ref.ledger_source_record_id: ref.ledger_selector["period_type"]
@@ -4936,14 +4937,20 @@ def _latest_dynamic_target_references(
             reference = None
         if reference is not None:
             key = _dynamic_target_key(fact)
-            # Validate before splitting a target into vintage candidates.
-            period_type = _str_at(fact, "period", "type")
-            previous = period_types.setdefault(key, period_type)
-            if previous != period_type:
-                raise ValueError(
-                    f"Mixed period types for {_source_record_id(fact)}: "
-                    f"{previous!r} and {period_type!r}"
-                )
+            period_key = (
+                _cms_period_key(fact)
+                if reference.family == "cms_aca"
+                else _period_key(fact)
+            )
+            # Compare eligible rows before splitting a target into vintages.
+            if _not_after_target_period(period_key, target_period_key):
+                period_type = _str_at(fact, "period", "type")
+                previous = period_types.setdefault(key, period_type)
+                if previous != period_type:
+                    raise ValueError(
+                        f"Mixed period types for {_source_record_id(fact)}: "
+                        f"{previous!r} and {period_type!r}"
+                    )
             if reference.metadata.get(_SOI_STATE_AGI_BAND_REBASE_FLAG) == "true":
                 # Every eligible vintage of a state AGI band stays a candidate: one
                 # vintage is chosen per state and measure by partition
@@ -5001,9 +5008,7 @@ def _latest_dynamic_target_references(
             candidates.append(
                 (
                     key,
-                    _cms_period_key(fact)
-                    if reference.family == "cms_aca"
-                    else _period_key(fact),
+                    period_key,
                     _numeric_value(fact),
                     _source_record_id(fact),
                     reference,
@@ -5013,7 +5018,7 @@ def _latest_dynamic_target_references(
         _refuse_restamps_that_shadow_newer_vintages(
             candidates,
             restamps,
-            target_period_key=_period_key_from_value(target_period),
+            target_period_key=target_period_key,
         )
     keys_with_positive_observations = {
         key for key, _, value, _, _ in candidates if value > 0
@@ -5024,7 +5029,6 @@ def _latest_dynamic_target_references(
     ] = {}
     # The facts of each key at its latest period: (source record id, value).
     at_latest: dict[tuple[str, ...], list[tuple[str, float]]] = {}
-    target_period_key = _period_key_from_value(target_period)
     for key, period_key, value, source_record_id, reference in candidates:
         if not _not_after_target_period(period_key, target_period_key):
             continue

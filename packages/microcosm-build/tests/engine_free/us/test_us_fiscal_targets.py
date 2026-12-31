@@ -11187,3 +11187,20 @@ def test_program_index_waiver(role):
     assert row.value == 100.0000
     assert row.metadata["aging_factor_source"] == "unavailable"
     assert row.metadata["period_contract_waiver"] == "allow_unaged_dollar_targets"
+
+
+@pytest.mark.parametrize("future_first", [True, False])
+def test_future_period_type_does_not_conflict(future_first):
+    current = _soi_income_tax_fact(2024, value=120)
+    current["period"]["type"] = "fiscal_year"
+    future = _soi_income_tax_fact(2025, value=150)
+    future["period"]["type"] = "calendar_year"
+    rows = [future, current] if future_first else [current, future]
+    facts = [*packaged_reference_facts(), *rows]
+    registry = compile_us_fiscal_target_registry(
+        facts, target_period=2024, allow_unaged_dollar_targets=True
+    )
+    selected = {s.name: s.value for s in registry.specs}
+    assert selected[current["lineage"]["source_record_id"]] == 120.0000
+    assert future["lineage"]["source_record_id"] not in selected
+    us_fiscal_target_exclusion_receipt(facts, target_period=2024)
