@@ -819,6 +819,11 @@ def test_the_bands_document(pooled):
     summary = builder.read("reference_inventory")["method_card_status"]
     assert "(decided_d4718_not_built): its 14 rows stay parked" in summary
     assert "pending_d4718" not in summary
+    # A feed from before the step gives no such rows, and the summary names none.
+    assert summary == generator._method_card_status(True)
+    older = generator._method_card_status(False)
+    assert "d4718" not in older and "14 rows" not in older
+    assert "recorded here yet, except that legal pensions" in older
     names = {row["name"] for row in income_rows()}
     for activity, last in (("main", 6), ("side", 8)):
         made = document["activities"][activity]

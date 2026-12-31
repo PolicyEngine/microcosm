@@ -91,6 +91,7 @@ from tools.build_be_transport_graph import (
     first_job_assignment,
     job_assignment,
     job_cells,
+    job_pool_expression,
     main_work_assignment,
     main_work_cells,
     women_group_code,
@@ -137,19 +138,25 @@ CELLS = [
 MERGED_CODES = (2, 3, 4)
 #: The codes of people who have a job and no US pay.
 LAST_RESORT = (5, 6, 7, 8)
+#: The answers that give a work class.
+POOL_COLUMNS = (
+    "age",
+    "enrolled_full_time",
+    "usual_weekly_hours",
+    "labour_force_status",
+    "weeks_looking_for_work",
+    *JOB_FLAGS,
+)
 #: What the job step reads or a mark counts, and no run of it changes.
 DONOR_COLUMNS = (
+    *POOL_COLUMNS,
     "person_household_id",
     "region_nuts1",
     "sex",
-    "age",
     "partner_person_id",
     "parent_1_person_id",
     "parent_2_person_id",
     "take_up_seed",
-    "labour_force_status",
-    "enrolled_full_time",
-    *JOB_FLAGS,
     NONFARM[1],
     FARM[1],
 )
@@ -1014,23 +1021,45 @@ def _draw_all(people, declared, weights, tag=""):
     return found
 
 
-def _check_control_classes(people, codes, profit):
-    """Each control's classes must follow from the main run's, person by person.
+def _work_class(person, run):
+    """What be.jobs.pool of this run makes of the answers in a finished table."""
+    operations = {
+        "eq": np.equal,
+        "gt": np.greater,
+        "ge": np.greater_equal,
+        "le": np.less_equal,
+        "where": np.where,
+        "and": lambda *values: np.logical_and.reduce(np.broadcast_arrays(*values)),
+        "or": lambda *values: np.logical_or.reduce(np.broadcast_arrays(*values)),
+    }
 
-    A control only regroups the main run's classes, so a table under the wrong name
-    is refused even if it holds nothing that its name rules out. ``profit`` says who
-    has a US farm or business profit, the one thing that bars an adult at random.
+    def value(expression):
+        if not isinstance(expression, list):
+            return expression
+        name, *given = expression
+        if name == "column":
+            return person[given[0]].to_numpy()
+        return operations[name](*map(value, given))
+
+    return value(job_pool_expression(run))
+
+
+def _check_work_class(person, run):
+    """Each run's classes must be the ones that its own rule gives these answers.
+
+    So a table under another run's name is refused, the main one included.
     """
-    main = codes["main"]
-    for run, expected in {
-        MERGED: np.where(np.isin(main, MERGED_CODES), 1, main),
-        RANDOM: np.where(profit, JOB_BARRED, 1),
-    }.items():
-        if (codes[run] != expected)[people["main"].in_cell].any():
-            raise ValueError(
-                f"The {run} table has other classes than that run gives these people. "
-                "Is it another run's?"
-            )
+    if missing := [name for name in POOL_COLUMNS if name not in person]:
+        raise ValueError(
+            f"The {run} table has no {missing}, so nobody can check its work classes."
+        )
+    if person[list(POOL_COLUMNS)].isna().any(axis=None):
+        raise ValueError(f"In the {run} table, somebody's answers have a gap.")
+    if not np.array_equal(person[JOB_POOL].to_numpy(), _work_class(person, run)):
+        raise ValueError(
+            f"The {run} table has another {JOB_POOL} than that run gives these answers. "
+            "Is it another run's?"
+        )
 
 
 def _check_control_inputs(tables):
@@ -1052,31 +1081,51 @@ def _check_control_inputs(tables):
                 )
 
 
-def _check_one_draw(person, people, rates, weights, run):
-    """Repeat the only job draw of a build without the self-employment step."""
+def _check_only_draw(person, people, rates, weights, run, receipt):
+    """Repeat the job draw of a build without the self-employment step.
+
+    Only the main run has a ``receipt``. It must fit the draw too.
+    """
     if "take_up_seed" not in person:
         raise ValueError(
             f"The {run} table has no take_up_seed, so nobody can repeat its draw."
         )
+    declared = SimpleNamespace(names=CELLS, rates=rates.ravel())
     numbers = SimpleNamespace(
         ids=person["person_id"].to_numpy(),
         seeds=person["take_up_seed"].to_numpy(dtype=float),
     )
+    # The draw reads the pool's class. The class that it writes is only a copy.
+    code = one_per_person(JOB_POOL, person[JOB_POOL], len(person)).astype(int)
     chosen, short = _fill(
         people.job_cell,
-        SimpleNamespace(names=CELLS, rates=rates.ravel()),
+        declared,
         weights,
         _numbers(numbers, JOB_STREAM),
-        people.code.astype(int),
+        code,
         JOB_BARRED,
     )
     if short:
         raise ValueError(f"The graph would refuse the {run} run's own draw: {short}.")
-    if not np.array_equal(chosen, people.job):
-        raise ValueError(
-            f"Repeating the draw gives another {JOB_FLAG} than the {run} run's. Either "
-            "the tables, rates and weights are of different builds, or this is a "
-            "fault: stop."
+    for name, values in {
+        JOB_FLAG: chosen,
+        JOB_CLASS: np.where(people.in_cell, code, 0),
+    }.items():
+        if not np.array_equal(person[name].to_numpy(), values):
+            raise ValueError(
+                f"Repeating the draw gives another {name} than the {run} run's. Either "
+                "the tables, rates and weights are of different builds, or this is a "
+                "fault: stop."
+            )
+    if receipt is not None:
+        _check_draw_receipt(
+            "the job draw",
+            receipt,
+            declared,
+            JOB_STREAM,
+            weights,
+            (people.job_cell, code, chosen),
+            list(range(1, JOB_BARRED)),
         )
 
 
@@ -2008,6 +2057,8 @@ def jobs_report(
     each control run, by its name, or is None. The report uses the main run's
     weights for both controls. Their own weights match while the unemployment
     step is off and can differ when it is on.
+    Every table must hold ``take_up_seed`` and ``POOL_COLUMNS``: the report works out
+    each run's classes again and repeats its draws.
     Figures for small groups are withheld, unless the report is ``internal``.
 
     ``state`` says whether the build says who is self-employed: ``who`` or ``off``. With
@@ -2060,8 +2111,8 @@ def jobs_report(
         )
     if controls is not None:
         _check_control_inputs(tables)
-        _, nonfarm, farm = (_true(person, flag, "main") for flag in JOB_FLAGS)
-        _check_control_classes(people, codes, nonfarm | farm)
+    for run, table in tables.items():
+        _check_work_class(table, run)
     high_pay = float(HIGH_DAILY_PAY * Fraction(str(annual_factor)))
     if who:
         declared = _declared(rates)
@@ -2128,11 +2179,15 @@ def jobs_report(
         _check_receipt(
             receipt, counts[0] / counts[1], people["main"], weights["starting"]
         )
-        if controls is not None:
-            for run, table in tables.items():
-                _check_one_draw(
-                    table, people[run], counts[0] / counts[1], weights["starting"], run
-                )
+        for run, table in tables.items():
+            _check_only_draw(
+                table,
+                people[run],
+                counts[0] / counts[1],
+                weights["starting"],
+                run,
+                receipt if run == "main" else None,
+            )
         home = _homes(person, household)
         shares = {
             run: _share_groups(table, household, home, people[run], high_pay)

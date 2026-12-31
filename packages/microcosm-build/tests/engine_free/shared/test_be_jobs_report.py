@@ -38,17 +38,26 @@ CELLS = list(product(("BE1", "BE2", "BE3"), ("male", "female"), AGES))
 #: EUR 200 a day over 224.1 days, and one cent less.
 HIGH, LOW = 44_820.0, 44_819.99
 CONTRIBUTIONS = "belgium_self_employed_selected_annual_social_contribution"
-REPEAT_ONE_DRAW = report._check_one_draw
+#: What repeats a build's own steps. It only fits people who were really drawn.
+REPEATS = {
+    name: getattr(report, name) for name in ("_check_work_class", "_check_only_draw")
+}
 
 
 @pytest.fixture(autouse=True)
 def tables_by_hand(monkeypatch):
-    """The tables here say by hand who works, so no draw can give the same people.
+    """Most tables here say by hand who works, so no build could give them.
 
-    ``test_the_only_job_draw_is_repeated_for_every_run`` puts the check back, on
-    tables that were really drawn.
+    ``really_drawn`` puts the checks back for the tables that the kernels made.
     """
-    monkeypatch.setattr(report, "_check_one_draw", lambda *_: None)
+    for name in REPEATS:
+        monkeypatch.setattr(report, name, lambda *_: None)
+
+
+@pytest.fixture
+def really_drawn(monkeypatch, tables_by_hand):
+    for name, check in REPEATS.items():
+        monkeypatch.setattr(report, name, check)
 
 
 def _rates(**changes):
@@ -1203,11 +1212,6 @@ def _swap_the_controls(given):
     )
 
 
-def _pass_the_random_table_twice(given):
-    controls = given["controls"]
-    controls["merged_classes"] = controls["random_in_cell"].copy()
-
-
 def _one_weight_less(given):
     given["starting"] = given["starting"][1:]
 
@@ -1285,7 +1289,6 @@ def _everybody_twice(given):
             for code in (2, 3, 4)
         ),
         (_swap_the_controls, "Are the two controls swapped"),
-        (_pass_the_random_table_twice, "merged_classes table has other classes than"),
         (_one_weight_less, "The starting weights must hold one number per person"),
         (_one_weight_more, "The calibrated weights must hold one number per person"),
         (_two_weights_each, "The calibrated weights must hold one number per person"),
@@ -1528,7 +1531,7 @@ def who_runs(who_graph):
 
 
 @pytest.fixture
-def who(who_graph, who_runs):
+def who(who_graph, who_runs, really_drawn):
     """The arguments of ``jobs_report``, fresh for each test."""
     made, receipts = who_runs["main"]
     rates = {}
@@ -2149,8 +2152,11 @@ def _give_somebody_else_the_job(given):
 
 
 @pytest.fixture
-def one_draw(who, who_runs):
-    """The arguments of a build without the self-employment step, really drawn."""
+def one_draw_and_receipts(who, who_runs):
+    """The arguments of a build without the self-employment step, really drawn.
+
+    And the receipt of each run. The report only gets the main run's.
+    """
     rates = {
         name: value
         for name, value in who["rates"].items()
@@ -2201,7 +2207,7 @@ def one_draw(who, who_runs):
         tables[run] = person.assign(
             employment_income=np.where(person[JOB], pay, 0.0), **{CONTRIBUTIONS: 0.0}
         )
-    return {
+    given = {
         **{name: who[name] for name in ("household", "starting", "calibrated")},
         "person": tables.pop("main"),
         "controls": tables,
@@ -2211,11 +2217,16 @@ def one_draw(who, who_runs):
         "state": "off",
         "internal": True,
     }
+    return given, receipts
 
 
-def test_the_only_job_draw_is_repeated_for_every_run(one_draw, monkeypatch):
+@pytest.fixture
+def one_draw(one_draw_and_receipts):
+    return one_draw_and_receipts[0]
+
+
+def test_the_only_job_draw_is_repeated_for_every_run(one_draw):
     """Without the self-employment step too, a control must be the run it is called."""
-    monkeypatch.setattr(report, "_check_one_draw", REPEAT_ONE_DRAW)
     found = report.jobs_report(**one_draw)
     assert found["against_random"] is not None
     tables = one_draw["controls"]
@@ -2225,7 +2236,7 @@ def test_the_only_job_draw_is_repeated_for_every_run(one_draw, monkeypatch):
             report.jobs_report(**one_draw | {"controls": tables | changed})
 
     refused(
-        "merged_classes table has other classes",
+        "merged_classes table has another us_work_class",
         merged_classes=tables["random_in_cell"],
     )
     # US pay and a US profit: class 1 to 4 in the main run, and barred at random.
@@ -2236,28 +2247,91 @@ def test_the_only_job_draw_is_repeated_for_every_run(one_draw, monkeypatch):
     assert (table.loc[both, "us_work_class"] == 9).all()
     place = both.index[both & (one_draw["person"]["age"] >= 18)][0]
     table.loc[place, ["us_work_class", "belgian_job_class"]] = 1
-    refused("random_in_cell table has other classes", random_in_cell=table)
+    refused("random_in_cell table has another us_work_class", random_in_cell=table)
     for run, table in tables.items():
         changed = _give_somebody_else_the_job(table)
         refused(f"another has_belgian_job than the {run} run's", **{run: changed})
-        for name in ("take_up_seed", "nonfarm_self_employment_income"):
+        for name, value in (
+            ("take_up_seed", -0.5),
+            ("nonfarm_self_employment_income", -0.5),
+            ("usual_weekly_hours", 7.0),
+            ("weeks_looking_for_work", 7),
+        ):
             changed = table.copy()
-            changed.loc[changed.index[0], name] = -0.5
+            changed.loc[changed.index[0], name] = value
             refused(f"The {run} table has another {name}", **{run: changed})
         refused(
             f"The {run} table has another take_up_seed",
             **{run: table.drop(columns="take_up_seed")},
         )
-    # The main table is repeated too, and nobody can repeat a draw without seeds.
-    changed = {"person": _give_somebody_else_the_job(one_draw["person"])}
-    with pytest.raises(ValueError, match="another has_belgian_job than the main run's"):
-        report.jobs_report(**one_draw | changed)
-    bare = {
-        run: table.drop(columns="take_up_seed")
-        for run, table in {"main": one_draw["person"], **tables}.items()
-    }
-    with pytest.raises(ValueError, match="main table has no take_up_seed"):
-        report.jobs_report(**one_draw | {"person": bare.pop("main"), "controls": bare})
+
+
+@pytest.mark.parametrize("controls", [True, False])
+def test_the_main_run_is_repeated_with_and_without_controls(one_draw, controls):
+    given = one_draw if controls else one_draw | {"controls": None}
+    report.jobs_report(**given)
+
+    def refused(message, person=None, **changed):
+        if person is not None:
+            changed["person"] = person
+        if controls and person is not None:
+            # The controls agree with it, so only the check on this run can see it.
+            changed["controls"] = {
+                run: table.assign(
+                    **{
+                        name: person[name]
+                        for name in report.DONOR_COLUMNS
+                        if name in person
+                    }
+                ).drop(
+                    columns=[
+                        name for name in report.DONOR_COLUMNS if name not in person
+                    ]
+                )
+                for run, table in given["controls"].items()
+            }
+        with pytest.raises(ValueError, match=message):
+            report.jobs_report(**given | changed)
+
+    person = given["person"]
+    refused(
+        "another has_belgian_job than the main run's",
+        _give_somebody_else_the_job(person),
+    )
+    refused("no take_up_seed", person.drop(columns="take_up_seed"))
+    refused(
+        "main table has no .'usual_weekly_hours'",
+        person.drop(columns="usual_weekly_hours"),
+    )
+    # The draw reads us_work_class. The other column is only its copy.
+    barred = person.copy()
+    place = barred.index[(barred["us_work_class"] == 6) & ~barred[JOB]][0]
+    barred.loc[place, "us_work_class"] = 9
+    refused("main table has another us_work_class", barred)
+    copied = person.copy()
+    copied.loc[place, "belgian_job_class"] = 9
+    refused("another belgian_job_class than the main run's", copied)
+    # The report prints what the receipt says of each class.
+    receipt = deepcopy(given["receipt"])
+    row = next(row for row in receipt["cells"] if row["classes"][0]["available"])
+    row["classes"][0]["available"] += 1
+    refused("available of class 1", receipt=receipt)
+
+
+@pytest.mark.parametrize("run", ["merged_classes", "random_in_cell"])
+def test_a_control_never_passes_for_the_main_run(
+    one_draw_and_receipts, with_controls, who_runs, run
+):
+    """Its own receipt comes with it, and both genuine controls stay in place."""
+    given, receipts = one_draw_and_receipts
+    changed = {"person": given["controls"][run], "receipt": receipts[run]}
+    with pytest.raises(ValueError, match="main table has another us_work_class"):
+        report.jobs_report(**given | changed)
+    made, own = who_runs[run]
+    changed = {"person": made["person"].copy()}
+    changed |= {key: deepcopy(own[name]) for key, name in DRAWS.items()}
+    with pytest.raises(ValueError, match="main table has another us_work_class"):
+        report.jobs_report(**with_controls | changed)
 
 
 def test_a_control_with_another_loss_is_refused(with_controls):
@@ -2285,13 +2359,13 @@ def test_a_control_is_repeated_like_the_main_run(with_controls):
     # One table under both names holds no code that either name rules out.
     chance = tables["random_in_cell"]
     assert not chance["us_work_class"].isin([2, 3, 4, 5, 6, 7, 8]).any()
-    refused("merged_classes table has other classes", merged_classes=chance)
+    refused("merged_classes table has another us_work_class", merged_classes=chance)
 
     # A class that the run doesn't give, though the code itself is allowed.
     table = chance.copy()
     row = table.index[(table["us_work_class"] == 1) & (table["age"] >= 18)][0]
     table.loc[row, "us_work_class"] = 9
-    refused("random_in_cell table has other classes", random_in_cell=table)
+    refused("random_in_cell table has another us_work_class", random_in_cell=table)
 
     for run, given in tables.items():
         table = _give_somebody_else_the_job(given)

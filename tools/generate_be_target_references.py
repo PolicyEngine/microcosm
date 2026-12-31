@@ -19,8 +19,9 @@ under d1902, and BE-MC6 (2026-12-07, d3517). The Belgium session decided the don
 money choices (2026-12-22), except pay and legal pensions. Max decided both on
 2026-12-23. Pay is on (d4552). The legal-pension step exists but stays
 off: PENSION_WAIT says what it lacks. The Belgium session decided
-which five rows are compared. No decision on the other reference rows is recorded
-here yet, and each such row's label says whose it is.
+which five rows are compared, and how self-employment income will be mapped (d4718,
+not built yet). No decision on the other reference rows is recorded here yet, and
+each such row's label says whose it is.
 
 The references come in four files by role. Calibration and pre-calibration rows
 may feed a build once active. Holdouts are compared and never fitted, and no
@@ -6849,6 +6850,31 @@ def build_reference_documents(artifact, *, package_dir=SPEC, feed_pin=None):
     return documents
 
 
+def _method_card_status(self_income):
+    """Who decided what. ``self_income`` says whether its 14 rows are here."""
+    exceptions = (
+        "yet, with two exceptions. Legal pensions and GRAPA (pending_d4553) wait for a "
+        "step that is off. The Belgium session decided on December 30, 2026 how "
+        "self-employment income will be mapped (decided_d4718_not_built): its 14 rows "
+        "stay parked, because the step that reads them isn't in the package. "
+        if self_income
+        else "yet, except that legal pensions and GRAPA (pending_d4553) wait for a step "
+        "that is off. "
+    )
+    return (
+        "The policy year is 2025, decided by the Belgium session on Max's delegation "
+        "(d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and "
+        "BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). Max "
+        "decided pay on 2026-12-23 (adopted_d4552). The Belgium session decided which "
+        "five rows are compared, and session_reviewed_pr2338 names the pull request "
+        "that puts them on, subject to an independent review of each row. No decision "
+        "on the parked rows of BE-MC3 to BE-MC6 is recorded here "
+        + exceptions
+        + PENSION_WAIT
+        + " pending_session_decision is the Belgium session's."
+    )
+
+
 def _inventory(inventory, pairs, documents, feed_pin, members, communes, surfaces):
     counts = {}
     for filename in REFERENCE_FILES.values():
@@ -7021,20 +7047,8 @@ def _inventory(inventory, pairs, documents, feed_pin, members, communes, surface
         "generated_by": "tools/generate_be_target_references.py",
         "feed_identity": feed_pin,
         "policy_year": POLICY_YEAR,
-        "method_card_status": (
-            "The policy year is 2025, decided by the Belgium session on Max's delegation "
-            "(d4540); it replaces the 2026 of BE-MC0. BE-MC0's roll-forward method and "
-            "BE-MC12 adopted under d1902. BE-MC6 adopted (Max, 2026-12-07, d3517). Max "
-            "decided pay on 2026-12-23 (adopted_d4552). The Belgium session decided which "
-            "five rows are compared, and session_reviewed_pr2338 names the pull request "
-            "that puts them on, subject to an independent review of each row. No decision "
-            "on the parked rows of BE-MC3 to BE-MC6 is recorded here yet, with two "
-            "exceptions. Legal pensions and GRAPA (pending_d4553) wait for a step that is "
-            "off. The Belgium session decided on December 30, 2026 how self-employment "
-            "income will be mapped (decided_d4718_not_built): its 14 rows stay parked, "
-            "because the step that reads them isn't in the package. "
-            + PENSION_WAIT
-            + " pending_session_decision is the Belgium session's."
+        "method_card_status": _method_card_status(
+            SELF_INCOME_CONTRACT in counts[REFERENCE_FILES["precal"]]["by_contract"]
         ),
         "reference_counts": counts,
         "regions": list(REGIONS),
