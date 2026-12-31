@@ -2,6 +2,8 @@
 
 from typing import NamedTuple
 
+import re
+
 import numpy as np
 import pandas as pd
 
@@ -81,8 +83,12 @@ LIMITS = (
 def codes(raw, index, name, width):
     if raw is None:
         raw = pd.Series(index=index, dtype=object)
-    raw = raw.map(lambda x: x.decode() if isinstance(x, bytes) else x)
-    values = pd.to_numeric(raw.replace(r"^\s*$", np.nan, regex=True))
+    raw = raw.astype(object).map(lambda x: x.decode() if isinstance(x, bytes) else x)
+    raw = raw.where(raw.notna(), np.nan).replace(r"^\s*$", np.nan, regex=True)
+    digits = re.compile(rf"[0-9]{{{width}}}")
+    if any(isinstance(x, str) and not digits.fullmatch(x) for x in raw):
+        raise ValueError(f"Invalid {name}")
+    values = pd.to_numeric(raw)
     if not values.dropna().between(0, 10**width - 1).all():
         raise ValueError(f"Invalid {name}")
     return values.astype("Int64")
@@ -107,7 +113,7 @@ def city_inputs(household, person):
     block = codes(household.get("block_geoid"), homes.index, "block_geoid", 15)
     # The build writes "" for a block in no place. That is an answer.
     if "place_fips" in household:
-        empty = household["place_fips"].map(lambda x: x in ("", b""))
+        empty = household["place_fips"].isin(["", b""])
         place = place.mask(empty & block.notna(), 0)
     if (block // 10**10 != county).any():
         raise ValueError("block_geoid outside county")
@@ -134,17 +140,17 @@ def city_inputs(household, person):
 
     for name, rule in CITIES.items():
         if rule.county is not None:
-            unknown = county.isna()
-            resident = county == rule.county
-            reason = "county_fips"
+            area, column, code = county, "county_fips", rule.county
         else:
-            unknown = place.isna() | state.isna()
-            resident = (state == rule.fips) & (place == rule.place)
-            reason = " or ".join(
-                key
-                for key, series in (("state_fips", state), ("place_fips", place))
-                if series.isna().any() or key not in household
-            )
+            area, column, code = place, "place_fips", rule.place
+        # The report scores homes by state, so a city needs both.
+        unknown = area.isna() | state.isna()
+        resident = (state == rule.fips) & (area == code)
+        reason = " or ".join(
+            key
+            for key, series in (("state_fips", state), (column, area))
+            if series.isna().any() or key not in household
+        )
         if unknown.any() or (homes.empty and reason):
             detail = {"missing": reason, "homes": int(unknown.sum())}
             missing[rule.flag] = detail

@@ -96,6 +96,40 @@ def test_home_in_no_place(tables, empty):
         assert set(unavailable) == {"in_wilmington", "in_yonkers"}
 
 
+def test_unknown_state(tables):
+    homes, people = tables
+    homes["state_fips"] = homes["state_fips"].astype("Int64")
+    homes.loc[2, "state_fips"] = pd.NA
+    h, p, audit = city_inputs(homes, people)
+    assert h.empty and p.empty and not audit["cities"]
+    assert {item["missing"] for item in audit["unavailable"].values()} == {"state_fips"}
+
+
+@pytest.mark.parametrize("dtype", ["category", "string", object])
+@pytest.mark.parametrize("missing", [False, True])
+def test_stored_types(tables, dtype, missing):
+    homes, people = tables
+    expected = city_inputs(homes, people)[0]
+    text = homes["place_fips"].map("{:05d}".format).astype(object)
+    if missing:
+        text[0] = pd.NA
+    homes["place_fips"] = text.astype(dtype)
+    h, _, audit = city_inputs(homes, people)
+    if missing:
+        assert set(audit["unavailable"]) == {"in_wilmington", "in_yonkers"}
+    else:
+        pd.testing.assert_frame_equal(h, expected)
+
+
+@pytest.mark.parametrize("code", ["084000", "84e3", "8400", "84000.0", " 84000"])
+def test_malformed_code(tables, code):
+    homes, people = tables
+    homes["place_fips"] = homes["place_fips"].map("{:05d}".format).astype(object)
+    homes.loc[6, "place_fips"] = code
+    with pytest.raises(ValueError, match="Invalid place_fips"):
+        city_inputs(homes, people)
+
+
 def test_block(tables):
     homes, people = tables
     homes.loc[0, "block_geoid"] = "080050000000001"
