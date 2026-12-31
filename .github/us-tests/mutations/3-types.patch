@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_city_taxes.py::test_stored_types
+# rule: codes stored as categories stop the report
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/us_city_taxes.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/us_city_taxes.py
+@@ -112,7 +112,7 @@
+     block = codes(household.get("block_geoid"), homes.index, "block_geoid", 15)
+     # The build writes "" for a block in no place. That is an answer.
+     if "place_fips" in household:
+-        empty = household["place_fips"].isin(["", b""])
++        empty = household["place_fips"].map(lambda x: x in ("", b""))
+         place = place.mask(empty & block.notna(), 0)
+     if (block // 10**10 != county).any():
+         raise ValueError("block_geoid outside county")

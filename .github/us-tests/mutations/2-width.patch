@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_city_taxes.py::test_malformed_code
+# rule: a code of the wrong length names a city
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/us_city_taxes.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/us_city_taxes.py
+@@ -85,7 +85,7 @@
+     raw = raw.astype(object).map(lambda x: x.decode() if isinstance(x, bytes) else x)
+     raw = raw.where(raw.notna(), np.nan).replace(r"^\s*$", np.nan, regex=True)
+     digits = re.compile(rf"[0-9]{{{width}}}")
+-    if any(isinstance(x, str) and not digits.fullmatch(x) for x in raw):
++    if any(isinstance(x, str) and not x.strip() for x in raw):
+         raise ValueError(f"Invalid {name}")
+     values = pd.to_numeric(raw)
+     if not values.dropna().between(0, 10**width - 1).all():
