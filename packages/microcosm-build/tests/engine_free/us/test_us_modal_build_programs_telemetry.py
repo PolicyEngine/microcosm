@@ -1092,3 +1092,11 @@ def test_each_acs_staging_step_s_end_carries_its_memory_and_cpu_figures(
     for step in ACS_STAGING_STEPS:
         ended = _step_end(emitter, step, "completed")
         assert set(FIGURE_NAMES) <= set(ended["details"]), step
+
+
+def test_national_plans_reserve_heating_cost():
+    from tools import modal_us_stage_plan as plan
+
+    for tool in (plan.US_NATIONAL_RELEASE, plan.US_NATIONAL_DRY_RUN):
+        assert "--heating-cost" in tool.owned_flags
+        assert "--heating-cost" not in {option.flag for option in tool.options.values()}

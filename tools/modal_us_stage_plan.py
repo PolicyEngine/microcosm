@@ -940,6 +940,7 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         {
             "--stage",
             "--staging-h5",
+            "--heating-cost",
             "--staging-summary",
             "--feed",
             "--feed-sha256",
@@ -2084,7 +2085,10 @@ US_NATIONAL_RELEASE = ToolSpec(
             "--target-loss-multiplier", str, repeats=True
         ),
     },
-    owned_flags=US_NATIONAL_RELEASE_BUILDER_FLAGS | US_NATIONAL_RELEASE_WITHHELD_FLAGS,
+    # heating_cost.add_option registers this outside the literal parser flags.
+    owned_flags=US_NATIONAL_RELEASE_BUILDER_FLAGS
+    | US_NATIONAL_RELEASE_WITHHELD_FLAGS
+    | {"--heating-cost"},
     argv_builder=_us_national_release_arguments,
     parse_function="_parse_args",
     home_seeds=(*US_NATIONAL_DONOR_SEEDS, *US_NATIONAL_EDUCATION_DEBT_SEEDS),

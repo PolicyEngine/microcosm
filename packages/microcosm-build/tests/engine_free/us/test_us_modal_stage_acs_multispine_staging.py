@@ -1047,3 +1047,9 @@ def test_receipt_preserves_inputs_outputs_placement_and_failed_state(
         "sha256 mismatch" in problem
         for problem in plan_lib.verify_receipt(receipt, state)
     )
+
+
+def test_acs_plans_reserve_heating_cost():
+    for tool in (TOOL, plan_lib.US_ACS_LOCAL_RELEASE):
+        assert "--heating-cost" in tool.owned_flags
+        assert "--heating-cost" not in {option.flag for option in tool.options.values()}
