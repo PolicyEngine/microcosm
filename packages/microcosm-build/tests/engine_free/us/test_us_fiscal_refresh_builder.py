@@ -27644,3 +27644,38 @@ def test_blank_return_indicator(source, amount):
     builder = _load_builder_module()
     with pytest.raises(ValueError, match=source):
         builder._soi_component_row(np.array([amount]), source, indicator=True)
+
+
+def test_blank_scaling_repairs(small_frame, capsys):
+    builder = _load_builder_module()
+    roles = builder.US_SOCIAL_SECURITY_COMPONENT_TARGET_ROLES
+    gains = "non_sch_d_capital_gains"
+    for column in [*roles.values(), gains]:
+        small_frame.table("person")[column] = [1.0, 0.0, np.nan, 0.0]
+    specs = [
+        SimpleNamespace(value=2000, metadata={"target_role": role}) for role in roles
+    ]
+    frame, social = builder._with_social_security_component_value_repair(
+        small_frame, specs
+    )
+    spec = SimpleNamespace(
+        name="irs_soi.ty2023.table_1_4.all.capital_gain_distributions_amount",
+        value=2000,
+        metadata={},
+    )
+    frame, capital = builder._with_non_sch_d_cgd_value_repair(frame, [spec])
+    output = capsys.readouterr().out
+    for column, record in {**social["components"], gains: capital}.items():
+        assert record["table"] == "person"
+        assert record["column"] == column
+        assert record["blank_records"] == 1
+        assert record["blank_weight"] == 2000
+        assert record["blank_weight_share"] == 2000 / 6000
+        assert column in output
+        # 2,000 target / 1,000 initial mass doubles the sole positive amount.
+        assert frame.table("person")[column].tolist() == [
+            2.0000,
+            0.0000,
+            0.0000,
+            0.0000,
+        ]

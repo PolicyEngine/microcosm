@@ -1,3 +1,4 @@
 - US exports fail verification if an exported target or its calibration estimate is non-finite.
 - Calibration reports the target, filter and affected count when membership is unknown.
 - US return counts reject non-finite amounts before classifying tax returns.
+- US Social Security and capital gain distribution repairs report blanks before scaling.

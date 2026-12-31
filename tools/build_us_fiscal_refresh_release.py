@@ -14153,6 +14153,18 @@ def _with_base_population_mass_repair(
     return repaired, payload
 
 
+def _repair_values(person, column, person_weights):
+    from microcosm.build.input_mass import blank_summary
+
+    values = pd.to_numeric(person[column], errors="coerce")
+    blanks = blank_summary(
+        "person", column, values.isna().to_numpy(), person_weights.to_numpy()
+    )
+    if blanks["blank_records"]:
+        print(f"US value repair: {blanks}", flush=True)
+    return values.fillna(0.0), blanks
+
+
 def _with_social_security_component_value_repair(
     frame: Frame,
     target_specs: Iterable[object],
@@ -14186,7 +14198,7 @@ def _with_social_security_component_value_repair(
             raise RuntimeError(
                 f"Social Security component repair requires person column {column!r}."
             )
-        values = pd.to_numeric(person[column], errors="coerce").fillna(0.0)
+        values, blanks = _repair_values(person, column, person_weights)
         initial = float((values * person_weights).sum())
         if not math.isfinite(initial) or initial <= 0.0:
             raise RuntimeError(
@@ -14198,6 +14210,7 @@ def _with_social_security_component_value_repair(
             person[column] = values.to_numpy(dtype=np.float64) * factor
             applied = True
         component_payload[column] = {
+            **blanks,
             "target": target,
             "initial_estimate": initial,
             "factor": factor,
@@ -14281,7 +14294,7 @@ def _with_non_sch_d_cgd_value_repair(
     person_weights = pd.Series(
         frame.resolve_weights("person").values, index=person.index
     )
-    values = pd.to_numeric(person[column], errors="coerce").fillna(0.0)
+    values, blanks = _repair_values(person, column, person_weights)
     initial = float((values * person_weights).sum())
     if not math.isfinite(initial) or initial <= 0.0:
         raise RuntimeError(
@@ -14306,6 +14319,7 @@ def _with_non_sch_d_cgd_value_repair(
     )
     return repaired, {
         "method": "rescale_non_sch_d_capital_gains_to_soi_table_1_4_fact",
+        **blanks,
         "applied": applied,
         "reason": US_NON_SCH_D_CGD_REPAIR_REASON,
         "target": target,

@@ -39,6 +39,22 @@ __all__ = [
 PERSON_REFERENCE_COLUMNS: frozenset[str] = frozenset({"parent_1_id", "parent_2_id"})
 
 
+def blank_summary(
+    table: str, column: str, missing: np.ndarray, weights: np.ndarray
+) -> dict[str, object]:
+    """Count missing records at the weights of their own entity."""
+    weights = np.asarray(weights, dtype=np.float64)
+    total = float(weights.sum())
+    weighted = float(weights[missing].sum())
+    return {
+        "table": table,
+        "column": column,
+        "blank_records": int(np.count_nonzero(missing)),
+        "blank_weight": weighted,
+        "blank_weight_share": weighted / total if total else None,
+    }
+
+
 def input_mass_structural_columns(
     schema: EntitySchema,
     *,
