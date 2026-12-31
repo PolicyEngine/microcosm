@@ -1,12 +1,12 @@
 """A fit or a draw leaves the caller's warning filters as it found them.
 
-``warnings.filters`` is one list for the whole process. The threads
-scikit-learn and quantile-forest start save it, empty it and put it back, and
-threads that overlap can put it back in the wrong order. A build step that hides
-a pandas warning while it fits would then lose that setting. Here every library
-call ends with the list emptied, as such an overlap can leave it. scikit-learn
-warns that "`delayed` should be used with `Parallel`" when it finds the list
-empty, so these tests print that warning.
+``warnings.filters`` is one list for the whole process. Each thread that runs
+scikit-learn's or quantile-forest's code saves it, changes it and puts it back,
+and threads that overlap can put it back in the wrong order. A build step that
+hides a pandas warning while it fits would then lose that setting. Here every
+library call ends with the list emptied, as such an overlap can leave it.
+scikit-learn warns that "`delayed` should be used with `Parallel`" when it finds
+the list empty, so the forest tests print that warning.
 """
 
 from __future__ import annotations

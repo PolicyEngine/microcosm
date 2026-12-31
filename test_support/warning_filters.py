@@ -1,8 +1,8 @@
 """Library calls that end with the process's warning filters emptied.
 
-``warnings.filters`` is one list for the whole process. The threads
-scikit-learn and quantile-forest start save it, empty it and put it back, and
-threads that overlap can leave it empty.
+``warnings.filters`` is one list for the whole process. Each thread that runs
+scikit-learn's or quantile-forest's code saves it, changes it and puts it back,
+and threads that overlap can leave it empty.
 """
 
 from __future__ import annotations
