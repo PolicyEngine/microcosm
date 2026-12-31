@@ -2299,6 +2299,14 @@ def test_the_main_run_is_repeated_with_and_without_controls(one_draw, controls):
         _give_somebody_else_the_job(person),
     )
     refused("no take_up_seed", person.drop(columns="take_up_seed"))
+    for name in ("has_us_pay", "enrolled_full_time"):
+        refused(
+            f"main table, {name} must be true or false",
+            person.assign(**{name: 2 * person[name].astype("int64")}),
+        )
+    refused(
+        "usual_weekly_hours must be finite", person.assign(usual_weekly_hours=np.inf)
+    )
     refused(
         "main table has no .'usual_weekly_hours'",
         person.drop(columns="usual_weekly_hours"),
@@ -2787,6 +2795,9 @@ def _one_child_homes():
 
 def _split_draws(monkeypatch, *, controls=False, country=None):
     monkeypatch.setattr(generator, "SPLIT_MOTHERS", True)
+    # These people were really drawn, so the report's own repeats must fit them.
+    for name, check in REPEATS.items():
+        monkeypatch.setattr(report, name, check)
     graph = {"nodes": [*builder.jobs_nodes(True, "who"), *builder.self_nodes("who")]}
     if country is None:
         country = _one_child_homes if controls else self_on.family_country
@@ -2821,6 +2832,20 @@ def _split_rates(graph):
             rates.update(dict.fromkeys(cell["numerator"], 1_000 * rate))
             rates.update(dict.fromkeys(cell["denominator"], 1_000))
     return rates
+
+
+def test_the_split_rule_refuses_a_table_under_another_runs_name(monkeypatch):
+    given = _split_draws(monkeypatch, controls=True)
+    report.jobs_report(**given)
+    tables = given["controls"]
+    chance = {"controls": tables | {"merged_classes": tables["random_in_cell"]}}
+    with pytest.raises(ValueError, match="merged_classes table has another us_work"):
+        report.jobs_report(**given | chance)
+    for table in tables.values():
+        with pytest.raises(ValueError, match="main table has another us_work_class"):
+            report.jobs_report(**given | {"person": table, "controls": None})
+        with pytest.raises(ValueError, match="main table has another us_work_class"):
+            report.jobs_report(**given | {"person": table})
 
 
 def test_the_report_uses_the_split_draws_and_refuses_a_mix(monkeypatch):

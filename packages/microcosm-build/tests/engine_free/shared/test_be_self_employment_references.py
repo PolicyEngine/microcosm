@@ -816,12 +816,16 @@ def test_the_bands_document(pooled):
     assert not _carried_value_keys(document)
     assert document["status"] == "decided_d4718_not_built"
     # The packaged summary says the same: decided, and still parked.
-    summary = builder.read("reference_inventory")["method_card_status"]
+    inventory = builder.read("reference_inventory")
+    summary, counts = inventory["method_card_status"], inventory["reference_counts"]
     assert "(decided_d4718_not_built): its 14 rows stay parked" in summary
     assert "pending_d4718" not in summary
     # A feed from before the step gives no such rows, and the summary names none.
-    assert summary == generator._method_card_status(True)
-    older = generator._method_card_status(False)
+    assert summary == generator._method_card_status(counts)
+    counts = deepcopy(counts)
+    held = counts["precal_references.json"]["by_contract"]
+    assert held.pop(generator.SELF_INCOME_CONTRACT) == 14
+    older = generator._method_card_status(counts)
     assert "d4718" not in older and "14 rows" not in older
     assert "recorded here yet, except that legal pensions" in older
     names = {row["name"] for row in income_rows()}

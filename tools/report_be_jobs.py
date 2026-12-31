@@ -1055,6 +1055,12 @@ def _check_work_class(person, run):
         )
     if person[list(POOL_COLUMNS)].isna().any(axis=None):
         raise ValueError(f"In the {run} table, somebody's answers have a gap.")
+    # The kernel refuses the same. A flag of 2 would count as yes here and as no later.
+    for name in ("enrolled_full_time", *JOB_FLAGS):
+        _true(person, name, run)
+    for name in ("age", "usual_weekly_hours", "weeks_looking_for_work"):
+        if not np.isfinite(person[name].to_numpy(dtype=float)).all():
+            raise ValueError(f"In the {run} table, {name} must be finite.")
     if not np.array_equal(person[JOB_POOL].to_numpy(), _work_class(person, run)):
         raise ValueError(
             f"The {run} table has another {JOB_POOL} than that run gives these answers. "
