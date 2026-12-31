@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py::test_the_local_build_refuses_a_staging_file_from_another_table
+# rule: materialize skips the staging table's check
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -4979,7 +4979,6 @@
+     """
+ 
+     mode = getattr(args, "heating_cost", "off")
+-    heating_cost.require_mode(staging_summary, mode)
+     heating_cost.validate(frame, mode)
+     _local_check(
+         "local.hours_materialize",

@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py::test_no_mixed_pair_stands_while_the_tool_replaces_one
+# rule: the old JSON stays while the new CSV comes
+--- a/tools/build_us_heating_cost_reference.py
++++ b/tools/build_us_heating_cost_reference.py
+@@ -48,7 +48,6 @@
+         named = out.with_suffix(".json")
+         previous = [(p, p.read_bytes()) for p in (out, named) if p.exists()]
+         try:
+-            named.unlink(missing_ok=True)
+             csv.replace(out)
+             meta.replace(named)
+         except BaseException:
