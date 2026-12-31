@@ -18,6 +18,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from importlib.resources import files
+from itertools import pairwise
 from typing import Any, Literal
 
 from microcosm.build.cross_grain import CONTROL_KEY, FACTOR_KEY
@@ -7141,6 +7142,119 @@ def _state_agi_top_tail_requirements() -> tuple[TargetCoverageRequirement, ...]:
     )
 
 
+def _soi_requirement(
+    key: str,
+    label: str,
+    measure: str,
+    *,
+    state: str | None = None,
+    lower: float = -math.inf,
+    upper: float = math.inf,
+    national_class: bool = False,
+) -> TargetCoverageRequirement:
+    # District rows also carry state_fips. Require the grain as well as
+    # the state, and both bounds so no class can stand in for a total.
+    metadata = {
+        "source_measure_id": measure,
+        "ledger_geography_level": "state" if state else "country",
+        "agi_lower_bound": str(float(lower)),
+        "agi_upper_bound": str(float(upper)),
+        "filing_status": "All",
+        "soi_return_universe": "all_returns",
+    }
+    if state:
+        postal = US_STATE_FIPS_TO_POSTAL[state]
+        key += f"_{postal.lower()}"
+        label += f" ({postal})"
+        metadata["state_fips"] = state
+    if national_class:
+        metadata[_NATIONAL_CLASS_FLAG] = "true"
+    return TargetCoverageRequirement(
+        requirement_id=key,
+        label=label,
+        accepted_families=("irs_soi",),
+        required_metadata=tuple(metadata.items()),
+    )
+
+
+def _soi_income_requirements() -> Iterable[TargetCoverageRequirement]:
+    for key, noun, measure in (
+        ("wages", "wages", "wages_salaries_amount"),
+        ("business_income", "business income", "schedule_c_income_amount"),
+        (
+            "partnership_s_corp",
+            "partnership and S-corp income",
+            "partnership_scorp_income_amount",
+        ),
+        ("capital_gains", "capital gains", "net_capital_gains_amount"),
+        ("dividends", "dividends", "ordinary_dividends_amount"),
+        ("pension", "pension income", "taxable_pension_income_amount"),
+        ("social_security", "Social Security", "taxable_social_security_amount"),
+    ):
+        for state in (None, *sorted(US_STATE_FIPS_TO_POSTAL)):
+            yield _soi_requirement(
+                f"irs_{key}_distribution",
+                f"SOI {noun} national and state totals",
+                measure,
+                state=state,
+            )
+
+
+def _soi_interest_requirements() -> Iterable[TargetCoverageRequirement]:
+    # Historic Table 2 splits the income line at $1, including losses below it.
+    edges = (
+        -math.inf,
+        1,
+        10_000,
+        25_000,
+        50_000,
+        75_000,
+        100_000,
+        200_000,
+        500_000,
+        1_000_000,
+        math.inf,
+    )
+    for kind in ("amount", "returns"):
+        measure = f"taxable_interest_{kind}"
+        key = "irs_interest_distribution"
+        for lower, upper in pairwise(edges):
+            # Preserve the existing requirement id on the first class.
+            suffix = (
+                "" if kind == "amount" and lower == -math.inf else f"_{kind}_{lower}"
+            )
+            yield _soi_requirement(
+                key + suffix,
+                f"SOI taxable interest {kind} at national AGI [{lower}, {upper})",
+                measure,
+                lower=lower,
+                upper=upper,
+            )
+        for state in sorted(US_STATE_FIPS_TO_POSTAL):
+            yield _soi_requirement(
+                f"{key}_{kind}",
+                f"SOI taxable interest {kind} state total",
+                measure,
+                state=state,
+            )
+
+
+def national_agi_class_requirements() -> tuple[TargetCoverageRequirement, ...]:
+    """Require both measures of each Table 1.1 class when enabled."""
+    return tuple(
+        _soi_requirement(
+            f"irs_agi_distribution_{measure}_{int(lower)}",
+            f"SOI national {measure} at AGI [{lower}, {upper})",
+            measure,
+            lower=lower,
+            upper=upper,
+            national_class=True,
+        )
+        for lower, upper in pairwise(NATIONAL_AGI_CLASS_EDGES)
+        for measure in _NATIONAL_CLASSES.measures
+    )
+
+
 US_FISCAL_TARGET_COVERAGE_REQUIREMENTS: tuple[TargetCoverageRequirement, ...] = (
     TargetCoverageRequirement(
         requirement_id="federal_income_tax_total",
@@ -7157,61 +7271,14 @@ US_FISCAL_TARGET_COVERAGE_REQUIREMENTS: tuple[TargetCoverageRequirement, ...] = 
             "targets."
         ),
     ),
-    TargetCoverageRequirement(
-        requirement_id="irs_agi_distribution",
-        label="SOI AGI distribution and top-tail controls",
-        accepted_name_substrings=(".adjusted_gross_income",),
-        min_matches=20,
+    _soi_requirement(
+        "irs_agi_distribution",
+        "SOI national AGI for all returns",
+        "adjusted_gross_income",
     ),
     *_state_agi_top_tail_requirements(),
-    TargetCoverageRequirement(
-        requirement_id="irs_wages_distribution",
-        label="SOI wages by AGI bracket",
-        accepted_name_substrings=(".wages_salaries_amount",),
-        min_matches=5,
-    ),
-    TargetCoverageRequirement(
-        requirement_id="irs_business_income_distribution",
-        label="SOI business income by AGI bracket",
-        accepted_name_substrings=(".schedule_c_income_amount",),
-        min_matches=5,
-    ),
-    TargetCoverageRequirement(
-        requirement_id="irs_partnership_s_corp_distribution",
-        label="SOI partnership and S-corp income by AGI bracket",
-        accepted_name_substrings=(".partnership_scorp_income_amount",),
-        min_matches=5,
-    ),
-    TargetCoverageRequirement(
-        requirement_id="irs_capital_gains_distribution",
-        label="SOI capital gains by AGI bracket",
-        accepted_name_substrings=(".net_capital_gains_amount",),
-        min_matches=5,
-    ),
-    TargetCoverageRequirement(
-        requirement_id="irs_dividends_distribution",
-        label="SOI dividends by AGI bracket",
-        accepted_name_substrings=(".ordinary_dividends_amount",),
-        min_matches=5,
-    ),
-    TargetCoverageRequirement(
-        requirement_id="irs_interest_distribution",
-        label="SOI taxable interest by AGI bracket",
-        accepted_name_substrings=(".taxable_interest_amount",),
-        min_matches=100,
-    ),
-    TargetCoverageRequirement(
-        requirement_id="irs_pension_distribution",
-        label="SOI pension income by AGI bracket",
-        accepted_name_substrings=(".taxable_pension_income_amount",),
-        min_matches=5,
-    ),
-    TargetCoverageRequirement(
-        requirement_id="irs_social_security_distribution",
-        label="SOI Social Security by AGI bracket",
-        accepted_name_substrings=(".taxable_social_security_amount",),
-        min_matches=5,
-    ),
+    *_soi_income_requirements(),
+    *_soi_interest_requirements(),
     TargetCoverageRequirement(
         requirement_id="itemized_deduction_total",
         label="SOI itemized deduction amount total",

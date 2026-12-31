@@ -421,6 +421,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     TOP_CHARITY_AMOUNT,
+    national_agi_class_requirements,
     require_complete_us_s1501_attainment_cells,
     require_national_pension_deduction,
 )
@@ -22474,7 +22475,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         EvidenceContext(
             artifacts={
                 "target_specs": target_specs,
-                "target_coverage_requirements": US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
+                "target_coverage_requirements": US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+                + (
+                    national_agi_class_requirements()
+                    if args.national_agi_class_targets
+                    else ()
+                ),
             }
         ),
     )

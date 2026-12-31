@@ -3,6 +3,7 @@
 # ruff: noqa: F403, F405
 import collections
 import dataclasses
+from itertools import pairwise
 
 import numpy as np
 
@@ -2654,7 +2655,7 @@ def test_locked_policyengine_us_pin_guards_the_obbba_window_premise() -> None:
 
 def test_us_fiscal_target_references_pass_issue_40_coverage_gate() -> None:
     result = target_profile_coverage_gate(
-        complete_coverage_targets(),
+        [*complete_coverage_targets(), *_required_soi_rows()],
         US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
     )
     assert result.passed
@@ -9710,6 +9711,7 @@ def test_soi_income_tax_liability_satisfies_total_tax() -> None:
         *complete_agi_distribution_rows(),
         *complete_state_agi_top_tail_rows(),
         *complete_income_source_rows(),
+        *_required_soi_rows(),
         *complete_deduction_amount_rows(),
         *complete_program_rows(),
         *complete_state_income_tax_rows(45),
@@ -10901,3 +10903,136 @@ def test_table_1_4_entity_legs_bind_their_own_leaves() -> None:
         "s_corp_income": "s_corp_income",
         "s_corp_losses": "s_corp_income",
     }
+
+
+_INCOME_TOTALS = {
+    "wages": "wages_salaries_amount",
+    "business_income": "schedule_c_income_amount",
+    "partnership_s_corp": "partnership_scorp_income_amount",
+    "capital_gains": "net_capital_gains_amount",
+    "dividends": "ordinary_dividends_amount",
+    "pension": "taxable_pension_income_amount",
+    "social_security": "taxable_social_security_amount",
+}
+
+
+def _soi_coverage_row(measure, state=None, lower=-np.inf, upper=np.inf):
+    return {
+        "name": f"irs_soi.{state or 'us'}.{lower}.{upper}.{measure}",
+        "family": "irs_soi",
+        "metadata": {
+            "ledger_geography_level": "state" if state else "country",
+            **({"state_fips": state} if state else {}),
+            "source_measure_id": measure,
+            "filing_status": "All",
+            "soi_return_universe": "all_returns",
+            "agi_lower_bound": str(float(lower)),
+            "agi_upper_bound": str(float(upper)),
+        },
+    }
+
+
+def _interest_rows():
+    edges = (
+        -np.inf,
+        1,
+        10_000,
+        25_000,
+        50_000,
+        75_000,
+        100_000,
+        200_000,
+        500_000,
+        1_000_000,
+        np.inf,
+    )
+    for measure in ("taxable_interest_amount", "taxable_interest_returns"):
+        for lower, upper in pairwise(edges):
+            yield _soi_coverage_row(measure, lower=lower, upper=upper)
+        for state in sorted(US_STATE_FIPS_TO_POSTAL):
+            yield _soi_coverage_row(measure, state)
+
+
+def _required_soi_rows():
+    yield _soi_coverage_row("adjusted_gross_income")
+    yield from _interest_rows()
+    for measure in _INCOME_TOTALS.values():
+        yield _soi_coverage_row(measure)
+        for state in US_STATE_FIPS_TO_POSTAL:
+            yield _soi_coverage_row(measure, state)
+
+
+def _distribution_rules(key):
+    return [
+        rule
+        for rule in US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+        if rule.requirement_id.startswith(f"irs_{key}_distribution")
+    ]
+
+
+@pytest.mark.parametrize("key,measure", _INCOME_TOTALS.items())
+def test_required_soi_income_totals(key, measure):
+    rules = _distribution_rules(key)
+    national = _soi_coverage_row(measure)
+    states = [
+        _soi_coverage_row(measure, state) for state in sorted(US_STATE_FIPS_TO_POSTAL)
+    ]
+    assert target_profile_coverage_gate([national, *states], rules).passed
+    assert not target_profile_coverage_gate(states, rules).passed
+    assert not target_profile_coverage_gate(states[:5], rules).passed
+    # A second row from the first state cannot replace Wyoming.
+    missing = target_profile_coverage_gate(
+        [national, *states[:-1], {**states[0], "name": "duplicate"}], rules
+    )
+    assert not missing.passed
+    assert any("WY" in failure for failure in missing.failures)
+
+
+def test_required_soi_wages_reject_bea():
+    measure = "wages_salaries_amount"
+    bea = {**_soi_coverage_row(measure), "family": "bea", "name": f"bea.{measure}"}
+    states = [_soi_coverage_row(measure, state) for state in US_STATE_FIPS_TO_POSTAL]
+    assert not target_profile_coverage_gate(
+        [bea, *states], _distribution_rules("wages")
+    ).passed
+
+
+def test_required_soi_interest_counts_and_amounts():
+    rules = _distribution_rules("interest")
+    rows = list(_interest_rows())
+    assert len(rules) == len(rows) == 122
+    assert target_profile_coverage_gate(rows, rules).passed
+    for index in (0, 9, 60, 61, 70, 121):
+        assert not target_profile_coverage_gate(
+            rows[:index] + rows[index + 1 :], rules
+        ).passed
+
+
+def test_required_soi_agi_total_and_optional_classes():
+    total = _soi_coverage_row("adjusted_gross_income")
+    classes = []
+    edges = (
+        100_000,
+        200_000,
+        500_000,
+        1_000_000,
+        1_500_000,
+        2_000_000,
+        5_000_000,
+        10_000_000,
+        np.inf,
+    )
+    for lower, upper in pairwise(edges):
+        for measure in ("return_count", "adjusted_gross_income"):
+            row = _soi_coverage_row(measure, lower=lower, upper=upper)
+            row["metadata"]["requires_national_agi_class_rebase"] = "true"
+            classes.append(row)
+    default = _distribution_rules("agi")
+    assert target_profile_coverage_gate([total], default).passed
+    assert not target_profile_coverage_gate(classes, default).passed
+    enabled = [*default, *fiscal_targets.national_agi_class_requirements()]
+    assert target_profile_coverage_gate([total, *classes], enabled).passed
+    for index in range(16):
+        assert not target_profile_coverage_gate(
+            [total, *classes[:index], *classes[index + 1 :]], enabled
+        ).passed

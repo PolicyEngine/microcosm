@@ -337,6 +337,14 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
   The report pools the five national classes starting at $1 million for
   comparison with the open-ended state class. These comparisons use
   published targets only and list any missing states in place of a partial sum.
+
+  Release coverage requires a national IRS AGI total for all returns.
+  Enabling the classes adds all eight national bands for both measures.
+  For wages, business income, partnership and S-corporation income, capital
+  gains, dividends, pensions and Social Security, each measure needs its own
+  national IRS total and one IRS total per state including DC. For taxable
+  interest the release checks counts and amounts in each of ten national
+  classes and in each state's total. A missing state is named in the failure.
 - **The value.** `control x band / partition`. The partition is the sum of
   the state's published bands of the same vintage, measure and record set
   over the whole AGI line, negative AGI under $1 included; HT2 publishes
