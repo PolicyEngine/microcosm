@@ -1046,3 +1046,20 @@ def test_driver_lock(app, monkeypatch):
     )
     app.idle(app.root)
     assert not pid.parent.exists()
+
+
+def test_physical_root(app):
+    link = app.HERE.parent / "linked"
+    link.symlink_to(app.HERE, target_is_directory=True)
+    parents = [link]
+    other = app.HERE.with_name(app.HERE.name.swapcase())
+    if other.exists() and other.samefile(app.HERE):
+        parents.append(other)
+    original = app.JANUARY.read_text()
+    for parent in parents:
+        root = shlex.quote(str(parent / app.NATIONAL))
+        app.JANUARY.write_text(original + f"RUN_ROOT={root}\n")
+        assert app.main(["check"]) == 0
+        assert app.read(app.MEMORY)["root"] == str(app.root.resolve())
+    sample(app.HERE, [6])
+    assert app.main(["build"]) == 0

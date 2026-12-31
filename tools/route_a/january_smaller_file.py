@@ -410,12 +410,17 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         require(len(values) == 3, "Unexpected settings output")
         root, wt, commit = values
         require(commit == COMMIT, "Wrong settings commit")
+        root = Path(root)
         require(
-            Path(root).is_absolute() and Path(root).name == NATIONAL, "Wrong RUN_ROOT"
+            root.is_absolute() and root.name.casefold() == NATIONAL.casefold(),
+            "Wrong RUN_ROOT",
         )
         require(Path(wt).is_absolute(), "Wrong WT_ROOT")
-        self.full = Path(root) / RUN
-        self.root = Path(str(self.full.parent) + SUFFIX)
+        physical = self.call("Full build folder", ["/bin/pwd", "-P"], cwd=root)
+        root = Path(physical.removesuffix("\n"))
+        require(root.name == NATIONAL and "\n" not in str(root), "Wrong RUN_ROOT")
+        self.full = root / RUN
+        self.root = root.with_name(root.name + SUFFIX)
         self.work = Path(wt) / WORKTREE
         self.python = self.work / PYTHON
         self.sources = {JANUARY}
