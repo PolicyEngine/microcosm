@@ -10902,6 +10902,46 @@ def _require_artifact_written_by(
     return writer_dirty or solver_dirty
 
 
+def _check_output_paths(args, code: dict | None) -> None:
+    """Keep the run's own writes from changing a clean checkout's identity."""
+    if code is not None and code["dirty"]:
+        return
+    directories = [args.checkpoint_dir]
+    files = []
+    if "calibrate" in args.stages:
+        files.append(args.out_h5)
+    if "finalize" in args.stages:
+        files.extend([args.out_summary, args.gate_report])
+    if "package" in args.stages:
+        directories.append(args.out)
+    root = _REPO_ROOT.resolve()
+    for path in directories + files:
+        if path is None:
+            continue
+        resolved = path.resolve()
+        if not resolved.is_relative_to(root):
+            continue
+        if code is None:
+            # Stages without calibration have no initial solver identity.
+            if not (root / ".git").exists():
+                return
+            code = _repo_code_identity(allow_dirty=True)
+            if code["dirty"]:
+                return
+        relative = str(resolved.relative_to(root))
+        # A directory-only ignore rule must work before the folder exists.
+        if path in directories:
+            relative += "/"
+        result = subprocess.run(
+            ["git", "-C", str(root), "check-ignore", "-q", "--", relative]
+        )
+        if result.returncode:
+            raise SystemExit(
+                f"Output {path} could dirty the checkout. Choose a folder "
+                "outside the checkout or one ignored by git."
+            )
+
+
 def _repo_code_identity(allow_dirty: bool) -> dict[str, object]:
     def _git(*parts: str) -> str:
         return subprocess.check_output(
@@ -16110,6 +16150,7 @@ def main(argv: list[str] | None = None) -> int:
     # Read before any stage starts: a materialize step can take hours, and the
     # checkout can move meanwhile.
     code = _calibration_code() if "calibrate" in args.stages else None
+    _check_output_paths(args, code)
     with program_telemetry(
         pipeline=TELEMETRY_PIPELINE,
         resource_plan=plan,

@@ -16490,3 +16490,32 @@ def test_solver_record_requires_explicit_clean(dirty):
     assert check(export, _STARTED_CODE, allow_dirty=True) is True
     export["weights_solved_by"]["dirty"] = False
     assert check(export, _STARTED_CODE, allow_dirty=False) is False
+
+
+@pytest.mark.parametrize(
+    "output", ["checkpoint_dir", "out_h5", "out_summary", "gate_report", "out"]
+)
+def test_output_paths_checked_before_materialize(tmp_path, monkeypatch, output):
+    module = _load_tool_module()
+    args, events = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE]
+    )
+    root = tmp_path / "checkout"
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitignore").write_text("ignored/\n*.ignored\n")
+    monkeypatch.setattr(module, "_REPO_ROOT", root)
+    args.stages = ["materialize", "calibrate", "qa", "finalize", "package"]
+    args.out = tmp_path / "release"
+    monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    monkeypatch.setattr(module, "do_materialize", lambda *a, **kw: pytest.fail("late"))
+    module._check_output_paths(args, _STARTED_CODE)
+    ignored = "ignored" if output in ("checkpoint_dir", "out") else "file.ignored"
+    setattr(args, output, root / ignored)
+    module._check_output_paths(args, _STARTED_CODE)
+    setattr(args, output, root / "untracked")
+    args.allow_dirty = True
+    module._check_output_paths(args, {**_STARTED_CODE, "dirty": True})
+    with pytest.raises(SystemExit, match="outside the checkout"):
+        module.main([])
+    assert events == ["git"]
+    assert not (root / "untracked").exists()

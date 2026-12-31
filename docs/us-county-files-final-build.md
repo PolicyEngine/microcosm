@@ -38,8 +38,11 @@ Before that, the same commands run files-only as a rehearsal (section 5).
   about 11.5 GB and the calibrated file about 10.6 GB; with this donor each is
   larger, and package writes a copy of the release.
 - Checkout: a clean worktree at the commit María names, outside which `$RUN`
-  and every log live. R2 records the commit, and package refuses a dirty tree
-  (an untracked file counts). Run `uv sync --python 3.14 --all-packages
+  and every log live. On a clean checkout R2 checks output paths before
+  starting any stage. Keep checkpoints and outputs outside the checkout
+  unless Git ignores them, even with `--allow-dirty`. Package checks the
+  solver, H5 writer and packaging trees for uncommitted changes.
+  Run `uv sync --python 3.14 --all-packages
   --locked --extra us` there (policyengine-us 2.180.7), then
   `uv run --no-sync` for every command.
 
