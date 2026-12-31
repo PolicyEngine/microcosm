@@ -289,6 +289,12 @@ Path("build/graph.execution.json").write_bytes(execution_overlay_bytes(execution
 overlay = load_execution_overlay(Path("build/graph.execution.json"))
 ```
 
+A build recorded before the store kept each payload file once has a store of
+the format `microcosm-graph-content-store-v1`, which `ContentStore` refuses
+with `StoreUnavailable`. Convert that store once, while nothing else uses it,
+before `recorded_overlay` or the code above reads it:
+`python -m microcosm.graph.store_convert build/.graph-store`.
+
 The overlay is a `microcosm.graph.execution-evidence.v1` object. It holds the
 schema's `graph_sha256`; one record per supplied phase, with its attempt,
 graph and manifest digests, manifest key, timestamps, source identities,

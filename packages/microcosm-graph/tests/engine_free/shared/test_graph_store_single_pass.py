@@ -22,6 +22,18 @@ object that a step's hit then loaded again. These tests pin:
   plain ``.npy`` array;
 - ``check_metadata`` reads no payload, and ``metadata`` still reads each one.
 
+Payload files are stored once per SHA-256, under the store's ``payloads/``
+(``microcosm-graph-content-store-v2``), and several names, of one object or
+of several, can share one file. So each count below is per file under
+``payloads/``: a load reads a file once for each name that refers to it.
+A step that changes rows stores each of its columns, and its weights, as a
+column object whose files are all files of its frame. Its cache hit reads
+each of its frame's and its bytes objects' files once per name, and reads
+no file for its column objects or its weights: the frame's load has checked
+every one of those files, so each column object is only checked by
+``check_metadata``, and the weights come from the loaded frame when the
+weight column's values file is the frame's weights file.
+
 The audit hook below records ``open`` events, and only inside ``_opens``.
 Synthetic data only: no data file, no country package, no engine.
 """
@@ -34,7 +46,7 @@ import os
 import struct
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -171,6 +183,9 @@ def _file_writes(opens: list[tuple[str, str | None, int]], root: Path) -> Counte
 
 
 def _object_files(directory: Path) -> dict[str, bytes]:
+    """Every file in a folder, by its path in the folder: what the reference
+    writer below, which keeps an object's payloads in its folder, wrote."""
+
     return {
         path.relative_to(directory).as_posix(): path.read_bytes()
         for path in sorted(directory.rglob("*"))
@@ -178,30 +193,100 @@ def _object_files(directory: Path) -> dict[str, bytes]:
     }
 
 
+def _payload_table(directory: Path) -> dict[str, dict[str, object]]:
+    return json.loads((directory / "meta.json").read_bytes())["payloads"]
+
+
 def _payload_names(directory: Path) -> list[str]:
-    return sorted(json.loads((directory / "meta.json").read_bytes())["payloads"])
+    return sorted(_payload_table(directory))
 
 
-def _reads_per_object(
+def _stored_files(directory: Path) -> dict[str, bytes]:
+    """An object's ``meta.json`` and each payload's bytes, by payload name.
+
+    Each payload is read from its file under the store's ``payloads/``, in
+    the order ``_object_files`` gives the same names.
+    """
+
+    store_root = directory.parents[2]
+    files = {"meta.json": (directory / "meta.json").read_bytes()}
+    for name, record in _payload_table(directory).items():
+        files[name] = store_module._payload_file(
+            store_root, str(record["sha256"])
+        ).read_bytes()
+    return dict(sorted(files.items(), key=lambda item: Path(item[0])))
+
+
+def _payload_file_name(digest: str) -> str:
+    """A payload file's path under ``payloads/``."""
+
+    return f"{digest[:2]}/{digest}"
+
+
+def _names_per_file(store: ContentStore, object_keys: Iterable[str]) -> Counter[str]:
+    """How many payload names of these objects refer to each file."""
+
+    return Counter(
+        _payload_file_name(str(record["sha256"]))
+        for object_key in object_keys
+        for record in _payload_table(store.object_path(object_key)).values()
+    )
+
+
+def _payload_file_reads(
     opens: list[tuple[str, str | None, int]], store: ContentStore
-) -> dict[str, Counter[str]]:
-    """Read opens of each object's files, by object key and file name."""
+) -> Counter[str]:
+    """How often each file under ``payloads/`` was opened to read."""
 
-    reads: dict[str, Counter[str]] = {}
-    for relative, count in _file_reads(opens, store.objects).items():
-        _prefix, object_key, name = relative.split("/", 2)
-        reads.setdefault(object_key, Counter())[name] += count
-    return reads
+    return _file_reads(opens, store.payloads)
 
 
-def _payload_reads(reads: dict[str, Counter[str]], object_key: str) -> dict[str, int]:
-    """One object's read opens, less its ``meta.json``, which is no payload."""
+def _move_payloads_into_store(directory: Path) -> None:
+    """Move each payload file the reference writer left in an object's folder
+    to the store's ``payloads/``, as ``store_convert`` does, and remove the
+    folders it leaves empty."""
 
-    return {
-        name: count
-        for name, count in reads.get(object_key, Counter()).items()
-        if name != "meta.json"
-    }
+    store_root = directory.parents[2]
+    for name, record in _payload_table(directory).items():
+        target = store_module._payload_file(store_root, str(record["sha256"]))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(directory / name, target)
+    folders = [path for path in directory.rglob("*") if path.is_dir()]
+    for folder in sorted(folders, key=lambda path: len(path.parts), reverse=True):
+        folder.rmdir()
+
+
+def _replace_payload(store: ContentStore, key: str, name: str, content: bytes) -> None:
+    """Give payload ``name`` of object ``key`` the bytes ``content``: a file
+    under ``payloads/`` by their SHA-256, and a matching table entry."""
+
+    digest = hashlib.sha256(content).hexdigest()
+    target = store_module._payload_file(store.root, digest)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(content)
+    meta_path = store.object_path(key) / "meta.json"
+    metadata = json.loads(meta_path.read_bytes())
+    metadata["payloads"][name] = {"sha256": digest, "size": len(content)}
+    meta_path.write_bytes(store_module._canonical_json(metadata))
+
+
+def _staged_writer(
+    tmp_path: Path,
+) -> tuple[store_module._StagedPayloads, Path, Path]:
+    """A writer for one object's staging folder, its folder and its store."""
+
+    store_root = tmp_path / "store"
+    staging = store_root / "tmp" / "staging"
+    staging.mkdir(parents=True)
+    writer = store_module._StagedPayloads(
+        staging, store_root=store_root, checked_digests=set()
+    )
+    return writer, staging, store_root
+
+
+def _published_files(store_root: Path) -> list[Path]:
+    payloads = store_root / "payloads"
+    return sorted(path for path in payloads.rglob("*") if path.is_file())
 
 
 # --------------------------------------------------------------------------
@@ -682,13 +767,20 @@ def test_storing_opens_each_file_once_to_write_it_and_never_to_read_it(
         directory = store_it(store)
 
     assert _file_reads(opens, store.root) == Counter()
-    # Each object is staged in its own folder under ``tmp`` and published
-    # whole, so a written file's name is its path less that folder.
-    written = Counter(
-        relative.split("/", 1)[1]
-        for relative in _file_writes(opens, store.tmp).elements()
+    # Each object is staged in its own folder under ``tmp``. Each distinct
+    # payload is written there once, under a name of its own, and moved to
+    # ``payloads/``; ``meta.json`` is written there once and published with
+    # the folder. Nothing is opened to write under ``payloads/``.
+    writes = _file_writes(opens, store.tmp)
+    assert set(writes.values()) == {1}
+    staged = [relative.split("/", 1)[1] for relative in writes]
+    digests = {str(record["sha256"]) for record in _payload_table(directory).values()}
+    assert staged.count("meta.json") == 1
+    assert len(staged) == len(digests) + 1
+    assert _file_writes(opens, store.payloads) == Counter()
+    assert _published_files(store.root) == sorted(
+        store_module._payload_file(store.root, digest) for digest in digests
     )
-    assert written == Counter({name: 1 for name in _object_files(directory)})
 
 
 # --------------------------------------------------------------------------
@@ -705,9 +797,8 @@ def test_loading_reads_each_payload_file_once(tmp_path: Path, name: str) -> None
     with _opens() as opens:
         _load(store, name, directory.name)
 
-    assert _file_reads(opens, directory) == Counter(
-        {"meta.json": 1, **{payload: 1 for payload in _payload_names(directory)}}
-    )
+    assert _file_reads(opens, directory) == Counter({"meta.json": 1})
+    assert _payload_file_reads(opens, store) == _names_per_file(store, [directory.name])
 
 
 class _Kernel:
@@ -738,10 +829,11 @@ def _create_node(frame: Frame) -> Node:
     )
 
 
-def test_a_hit_of_a_step_that_changes_rows_reads_each_payload_file_once(
+def test_a_hit_of_a_step_that_changes_rows_reads_only_its_frame_and_bytes_files(
     tmp_path: Path,
 ) -> None:
-    """Every column object, the frame and the step's bytes, each file once."""
+    """The frame and the step's bytes, each file once per name; the column
+    objects, whose files are all frame files, add no read."""
 
     frame = _frame()
     node = _create_node(frame)
@@ -760,22 +852,16 @@ def test_a_hit_of_a_step_that_changes_rows_reads_each_payload_file_once(
         opaque_artifacts={"diagnostic": b"created"},
         verify_existing=True,
     )
-    objects = [
-        *(entry["key"] for entry in record["columns"]),
-        record["frame_key"],
-        *(entry["key"] for entry in record["opaque"]),
-    ]
+    columns = [entry["key"] for entry in record["columns"]]
+    read = [record["frame_key"], *(entry["key"] for entry in record["opaque"])]
+    frame_files = set(_names_per_file(store, [record["frame_key"]]))
+    for column_key in columns:
+        assert set(_names_per_file(store, [column_key])) <= frame_files, column_key
 
     with _opens() as opens:
         graph_executor._load_cached_result(store, node, None, record)
 
-    reads = _reads_per_object(opens, store)
-    for object_key in objects:
-        payloads = _payload_names(store.object_path(object_key))
-        assert payloads
-        assert _payload_reads(reads, object_key) == {
-            payload: 1 for payload in payloads
-        }, object_key
+    assert _payload_file_reads(opens, store) == _names_per_file(store, read)
 
 
 # --------------------------------------------------------------------------
@@ -842,6 +928,29 @@ def _reweight(context: KernelContext) -> KernelResult:
     return KernelResult(weights=Weights(before * 2.0, WeightKind.IMPORTANCE))
 
 
+def _clone(context: KernelContext) -> KernelResult:
+    """Household 10 and its two people are cloned as household 30."""
+
+    return KernelResult(
+        expand={
+            "person": pd.Series(
+                [1, 2], index=pd.Index([5, 6], name="person_id"), dtype="int64"
+            ),
+            "household": pd.Series(
+                [10], index=pd.Index([30], name="household_id"), dtype="int64"
+            ),
+        },
+        columns={
+            ("household", "is_clone"): pd.Series(
+                [False, False, True],
+                index=pd.Index([10, 20, 30], name="household_id"),
+                dtype="bool",
+            )
+        },
+        weights=Weights(np.asarray([1.0, 4.0, 1.0]), WeightKind.IMPORTANCE),
+    )
+
+
 def _registry(calls: Counter[str]) -> KernelRegistry:
     def counted(ref: str, compute):
         def run(context: KernelContext) -> KernelResult:
@@ -857,6 +966,7 @@ def _registry(calls: Counter[str]) -> KernelRegistry:
         ("double@1", StructuralDelta.NONE, _double),
         ("keep@1", StructuralDelta.FILTER, _keep),
         ("reweight@1", StructuralDelta.REWEIGHT, _reweight),
+        ("clone@1", StructuralDelta.EXPAND, _clone),
     ):
         capabilities = (
             deterministic
@@ -914,6 +1024,26 @@ def _graph() -> Graph:
     )
 
 
+def _expanding_graph() -> Graph:
+    """survey -> kept -> pool -> clone: a FILTER, a REWEIGHT and an EXPAND step."""
+
+    survey, _doubled, kept, pool = _graph().nodes
+    clone = Node(
+        "clone",
+        "clone@1",
+        structural=StructuralDelta.EXPAND,
+        base="pool",
+        params={
+            "expand_cells": (("household", "is_clone", "bool"),),
+            "expand_weight_entity": "household",
+            "expand_weight_kind": "importance",
+        },
+        mass="free",
+        entrants=True,
+    )
+    return Graph("toy-expanding", (SOURCE,), (survey, kept, pool, clone))
+
+
 def _run(
     tmp_path: Path, store: ContentStore, calls: Counter[str], *, resume: str
 ) -> object:
@@ -941,8 +1071,50 @@ def _result_objects(store: ContentStore) -> dict[str, list[str]]:
     return objects
 
 
+def _record_files(store: ContentStore) -> set[str]:
+    """The files under ``payloads/`` of every other object: the steps' cache
+    records, which a required resume reads in its preflight and again in
+    each step's hit."""
+
+    return {
+        _payload_file_name(str(record["sha256"]))
+        for meta_path in store.objects.rglob("meta.json")
+        if (metadata := json.loads(meta_path.read_bytes()))["kind"]
+        not in {"column", "frame", "bytes"}
+        for record in metadata["payloads"].values()
+    }
+
+
+def _objects_a_hit_reads(store: ContentStore, objects: Iterable[str]) -> list[str]:
+    """The objects whose files the steps' hits read: every frame and bytes
+    object, and the column objects of ordinary steps. A column object of a
+    step that changes rows, its weights' included, shares its node key with
+    that step's frame, and each of its files is a file of that frame."""
+
+    metadata = {
+        key: json.loads((store.object_path(key) / "meta.json").read_bytes())
+        for key in objects
+    }
+    frames = {
+        entry["node_key"]: key
+        for key, entry in metadata.items()
+        if entry["kind"] == "frame"
+    }
+    read: list[str] = []
+    for key, entry in sorted(metadata.items()):
+        frame = frames.get(entry["node_key"])
+        if entry["kind"] != "column" or frame is None:
+            read.append(key)
+            continue
+        assert set(_names_per_file(store, [key])) <= set(
+            _names_per_file(store, [frame])
+        ), key
+    return read
+
+
 def test_a_required_resume_reads_each_payload_file_once(tmp_path: Path) -> None:
-    """The preflight reads no payload; each step's hit reads each file once.
+    """The preflight reads no payload; each step's hit reads each file once
+    per name of its frame, its bytes and an ordinary step's columns.
 
     Each step's cache record is read by both, as before; it is not counted.
     """
@@ -955,6 +1127,8 @@ def test_a_required_resume_reads_each_payload_file_once(tmp_path: Path) -> None:
         for key in objects
     )
     assert kinds["frame"] == 3 and kinds["bytes"] == 1 and kinds["column"] > 3
+    read = _objects_a_hit_reads(store, objects)
+    assert len(read) < len(objects)
 
     calls: Counter[str] = Counter()
     with _opens() as opens:
@@ -962,11 +1136,200 @@ def test_a_required_resume_reads_each_payload_file_once(tmp_path: Path) -> None:
 
     assert all(item.hit for item in manifest.nodes.values())
     assert sum(calls.values()) == 0
-    reads = _reads_per_object(opens, store)
-    for object_key, payloads in objects.items():
-        assert _payload_reads(reads, object_key) == {
-            payload: 1 for payload in payloads
-        }, object_key
+    expected = _names_per_file(store, read)
+    records = _record_files(store)
+    assert records and records.isdisjoint(expected)
+    reads = _payload_file_reads(opens, store)
+    assert Counter({name: reads[name] for name in reads if name not in records}) == (
+        expected
+    )
+
+
+@pytest.mark.parametrize("step", ["kept", "pool", "clone"])
+def test_a_hit_of_a_filter_reweight_or_expand_step_reads_only_its_frame_files(
+    tmp_path: Path, step: str
+) -> None:
+    """Each of the step's column objects and its weights, when it has them,
+    names only files of its frame, and the hit reads each frame file once
+    per name and nothing else."""
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "value.txt").write_text("0", encoding="utf-8")
+    store = ContentStore(tmp_path / "store")
+    graph = _expanding_graph()
+    manifest = run_graph(
+        compile_graph(graph),
+        sources={"survey": source},
+        store=store,
+        kernels=_registry(Counter()),
+        resume="auto",
+    )
+    node = {declared.id: declared for declared in graph.nodes}[step]
+    record = store.load_json(graph_executor._cache_record_key(manifest.nodes[step].key))
+    frame_key = str(record["frame_key"])
+    weight = record["weight"]
+    beside_frame = [
+        *(str(entry["key"]) for entry in record["columns"]),
+        *([str(weight["key"])] if weight is not None else []),
+    ]
+    assert (weight is not None) is (step != "kept")
+    assert record["opaque"] == []
+    frame_files = set(_names_per_file(store, [frame_key]))
+    for column_key in beside_frame:
+        assert set(_names_per_file(store, [column_key])) <= frame_files, column_key
+
+    # A store opened afresh, as by a later run, has checked no file yet.
+    reopened = ContentStore(store.root)
+    with _opens() as opens:
+        result, _artifacts = graph_executor._load_cached_result(
+            reopened, node, None, record
+        )
+
+    assert _payload_file_reads(opens, reopened) == _names_per_file(
+        reopened, [frame_key]
+    )
+    if weight is not None:
+        stored = reopened.load_column(str(weight["key"]))
+        assert result.weights is not None
+        assert result.weights.values.tobytes() == stored.to_numpy().tobytes()
+
+
+def _stored_reweight_step(
+    tmp_path: Path, *, frame_weights: list[float], returned: Weights
+) -> tuple[ContentStore, Node, Mapping[str, object]]:
+    """A REWEIGHT step written to a new store: the store, the step, its record.
+
+    The step's frame holds ``frame_weights`` for households and the kernel
+    returns ``returned``.
+    """
+
+    frame = _source_frame()
+    node = Node(
+        "pool",
+        "reweight@1",
+        structural=StructuralDelta.REWEIGHT,
+        base="kept",
+        inputs=(Slice("household", ("size",)),),
+        weights=WeightTransition("household", "importance", mass="free"),
+        mass="free",
+    )
+    frame = Frame(
+        {entity: frame.table(entity) for entity in frame.entities},
+        frame.schema,
+        {"household": Weights(np.asarray(frame_weights), WeightKind.IMPORTANCE)},
+        frame.strata,
+    )
+    store = ContentStore(tmp_path / "store")
+    _artifacts, record = graph_executor._write_node(
+        store,
+        node,
+        key=NODE_KEY,
+        kernel_impl_hash=hashlib.sha256(b"reweight@1").hexdigest(),
+        capabilities=Capabilities(
+            Determinism.DETERMINISTIC, structural=StructuralDelta.REWEIGHT
+        ),
+        result=KernelResult(weights=returned),
+        population=Population.from_frame(frame, node.id),
+        receipt={"rows": frame.n("person")},
+        opaque_artifacts={},
+        verify_existing=True,
+    )
+    return store, node, record
+
+
+def test_a_hit_returns_the_stored_weights_when_its_frame_holds_other_bytes(
+    tmp_path: Path,
+) -> None:
+    """A kernel may return a frame whose weights equal its returned weights
+    under ``np.array_equal`` but not byte for byte, such as a ``-0.0``. The
+    step's weight column then holds other bytes than its frame's weights
+    file, and the hit returns the weight column's values, as it always has."""
+
+    returned = Weights(np.asarray([-0.0, 2.0]), WeightKind.IMPORTANCE)
+    assert np.array_equal(returned.values, [0.0, 2.0])
+    store, node, record = _stored_reweight_step(
+        tmp_path, frame_weights=[0.0, 2.0], returned=returned
+    )
+
+    result, _hit_artifacts = graph_executor._load_cached_result(
+        ContentStore(store.root), node, None, record
+    )
+
+    assert result.weights is not None
+    assert result.weights.kind is WeightKind.IMPORTANCE
+    assert np.signbit(result.weights.values).tolist() == [True, False]
+    assert result.frame is not None
+    assert not np.signbit(result.frame.weights_for("household").values).any()
+
+
+def _record_with(record: Mapping[str, object], **changes: object) -> dict:
+    """``record`` with the top-level fields in ``changes`` replaced; a field
+    given as a dict of changes replaces those keys of that field."""
+
+    changed = dict(record)
+    for field, value in changes.items():
+        if isinstance(value, dict) and isinstance(changed.get(field), Mapping):
+            changed[field] = {**changed[field], **value}
+        else:
+            changed[field] = value
+    return changed
+
+
+_MALFORMED_RECORDS = {
+    # case: (changes to the record, error type, message)
+    "weight-key-not-a-store-key": (
+        {"weight": {"key": "zz"}},
+        StoreCorrupt,
+        "Cached node 'pool' weight entry is malformed.",
+    ),
+    "weight-key-missing": (
+        {"weight": {"key": None}},
+        StoreCorrupt,
+        "Cached node 'pool' weight entry is malformed.",
+    ),
+    "weight-kind-unknown": (
+        {"weight": {"kind": "unknown"}},
+        StoreCorrupt,
+        "Cached node 'pool' weight entry is malformed.",
+    ),
+    "weights-for-an-undeclared-entity": (
+        {"weight": {"entity": "person"}},
+        StoreCorrupt,
+        "Cached node 'pool' carries undeclared weights for 'person'.",
+    ),
+    "no-weights": (
+        {"weight": None},
+        StoreMiss,
+        "Cached node 'pool' is missing its weights artifact.",
+    ),
+    "no-frame": (
+        {"frame_key": None},
+        StoreMiss,
+        "Cached structural node 'pool' has no frame artifact.",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_MALFORMED_RECORDS))
+def test_a_hit_refuses_a_malformed_record_with_the_error_that_names_it(
+    tmp_path: Path, case: str
+) -> None:
+    """Each refusal of a cached step's record is a store error naming the
+    step, whichever object the hit reads first."""
+
+    changes, error_type, message = _MALFORMED_RECORDS[case]
+    returned = Weights(np.asarray([1.0, 2.0]), WeightKind.IMPORTANCE)
+    store, node, record = _stored_reweight_step(
+        tmp_path, frame_weights=[1.0, 2.0], returned=returned
+    )
+
+    with pytest.raises(error_type) as caught:
+        graph_executor._load_cached_result(
+            ContentStore(store.root), node, None, _record_with(record, **changes)
+        )
+
+    assert str(caught.value) == message
 
 
 _DAMAGED_PAYLOADS = {
@@ -995,7 +1358,9 @@ def test_a_required_resume_refuses_a_damaged_payload_before_any_kernel_runs(
     manifest = _run(tmp_path, store, Counter(), resume="auto")
     node_key = manifest.nodes[step].key
     payload = min(
-        meta_path.parent / payload_name
+        store_module._payload_file(
+            store.root, metadata["payloads"][payload_name]["sha256"]
+        )
         for meta_path in store.objects.rglob("meta.json")
         if (metadata := json.loads(meta_path.read_bytes()))["kind"] == kind
         and metadata["node_key"] == node_key
@@ -1021,7 +1386,7 @@ def test_every_file_is_byte_identical_to_the_reference_writer(
     tmp_path: Path, name: str
 ) -> None:
     store_it, reference = _OBJECTS[name]
-    stored = _object_files(store_it(ContentStore(tmp_path / "store")))
+    stored = _stored_files(store_it(ContentStore(tmp_path / "store")))
     expected = _object_files(reference(tmp_path / "reference"))
 
     assert list(stored) == list(expected)
@@ -1068,7 +1433,7 @@ def test_an_object_the_reference_writer_wrote_loads(tmp_path: Path, name: str) -
     expected = ContentStore(tmp_path / "expected")
     key = store_it(expected).name
     store = ContentStore(tmp_path / "store")
-    reference(store.object_path(key))
+    _move_payloads_into_store(reference(store.object_path(key)))
 
     loaded = _load(store, name, key)
     wanted = _load(expected, name, key)
@@ -1120,14 +1485,14 @@ def test_an_object_the_reference_writer_wrote_loads(tmp_path: Path, name: str) -
 def test_the_writer_writes_what_np_save_writes(
     tmp_path: Path, array: np.ndarray
 ) -> None:
-    staging = tmp_path / "staging"
-    staging.mkdir()
-    writer = store_module._StagedPayloads(staging)
+    writer, staging, store_root = _staged_writer(tmp_path)
     writer.write_array("values.npy", array)
     reference = tmp_path / "reference.npy"
     _reference_write_array(reference, array)
 
-    content = (staging / "values.npy").read_bytes()
+    assert list(staging.iterdir()) == []
+    (published,) = _published_files(store_root)
+    content = published.read_bytes()
     assert content == reference.read_bytes()
     assert writer.table() == {
         "values.npy": {
@@ -1135,7 +1500,8 @@ def test_the_writer_writes_what_np_save_writes(
             "size": len(content),
         }
     }
-    reader = store_module._RecordedPayloads(staging, {"payloads": writer.table()})
+    object_path = store_root / "objects" / "00" / ("0" * 64)
+    reader = store_module._RecordedPayloads(object_path, {"payloads": writer.table()})
     restored = reader.array("values.npy", label="values")
     assert restored.dtype == array.dtype
     assert restored.flags.writeable
@@ -1158,10 +1524,11 @@ _ARRAYS_NP_SAVE_WRITES_ANOTHER_WAY = {
 def test_the_writer_refuses_an_array_np_save_writes_another_way(
     tmp_path: Path, case: str
 ) -> None:
-    writer = store_module._StagedPayloads(tmp_path)
+    writer, staging, store_root = _staged_writer(tmp_path)
     with pytest.raises(TypeError, match="ContentStore"):
         writer.write_array("values.npy", _ARRAYS_NP_SAVE_WRITES_ANOTHER_WAY[case])
-    assert list(tmp_path.iterdir()) == []
+    assert list(staging.iterdir()) == []
+    assert _published_files(store_root) == []
     assert writer.table() == {}
 
 
@@ -1171,18 +1538,21 @@ def test_the_writer_refuses_an_array_np_save_writes_another_way(
 def test_the_writer_refuses_a_name_outside_its_folder(
     tmp_path: Path, name: str
 ) -> None:
-    writer = store_module._StagedPayloads(tmp_path)
+    writer, staging, store_root = _staged_writer(tmp_path)
     with pytest.raises(ValueError, match="payload name"):
         writer.write_bytes(name, b"x")
-    assert list(tmp_path.iterdir()) == []
+    assert list(staging.iterdir()) == []
+    assert _published_files(store_root) == []
 
 
 def test_the_writer_refuses_a_name_it_already_wrote(tmp_path: Path) -> None:
-    writer = store_module._StagedPayloads(tmp_path)
+    writer, _staging, store_root = _staged_writer(tmp_path)
     writer.write_bytes("payload.bin", b"first")
     with pytest.raises(ValueError, match="already"):
         writer.write_bytes("payload.bin", b"second")
-    assert (tmp_path / "payload.bin").read_bytes() == b"first"
+    first = store_module._payload_file(store_root, hashlib.sha256(b"first").hexdigest())
+    assert _published_files(store_root) == [first]
+    assert first.read_bytes() == b"first"
 
 
 def test_a_staged_file_the_writer_did_not_write_is_refused(tmp_path: Path) -> None:
@@ -1256,16 +1626,10 @@ def test_the_reader_refuses_a_payload_that_is_not_a_plain_npy_array(
 
     store = ContentStore(tmp_path / "store")
     key = _key("6")
-    directory = store.put_column(
+    store.put_column(
         key, pd.Series([1.5, -2.0], dtype="float64"), declared_dtype="float64"
     )
-    (directory / "values.npy").write_bytes(content)
-    metadata = json.loads((directory / "meta.json").read_bytes())
-    metadata["payloads"]["values.npy"] = {
-        "sha256": hashlib.sha256(content).hexdigest(),
-        "size": len(content),
-    }
-    (directory / "meta.json").write_bytes(store_module._canonical_json(metadata))
+    _replace_payload(store, key, "values.npy", content)
 
     with pytest.raises(StoreCorrupt, match="Stored array"):
         store.load_column(key)
@@ -1277,17 +1641,11 @@ def test_a_valid_handmade_payload_loads(tmp_path: Path) -> None:
 
     store = ContentStore(tmp_path / "store")
     key = _key("7")
-    directory = store.put_column(
+    store.put_column(
         key, pd.Series([0.0, 0.0], dtype="float64"), declared_dtype="float64"
     )
     content = _npy(_VALID_HEADER, _VALID_DATA, version=(2, 0))
-    (directory / "values.npy").write_bytes(content)
-    metadata = json.loads((directory / "meta.json").read_bytes())
-    metadata["payloads"]["values.npy"] = {
-        "sha256": hashlib.sha256(content).hexdigest(),
-        "size": len(content),
-    }
-    (directory / "meta.json").write_bytes(store_module._canonical_json(metadata))
+    _replace_payload(store, key, "values.npy", content)
 
     assert store.load_column(key).tolist() == [1.5, -2.0]
 
@@ -1312,9 +1670,9 @@ def test_check_metadata_reads_no_payload_and_metadata_reads_each_once(
 
     assert checked_metadata == hashed_metadata
     assert _file_reads(checked, directory) == Counter({"meta.json": 1})
-    assert _file_reads(hashed, directory) == Counter(
-        {"meta.json": 1, **{payload: 1 for payload in _payload_names(directory)}}
-    )
+    assert _payload_file_reads(checked, store) == Counter()
+    assert _file_reads(hashed, directory) == Counter({"meta.json": 1})
+    assert _payload_file_reads(hashed, store) == _names_per_file(store, [key])
 
 
 def test_check_metadata_still_refuses_what_it_can_see_without_reading(
@@ -1330,7 +1688,7 @@ def test_check_metadata_still_refuses_what_it_can_see_without_reading(
     with pytest.raises(StoreCorrupt, match="not 'frame'"):
         store.check_metadata(key, kind="frame")
 
-    payload = directory / "mask.npy"
+    payload = store.payload_path(key, "mask.npy")
     original = payload.read_bytes()
     damaged = bytearray(original)
     damaged[-1] ^= 1
@@ -1348,7 +1706,7 @@ def test_check_metadata_still_refuses_what_it_can_see_without_reading(
         store.check_metadata(key, kind="column")
     payload.write_bytes(original)
     (directory / "extra.bin").write_bytes(b"")
-    with pytest.raises(StoreCorrupt, match="differs from files on disk"):
+    with pytest.raises(StoreCorrupt, match="'extra.bin' beside meta.json"):
         store.check_metadata(key, kind="column")
 
 

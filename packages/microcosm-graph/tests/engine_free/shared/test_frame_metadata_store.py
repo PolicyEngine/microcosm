@@ -137,22 +137,26 @@ def _restated_manifest(store, key, *, literal=None):
     proving valid bytes are unaffected.
     """
     object_path = store.object_path(key)
-    manifest_path = object_path / "frame.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    stored_manifest = store.payload_path(key, "frame.json")
+    manifest = json.loads(stored_manifest.read_text(encoding="utf-8"))
     if literal is not None:
         manifest["metadata"] = [
             "mapping",
             [["us_spine_assembly_manifest", ["float64", "@NON_FINITE@"]]],
         ]
     text = json.dumps(manifest, separators=(",", ":"), sort_keys=True)
-    manifest_path.write_text(
-        text.replace('"@NON_FINITE@"', literal or ""), encoding="utf-8"
-    )
+    restated = text.replace('"@NON_FINITE@"', literal or "").encode("utf-8")
+    # Payload files are named by their SHA-256, so the restated manifest is a
+    # new file, and meta.json is pointed at it.
+    digest = hashlib.sha256(restated).hexdigest()
+    manifest_path = store.payloads / digest[:2] / digest
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_bytes(restated)
     meta_path = object_path / "meta.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     record = meta["payloads"]["frame.json"]
-    record["sha256"] = hashlib.sha256(manifest_path.read_bytes()).hexdigest()
-    record["size"] = manifest_path.stat().st_size
+    record["sha256"] = digest
+    record["size"] = len(restated)
     meta_path.write_text(
         json.dumps(meta, separators=(",", ":"), sort_keys=True), encoding="utf-8"
     )

@@ -16,8 +16,10 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import shutil
 import struct
 import sys
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 
@@ -212,9 +214,30 @@ def _reference_parts(series: pd.Series) -> tuple[bytes, bytes]:
 
 
 def _write(folder: Path, series: pd.Series) -> dict:
-    """Write ``series``'s files into ``folder`` as the store does; its spec."""
+    """Write ``series``'s files as the store does; its spec.
 
-    return graph_store._write_series(graph_store._StagedPayloads(folder), "", series)
+    The store keeps each payload file once, named by its SHA-256, under its
+    root's ``payloads/``. Its writer publishes them to a store beside
+    ``folder``, and each is copied into ``folder`` under its payload name, so
+    a test compares files, and writes its own beside them, by name.
+    """
+
+    store_root = folder.with_name(f"{folder.name}-store")
+    staging = store_root / "tmp" / uuid.uuid4().hex
+    staging.mkdir(parents=True)
+    writer = graph_store._StagedPayloads(
+        staging, store_root=store_root, checked_digests=set()
+    )
+    spec = graph_store._write_series(writer, "", series)
+    staging.rmdir()
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, record in writer.table().items():
+        target = folder / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(
+            graph_store._payload_file(store_root, str(record["sha256"])), target
+        )
+    return spec
 
 
 def _stored_files(series: pd.Series, folder: Path) -> tuple[dict[str, bytes], dict]:
@@ -238,7 +261,15 @@ def _read(folder: Path, spec: dict) -> pd.Series:
         for path in sorted(folder.iterdir())
         if path.is_file()
     }
-    reader = graph_store._RecordedPayloads(folder, {"payloads": table})
+    # The reader finds each payload under its store's payloads/, by SHA-256.
+    store_root = folder.with_name(f"{folder.name}-read-store")
+    object_folder = store_root / "objects" / "00" / ("0" * 64)
+    object_folder.mkdir(parents=True, exist_ok=True)
+    for name, record in table.items():
+        target = graph_store._payload_file(store_root, str(record["sha256"]))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(folder / name, target)
+    reader = graph_store._RecordedPayloads(object_folder, {"payloads": table})
     return graph_store._read_series(reader, "", spec, label="column")
 
 

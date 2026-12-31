@@ -118,7 +118,11 @@ def _with_outputs(frame, outputs):
 
 
 def _object_bytes(store):
-    """Every file the store holds, by its path under the store's objects."""
+    """Every object's meta.json, by its path under the store's objects.
+
+    Each payload table records its files' SHA-256, so equal tables mean equal
+    payload bytes.
+    """
 
     return {
         path.relative_to(store.objects).as_posix(): path.read_bytes()

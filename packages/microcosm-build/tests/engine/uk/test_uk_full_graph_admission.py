@@ -249,8 +249,15 @@ def test_real_full_graph_preflight_replays_and_blocks_dense_export(
     # The authenticated failure survives the rejected continuation. No later
     # gate or export result has been created by this attempt.
     assert store.load_bytes(key) == payload
+    # Each JSON object's payload is a file under payloads/, which its
+    # meta.json names.
+    stored_records = [
+        json.loads(store.payload_path(meta.parent.name, "payload.json").read_text())
+        for meta in (store.root / "objects").glob("*/*/meta.json")
+        if "payload.json" in json.loads(meta.read_text())["payloads"]
+    ]
+    assert stored_records
     assert not any(
-        json.loads(path.read_text()).get("node_id")
-        in {"uk.full.export.prepare", "uk.full.package"}
-        for path in (store.root / "objects").glob("*/*/payload.json")
+        record.get("node_id") in {"uk.full.export.prepare", "uk.full.package"}
+        for record in stored_records
     )
