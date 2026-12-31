@@ -673,7 +673,7 @@ def _weighted_total(simulation: Any, measure: str, period: int) -> float:
 def _capped_weighted_total(
     simulation: Any, measure: str, cap_measure: str, period: int
 ) -> float:
-    """Weighted total of ``min(measure, cap_measure)`` per unit.
+    """Weighted total of ``min(measure, max(cap_measure, 0))`` per unit.
 
     Used for SOI credit columns, which report the amount USED to offset tax
     rather than the amount available. Weights are applied explicitly because
