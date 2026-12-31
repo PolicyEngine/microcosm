@@ -310,7 +310,7 @@ def test_archive_pin_and_interrupted_publication(tmp_path, monkeypatch):
     replace = Path.replace
 
     def interrupt(source, target):
-        if target == meta:
+        if (source.name, target) == (meta.name, meta):
             raise InterruptedError
         return replace(source, target)
 
@@ -381,17 +381,19 @@ def test_no_mixed_pair_stands_while_the_tool_replaces_one(shares, monkeypatch):
     replace, seen = Path.replace, []
 
     def watch(source, target):
-        assert not meta.exists()
-        seen.append(target)
+        assert meta.exists() == (source == meta)
+        seen.append(target.name)
         return replace(source, target)
 
     monkeypatch.setattr(Path, "replace", watch)
     build(path, shares)
-    assert seen == [shares, meta]
+    kept = [f"{p.name}.previous" for p in (meta, shares)]
+    assert seen == [*kept, shares.name, meta.name]
+    assert not list(shares.parent.glob("*.previous"))
     assert len(cost.reference())
 
 
-@pytest.mark.parametrize("last", ["unlink", "csv", "json"])
+@pytest.mark.parametrize("last", [1, 2, 3, 4])
 @pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
 def test_an_interrupted_replacement_keeps_the_old_pair(
     shares, monkeypatch, last, after
@@ -400,39 +402,68 @@ def test_an_interrupted_replacement_keeps_the_old_pair(
     old = shares.read_bytes() + b"\n", b'{"old": true}'
     shares.write_bytes(old[0])
     meta.write_bytes(old[1])
-    replace, unlink, done = Path.replace, Path.unlink, []
+    replace, done = Path.replace, []
 
-    def stop(step, act):
-        if step != last or done:
-            return act()
-        done.append(step)
+    def stop(source, target):
+        done.append(target)
+        if len(done) != last:
+            return replace(source, target)
         if after:
-            act()
+            replace(source, target)
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(
-        Path,
-        "replace",
-        lambda source, target: stop(
-            "csv" if target == shares else "json", lambda: replace(source, target)
-        ),
-    )
-    monkeypatch.setattr(
-        Path,
-        "unlink",
-        lambda source, missing_ok=False: stop(
-            "unlink" if source == meta else "", lambda: unlink(source, missing_ok)
-        ),
-    )
+    monkeypatch.setattr(Path, "replace", stop)
     with pytest.raises(KeyboardInterrupt):
         build(path, shares)
-    assert done == [last]
     assert (shares.read_bytes(), meta.read_bytes()) == old
+    assert not list(shares.parent.glob("*.previous"))
+
+
+def test_a_failed_recovery_keeps_the_old_pair_on_disk(shares, monkeypatch):
+    path, meta = shares.parent / "csv_hus.zip", shares.with_suffix(".json")
+    old = {p.name: p.read_bytes() for p in (shares, meta)}
+    replace, done = Path.replace, []
+
+    def fail(source, target):
+        done.append(target)
+        if len(done) > 2:
+            raise OSError("disk")
+        return replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail)
+        with pytest.raises(OSError, match="disk"):
+            build(path, shares)
+    kept = {p.name.removesuffix(".previous"): p for p in shares.parent.glob("*.prev*")}
+    assert {name: p.read_bytes() for name, p in kept.items()} == old
+    assert not meta.exists()
+    with pytest.raises(ValueError, match="previous and remove it first"):
+        build(path, shares)
+
+
+def test_a_first_table_that_fails_leaves_nothing(shares, monkeypatch):
+    path, meta = shares.parent / "csv_hus.zip", shares.with_suffix(".json")
+    shares.unlink()
+    meta.unlink()
+    replace = Path.replace
+
+    def fail(source, target):
+        replace(source, target)
+        if target == meta:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "replace", fail)
+    with pytest.raises(KeyboardInterrupt):
+        build(path, shares)
+    assert not shares.exists() and not meta.exists()
 
 
 def test_the_tool_names_a_missing_state_row(shares, monkeypatch, capsys):
     path = shares.parent / "csv_hus.zip"
+    # A table from another archive that this process has read before.
+    monkeypatch.setitem(cost._FIRST_READ, shares, "another table")
     main([str(path)])
+    monkeypatch.delitem(cost._FIRST_READ, shares)
     assert capsys.readouterr().out.split(" rows")[0] == str(len(cost.reference()))
     with ZipFile(path) as archive:
         parts = {name: archive.read(name) for name in archive.namelist()}

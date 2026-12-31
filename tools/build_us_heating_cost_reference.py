@@ -13,7 +13,12 @@ from microcosm.build.us_runtime import heating_cost as cost
 
 
 def build(path, out=cost.REFERENCE, chunksize=100_000, check=None):
-    """Write the pair. ``check`` reads the finished CSV before it replaces ``out``."""
+    """Write the pair and return what ``check`` read from it before it replaced ``out``."""
+    named = out.with_suffix(".json")
+    old = {p: p.with_name(p.name + ".previous") for p in (named, out)}
+    for kept in old.values():
+        if kept.exists():
+            raise ValueError(f"Look at {kept.name} and remove it first")
     parts, counts = [], []
     columns = {*cost.CODES, "TEN", "FS", "ST", "STATE", "WGTP", "NP", "TYPEHUGQ"}
     with path.open("rb") as source:
@@ -40,23 +45,28 @@ def build(path, out=cost.REFERENCE, chunksize=100_000, check=None):
         totals[["count", "weight", *cost.MODES[1:]]].to_csv(csv)
         provenance["csv_sha256"] = hashlib.sha256(csv.read_bytes()).hexdigest()
         meta.write_text(json.dumps(provenance, indent=2) + "\n")
-        if check is not None:
-            check(csv)
+        table = None if check is None else check(csv)
         # The JSON goes first and comes last, on the way in and on the way
         # back. A stop in between leaves a CSV without its JSON at most, which
-        # no build reads.
-        named = out.with_suffix(".json")
-        previous = [(p, p.read_bytes()) for p in (out, named) if p.exists()]
+        # no build reads. The old files are only renamed, never written again.
+        old = {path: kept for path, kept in old.items() if path.exists()}
         try:
-            named.unlink(missing_ok=True)
+            for path, kept in old.items():
+                path.replace(kept)
             csv.replace(out)
             meta.replace(named)
         except BaseException:
-            named.unlink(missing_ok=True)
-            out.unlink(missing_ok=True)
-            for path, data in previous:
-                path.write_bytes(data)
+            if named not in old or old[named].exists():
+                named.unlink(missing_ok=True)
+            for path in (out, named):
+                if path not in old:
+                    path.unlink(missing_ok=True)
+                elif old[path].exists():
+                    old[path].replace(path)
             raise
+        for kept in old.values():
+            kept.unlink()
+    return table
 
 
 def _collect(archive, columns, chunksize, parts, counts):
@@ -85,8 +95,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     # Read the pair as the builds do. This names a missing state row.
-    build(parser.parse_args(argv).archive, cost.REFERENCE, check=cost.reference)
-    table = cost.reference()
+    archive = parser.parse_args(argv).archive
+    table = build(archive, cost.REFERENCE, check=cost.reference)
     print(f"{len(table)} rows, CSV SHA-256 {table.attrs['csv_sha256']}")
 
 
