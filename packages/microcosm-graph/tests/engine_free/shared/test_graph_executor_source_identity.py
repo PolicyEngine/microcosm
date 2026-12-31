@@ -200,6 +200,12 @@ def _run(
 
 
 def _stored_objects(store: ContentStore) -> set[str]:
+    """The path of every file under the store's ``objects/``.
+
+    A run taken back evicts the objects it wrote. The payload files they
+    named stay under ``payloads/``, as an eviction leaves them, since another
+    object may name the same file; so only the objects are compared.
+    """
     return {
         path.relative_to(store.objects).as_posix()
         for path in store.objects.rglob("*")

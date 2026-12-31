@@ -408,9 +408,11 @@ def _run(
 
 
 def _object_bytes(store: ContentStore) -> dict[str, bytes]:
+    """Every file of the store's objects and payloads, by its path in the store."""
     return {
-        path.relative_to(store.objects).as_posix(): path.read_bytes()
-        for path in sorted(store.objects.rglob("*"))
+        path.relative_to(store.root).as_posix(): path.read_bytes()
+        for folder in (store.objects, store.payloads)
+        for path in sorted(folder.rglob("*"))
         if path.is_file()
     }
 

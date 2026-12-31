@@ -320,6 +320,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#2158: us_runtime.worker_identity reads the QRF thread
         # counts from the shared module the resource plan reads them from.
         "microcosm.build.qrf_thread_controls",
+        # microcosm#2454: microcosm.build.frame_checkpoint encodes and
+        # decodes text columns with microcosm.graph.text_buffers, which the
+        # graph's content store also uses.
+        "microcosm.graph.text_buffers",
     ]
 )
 BATTERY = "toy.gates.terminal"

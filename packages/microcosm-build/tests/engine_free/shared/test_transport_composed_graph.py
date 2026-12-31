@@ -2973,6 +2973,7 @@ def test_cli_main_refuses_the_packaged_spec_without_sources_and_stores_nothing(
     assert sorted(path.relative_to(out).as_posix() for path in out.rglob("*")) == [
         ".graph-store",
         ".graph-store/objects",
+        ".graph-store/payloads",
         ".graph-store/tmp",
     ]
     assert cli_module._store_is_cold(out / ".graph-store")
@@ -3568,7 +3569,9 @@ def _plant_store_link(out, link, target):
     path.symlink_to(target, target_is_directory=True)
 
 
-@pytest.mark.parametrize("link", ["objects", "tmp", "objects/aa"])
+@pytest.mark.parametrize(
+    "link", ["objects", "tmp", "objects/aa", "payloads", "payloads/aa"]
+)
 def test_cli_store_root_refuses_links_inside_the_store_tree(tmp_path, link):
     out = tmp_path / "out"
     out.mkdir()
@@ -3590,7 +3593,9 @@ def test_cli_store_root_accepts_a_plain_store_tree(tmp_path):
     )
 
 
-@pytest.mark.parametrize("link", ["objects", "tmp", "objects/aa"])
+@pytest.mark.parametrize(
+    "link", ["objects", "tmp", "objects/aa", "payloads", "payloads/aa"]
+)
 def test_cli_execution_refuses_a_redirected_store_and_writes_nothing_outside(
     composed, tmp_path, link
 ):

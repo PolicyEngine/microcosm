@@ -254,9 +254,11 @@ def _calls(registry: KernelRegistry) -> dict[str, int]:
 
 
 def _object_bytes(store: ContentStore) -> dict[str, bytes]:
+    """Every file of the store's objects and payloads, by its path in the store."""
     return {
-        path.relative_to(store.objects).as_posix(): path.read_bytes()
-        for path in sorted(store.objects.rglob("*"))
+        path.relative_to(store.root).as_posix(): path.read_bytes()
+        for folder in (store.objects, store.payloads)
+        for path in sorted(folder.rglob("*"))
         if path.is_file()
     }
 
@@ -2371,7 +2373,7 @@ def test_corrupt_cache_and_unavailable_codec_abort_before_recompute(
     store = ContentStore(tmp_path / "store")
     manifest = _run(_graph(), source, store, _registry())
     artifact = manifest.nodes["a"].artifacts[("person", "a")]
-    payload = store.object_path(artifact) / "values.npy"
+    payload = store.payload_path(artifact, "values.npy")
     damaged = bytearray(payload.read_bytes())
     damaged[-1] ^= 1
     payload.write_bytes(damaged)
