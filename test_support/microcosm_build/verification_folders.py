@@ -1,7 +1,8 @@
 """Build folders for the build verification command's tests (3.1 · 1).
 
-A candidate folder of each of the four verified releases, named after its
-release, with the files the command reads: both manifests (the build
+A candidate folder of each verified release (the four of the US and the UK,
+and Belgium's two), named after its release, with the files the command
+reads: both manifests (the build
 manifest's ``code`` names the build's commit and the parts its checks ran
 in, ``code.check_parts``), the calibration diagnostics the promotion part's
 comparison reads, a dataset file, the checksum ledger and, for a national
@@ -25,6 +26,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -32,11 +34,13 @@ from microcosm.data.build_folder_manifests import refresh_checksum_ledger
 from microcosm.data.registry import spec_for_release
 from microcosm.data.releases_record import build_folder
 from test_support.microcosm_build.stored_build_fixtures import (
+    be_national_diagnostics,
     uk_local_area_rows,
     uk_national_rows,
     us_effective_sample_sizes,
     us_local_area_rows,
     us_national_rows,
+    write_be_national_build,
     write_uk_local_area_build,
     write_uk_national_build,
     write_us_local_area_build,
@@ -44,12 +48,19 @@ from test_support.microcosm_build.stored_build_fixtures import (
 )
 from test_support.microcosm_data.hub_errors import hub_unreachable, missing_on_hub
 
-#: The four releases the command verifies, by the case names the tests use.
+#: The four US and UK releases the command verifies, by the case names the
+#: tests use.
 RELEASES: Mapping[str, str] = {
     "us_national": "microcosm-us-2024-national",
     "us_local": "microcosm-us-2024-local",
     "uk_national": "microcosm-uk-2024-25-national",
     "uk_local": "microcosm-uk-2024-25-dense",
+}
+#: Belgium's two releases, one per population year, which the dataset
+#: registry has no entry for.
+BE_RELEASES: Mapping[str, str] = {
+    "be_2025": "microcosm-be-2025-national",
+    "be_2026": "microcosm-be-2026-national",
 }
 
 #: The parts each release's build manifest names in ``code.check_parts``
@@ -70,14 +81,23 @@ CHECK_PARTS: Mapping[str, tuple[str, ...]] = {
         "local_diagnostic",
         "local_release",
     ),
+    **{release: ("build", "national_release") for release in BE_RELEASES.values()},
 }
 
-#: Each release's writer of a stored build, and the rows it stores.
+#: Each release's writer of a stored build, and the rows it stores (the whole
+#: diagnostics document, for BE).
 _STORED: Mapping[str, tuple[Callable[..., Path], Callable[..., list]]] = {
     "microcosm-us-2024-national": (write_us_national_build, us_national_rows),
     "microcosm-us-2024-local": (write_us_local_area_build, us_local_area_rows),
     "microcosm-uk-2024-25-national": (write_uk_national_build, uk_national_rows),
     "microcosm-uk-2024-25-dense": (write_uk_local_area_build, uk_local_area_rows),
+    **{
+        release: (
+            partial(write_be_national_build, release=release),
+            be_national_diagnostics,
+        )
+        for release in BE_RELEASES.values()
+    },
 }
 
 #: The relative error of the current build's rows, and of a candidate's that
@@ -168,7 +188,20 @@ def verifying_checkout(root: Path) -> VerifyingCheckout:
 
 
 def _country(release: str) -> str:
+    if release in BE_RELEASES.values():
+        return "be"
     return spec_for_release(release).country
+
+
+def release_repository(release: str) -> str:
+    """The Hugging Face repository ``release`` is published in: the registry's
+    for a US or UK release, the release contract's for a BE one."""
+
+    if release in BE_RELEASES.values():
+        from microcosm.build.country_spec import load_country_spec
+
+        return load_country_spec("be").release_contract.artifact_repo
+    return spec_for_release(release).hf_repo
 
 
 def _part_conditions(country: str, part: str) -> dict[str, bool]:
@@ -287,8 +320,27 @@ def _outcome(
 
 
 def _loader_manifest_fields(release: str, build: str, dataset: bytes) -> dict[str, Any]:
-    """The release manifest's fields the loader reads to select a build."""
+    """The release manifest's fields the loader reads to select a build. BE's
+    names no PolicyEngine package."""
 
+    if release in BE_RELEASES.values():
+        key = f"microcosm_be_{release.split('-')[2]}"
+        return {
+            "schema_version": 1,
+            "release": release,
+            "build": build,
+            "dataset_role": "national_default",
+            "default_datasets": {"national": key},
+            "dataset": {
+                key: {
+                    "kind": "microdata",
+                    "role": "dataset",
+                    "path": f"{key}.h5",
+                    "sha256": _sha256(dataset),
+                    "repo_id": release_repository(release),
+                }
+            },
+        }
     spec = spec_for_release(release)
     name, version = _MODEL_PACKAGES[spec.country]
     local = release in _LOCAL_RELEASES
@@ -339,7 +391,7 @@ def _as_release_folder(
     """The stored build's folder, named after its release, with the files a
     published build folder holds."""
 
-    spec = spec_for_release(release)
+    repository = release_repository(release)
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(stored), destination)
     fields = _loader_manifest_fields(release, build, dataset)
@@ -351,7 +403,7 @@ def _as_release_folder(
     manifest = json.loads(manifest_path.read_text())
     artifacts = {**dataset_artifacts}
     for key, entry in (manifest.get("artifacts") or {}).items():
-        artifacts[key] = {**entry, "role": key, "repo_id": spec.hf_repo}
+        artifacts[key] = {**entry, "role": key, "repo_id": repository}
     if selection is not None:
         record = {
             "schema_version": 1,
@@ -374,7 +426,7 @@ def _as_release_folder(
             "path": "release_certification.json",
             "sha256": _sha256(record_bytes),
             "role": "release_certification",
-            "repo_id": spec.hf_repo,
+            "repo_id": repository,
         }
     manifest_path.write_text(
         json.dumps({**manifest, **fields, "artifacts": artifacts}, indent=2) + "\n"
@@ -549,11 +601,11 @@ def write_build_folder(
     extra_parts: Sequence[str] = (),
     checkout: VerifyingCheckout | None = None,
 ) -> BuildFolder:
-    """A candidate folder of ``RELEASES[case]`` and everything it is verified with.
+    """A candidate folder of the case's release and everything it is verified with.
 
     Args:
         tmp_path: Where everything is written.
-        case: One of :data:`RELEASES`' keys.
+        case: One of the keys of :data:`RELEASES` or :data:`BE_RELEASES`.
         error: The candidate rows' relative error: below the current build's
             :data:`CURRENT_ERROR` passes the comparison.
         current: Whether the Hub's ``releases.json`` names a current build.
@@ -566,8 +618,8 @@ def write_build_folder(
         checkout: A checkout to share between folders.
     """
 
-    release = RELEASES[case]
-    spec = spec_for_release(release)
+    release = {**RELEASES, **BE_RELEASES}[case]
+    repository = release_repository(release)
     checkout = checkout or verifying_checkout(tmp_path / "git")
     commit = checkout.on_main if on_main else checkout.off_main
     write, rows = _STORED[release]
@@ -613,7 +665,7 @@ def write_build_folder(
     record.write_text(
         json.dumps(releases_record(release, CURRENT_BUILD if current else None))
     )
-    hub.add(spec.hf_repo, "releases.json", record)
+    hub.add(repository, "releases.json", record)
     if current:
         current_options = (
             {"effective_sample_size": us_effective_sample_sizes()}
@@ -638,7 +690,7 @@ def write_build_folder(
         )
         folder = build_folder(release, CURRENT_BUILD)
         for path in current_dir.iterdir():
-            hub.add(spec.hf_repo, f"{folder}/{path.name}", path)
+            hub.add(repository, f"{folder}/{path.name}", path)
     return BuildFolder(
         release=release,
         release_dir=release_dir,
@@ -656,7 +708,7 @@ def verify_build_folder(
 ) -> None:
     """Verify a build folder another fixture wrote, with the command's own code.
 
-    The folder is any fixture's build of one of the four releases, whose H5
+    The folder is any fixture's build of a verified release, whose H5
     may be in ``artifact_root``. Its build manifest gets the ``code`` block
     the command reads (a commit, unless it names one, and the release's
     parts), and a part file is written for each part. The promotion part is

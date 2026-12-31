@@ -4,8 +4,9 @@
 ``microcosm.build.transport.cli`` writes under ``--out`` and that the release
 assembler (``microcosm.build.spec_release_assembly``) reads: the H5 the export
 step writes, its export descriptor, the schema 9 calibration diagnostics, the
-run manifest and ``build-status.json``. The tables, rows and receipts are
-small and synthetic, and no graph runs. The calibration rows are the
+run manifest and ``build-status.json``, with the stage results its check node
+stored and the index that records their digest. The tables, rows and receipts
+are small and synthetic, and no graph runs. The calibration rows are the
 country's executable demography references, read from its spec, so the
 release files see the target names a build of that spec compiles.
 """
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import json
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +24,10 @@ import numpy as np
 import pandas as pd
 
 from microcosm.build.artifact_files import file_artifact
+from microcosm.build.check_run import open_check_run
+from microcosm.build.country_spec import load_gates_manifest
+from microcosm.build.gate_battery import GateOutcome, GateStatus, part_manifest
+from microcosm.build.gates import GateResult
 from microcosm.build.transport.cli import EXPORT_FILENAME
 from microcosm.build.transport.compose import load_transport_spec
 from microcosm.build.transport.terminal_kernels import (
@@ -64,8 +70,15 @@ CLEAN_CODE = {
     "git_commit": BUILD_COMMIT,
     "git_dirty": False,
 }
+#: The node whose checks are the build's ``build`` part, and the stage they
+#: are declared in.
+CHECK_NODE = "be.gates.terminal"
+CHECK_STAGE = "build.end"
 #: The node IDs of the fixture run's gates.
-GATE_NODES = ("be.gates.battery", "be.export.readback")
+GATE_NODES = (CHECK_NODE, "be.export.readback")
+#: The files a build folder holds of the check node's stored results.
+STORED_CHECK_RESULTS = f"{CHECK_NODE}.check_results.json"
+EVIDENCE_INDEX = "evidence-index.json"
 #: A fixture build's household weights, one per household.
 HOUSEHOLD_WEIGHTS = (1250.5, 980.25, 2010.0)
 
@@ -132,9 +145,14 @@ def demography_target(index: int) -> float:
     return 100_000.0 + 1_000.0 * index
 
 
-def demography_estimate(index: int) -> float:
+#: How far above its target a fixture row's calibrated estimate is, as a
+#: share of the target, unless a test says otherwise.
+RELATIVE_ERROR = 0.01
+
+
+def demography_estimate(index: int, relative_error: float = RELATIVE_ERROR) -> float:
     """The calibrated estimate a fixture row gives the reference at ``index``."""
-    return demography_target(index) * 1.01
+    return demography_target(index) * (1 + relative_error)
 
 
 def calibration_diagnostics(
@@ -142,11 +160,13 @@ def calibration_diagnostics(
     *,
     period: int = 2026,
     omit: Sequence[str] = (),
+    relative_error: float = RELATIVE_ERROR,
 ) -> dict:
     """Schema 9 diagnostics with one row per executable demography reference.
 
     A reference ``omit`` names has no row, as if the build had not
-    calibrated it.
+    calibrated it. Every row's estimate is ``relative_error`` above its
+    target.
     """
     labels = load_transport_spec(country)["resources"]["target_references"]["hierarchy"]
     rows = []
@@ -167,8 +187,8 @@ def calibration_diagnostics(
                 "target": target,
                 "compiled_target": target,
                 "initial_estimate": target * 0.9,
-                "final_estimate": demography_estimate(index),
-                "relative_error": 0.01,
+                "final_estimate": demography_estimate(index, relative_error),
+                "relative_error": relative_error,
                 "within_tolerance": True,
                 "registry": {
                     "family": reference["family"],
@@ -319,6 +339,58 @@ def _write_json(path: Path, payload: object) -> None:
     path.write_text(json.dumps(payload, indent=1) + "\n")
 
 
+def stored_check_stage(
+    country: str = "be", *, failing: Sequence[str] = (), release_candidate: bool = False
+) -> bytes:
+    """The stage results the build's check node stored: every entry of
+    ``build.end`` that applies passed, but those ``failing`` names."""
+
+    def outcome(entry) -> GateOutcome:
+        if entry.not_applicable is not None:
+            return GateOutcome(
+                entry, GateStatus.NOT_APPLICABLE, reason=entry.not_applicable
+            )
+        failures = ("the fixture's failure",) if entry.id in failing else ()
+        return GateOutcome(
+            entry,
+            GateStatus.FAILED if failures else GateStatus.PASSED,
+            GateResult(name=entry.gate, passed=not failures, failures=failures),
+        )
+
+    manifest = part_manifest(load_gates_manifest(country), "build")
+    with tempfile.TemporaryDirectory(prefix="stored-check-stage-") as folder:
+        saved = Path(folder) / "saved.json"
+        run = open_check_run(
+            manifest,
+            "build",
+            release_id="graph-check-node",
+            results_path=Path(folder) / "build.check_results.json",
+            save_path=saved,
+            release_candidate=release_candidate,
+            registry={},
+            mode="report",
+        )
+        run.record_stage(CHECK_STAGE, [outcome(entry) for entry in manifest.gates])
+        run.save()
+        return saved.read_bytes()
+
+
+def write_stored_check_stage(root: Path, content: bytes) -> None:
+    """Write the check node's stored stage into the build folder, with the
+    index that records its digest, as the transport command does."""
+
+    (root / STORED_CHECK_RESULTS).write_bytes(content)
+    _write_json(
+        root / EVIDENCE_INDEX,
+        {
+            f"{CHECK_NODE}/check_results": {
+                "key": "a" * 64,
+                **file_artifact(root / STORED_CHECK_RESULTS),
+            }
+        },
+    )
+
+
 def write_transport_build_folder(
     root: Path,
     *,
@@ -379,6 +451,7 @@ def write_transport_build_folder(
         hashes.update(spec_hash_changes or {})
         status["spec"] = {"country": country, "resource_hashes": hashes}
     _write_json(root / "build-status.json", status)
+    write_stored_check_stage(root, stored_check_stage(country))
     return TransportBuildFolder(
         path=root,
         country=country,

@@ -11,6 +11,9 @@ time a check is evaluated, so they run no H5 comparison and no loader.
 
 from __future__ import annotations
 
+import json
+from importlib import metadata
+
 import pytest
 
 from microcosm.build.check_run import open_check_run
@@ -23,6 +26,13 @@ from microcosm.build.us_runtime.source_enrichment_publication import (
     source_enrichment_conditions,
 )
 from microcosm.data import source_enrichment
+from test_support.microcosm_build.emitter import FakeEmitterClient
+from test_support.microcosm_build.us_receipt_enrichment_release import (
+    _WHEELS,
+    _build,
+    _release,
+    lineage,  # noqa: F401  (a fixture)
+)
 
 PART = "source_enrichment"
 CANDIDATE_STAGE = "source_enrichment.candidate"
@@ -204,3 +214,71 @@ def test_the_operation_selects_its_entries(
 )
 def test_the_run_conditions_come_from_the_operation(operation, conditions) -> None:
     assert source_enrichment_conditions({"operation": operation}) == conditions
+
+
+@pytest.mark.report_rules
+def test_a_certified_enrichment_passes_the_real_verification_and_upload_contract(
+    lineage,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """``finish_enrichment`` records its part's digest in the build manifest
+    after certification, so the certified folder still has to pass the real
+    verification command and the contract the upload command checks it by.
+
+    Only the calls that leave the machine are faked: the native loader's
+    probe and producer check (which need wheels and a published checkout),
+    the repository's file list, and the emitter that takes the build.
+    """
+
+    from microcosm.build import release_publication
+    from microcosm.build.us_runtime.source_enrichment_publication import (
+        finish_enrichment,
+    )
+    from microcosm.data.h5_enrichment import file_sha256
+
+    def probe(path, **_options):
+        return {
+            "status": "passed",
+            "dataset_sha256": file_sha256(path),
+            "packages": {
+                "policyengine-us": {"version": "2.2.1"},
+                "policyengine-core": {"version": "3.32.5"},
+                "policyengine": {"version": "5.99.0"},
+                "spm-calculator": {"version": "1.0.0"},
+            },
+        }
+
+    monkeypatch.setattr(source_enrichment, "run_native_loader_compatibility", probe)
+    monkeypatch.setattr(
+        source_enrichment, "_check_producer_source_identity", lambda code, **_: None
+    )
+    monkeypatch.setattr(metadata, "version", lambda name: "0.1.0")
+    for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
+        monkeypatch.delenv(name, raising=False)
+    emitter = FakeEmitterClient()
+    monkeypatch.setattr(release_publication, "_repository_files", lambda _repo: [])
+    monkeypatch.setattr(release_publication, "_start_release_emitter", lambda: emitter)
+    _build(lineage)
+
+    finished = finish_enrichment(
+        _release(lineage), parent_h5=lineage.parent, wheels=_WHEELS, staging=False
+    )
+
+    assert (finished.failure, finished.not_done) == (None, ())
+    assert (finished.uploaded, finished.made_current) == (True, False)
+    (request,) = emitter.release_requests
+    assert request.make_current is False
+    uploaded = {item.name: item for item in request.files}
+    folder = lineage.output / "certified" / "releases" / _release(lineage).name
+    (part,) = json.loads((folder / "check_results.json").read_text())["parts"][:1]
+    assert part["part"] == "source_enrichment"
+    build_manifest = json.loads((folder / "build_manifest.json").read_text())
+    assert build_manifest["code"]["check_parts"] == {
+        "source_enrichment": part["run"]["policy_sha256"]
+    }
+    report = json.loads((folder / "verification_report.json").read_text())
+    assert report["groups"]["build"]["verdict"] == "passed"
+    assert report["groups"]["promotion"]["mode"] == "skip"
+    for name in ("build_manifest.json", "check_results.json"):
+        assert uploaded[name].sha256 == file_sha256(folder / name)
+    assert "verification_report.json" in uploaded

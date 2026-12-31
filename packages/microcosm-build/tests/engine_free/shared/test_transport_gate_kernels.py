@@ -28,6 +28,9 @@ Example tests:
   refuses to run;
 - gate details must be plain data, and common Python repr addresses in failure
   text and details are blanked; bindings control their text and item order;
+- the node's stage results (``check_results``) are the outcomes its report
+  holds, in the form the part's file takes after the graph, and leave the
+  report's bytes as they were;
 - a gate manifest edit re-keys the gate and its descendants only.
 
 The bindings are test-only stand-ins (``test_support``); the neutral
@@ -47,15 +50,21 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from microcosm.build.country_spec import GateSelectionSpec
+from microcosm.build.check_registry import shared_check_bindings
+from microcosm.build.check_run import StageBlockedError
+from microcosm.build.country_spec import GateSelectionSpec, GatesManifest
 from microcosm.build.gate_battery import (
     FunctionBinding,
     GateOutcome,
     GatePhaseReport,
     GateStatus,
+    part_manifest,
 )
 from microcosm.build.gates import GateResult
-from microcosm.build.transport.artifact_types import GATE_REPORT_TYPE
+from microcosm.build.transport.artifact_types import (
+    GATE_REPORT_TYPE,
+    KERNEL_OUTPUTS,
+)
 from microcosm.build.transport.gate_kernels import (
     GateBatteryKernel,
     decode_gate_report,
@@ -63,6 +72,7 @@ from microcosm.build.transport.gate_kernels import (
     phase_outcome,
     register_gate_kernel,
 )
+from microcosm.diagnostics import CheckResultsV1
 from microcosm.graph import (
     GATE_OUTCOMES,
     ArtifactOutput,
@@ -79,6 +89,7 @@ from microcosm.graph import (
     run_graph,
 )
 from microcosm.graph.canonical import canonical_json
+from test_support.microcosm_build import be_check_node
 from test_support.microcosm_build.transport_graph import (
     COUNTRY,
     DEFAULT_CONFIG,
@@ -465,7 +476,10 @@ def _node(gates=None, *, phase="build.end", **params) -> Node:
             "release_candidate": False,
             **params,
         },
-        artifact_outputs=(ArtifactOutput("gate_report", GATE_REPORT_TYPE),),
+        artifact_outputs=tuple(
+            ArtifactOutput(name, type_)
+            for name, type_ in KERNEL_OUTPUTS["gates.battery@1"].items()
+        ),
     )
 
 
@@ -729,6 +743,154 @@ def test_decode_refuses_a_passing_upstream_phase_that_blocks_the_artifact() -> N
 
     with pytest.raises(ValueError, match="upstream entries are malformed"):
         decode_gate_report(canonical_json(report))
+
+
+# ---------------------------------------------------------------------------
+# The stage results the node stores beside its report
+# ---------------------------------------------------------------------------
+
+
+def _stage_results(result) -> dict:
+    """The one part the node's ``check_results`` artifact holds."""
+
+    document = json.loads(result.artifacts["check_results"])
+    CheckResultsV1.model_validate(document)
+    (part,) = document["parts"]
+    return part
+
+
+def test_the_check_node_stores_its_stage_results(tmp_path) -> None:
+    context = be_check_node.be_check_node_context()
+    result = GateBatteryKernel(shared_check_bindings()).run(context)
+
+    part = _stage_results(result)
+    assert (part["part"], part["finished"]) == ("build", False)
+    # The document is the node's parameter, not the packaged file.
+    assert part["checks_file"] == {
+        "path": "packages/microcosm-build/src/microcosm/build/be/checks.json",
+        "sha256": context.params["gates_sha256"],
+        "version": 2,
+    }
+    assert part["run"]["release_candidate"] is False
+    (stage,) = part["stages"]
+    assert stage["stage"] == "build.end"
+    report = decode_gate_report(result.artifacts["gate_report"]).report
+    assert [(row["entry"], row["status"]) for row in stage["outcomes"]] == [
+        (outcome.entry.id, outcome.status.value) for outcome in report.outcomes
+    ]
+    assert {row["status"] for row in stage["outcomes"]} == {
+        "passed",
+        "failed",
+        "evidence_absent",
+        "not_applicable",
+    }
+
+    # After the graph the stored stage is the part's: nothing runs again.
+    from microcosm.build.graph_check_runs import finish_part
+
+    gates = GatesManifest.from_mapping(
+        json.loads(be_check_node.CHECKS_FILE.read_bytes()), country="be"
+    )
+    part_file = tmp_path / "build.check_results.json"
+    with pytest.raises(StageBlockedError, match="build.end"):
+        finish_part(
+            part_manifest(gates, "build"),
+            "build",
+            release_id="a-build",
+            results_path=part_file,
+            carried=[("build.end", result.artifacts["check_results"])],
+            release_candidate=False,
+            reduced_build=None,
+            synthetic_smoke=False,
+            conditions=None,
+            registry={},
+        )
+    (finished,) = json.loads(part_file.read_text())["parts"]
+    assert finished["finished"] is True
+    assert finished["stages"][0]["outcomes"] == stage["outcomes"]
+
+
+def test_the_node_report_is_unchanged_by_the_stored_results() -> None:
+    """The bytes ``2bd58a14c``'s kernel, which stored the report alone, wrote
+    for the same check document and evidence (``be_check_node``)."""
+
+    result = GateBatteryKernel(shared_check_bindings()).run(
+        be_check_node.be_check_node_context()
+    )
+
+    assert set(result.artifacts) == {"gate_report", "check_results"}
+    assert result.artifacts["gate_report"] == be_check_node.REPORT_FILE.read_bytes()
+
+
+def test_a_stage_an_earlier_block_stops_stores_no_stage() -> None:
+    gates = _preflight_gates(min_persons=1000)
+    result = GateBatteryKernel(TOY_BINDINGS).run(
+        _context(
+            _node(gates, upstream=("preflight",)),
+            {"preflight": _report_value(_preflight_report(gates))},
+        )
+    )
+
+    assert result.receipt["outcome"] == "unreached"
+    part = _stage_results(result)
+    assert (part["part"], part["finished"], part["stages"]) == ("build", False, [])
+
+
+def test_a_later_parts_stages_are_not_the_nodes() -> None:
+    """A check file whose later parts run after the graph (``be/checks.json``'s
+    release and promotion stages): the node's results hold its own part."""
+
+    gates = _with_release_part(toy_gates())
+    result = GateBatteryKernel(TOY_BINDINGS).run(_context(_node(gates)))
+
+    part = _stage_results(result)
+    assert part["part"] == "build"
+    assert [stage["stage"] for stage in part["stages"]] == ["build.end"]
+    report = decode_gate_report(result.artifacts["gate_report"])
+    assert report.document["gates"] == gates
+
+
+def test_the_stored_results_are_the_same_bytes_in_every_run() -> None:
+    from test_support.microcosm_build.transport_graph import ENTITIES
+
+    gates = toy_gates(
+        extra=(
+            {
+                "id": "toy_floor",
+                "check": "support",
+                "stage": "build.end",
+                "criticality": "diagnostic",
+                "parameters": {"min_persons": 1},
+            },
+        )
+    )
+    node = _node(gates, entities=ENTITIES, weight_entity="household")
+    for gate in (_support_with_repr_failure, _support_with_address_details):
+        bindings = _with_support(replace(TOY_BINDINGS["support"], gate=gate))
+        first, second = (
+            GateBatteryKernel(bindings).run(_frame_context(node)) for _ in range(2)
+        )
+        assert first.artifacts["check_results"] == second.artifacts["check_results"]
+        assert b"object at 0x>" in first.artifacts["check_results"]
+
+
+def _with_release_part(gates: dict) -> dict:
+    """``gates`` with a later part, whose one stage can block."""
+
+    return {
+        **gates,
+        "stages": [*gates["stages"], {"name": "toy_release.final"}],
+        "checks": [
+            *gates["checks"],
+            {
+                "id": "toy_release_floor",
+                "check": "support",
+                "stage": "toy_release.final",
+                "criticality": "release_blocking",
+                "parameters": {"min_persons": 1},
+            },
+        ],
+    }
 
 
 # ---------------------------------------------------------------------------

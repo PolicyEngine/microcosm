@@ -5,20 +5,29 @@ under ``--out`` (its H5, export descriptor, calibration diagnostics, run
 manifest and ``build-status.json``), as the UK national assembler reads its
 candidate's outputs, and writes the release directory that
 ``microcosm-publish-release-build`` publishes: BE's six contract files, with
-the H5 and its weights beside the build. These tests use fixture build
-folders; no build runs and nothing reaches the Hub.
+the H5 and its weights beside the build, and the results of the checks the
+build and the assembly ran. The command then verifies, stages and uploads the
+build. These tests use fixture build folders; no build runs, and a fake Hub
+and a fake emitter take what the commands read and hand over.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from microcosm.build import release_publication, spec_release_assembly
+from microcosm.build import (
+    build_folder_staging,
+    build_verification,
+    release_publication,
+    spec_release_assembly,
+)
 from microcosm.build.spec_release_assembly import (
     SpecReleaseAssemblyError,
     assemble_spec_release,
@@ -31,19 +40,34 @@ from microcosm.data.contract import (
     ReleaseContractError,
     validate_release_dir,
 )
-from microcosm.data.release import publication_refusal
+from microcosm.data.releases_record import build_folder, parse_releases_record
 from test_support.microcosm_build.emitter import FakeEmitterClient
+from test_support.microcosm_build.finish_commands import install_fake_commands
+from test_support.microcosm_build.multi_repository_hub import MultiRepositoryHub
 from test_support.microcosm_build.spec_release import (
     BUILD_COMMIT,
     BUILD_RUNTIME,
     CLEAN_CODE,
+    EVIDENCE_INDEX,
     FINISHED_STAMP,
     GATE_NODES,
     HOUSEHOLD_WEIGHTS,
+    STORED_CHECK_RESULTS,
     demography_references,
     run_manifest,
+    stored_check_stage,
     with_calibrated_row,
+    write_stored_check_stage,
     write_transport_build_folder,
+)
+from test_support.microcosm_build.stored_build_fixtures import (
+    be_national_diagnostics,
+    write_be_national_build,
+)
+from test_support.microcosm_build.verification_folders import (
+    VerifyingCheckout,
+    releases_record,
+    verifying_checkout,
 )
 
 CREATED_AT = "2026-12-02T08:00:00+00:00"
@@ -53,6 +77,10 @@ ADDED_FILES = {
     "demographics": "demographics.json",
     "reform_validation": "reform_validation.json",
 }
+#: The part files the assembly writes into the build folder.
+PART_FILES = ("build.check_results.json", "national_release.check_results.json")
+#: The release's current build before the fixture build is uploaded.
+CURRENT_BUILD = "microcosm-be-2026-chronicle-0000000-20261101T000000Z"
 
 
 @pytest.fixture(scope="module")
@@ -66,6 +94,20 @@ def _sha256(path: Path) -> str:
 
 def _read(path: Path) -> dict:
     return json.loads(path.read_text())
+
+
+def _part(path: Path) -> dict:
+    """The one part a part file holds."""
+    (part,) = _read(path)["parts"]
+    return part
+
+
+def _outcomes(part: Mapping) -> dict[str, dict]:
+    return {
+        outcome["entry"]: outcome
+        for stage in part["stages"]
+        for outcome in stage["outcomes"]
+    }
 
 
 def _expected_build(be_spec: dict, period: int = 2026) -> str:
@@ -144,7 +186,13 @@ def test_the_build_manifest_records_what_the_build_ran_on(
         assembled.release,
         assembled.build,
     )
-    assert manifest["code"] == CLEAN_CODE
+    code = dict(manifest["code"])
+    check_parts = code.pop("check_parts")
+    assert code == CLEAN_CODE
+    assert check_parts == {
+        part: _part(build.path / f"{part}.check_results.json")["run"]["policy_sha256"]
+        for part in ("build", "national_release")
+    }
     assert manifest["build_sha"] == BUILD_COMMIT[:7]
     assert manifest["runtime"] == BUILD_RUNTIME
     packages = {name: version for name, version in BUILD_RUNTIME.items()}
@@ -217,20 +265,6 @@ def test_an_assembled_be_build_publishes_through_the_emitter(
     assert roles["populace_be_2026.h5"] == "dataset"
     assert roles["populace_be_2026_calibration.npz"] == "calibration_weights"
     assert outcome.published and outcome.succeeded
-
-
-def test_the_printed_publish_command_passes_the_publishers_own_checks(
-    tmp_path: Path,
-) -> None:
-    # microcosm-publish-release-build runs these checks before anything else,
-    # with only the flags the printed command passes (none of them).
-    build = write_transport_build_folder(tmp_path / "out")
-    assembled = assemble_spec_release(
-        build.path, country="be", out_dir=tmp_path / "releases", created_at=CREATED_AT
-    )
-
-    assert "--allow" not in assembled.publish_command
-    assert publication_refusal(assembled.release_dir) is None
 
 
 @pytest.mark.parametrize(
@@ -493,26 +527,6 @@ def test_assembly_refuses_to_replace_an_earlier_assembly(tmp_path: Path) -> None
     assert (assembled.release_dir / "release_manifest.json").read_bytes() == manifest
 
 
-def test_the_command_prints_the_publication_and_promotion_commands(
-    tmp_path: Path, capsys
-) -> None:
-    build = write_transport_build_folder(tmp_path / "out")
-    releases = tmp_path / "releases"
-
-    exit_code = main(
-        ["--build-dir", str(build.path), "--country", "be", "--out-dir", str(releases)]
-    )
-
-    assert exit_code == 0
-    summary = json.loads(capsys.readouterr().out)
-    release_dir = releases / "microcosm-be-2026-national"
-    assert summary["release_dir"] == str(release_dir)
-    assert "microcosm-publish-release-build" in summary["publish_command"]
-    assert f"--artifact-root {build.path}" in summary["publish_command"]
-    assert "--promote" not in summary["publish_command"]
-    assert "--promote" in summary["promote_command"]
-
-
 def test_the_command_exits_one_on_a_refused_build(tmp_path: Path, capsys) -> None:
     build = write_transport_build_folder(
         tmp_path / "out", not_yet_produced=["An owed output"]
@@ -531,3 +545,357 @@ def test_the_command_exits_one_on_a_refused_build(tmp_path: Path, capsys) -> Non
 
     assert exit_code == 1
     assert "still owes" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# The checks' results (3.1 · 16)
+# ---------------------------------------------------------------------------
+
+
+def test_failing_source_coverage_is_refused_and_recorded(tmp_path: Path) -> None:
+    """A hard-target reference the build did not calibrate still stops the
+    assembly, and is now the outcome of a check entry of its own."""
+    omitted = demography_references("be")[0]["name"]
+    build = write_transport_build_folder(tmp_path / "failing", omit_targets=[omitted])
+    releases = tmp_path / "releases"
+    before = {path.name for path in build.path.iterdir()}
+
+    with pytest.raises(SpecReleaseAssemblyError, match=omitted) as refusal:
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    # No release folder, dataset or weights file: only the two part files.
+    assert "source coverage" in str(refusal.value)
+    assert not releases.exists()
+    assert {path.name for path in build.path.iterdir()} - before == set(PART_FILES)
+    assert _part(build.path / PART_FILES[0])["finished"] is True
+    failed = _part(build.path / PART_FILES[1])
+    assert failed["stopped_at"] == "national_release.final"
+    outcome = _outcomes(failed)["be_national_source_coverage"]
+    assert (outcome["status"], outcome["blocking"]) == ("failed", True)
+    assert omitted in " ".join(outcome["failures"])
+
+    passing = write_transport_build_folder(tmp_path / "passing")
+    assemble_spec_release(passing.path, country="be", out_dir=releases)
+
+    passed = _part(passing.path / PART_FILES[1])
+    assert (passed["finished"], passed["stopped_at"]) == (True, None)
+    assert passed["run"]["release_candidate"] is True
+    assert passed["run"]["mode"] == "enforce"
+    assert {
+        entry: outcome["status"] for entry, outcome in _outcomes(passed).items()
+    } == {"be_national_source_coverage": "passed"}
+
+
+def test_the_build_part_holds_what_the_check_node_stored(tmp_path: Path) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    stored = _part(build.path / STORED_CHECK_RESULTS)
+
+    assembled = assemble_spec_release(
+        build.path, country="be", out_dir=tmp_path / "releases"
+    )
+
+    finished = _part(build.path / PART_FILES[0])
+    assert (finished["part"], finished["finished"]) == ("build", True)
+    # The node evaluated the build as no release candidate, and so it stays.
+    assert finished["run"]["release_candidate"] is False
+    assert finished["stages"][0]["outcomes"] == stored["stages"][0]["outcomes"]
+    assert finished["checks_file"] == stored["checks_file"]
+    assert assembled.part_results == tuple(build.path / name for name in PART_FILES)
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        ("no stored results", STORED_CHECK_RESULTS),
+        ("no index", EVIDENCE_INDEX),
+        ("not in the index", EVIDENCE_INDEX),
+        ("changed after the build", "SHA-256"),
+        ("a failed blocking entry", "calibration_per_family_fit"),
+        ("another run's settings", "build.end"),
+    ],
+)
+def test_assembly_refuses_a_build_whose_stored_checks_it_cannot_take(
+    tmp_path: Path, change: str, refusal: str
+) -> None:
+    """The build's own checks are never taken as passed without the results
+    its check node stored: a build from before the node stored them is
+    refused too."""
+    build = write_transport_build_folder(tmp_path / "out")
+    releases = tmp_path / "releases"
+    if change == "no stored results":
+        (build.path / STORED_CHECK_RESULTS).unlink()
+    elif change == "no index":
+        (build.path / EVIDENCE_INDEX).unlink()
+    elif change == "not in the index":
+        (build.path / EVIDENCE_INDEX).write_text("{}")
+    elif change == "changed after the build":
+        with (build.path / STORED_CHECK_RESULTS).open("ab") as stored:
+            stored.write(b" ")
+    elif change == "a failed blocking entry":
+        write_stored_check_stage(
+            build.path, stored_check_stage(failing=["calibration_per_family_fit"])
+        )
+    else:
+        write_stored_check_stage(build.path, stored_check_stage(release_candidate=True))
+
+    with pytest.raises(SpecReleaseAssemblyError, match=refusal):
+        assemble_spec_release(build.path, country="be", out_dir=releases)
+
+    assert not releases.exists()
+    assert not (build.path / PART_FILES[1]).exists()
+
+
+# ---------------------------------------------------------------------------
+# The command verifies, stages and uploads the build (3.1 · 16)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ReleaseMachine:
+    """A machine that runs the assembly's command, with the verification,
+    staging and upload commands reading and writing one fake Hub."""
+
+    hub: MultiRepositoryHub
+    checkout: VerifyingCheckout
+    repository: str
+    staging_repository: str
+    release: str = "microcosm-be-2026-national"
+    emitters: list[FakeEmitterClient] = field(default_factory=list)
+
+    def start_emitter(self) -> FakeEmitterClient:
+        self.emitters.append(
+            FakeEmitterClient(hub_files=self.hub.files, hub_api=self.hub)
+        )
+        return self.emitters[-1]
+
+    def write_build(self, root: Path) -> Path:
+        """A fixture build made at a commit on ``origin/main``."""
+        code = {**CLEAN_CODE, "git_commit": self.checkout.on_main}
+        return write_transport_build_folder(root, code=code).path
+
+    def publish_current(self, root: Path, *, relative_error: float) -> None:
+        """Publish :data:`CURRENT_BUILD` as the release's current build."""
+        folder = write_be_national_build(
+            root, CURRENT_BUILD, be_national_diagnostics(relative_error)
+        )
+        prefix = build_folder(self.release, CURRENT_BUILD)
+        for path in folder.iterdir():
+            self.hub.files[(self.repository, f"{prefix}/{path.name}")] = (
+                path.read_bytes()
+            )
+        self.hub.files[(self.repository, "releases.json")] = json.dumps(
+            releases_record(self.release, CURRENT_BUILD)
+        ).encode()
+
+    def record(self):
+        """The release repository's ``releases.json``, or None."""
+        content = self.hub.files.get((self.repository, "releases.json"))
+        return None if content is None else parse_releases_record(content)
+
+    def release_requests(self) -> list:
+        return [request for item in self.emitters for request in item.release_requests]
+
+    def bundle_requests(self) -> list:
+        return [request for item in self.emitters for request in item.bundle_requests]
+
+
+@pytest.fixture
+def release_machine(tmp_path: Path, be_spec: dict, monkeypatch) -> ReleaseMachine:
+    hub_settings = be_spec["resources"]["release_contract"]["hf"]
+    machine = ReleaseMachine(
+        hub=MultiRepositoryHub(tmp_path / "hub-cache"),
+        checkout=verifying_checkout(tmp_path / "git"),
+        repository=hub_settings["artifact_repo"],
+        staging_repository=hub_settings["staging_repo"],
+    )
+    for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        build_verification,
+        "huggingface_download_function",
+        lambda: machine.hub.hf_hub_download,
+    )
+    monkeypatch.setattr(
+        build_verification, "default_checkout", lambda: machine.checkout.path
+    )
+    monkeypatch.setattr(build_folder_staging, "_hub_api", lambda: machine.hub)
+    monkeypatch.setattr(
+        build_folder_staging, "_start_bundle_emitter", machine.start_emitter
+    )
+    monkeypatch.setattr(release_publication, "_hub_api", lambda: machine.hub)
+    monkeypatch.setattr(
+        release_publication, "_start_release_emitter", machine.start_emitter
+    )
+    monkeypatch.setattr(release_publication, "_repository_files", machine.hub.paths)
+    monkeypatch.setattr(
+        release_publication, "_releases_record", lambda _repository: machine.record()
+    )
+    return machine
+
+
+def _command(build: Path, releases: Path, *options: str) -> int:
+    return main(
+        [
+            "--build-dir",
+            str(build),
+            "--country",
+            "be",
+            "--out-dir",
+            str(releases),
+            *options,
+        ]
+    )
+
+
+@pytest.mark.report_rules
+def test_an_assembled_be_build_is_verified(
+    tmp_path: Path, release_machine: ReleaseMachine, capsys
+) -> None:
+    release_machine.publish_current(tmp_path / "current", relative_error=0.04)
+    build = release_machine.write_build(tmp_path / "out")
+
+    exit_code = _command(build, tmp_path / "releases")
+
+    record = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    folder = tmp_path / "releases" / release_machine.release
+    assert record["release_dir"] == str(folder)
+    results = _read(folder / "check_results.json")
+    assert [part["part"] for part in results["parts"]] == [
+        "build",
+        "national_release",
+        "national_promotion",
+    ]
+    assert results["parts"][:2] == [_part(build / name) for name in PART_FILES]
+    report = _read(folder / "verification_report.json")
+    assert (report["verdict"], report["release_candidate"]) == ("passed", True)
+    assert record["verdict"] == "passed"
+    assert _read(folder / "build_manifest.json")["code"]["check_parts"] == {
+        part["part"]: part["run"]["policy_sha256"] for part in results["parts"][:2]
+    }
+    # With the two files listed, the contract checks the build's checks.
+    validate_release_dir(folder)
+
+
+@pytest.mark.report_rules
+def test_a_passing_be_build_is_staged_and_made_current(
+    tmp_path: Path, release_machine: ReleaseMachine, capsys
+) -> None:
+    release_machine.publish_current(tmp_path / "current", relative_error=0.04)
+    build = release_machine.write_build(tmp_path / "out")
+
+    exit_code = _command(build, tmp_path / "releases")
+
+    # Standard output is the command's one record; no command is left to run.
+    record = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    assert (record["uploaded"], record["made_current"]) == (True, True)
+    assert (record["failure"], record["not_done"]) == (None, [])
+    assert "publish_command" not in record and "promote_command" not in record
+    (bundle,) = release_machine.bundle_requests()
+    assert bundle.repository == release_machine.staging_repository
+    assert bundle.run_id == record["staged_run_id"]
+    staged = f"staged/{record['staged_run_id']}/verification_report.json"
+    assert (release_machine.staging_repository, staged) in release_machine.hub.files
+    (request,) = release_machine.release_requests()
+    assert request.repository == release_machine.repository
+    assert (request.release, request.build) == (
+        release_machine.release,
+        record["build"],
+    )
+    assert request.make_current is True
+    entry = release_machine.record().releases[release_machine.release]
+    assert entry.current == record["build"]
+
+
+@pytest.mark.report_rules
+def test_a_be_build_failing_its_promotion_checks_is_uploaded_and_not_made_current(
+    tmp_path: Path, release_machine: ReleaseMachine, capsys
+) -> None:
+    # The fixture build misses its targets by 1%, ten times the current one.
+    release_machine.publish_current(tmp_path / "current", relative_error=0.001)
+    build = release_machine.write_build(tmp_path / "out")
+
+    exit_code = _command(build, tmp_path / "releases")
+
+    record = json.loads(capsys.readouterr().out)
+    assert exit_code == 1
+    assert record["verdict"] == "failed"
+    assert record["staged_run_id"] is not None
+    assert (record["uploaded"], record["made_current"]) == (True, False)
+    assert record["failure"] is None
+    entry = release_machine.record().releases[release_machine.release]
+    assert entry.current == CURRENT_BUILD
+    assert record["build"] in entry.builds
+
+
+@pytest.mark.report_rules
+def test_no_staging_leaves_out_only_the_staged_bundle(
+    tmp_path: Path, release_machine: ReleaseMachine, capsys
+) -> None:
+    release_machine.publish_current(tmp_path / "current", relative_error=0.04)
+    build = release_machine.write_build(tmp_path / "out")
+
+    exit_code = _command(build, tmp_path / "releases", "--no-staging")
+
+    record = json.loads(capsys.readouterr().out)
+    assert exit_code == 0
+    assert release_machine.bundle_requests() == []
+    assert record["staged_run_id"] is None
+    assert (record["verdict"], record["uploaded"], record["made_current"]) == (
+        "passed",
+        True,
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    "checks", [["report"], ["skip"], ["build=report"], ["build=skip", "promotion=skip"]]
+)
+def test_the_build_mode_must_be_enforce(tmp_path: Path, capsys, checks) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+
+    with pytest.raises(SystemExit) as stopped:
+        _command(build.path, tmp_path / "releases", "--checks", *checks)
+
+    assert stopped.value.code == 2
+    assert "the build mode is enforce" in capsys.readouterr().err
+    assert not (tmp_path / "releases").exists()
+    assert not (build.path / PART_FILES[0]).exists()
+
+
+@pytest.mark.parametrize("promotion", ["enforce", "report", "skip"])
+def test_any_promotion_mode_is_given_to_verification(
+    tmp_path: Path, monkeypatch, promotion: str
+) -> None:
+    fakes = install_fake_commands(monkeypatch)
+    build = write_transport_build_folder(tmp_path / "out")
+
+    _command(build.path, tmp_path / "releases", "--checks", f"promotion={promotion}")
+
+    arguments = fakes.argv("verify")
+    assert arguments[arguments.index("--checks") + 1 :] == [f"promotion={promotion}"]
+    assert [
+        arguments[index + 1]
+        for index, argument in enumerate(arguments)
+        if argument == "--part-results"
+    ] == [str(build.path / name) for name in PART_FILES]
+    assert fakes.names() == ["verify", "stage", "upload"]
+
+
+def test_a_failed_step_exits_one_and_names_the_commands_not_done(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    install_fake_commands(monkeypatch, stage_exit=1, prints=True)
+    build = write_transport_build_folder(tmp_path / "out")
+
+    exit_code = _command(build.path, tmp_path / "releases")
+
+    printed = capsys.readouterr()
+    assert exit_code == 1
+    record = json.loads(printed.out)
+    assert (record["uploaded"], record["staged_run_id"]) == (False, None)
+    assert "microcosm-stage-release-build exited 1" in printed.err
+    release_dir = tmp_path / "releases" / "microcosm-be-2026-national"
+    assert f"not done: microcosm-stage-release-build {release_dir}" in printed.err
+    assert f"not done: microcosm-publish-release-build {release_dir}" in printed.err

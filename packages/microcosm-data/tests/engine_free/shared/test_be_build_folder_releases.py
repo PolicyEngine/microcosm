@@ -10,6 +10,7 @@ gives it. The tagged publisher refuses them by name.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -308,3 +309,208 @@ def test_a_be_build_named_by_its_old_folder_is_pointed_at_the_be_releases() -> N
     reason = release_module.not_a_build_folder_release_reason(OTHER_BE_IDS[-1])
 
     assert all(release_id in reason for release_id in BE_RELEASE_IDS)
+
+
+# --- A build that ships check_results.json and verification_report.json ----
+
+#: The parts of a BE build's check results: the two its build and assembly
+#: run, and the promotion part its verification runs.
+BE_BUILD_PARTS = ("build", "national_release")
+BE_PROMOTION_PART = "national_promotion"
+#: Each part's stages, as ``be/checks.json`` names them.
+BE_PART_STAGES = {
+    "build": ("build.end",),
+    "national_release": ("national_release.final",),
+    "national_promotion": (
+        "national_promotion.provenance",
+        "national_promotion.current_build",
+    ),
+}
+BE_CHECKS_FILE = "packages/microcosm-build/src/microcosm/build/be/checks.json"
+
+
+def _digest(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def _passed_part(name: str) -> dict:
+    """A finished part of BE's check file whose every stage passed; only the
+    release part ran as a release candidate."""
+    return {
+        "part": name,
+        "checks_file": {
+            "path": BE_CHECKS_FILE,
+            "sha256": _digest(b"be/checks.json"),
+            "version": 3,
+        },
+        "run": {
+            "release_candidate": name != "build",
+            "reduced_build": None,
+            "synthetic_smoke": False,
+            "mode": "enforce",
+            "conditions": {},
+            "waivers": {},
+            "policy_sha256": _digest(f"{name} policy".encode()),
+        },
+        "finished": True,
+        "stopped_at": None,
+        "stages": [
+            {
+                "stage": stage,
+                "status": "passed",
+                "decided_at": None,
+                "outcomes": [
+                    {
+                        "entry": f"be_{stage}",
+                        "check": f"{stage} check",
+                        "criticality": "release_blocking",
+                        "status": "passed",
+                        "blocking": False,
+                        "waived": False,
+                        "reduced_build_record": None,
+                        "reason": None,
+                        "failures": [],
+                        "details": {},
+                        "evidence_sha256": None,
+                    }
+                ],
+            }
+            for stage in BE_PART_STAGES[name]
+        ],
+    }
+
+
+def _verified_be_build_folder(
+    release_directory: Path,
+    release: str,
+    *,
+    check_parts: tuple[str, ...] = BE_BUILD_PARTS,
+    result_parts: tuple[str, ...] = (*BE_BUILD_PARTS, BE_PROMOTION_PART),
+    country: str = "be",
+) -> Path:
+    """A build of ``release`` that ships its check results and a passing
+    verification report, both listed in its release manifest. The results
+    hold ``result_parts``, and the build manifest names ``check_parts`` with
+    the policy digests those parts record."""
+    folder = _as_be_build_folder_release(release_directory, release=release)
+    build_path = folder / "build_manifest.json"
+    build_manifest = json.loads(build_path.read_text())
+    build_manifest["code"]["check_parts"] = {
+        name: _passed_part(name)["run"]["policy_sha256"] for name in check_parts
+    }
+    build_path.write_text(json.dumps(build_manifest))
+    manifest_path = folder / "release_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+
+    check_results = {
+        "schema_version": 1,
+        "kind": "microcosm_check_results",
+        "country": country,
+        "parts": [_passed_part(name) for name in result_parts],
+    }
+    results_content = json.dumps(check_results, indent=1).encode()
+    groups = {
+        "build": [name for name in result_parts if name != BE_PROMOTION_PART],
+        "promotion": [name for name in result_parts if name == BE_PROMOTION_PART],
+    }
+    report = {
+        "schema_version": 1,
+        "kind": "microcosm_verification_report",
+        "country": country,
+        "release": release,
+        "build": manifest["build"]
+        if isinstance(manifest["build"], str)
+        else build_manifest["build"],
+        "build_commit": build_manifest["code"]["git_commit"],
+        "verification_commit": "0123456789abcdef0123456789abcdef01234567",
+        "verified_at": "2026-12-31T12:00:00Z",
+        "verdict": "passed",
+        "release_candidate": True,
+        "reduced_parts": {},
+        "groups": {
+            group: {
+                "mode": "enforce",
+                "verdict": "passed",
+                "entries": sum(len(BE_PART_STAGES[name]) for name in names),
+                "blocking": [],
+                "waived": [],
+            }
+            for group, names in groups.items()
+        },
+        "check_results": {
+            "path": "check_results.json",
+            "sha256": _digest(results_content),
+        },
+        "data_files": [
+            {"path": entry["path"], "sha256": entry["sha256"]}
+            for entry in manifest["artifacts"].values()
+            if entry["kind"] == "microdata"
+            or entry["path"] == "calibration_diagnostics.json"
+        ],
+    }
+    for key, content in (
+        ("check_results", results_content),
+        ("verification_report", json.dumps(report, indent=1).encode()),
+    ):
+        (folder / f"{key}.json").write_bytes(content)
+        manifest["artifacts"][key] = {
+            "kind": "diagnostics",
+            "path": f"{key}.json",
+            "repo_id": BE_FIXTURE_REPO_ID,
+            "role": key,
+            "sha256": _digest(content),
+        }
+    manifest_path.write_text(json.dumps(manifest))
+    return folder
+
+
+@pytest.mark.parametrize("release_id", BE_RELEASE_IDS)
+def test_a_verified_be_build_passes_the_contract(
+    release_dir: Path,  # noqa: F811
+    release_id: str,
+) -> None:
+    """The build's own parts are ``build``, which its check node ran, and
+    ``national_release``, which its assembly ran; the promotion part belongs
+    to neither manifest."""
+    folder = _verified_be_build_folder(release_dir, release_id)
+
+    assert _contract_failures(folder) == []
+
+
+def test_a_be_build_without_its_release_part_is_refused(
+    release_dir: Path,  # noqa: F811
+) -> None:
+    """The release part records the source coverage check, so a build whose
+    manifest or whose results leave it out is not a checked BE build."""
+    release_id = BE_RELEASE_IDS[0]
+    folder = _verified_be_build_folder(release_dir, release_id, check_parts=("build",))
+
+    assert (
+        "build_manifest.json code.check_parts must name exactly the parts "
+        f"['build', 'national_release'] of {release_id!r}, each with its part's "
+        "policy digest; got ['build']."
+    ) in _contract_failures(folder)
+
+
+def test_a_be_build_whose_results_hold_no_release_part_is_refused(
+    release_dir: Path,  # noqa: F811
+) -> None:
+    folder = _verified_be_build_folder(
+        release_dir, BE_RELEASE_IDS[0], result_parts=("build", BE_PROMOTION_PART)
+    )
+
+    assert _contract_failures(folder) == [
+        "check_results.json has no 'national_release' part, which "
+        "build_manifest.json code.check_parts names."
+    ]
+
+
+def test_a_be_build_with_another_countrys_results_is_refused(
+    release_dir: Path,  # noqa: F811
+) -> None:
+    folder = _verified_be_build_folder(release_dir, BE_RELEASE_IDS[0], country="uk")
+
+    assert _contract_failures(folder) == [
+        "verification_report.json country 'uk' is not the release's country ('be').",
+        "check_results.json country 'uk' is not the release's country ('be').",
+    ]

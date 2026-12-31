@@ -23,6 +23,7 @@ from huggingface_hub.hf_api import RepoFile, RepoFolder
 from microcosm_emitter_interface import DeleteStagedBundle
 
 from microcosm.build import staged_bundle_cleanup, staging_dataset
+from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime.staging import UK_STAGING_REPOSITORY
 from test_support.microcosm_build.emitter import WRITABLE
 from test_support.paths import paths_for
@@ -307,12 +308,13 @@ def test_only_expired_bundles_are_deleted(hub, monkeypatch, capsys):
     )
 
 
-def test_the_default_repositories_are_the_two_staging_repositories():
-    """Read from the registry: the US and UK staging repositories, and no
-    release repository."""
+def test_the_default_repositories_are_the_three_staging_repositories():
+    """The US and UK staging repositories, from the registry, and Belgium's,
+    from its release contract; no release repository."""
     assert set(staged_bundle_cleanup.default_repositories()) == {
         US_STAGING,
         UK_STAGING_REPOSITORY.default_repo_id,
+        load_country_spec("be").release_contract.staging_repo,
     }
 
 

@@ -14,6 +14,10 @@ better than, as good as or worse than another differ only in that error, and
 a ``target_scale`` other than 1 gives rows that share no target value with the
 default ones. The row functions (``us_stored_row``, ``uk_national_row`` and
 ``uk_local_area_row``) make one row each, for a test that needs another.
+
+A Belgian build's rows name their geography through the document's hierarchy
+catalogs, so ``be_national_diagnostics`` gives the whole document and
+``write_be_national_build`` takes it in place of the rows.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ US_LOCAL_AREA_RELEASE = "microcosm-us-2024-local"
 US_NATIONAL_RELEASE = "microcosm-us-2024-national"
 UK_NATIONAL_RELEASE = "microcosm-uk-2024-25-national"
 UK_LOCAL_AREA_RELEASE = "microcosm-uk-2024-25-dense"
+BE_NATIONAL_RELEASE = "microcosm-be-2026-national"
 #: The check results file a US local-area build's folder holds, under the
 #: name the local-area tool writes it (``check_results.json``); its ``local``
 #: part holds the district ESS outcome.
@@ -780,5 +785,48 @@ def write_uk_local_area_build(
         build,
         diagnostics,
         _uk_build_manifest(release, build, engine),
+        {"release": release, "build": build, "built_at": "2026-12-01T00:00:00Z"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# BE
+# ---------------------------------------------------------------------------
+
+
+def be_national_diagnostics(relative_error: float) -> dict[str, Any]:
+    """The schema 9 calibration diagnostics of a BE build whose every estimate
+    is ``relative_error`` above its target: one row per demography target of
+    BE's spec, for the country and its regions."""
+
+    # The BE spec takes the transport graph's modules to read.
+    from test_support.microcosm_build.spec_release import calibration_diagnostics
+
+    return calibration_diagnostics("be", relative_error=relative_error)
+
+
+def write_be_national_build(
+    root: Path,
+    build: str,
+    diagnostics: Mapping[str, Any],
+    *,
+    release: str = BE_NATIONAL_RELEASE,
+) -> Path:
+    """Write a BE build's folder and return it.
+
+    Args:
+        root: The folder the build's folder is made in.
+        build: The build id, which both manifests name; it is also the
+            folder's name.
+        diagnostics: The build's calibration diagnostics
+            (``be_national_diagnostics``).
+        release: The release both manifests name.
+    """
+
+    return _write_folder(
+        root,
+        build,
+        diagnostics,
+        {"release": release, "build": build, "runtime": {"python": "3.13.5"}},
         {"release": release, "build": build, "built_at": "2026-12-01T00:00:00Z"},
     )
