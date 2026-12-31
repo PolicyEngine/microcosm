@@ -419,6 +419,9 @@ def find_period_contract_violations(
             if metadata.get("aging_factor_source") == "unavailable"
             else "un_aged_dollar_target"
         )
+        role = metadata.get("target_role")
+        if role in _PROGRAM_TOTALS:
+            reason = f"{role} is missing a program-specific index"
         violations.append(
             PeriodContractViolation(
                 target_name=spec.name,
@@ -532,20 +535,16 @@ def _age_spec(
             else "unavailable",
         )
 
-    role = spec.metadata.get("target_role")
-    if role in _PROGRAM_TOTALS:
-        raise ValueError(
-            f"{spec.name} ({role}) needs a program-specific index for "
-            f"{source_period_key} to {build_period_key}. AGI cannot age benefits."
+    # Only the period contract can accept a waiver for an unaged benefit.
+    factor_result = None
+    if spec.metadata.get("target_role") not in _PROGRAM_TOTALS:
+        factor_result = _factor_with_fallback(
+            projections,
+            chain_series,
+            income_source=_cbo_income_source_for_spec(spec),
+            build_period_key=build_period_key,
+            source_period_key=source_period_key,
         )
-
-    factor_result = _factor_with_fallback(
-        projections,
-        chain_series,
-        income_source=_cbo_income_source_for_spec(spec),
-        build_period_key=build_period_key,
-        source_period_key=source_period_key,
-    )
     if factor_result is None:
         # No usable CBO projection pair: keep the raw source-year level but
         # make the un-aged state explicit (the ledger#71 lesson).

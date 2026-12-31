@@ -11084,7 +11084,11 @@ def test_aging_identifies_both_sides_of_every_link(source):
     ],
 )
 def test_benefit_totals_cannot_use_agi_growth(role):
-    from microcosm.build.us_runtime.target_aging import age_us_dollar_targets
+    from microcosm.build.us_runtime.target_aging import (
+        PeriodContractError,
+        age_us_dollar_targets,
+        enforce_period_contract,
+    )
     from microcosm.calibrate import TargetRegistry, TargetSpec
 
     spec = TargetSpec(
@@ -11103,8 +11107,9 @@ def test_benefit_totals_cannot_use_agi_growth(role):
     ]
     current = age_us_dollar_targets(registry, facts, target_period=2024)
     assert current.specs[0].value == 100
-    with pytest.raises(ValueError, match=f"{role}.*program-specific index"):
-        age_us_dollar_targets(registry, facts, target_period=2025)
+    aged = age_us_dollar_targets(registry, facts, target_period=2025)
+    with pytest.raises(PeriodContractError, match=f"{role}.*program-specific index"):
+        enforce_period_contract(aged, target_period=2025)
 
 
 def _partial_cms_premium_facts():
@@ -11132,3 +11137,53 @@ def test_partial_cms_cannot_age_national_premium_credit_by_income():
         compile_us_fiscal_target_registry(
             _partial_cms_premium_facts(), target_period=2024, age_targets=True
         )
+
+
+def test_partial_cms_waiver_keeps_national_premium_credit():
+    registry = compile_us_fiscal_target_registry(
+        _partial_cms_premium_facts(),
+        target_period=2024,
+        age_targets=True,
+        allow_unaged_dollar_targets=True,
+    )
+    (national,) = [
+        s for s in registry.specs if s.name.endswith(".premium_tax_credit_amount")
+    ]
+    assert national.value == 1000.0000
+    assert national.metadata["aging_factor_source"] == "unavailable"
+    assert national.metadata["period_contract_waiver"] == "allow_unaged_dollar_targets"
+
+
+@pytest.mark.parametrize("role", ["aca_spending", "medicare_part_b_premium_total"])
+def test_program_index_waiver(role):
+    from microcosm.build.us_runtime.target_aging import (
+        PeriodContractError,
+        age_us_dollar_targets,
+        enforce_period_contract,
+    )
+    from microcosm.calibrate import TargetRegistry, TargetSpec
+
+    spec = TargetSpec(
+        name="published_total",
+        entity="household",
+        measure=role,
+        value=100,
+        period=2024,
+        source="fixture",
+        metadata={"measure_mode": "sum", "source_period": "2022", "target_role": role},
+    )
+    aged = age_us_dollar_targets(
+        TargetRegistry([spec], country="us"),
+        _partial_cms_premium_facts(),
+        target_period=2024,
+    )
+    message = f"published_total.*2022.*2024.*{role}.*missing a program-specific index"
+    with pytest.raises(PeriodContractError, match=message):
+        enforce_period_contract(aged, target_period=2024)
+    waived = enforce_period_contract(
+        aged, target_period=2024, allow_unaged_dollar_targets=True
+    )
+    (row,) = waived.specs
+    assert row.value == 100.0000
+    assert row.metadata["aging_factor_source"] == "unavailable"
+    assert row.metadata["period_contract_waiver"] == "allow_unaged_dollar_targets"

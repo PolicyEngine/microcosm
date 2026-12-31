@@ -127,7 +127,10 @@ A US national build and its certification are two steps (microcosm#1585 item
   `--allow-unpinned-feed` (the committed Chronicle feed pin and the ESI anchor
   feed) and `--allow-unaged-dollar-targets` (dollar targets compiled at a
   build period other than their fact period without aging). Each records its
-  check as failed and waived. The QRF tail
+  check as failed and waived. Program totals, including premium tax credits
+  and Medicare Part B premiums, need a program-specific index across years.
+  Without one the build stops unless the waiver keeps the published amount
+  and records the unavailable factor. The QRF tail
   check reads the receipts that the committed list
   `us/qrf_tail_reviewed_exclusions.json` holds for the build's base dataset;
   there is no per-run list. Every other option that skipped or relaxed one
