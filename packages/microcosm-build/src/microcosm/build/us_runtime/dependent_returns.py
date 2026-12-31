@@ -32,6 +32,8 @@ RETURN_SOURCES = {
 
 def head_or_spouse(frame):
     person = frame.person
+    if "tax_unit_role_input" not in person:
+        raise ValueError("Separate dependent returns require tax_unit_role_input.")
     adults, invalid = acs_tax_unit_head_or_spouse(
         person.tax_unit_role_input, person.person_tax_unit_id
     )

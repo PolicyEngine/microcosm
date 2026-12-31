@@ -406,3 +406,11 @@ def test_medicaid_claims_keep_original_units():
     assert split.person.person_tax_unit_id.tolist() == [17, 17, 91, 90, 90, 92]
     np.testing.assert_array_equal(split.person.medicaid_claiming_tax_unit_id, original)
     np.testing.assert_array_equal(frame.person.person_tax_unit_id, original)
+
+
+def test_missing_tax_unit_role_names_column():
+    from microcosm.build.us_runtime import dependent_returns
+
+    frame = _frame(homes(1).person.drop(columns="tax_unit_role_input"), [48])
+    with pytest.raises(ValueError, match="tax_unit_role_input"):
+        dependent_returns.head_or_spouse(frame)
