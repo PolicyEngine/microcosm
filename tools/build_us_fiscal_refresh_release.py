@@ -2234,6 +2234,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         )
     host_resources.add_resource_arguments(parser)
     args = parser.parse_args(argv)
+    if args.enforce_qrf_record_limit and args.checks == "skip":
+        parser.error(
+            "--enforce-qrf-record-limit cannot run with --checks skip because "
+            "the QRF record check would be skipped."
+        )
     _configure_sample_build(parser, args)
     margin_overrides = {
         flag: getattr(args, flag.removeprefix("--").replace("-", "_"))

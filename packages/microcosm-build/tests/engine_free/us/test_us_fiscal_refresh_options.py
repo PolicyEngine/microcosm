@@ -211,3 +211,15 @@ def test_a_feed_that_matches_the_pin_passes_the_entry(release, tmp_path) -> None
             )
             == []
         )
+
+
+def test_qrf_record_limit_requires_checks(release, capsys):
+    argv = [*_REQUIRED_ARGV, "--enforce-qrf-record-limit"]
+    assert release._parse_args(argv).enforce_qrf_record_limit
+    with pytest.raises(SystemExit) as refused:
+        release._parse_args([*argv, "--checks", "skip"])
+    assert refused.value.code == 2
+    assert (
+        "--enforce-qrf-record-limit cannot run with --checks skip because "
+        "the QRF record check would be skipped." in capsys.readouterr().err
+    )

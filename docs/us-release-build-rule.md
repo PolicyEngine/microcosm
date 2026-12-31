@@ -122,6 +122,8 @@ A US national build and its certification are two steps (microcosm#1585 item
     included.
   - `skip` runs no check, writes every file, exits 0 and records
     `settings.checks: skip` in the build record. No tier certifies it.
+    The build refuses `--enforce-qrf-record-limit` with `--checks skip`
+    because skipping checks would bypass the requested record limit.
 
   Two settings waive one check each and keep the build's result:
   `--allow-unpinned-feed` (the committed Chronicle feed pin and the ESI anchor
