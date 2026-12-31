@@ -1,6 +1,6 @@
 {
   "country": "be",
-  "fingerprint": "89b5d2c449649353490e6ccf324b8f5c809b8d452f7473331e030f3196fe8607",
+  "fingerprint": "b5c1363e54a68a2b3f5b1ae9b87c47e915fababff11814b45112a1810923e505",
   "gate_ids": [
     "calibration_per_family_fit",
     "national_and_nuts1_admin_aggregates",
@@ -17,7 +17,10 @@
     "donor_support_bounds",
     "weight_effective_sample_size",
     "weight_max_to_median_ratio",
-    "reported_cell_support"
+    "reported_cell_support",
+    "be_national_source_coverage",
+    "be_national_build_commit_on_main",
+    "be_national_current_build_comparison"
   ],
   "geography_spine_stage": "clone_assign_communes",
   "release": {
@@ -40,7 +43,7 @@
     "axiom_rules_bindings.json": "e886a0fa69febe6ef514b9f2e621b2b58d36bd06b61a919597e0c9b1c72c1f06",
     "calibration_bindings.json": "cad9a3f28af3b849606213fb0d7d56d8bdacb2c736326ef7029a113fa6c991e2",
     "calibration_settings.json": "36c8a41aeb0ffb704dcacb11bf1ac53cfb2c91e9308f4cf25aeb77e26df94526",
-    "checks.json": "030e8c0406b4188a3de68d8e6d8946230331f2ec496474716921cdf6dda96a30",
+    "checks.json": "9cdc2549c0c36311c320357945087d679e9dca5590fe3738ddd4ec2880c283f6",
     "chronicle_feed.json": "128a0cb86c36403655e6575d6af373f57784a837354ac752171725cf2c384eaa",
     "concept_mapping.json": "d5ded79c92048288a264008f4fc32501b111221f3a394ddf0921da85e686fb38",
     "country_package.json": "d220ff4382f62871b133c91701097685fbdb1f59c11d904b758c82db4050f64d",
