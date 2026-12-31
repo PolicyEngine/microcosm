@@ -549,13 +549,14 @@ def test_part_series_in_engine():
 
 def test_part_absent():
     person = pd.DataFrame({"disability_benefits": [100.0]})
-    assert annual._part_columns(person, {"disability_benefits": "benefits"}) == {}
+    mapping = {"disability_benefits": "benefits"}
+    assert annual._part_columns(person, mapping, np.ones(1)) == {}
 
 
 def test_part_series_mismatch():
     mapping = {"tip_income": "tips_path", "employment_income_before_lsr": "wage_path"}
     with pytest.raises(ValueError) as error:
-        annual._part_columns(pd.DataFrame(columns=list(mapping)), mapping)
+        annual._part_columns(pd.DataFrame(1.0, [0], [*mapping]), mapping, np.ones(1))
     for name in [*mapping, *mapping.values()]:
         assert name in str(error.value)
 
