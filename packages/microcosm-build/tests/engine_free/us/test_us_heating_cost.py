@@ -331,3 +331,12 @@ def test_heating_build_instructions():
     assert "commit both `heating_cost_2024.csv` and `heating_cost_2024.json`" in text
     assert "cannot run in the cloud yet" in text
     assert "regenerate it for comparison" in text
+
+
+@pytest.mark.parametrize("fuel", [3, 7])
+@pytest.mark.parametrize("electricity", [1, 2])
+def test_no_separate_electric_bill(fuel, electricity):
+    observed = cost.survey(homes(1).assign(HFL=fuel, ELEFP=electricity))
+    assert not observed.unknown.any()
+    assert not observed.heating.any()
+    assert not observed.heating_or_electricity.any()
