@@ -27701,11 +27701,13 @@ def test_huge_miscellaneous_draw_is_private_and_opt_in(tmp_path, capsys, enforce
     # A tiny weight keeps this draw out of the legacy largest-weighted-mass
     # diagnostic. Its unweighted size alone must trigger the new warning.
     amount, weight, person_id = 795_123_456, 0.000012379, 9837214
+    gain = 234_567_891  # Ordinary in this column: named, never a stop.
     frame = _qrf_person_frame(
         builder,
         {
             "person_id": np.array([person_id, 2, 3]),
             "miscellaneous_income": np.array([amount, 40_000, 40_000]),
+            "short_term_capital_gains": np.array([0, gain, 0]),
             "taxable_interest_income": np.array([0, 100_000_000, 0]),
         },
         np.array([weight, 1.0, 1.0]),
@@ -27724,7 +27726,11 @@ def test_huge_miscellaneous_draw_is_private_and_opt_in(tmp_path, capsys, enforce
         )
     payload = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
     line = "Oversized QRF record in person.miscellaneous_income"
-    assert payload["oversized_records"] == [line]
+    assert payload["oversized_records"] == [
+        line,
+        "Oversized QRF record in person.short_term_capital_gains",
+    ]
+    assert payload["unexpected_oversized_records"] == [line]
     assert payload["tail_concentration"]["passed"] is True
     assert failures == ([line] if enforce else [])
     error = str(builder._BuildFailedReleaseGatesError(failures)) if enforce else ""
@@ -27735,5 +27741,17 @@ def test_huge_miscellaneous_draw_is_private_and_opt_in(tmp_path, capsys, enforce
     for path in tmp_path.rglob("*"):
         if path.is_file():
             output += path.read_text()
-    for private in (str(amount), f"{amount:,}", str(weight), str(person_id)):
+    for private in (
+        str(amount),
+        f"{amount:,}",
+        str(gain),
+        f"{gain:,}",
+        str(weight),
+        str(person_id),
+    ):
         assert private not in output
+
+
+def test_columns_with_ordinary_large_records_are_qrf_outputs():
+    builder = _load_builder_module()
+    assert builder.US_QRF_LARGE_RECORD_COLUMNS <= builder._qrf_imputed_source_outputs()

@@ -2185,7 +2185,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help=(
             "Fail the build when an exported QRF draw exceeds $100 million "
-            "in absolute value. By default only report the table and column."
+            "in absolute value, except in capital gains, net worth and stocks. "
+            "By default only report the table and column."
         ),
     )
     parser.add_argument(
@@ -13486,8 +13487,19 @@ US_QRF_TAIL_CONCENTRATION_MAX_TOP_SHARE = 0.75
 US_QRF_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS = 500
 US_QRF_SPARSE_NONZERO_SHARE_MAX = 0.05
 # A nine-figure draw merits review even in a dense column or at tiny weight.
-# Legitimate gains can reach this scale, so enforcement requires opting in.
 US_QRF_RECORD_LIMIT = 100_000_000
+# Ordinary national files hold such records in these columns, from the copied
+# largest gains and from the wealthiest households. The report names them too,
+# but only an oversized record in another column can stop a build.
+US_QRF_LARGE_RECORD_COLUMNS = frozenset(
+    {
+        "long_term_capital_gains_before_response",
+        "long_term_capital_gains_on_collectibles",
+        "net_worth",
+        "short_term_capital_gains",
+        "stock_assets",
+    }
+)
 
 
 def _qrf_imputed_source_outputs() -> frozenset[str]:
@@ -14068,6 +14080,7 @@ def _record_qrf_tail_concentration_gate(
     # Check the released amounts independently of carrier counts and weights.
     # Only the table and column may travel into evidence or failure messages.
     oversized_records = []
+    unexpected_oversized_records = []
     # Use the same numeric columns as the final-weight report, including
     # dense columns and columns with too few carriers for the sparse gate.
     for column in sorted(surface.get("nonzero_shares", ())):
@@ -14077,9 +14090,12 @@ def _record_qrf_tail_concentration_gate(
             continue  # This output is absent from the export.
         amounts = _qrf_numeric_values(export_frame.table(entity)[column])
         if np.any(np.abs(amounts) > US_QRF_RECORD_LIMIT):
-            oversized_records.append(f"Oversized QRF record in {entity}.{column}")
+            line = f"Oversized QRF record in {entity}.{column}"
+            oversized_records.append(line)
+            if column not in US_QRF_LARGE_RECORD_COLUMNS:
+                unexpected_oversized_records.append(line)
     if enforce_record_limit:
-        terminal_gate_failures.extend(oversized_records)
+        terminal_gate_failures.extend(unexpected_oversized_records)
     qrf_tail_path = release_dir / "qrf_tail_concentration.json"
     qrf_tail_path.write_text(
         json.dumps(
@@ -14093,6 +14109,7 @@ def _record_qrf_tail_concentration_gate(
                 "weight_basis": "base",
                 "final_weight_report": final_weight_report,
                 "oversized_records": oversized_records,
+                "unexpected_oversized_records": unexpected_oversized_records,
                 "surface": surface,
                 "tail_concentration": {
                     "passed": gate.passed,
