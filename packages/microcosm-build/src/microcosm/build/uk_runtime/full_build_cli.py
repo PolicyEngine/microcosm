@@ -2550,7 +2550,14 @@ def _close_attempt(
     record: dict,
     telemetry,
 ) -> None:
-    """Stage the published bundle, close the telemetry, spool the Logbook row."""
+    """Stage a blocked attempt's bundle, close the telemetry, write the Logbook row.
+
+    Only an attempt its checks blocked stages its own bundle. A finished
+    attempt leaves that to ``run_uk_cut.py local``'s ``stage`` step, which
+    stages the verified release folder once, with its verification report;
+    its manifest still records the delivery of its run files
+    (``staging_delivery``), which the release assembler requires.
+    """
     state: AttemptState = attempt["state"]
     _stage_graph_execution(telemetry, record)
     manifest = record.get("manifest")
@@ -2558,31 +2565,39 @@ def _close_attempt(
     classified = classify_return(status, record.get("gate_block"))
     if manifest is not None:
         append_phase(state, "published")
-        args._gate_report = {"gates": record.get("gate_rows", {})}
-        staged = stage_dataset(
-            args,
-            manifest=manifest,
-            output_paths={"manifest": output / MANIFEST_FILENAME},
-            run_id=state.build_id if telemetry is None else telemetry.run_id,
-            staging_bundle=telemetry,
-            build_id=state.build_id,
-        )
-        staged_dataset = staged.delivery
-        append_phase(state, STAGED_DATASET_PHASES[staged_dataset["status"]])
+        staged: StagedBundleHandOver | None = None
+        if blocked:
+            args._gate_report = {"gates": record.get("gate_rows", {})}
+            staged = stage_dataset(
+                args,
+                manifest=manifest,
+                output_paths={"manifest": output / MANIFEST_FILENAME},
+                run_id=state.build_id if telemetry is None else telemetry.run_id,
+                staging_bundle=telemetry,
+                build_id=state.build_id,
+            )
+            append_phase(state, STAGED_DATASET_PHASES[staged.delivery["status"]])
+
+        def may_rewrite(path: Path) -> bool:
+            return staged is None or not _kept_for_emitter(staged, path)
+
         try:
             _close_staging(args, telemetry, classified, record)
         finally:
-            _record_staged_dataset(manifest, staged, staging_delivery(telemetry))
+            if staged is None:
+                manifest["staging_delivery"] = staging_delivery(telemetry)
+            else:
+                _record_staged_dataset(manifest, staged, staging_delivery(telemetry))
             manifest_path = output / MANIFEST_FILENAME
             sums_path = output / SHA256SUMS_FILENAME
             # Only files the emitter copied, or that are not in the bundle,
             # may change now.
-            if not _kept_for_emitter(staged, manifest_path):
+            if may_rewrite(manifest_path):
                 _with_stage_resources(args, manifest)
                 replace_manifest(manifest_path, manifest)
-                if sums_path.is_file() and not _kept_for_emitter(staged, sums_path):
+                if sums_path.is_file() and may_rewrite(sums_path):
                     refresh_sha256sums_entry(output, MANIFEST_FILENAME)
-                if not _kept_for_emitter(staged, output / "build.json"):
+                if may_rewrite(output / "build.json"):
                     _refresh_completion(
                         output, {"rowwise_candidate_manifest": manifest_path}
                     )

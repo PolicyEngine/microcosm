@@ -293,11 +293,11 @@ def test_the_memory_check_reads_ru_maxrss_where_there_is_no_process_status(
 
 
 def test_a_chunk_holds_the_targets_of_at_most_one_reform(monkeypatch) -> None:
-    """Materializing a chunk builds one reformed tax-benefit system for each
-    tax-expenditure reform among its targets, about 0.45 GB each that the
-    engine keeps registered until the slice is scored, so one chunk holding
-    all 11 would not fit a worker's cap (microcosm#1889). A chunk still ends
-    at ``MATERIALIZE_SCORE_CHUNK_SPECS`` targets."""
+    """A chunk holds the targets of at most one tax-expenditure reform, a
+    limit set when materializing a chunk built one reformed tax-benefit
+    system of about 0.45 GB for each reform among its targets
+    (microcosm#1889). A chunk still ends at ``MATERIALIZE_SCORE_CHUNK_SPECS``
+    targets."""
 
     module = _load_head_to_head_module()
     monkeypatch.setattr(module, "MATERIALIZE_SCORE_CHUNK_SPECS", 3)

@@ -1562,7 +1562,50 @@ _LOCAL_TAKE_UP_TOLERANCES = frozenset(
 
 def _us_local_specs() -> tuple[USGateSpec, ...]:
     refuses = (SystemExit,)
+    donor = f"{_US}.donor_limitations"
     return (
+        # The donor's five inherited limitations, measured at materialize
+        # (tracker task 3.1 · 8). Report-only: each entry is diagnostic, and
+        # finalize keeps a limitation in the register unless its check passed.
+        USGateSpec(
+            check="us_donor_aged_ssi_band",
+            legacy_name="us_donor_aged_ssi_band",
+            gate=f"{donor}:donor_aged_ssi_check",
+            positional=("donor_aged_ssi_band",),
+            # The SSI take-up delivery tolerance the national build grades
+            # the band by.
+            pinned=_pins(
+                "ssi_take_up", "US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE"
+            ),
+        ),
+        USGateSpec(
+            check="us_donor_miscellaneous_loss_returns",
+            legacy_name="us_donor_miscellaneous_loss_returns",
+            gate=f"{donor}:donor_miscellaneous_loss_check",
+            positional=("donor_miscellaneous_loss",),
+            # The lane's own threshold: the check file is its only source.
+            parameters=frozenset({"loss_return_ratio_ceiling"}),
+        ),
+        USGateSpec(
+            check="us_donor_tip_return_count",
+            legacy_name="us_donor_tip_return_count",
+            gate=f"{donor}:donor_tip_returns_check",
+            positional=("donor_tip_returns",),
+            parameters=frozenset({"relative_shortfall_tolerance"}),
+        ),
+        USGateSpec(
+            check="us_donor_dense_selection",
+            legacy_name="us_donor_dense_selection",
+            gate=f"{donor}:donor_dense_selection_check",
+            positional=("donor_dataset_selection",),
+        ),
+        USGateSpec(
+            check="us_donor_social_security_erasure",
+            legacy_name="us_donor_social_security_erasure",
+            gate=f"{donor}:donor_social_security_check",
+            positional=("donor_social_security",),
+            parameters=frozenset({"aged_receipt_share_floor"}),
+        ),
         # Staging-frame checks at materialize and calibrate: the tool's own
         # refusal helpers, whose SystemExit is the failure.
         USGateSpec(

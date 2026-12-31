@@ -1,8 +1,8 @@
 sources:
 - id: be_populace_us_support_contract
   role: be_populace_us_support_pool
-  sha256: 7c80c105b9db653feae078faeb15ff10300043db93b791bad35193b604db42b2
-  byte_size: 4234
+  sha256: 145474eea424f8652a5e9b55163e4839984bceba4f947362149da9f5130626f3
+  byte_size: 4387
   loader: kernel:load_populace_us_support_pool
   vintages:
   - vintage:be_support_pool_2024_buildp
@@ -40,7 +40,9 @@ stage_manifest:
     synthetic Belgian population (BE-MC2). Donor records remain US support records and retain
     their support-stratum provenance; Belgian geography is assigned, never source-observed.
     Destination calibration uses Belgian administrative and national-accounts targets from
-    sums of Chronicle facts; surveys are validation-only. chronicle_feed.json pins the
+    sums of Chronicle facts. No tax or benefit amount comes from a survey. Survey counts of
+    people set some rates of the work steps, which are off in this package; a figure used
+    that way can't validate a build. chronicle_feed.json pins the
     Chronicle consumer artifact (B3), and axiom_rules_bindings.json pins the rulespec-be
     commit and the engine. The diagnostic graph runs family-benefit rules and receipt
     assignment. The method-card tripwire covers activation with unruled references.

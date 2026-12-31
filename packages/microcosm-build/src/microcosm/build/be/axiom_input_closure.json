@@ -104,7 +104,7 @@
       "input": "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement",
       "class": "defaulted",
       "value": true,
-      "reason": "No concept binding counts a family's beneficiary children yet, so the default treats every child as the family's only beneficiary child with no supplement, and article 7(a) pays a flat 150. That is a lower bound at ages 0 to 24, where article 7(b) pays 150, 160 or 170, but the rule tests the flag before its over-24 test, so this ungated amount pays 150 above 24 as well and only eligibility.yaml's gated amount drops those children. While the flag holds, the rule never reaches article 7(b)'s branches, so the encoded brussels_family_benefits_child_enrolled_in_higher_education changes no amount yet. W3's household-composition node will replace it, together with the beneficiary-child count (defaulted 1). Its replacement must also know whether articles 8, 9 or 12 pay the child a supplement: no bound module encodes articles 8 and 12, and social_supplements.yaml computes article 9's.",
+      "reason": "The model assumes one beneficiary child and no supplement. Article 7(a) then pays EUR 150. At ages 0 to 24, article 7(b) pays EUR 150, 160 or 170. The flag bypasses those branches, so brussels_family_benefits_child_enrolled_in_higher_education changes no amount. Enrolment still decides entitlement at ages 18 to 24, through another input. Article 7(a) alone would also pay EUR 150 above age 24, but the Brussels selector excludes everyone aged 25 or over before the rules run. To replace the flag, the model needs the beneficiary count and any supplements under articles 8, 9 and 12. The bound modules cover only article 9 of those three. W3's household-composition node will replace it.",
       "citation": "Brussels ordinance of 25 April 2019 regulating family benefits, article 7 (brussels_family_benefits_article_7_base_monthly_amount, basic_amounts.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/7",
       "new_default": true
     },
@@ -138,7 +138,7 @@
       "input": "brussels_family_benefits_child_domiciled_in_brussels_capital_region",
       "class": "defaulted",
       "value": true,
-      "reason": "Article 4, 1° requires the child's domicile in the bilingual Brussels-Capital Region. A selector column will admit to this scheme only children domiciled there, so the default describes every child the scheme evaluates. W3's region derivation from NIS geography will supply that selector and replace the default.",
+      "reason": "Article 4, 1° requires domicile in the bilingual Brussels-Capital Region. The selector admits only children in that region, so the model assumes they meet this condition.",
       "citation": "Brussels family-benefits ordinance article 4, with Article 25 age/status gate (brussels_family_benefits_child_entitlement, eligibility.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/4",
       "new_default": true
     },
@@ -303,7 +303,7 @@
       "input": "brussels_family_benefits_single_child_without_article_8_9_or_12_supplement",
       "class": "defaulted",
       "value": true,
-      "reason": "No concept binding counts a family's beneficiary children yet, so the default treats every child as the family's only beneficiary child with no supplement, and article 7(a) pays a flat 150. That is a lower bound at ages 0 to 24, where article 7(b) pays 150, 160 or 170, but the rule tests the flag before its over-24 test, so this ungated amount pays 150 above 24 as well and only eligibility.yaml's gated amount drops those children. While the flag holds, the rule never reaches article 7(b)'s branches, so the encoded brussels_family_benefits_child_enrolled_in_higher_education changes no amount yet. W3's household-composition node will replace it, together with the beneficiary-child count (defaulted 1). Its replacement must also know whether articles 8, 9 or 12 pay the child a supplement: no bound module encodes articles 8 and 12, and social_supplements.yaml computes article 9's.",
+      "reason": "The model assumes one beneficiary child and no supplement. Article 7(a) then pays EUR 150. At ages 0 to 24, article 7(b) pays EUR 150, 160 or 170. The flag bypasses those branches, so brussels_family_benefits_child_enrolled_in_higher_education changes no amount. Enrolment still decides entitlement at ages 18 to 24, through another input. Article 7(a) alone would also pay EUR 150 above age 24, but the Brussels selector excludes everyone aged 25 or over before the rules run. To replace the flag, the model needs the beneficiary count and any supplements under articles 8, 9 and 12. The bound modules cover only article 9 of those three. W3's household-composition node will replace it.",
       "citation": "Brussels ordinance of 25 April 2019 regulating family benefits, article 7 (brussels_family_benefits_article_7_base_monthly_amount, basic_amounts.yaml); the rule records no corpus_citation_path of its own, the module's source_verification gives be-bru/statute/ordonnance/2019/04/25/2019012118/article/7",
       "new_default": true
     },
@@ -614,7 +614,7 @@
       "input": "german_speaking_community_family_benefits_child_domiciled_in_german_language_region",
       "class": "defaulted",
       "value": true,
-      "reason": "Article 6 opens the right for a child domiciled in the German-language region; the encoded rule's one alternative is the residence condition deemed met (german_speaking_community_family_benefits_government_residence_condition_deemed_met, defaulted false), and article 7's route for a social insured person's family members is not encoded. The selector column will admit to this scheme only children domiciled there, so the default describes every child the scheme sees. The W3 region node (NIS geography) will replace it.",
+      "reason": "Article 6 requires domicile in the German-language region. The selector admits only children in that region, so the model assumes they meet this condition. The rule also accepts deemed residence, which defaults to false. It omits the article 7 route for family members of an insured person.",
       "citation": "German-speaking Community decree of 23 April 2018 on family benefits, article 6 (german_speaking_community_family_benefits_article_6_residence_condition_met); module corpus_citation_path be-dg/statute/moniteur/decret-2018-04-23/2018202523/family-benefits/block-1",
       "new_default": true
     },
@@ -905,7 +905,7 @@
       "input": "flanders_family_benefits_book_5_transition_no_age_limit_applies",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 8 section 2 item 4 lifts the age limit only for a person aged 21 or more on 1 July 1987 who belongs to a category of article 63 of the 1939 child-benefit laws. The mapping can't identify that group, and false keeps the age limits for everyone: a lower bound on spending.",
+      "reason": "Article 8 section 2 item 4 lifts the age limit only for a person aged 21 or more on 1 July 1987 who belongs to a category of article 63 of the 1939 child-benefit laws. The model cannot identify that group. The Flemish selector excludes everyone in it before the rules run, so the default changes no payment.",
       "citation": "Flemish Groeipakket decree article 8 section 2 age and status windows (flanders_family_benefits_age_or_status_condition_met); corpus_citation_path be-vlg/statute/decreet/2018/04/27/2018040369/article/8, recorded on the module (source_verification) and on flanders_family_benefits_child_entitlement, not on this rule",
       "new_default": true
     },
@@ -932,7 +932,7 @@
       "input": "flanders_family_benefits_child_domiciled_in_dutch_language_region",
       "class": "defaulted",
       "value": true,
-      "reason": "Article 8 section 1 item 1 requires domicile in the Dutch-language region for any benefit. The scheme's selector column will admit only children domiciled there, so true describes every child the module evaluates. W3's region derivation from NIS geography, which PR 4b's selector producer should also read, should replace it.",
+      "reason": "Article 8 section 1 item 1 requires domicile in the Dutch-language region. The selector admits only children in that region, so the model assumes they meet this condition.",
       "citation": "Flemish Groeipakket decree article 8 section 1 domicile, residence, disappearance, and abduction conditions (flanders_family_benefits_residence_and_status_condition_met); corpus_citation_path be-vlg/statute/decreet/2018/04/27/2018040369/article/8, recorded on the module (source_verification) and on flanders_family_benefits_child_entitlement, not on this rule",
       "new_default": true
     },
@@ -962,7 +962,7 @@
       "input": "flanders_family_benefits_child_has_excluded_study_training_volunteer_or_au_pair_residence_right",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 8 section 1 denies benefits to a person whose right to stay rests on study, vocational training, volunteering or au-pair work. The mapping carries no fact on the purpose of a stay, so false applies the exclusion to nobody. It overstates entitlement for every such person under 18 and, since flanders_family_benefits_child_is_pupil_student_intern_or_school_leaver reads fact:person.education_enrollment, every enrolled one aged 18 to 24. It doesn't overstate it for a child of a study, training, volunteer or au-pair permit holder, since article 8 section 1 lets that child keep their entitlement.",
+      "reason": "Article 8 section 1 excludes children whose own right to stay rests on study, vocational training, volunteering or au-pair work. The model lacks the reason for their stay and misses this exclusion. It can overstate entitlement only for children the Flemish selector admits, all under 6 in 2025. The exclusion does not apply just because a parent holds such a permit.",
       "citation": "Flemish Groeipakket decree article 8 section 1 temporary residence-purpose exclusion (flanders_family_benefits_temporary_residence_exclusion_applies); corpus_citation_path be-vlg/statute/decreet/2018/04/27/2018040369/article/8, recorded on the module (source_verification) and on flanders_family_benefits_child_entitlement, not on this rule",
       "new_default": true
     },
@@ -972,7 +972,7 @@
       "input": "flanders_family_benefits_child_has_specific_support_need",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 8 section 2 item 2 extends entitlement to the month a child turns 21 when it has a specific support need under article 16. The mapping binds no fact to that assessed need, so false grants no extension: a lower bound, in step with the tier-0 default for flanders_family_benefits_disability_tier.",
+      "reason": "Article 8 section 2 item 2 extends entitlement through the month a child with a specific support need under article 16 turns 21. The model lacks that assessment. The default has no effect in 2025 because the Flemish selector admits only children under 6.",
       "citation": "Flemish Groeipakket decree article 8 section 2 age and status windows (flanders_family_benefits_age_or_status_condition_met); corpus_citation_path be-vlg/statute/decreet/2018/04/27/2018040369/article/8, recorded on the module (source_verification) and on flanders_family_benefits_child_entitlement, not on this rule",
       "new_default": true
     },
@@ -982,7 +982,7 @@
       "input": "flanders_family_benefits_child_in_month_turning_18",
       "class": "defaulted",
       "value": false,
-      "reason": "The flag marks the calendar month of the 18th birthday, and the mapping holds no birth month. False ends the unconditional window at the age the frame reports. W3's query-period node should replace it.",
+      "reason": "The model lacks birth months. The Flemish selector admits only children under 6 in 2025, so the flag for the month of the 18th birthday has no effect. W3's query-period node should replace it.",
       "citation": "Flemish Groeipakket decree article 8 section 2 age and status windows (flanders_family_benefits_age_or_status_condition_met); corpus_citation_path be-vlg/statute/decreet/2018/04/27/2018040369/article/8, recorded on the module (source_verification) and on flanders_family_benefits_child_entitlement, not on this rule",
       "new_default": true
     },
@@ -1002,7 +1002,7 @@
       "input": "flanders_family_benefits_child_in_month_turning_25",
       "class": "defaulted",
       "value": false,
-      "reason": "The flag marks the calendar month of the 25th birthday, and the mapping holds no birth month. The enrolment binding now feeds flanders_family_benefits_child_is_pupil_student_intern_or_school_leaver, so false ends an enrolled child's window at the age the frame reports, before the end of the birth month that article 8 section 2 item 3 allows: a lower bound. W3's query-period node should replace it.",
+      "reason": "Article 8 section 2 item 3 can extend entitlement through the month an enrolled child turns 25. The model lacks birth months. This flag has no effect in 2025 because the Flemish selector admits only children under 6. W3's query-period node should replace it.",
       "citation": "Flemish Groeipakket decree article 8 section 2 age and status windows (flanders_family_benefits_age_or_status_condition_met); corpus_citation_path be-vlg/statute/decreet/2018/04/27/2018040369/article/8, recorded on the module (source_verification) and on flanders_family_benefits_child_entitlement, not on this rule",
       "new_default": true
     },
@@ -1029,7 +1029,7 @@
       "input": "flanders_family_benefits_child_raised_or_studies_outside_belgium",
       "class": "defaulted",
       "value": false,
-      "reason": "Article 8 section 3 withholds benefits from children raised or taught outside Belgium. The selector will admit children domiciled in the region, and the mapping carries no fact on upbringing or schooling abroad, so false applies the exclusion to nobody. It overstates entitlement for every such child whom no Government exemption covers: any under 18 and, since the enrolment fact behind flanders_family_benefits_child_is_pupil_student_intern_or_school_leaver doesn't say where a child studies, any enrolled one aged 18 to 24.",
+      "reason": "Article 8 section 3 excludes children raised or taught outside Belgium unless the Government grants an exemption. The model lacks this information and skips the exclusion. It can overstate entitlement only for children the Flemish selector admits, all under 6 in 2025.",
       "citation": "Flemish Groeipakket decree article 8 section 3 outside-Belgium exclusion (flanders_family_benefits_outside_belgium_exclusion_applies); corpus_citation_path be-vlg/statute/decreet/2018/04/27/2018040369/article/8, recorded on the module (source_verification) and on flanders_family_benefits_child_entitlement, not on this rule",
       "new_default": true
     },
@@ -1163,7 +1163,7 @@
       "input": "wallonia_family_benefits_household_annual_income",
       "class": "defaulted",
       "value": 70000.0,
-      "reason": "No income node exists yet. 70,000 exceeds the 50,000 upper ceiling (wallonia_family_benefits_income_middle_threshold at rulespec-be 632e1da1), so the large-family and single-parent supplements and the income-tested social supplement all pay 0 (the 65 EUR article 14 supplement for a household with a disabled member reads no income, and its own default withholds it), and the child gets the base amount alone, as in the module's own base-only test case. W3's income node, built over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE), will replace it; until then the default understates spending on households under the ceilings.",
+      "reason": "The graph calculates pay after family benefits and supplies no family income for the Walloon test. EUR 70,000 exceeds the EUR 50,000 ceiling (wallonia_family_benefits_income_middle_threshold at rulespec-be 632e1da1). This rules out the large-family, single-parent and income-tested social supplements and can understate benefits below the ceilings. A separate default rules out the EUR 65 article 14 disability supplement, which has no income test. Together with the defaults for foster care, orphans and the child's disability, these defaults leave only the base amount. W3's income node will replace this default, over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE).",
       "citation": "Walloon decree of 8 February 2018 on management and payment of family benefits, articles 11, 12, 13 and 14 (wallonia_family_benefits_large_family_supplement_monthly_amount, wallonia_family_benefits_single_parent_supplement_monthly_amount, wallonia_family_benefits_social_or_disabled_household_member_supplement_monthly_amount); corpus_citation_path be-wal/statute/decret/2018/02/08/2018201006/article/13 (recorded on the two income-threshold parameters)",
       "new_default": true
     },
@@ -1264,7 +1264,7 @@
       "input": "wallonia_family_benefits_child_has_disability_supplement_condition",
       "class": "defaulted",
       "value": false,
-      "reason": "No concept binding records a child who meets the disability-supplement condition, and disability_tier defaults to 0. Off; the status keeps the right up to 21 without the obstacle test, and the no-obstacle default already admits every child under 21.",
+      "reason": "The model lacks the disability assessment. Article 5 can extend entitlement up to age 21 without the obstacle test. This default has no effect because the Walloon selector admits only children under 5 in 2025 and the model assumes no obstacle.",
       "citation": "Walloon family-benefits decree article 5 age and status windows (wallonia_family_benefits_article_5_age_or_status_condition_met); corpus_citation_path be-wal/statute/decret/2018/02/08/2018201006/article/5",
       "new_default": true
     },
@@ -1311,7 +1311,7 @@
       "input": "wallonia_family_benefits_child_in_qualifying_diploma_training",
       "class": "defaulted",
       "value": false,
-      "reason": "No concept binding records diploma training separately. False closes this route into the 21-to-24 window only for a child whom the enrolment fact behind wallonia_family_benefits_child_in_qualifying_courses_or_stage doesn't count, since be-wal eligibility.yaml line 110 at 632e1da1 joins the two with 'or': a lower bound.",
+      "reason": "The model lacks a separate record of diploma training. Article 5 accepts it as an alternative to qualifying courses or a placement at ages 21 to 24. The Walloon selector excludes those ages in 2025, so this default changes no payment.",
       "citation": "Walloon family-benefits decree article 5 age and status windows (wallonia_family_benefits_article_5_age_or_status_condition_met); corpus_citation_path be-wal/statute/decret/2018/02/08/2018201006/article/5",
       "new_default": true
     },
@@ -1321,7 +1321,7 @@
       "input": "wallonia_family_benefits_child_is_apprentice",
       "class": "defaulted",
       "value": false,
-      "reason": "No concept binding records an apprenticeship. Off, so this route into the 21-to-24 window stays closed: a lower bound on spending that misses any apprentice of 21 to 24 whom the enrolment fact doesn't count.",
+      "reason": "The model lacks apprenticeship status. Article 5 can extend entitlement to apprentices aged 21 to 24. The Walloon selector excludes those ages in 2025, so this default changes no payment.",
       "citation": "Walloon family-benefits decree article 5 age and status windows (wallonia_family_benefits_article_5_age_or_status_condition_met); corpus_citation_path be-wal/statute/decret/2018/02/08/2018201006/article/5",
       "new_default": true
     },
@@ -1341,7 +1341,7 @@
       "input": "wallonia_family_benefits_child_legal_domicile_in_french_language_region",
       "class": "defaulted",
       "value": true,
-      "reason": "Article 4 asks for a legal domicile in the French-language region. A selector column will admit to the Walloon scheme only children domiciled there, so the default describes those children; the selector must follow the language region, which leaves out the German-language municipalities of the Walloon Region. W3's region node, from NIS geography, will replace the default.",
+      "reason": "Article 4 requires legal domicile in the French-language region. The selector admits only children in that part of Wallonia and excludes the German-language municipalities. The model assumes the selected children meet the condition.",
       "citation": "Walloon family-benefits decree article 4 residence, status, and supranational conditions (wallonia_family_benefits_article_4_residence_and_status_condition_met); corpus_citation_path be-wal/statute/decret/2018/02/08/2018201006/article/4",
       "new_default": true
     },
@@ -1361,7 +1361,7 @@
       "input": "wallonia_family_benefits_child_registered_jobseeker_after_studies_or_apprenticeship",
       "class": "defaulted",
       "value": false,
-      "reason": "No concept binding records registration as a jobseeker after studies or an apprenticeship. Off, so this route into the 21-to-24 window stays closed: a lower bound on spending.",
+      "reason": "The model lacks jobseeker registration after studies or an apprenticeship. Registration can extend entitlement at ages 21 to 24. The Walloon selector excludes those ages in 2025, so this default changes no payment.",
       "citation": "Walloon family-benefits decree article 5 age and status windows (wallonia_family_benefits_article_5_age_or_status_condition_met); corpus_citation_path be-wal/statute/decret/2018/02/08/2018201006/article/5",
       "new_default": true
     },
@@ -1431,7 +1431,7 @@
       "input": "wallonia_family_benefits_government_derogation_applies",
       "class": "defaulted",
       "value": false,
-      "reason": "The module leaves the Government's derogations (article 5 lets it grant general and individual ones) as one supplied input, and no concept binding records one. Off, so this route into the 21-to-24 window stays closed: a lower bound on spending.",
+      "reason": "Article 5 lets the Government grant general or individual exceptions. The model records none. This route covers ages 21 to 24, which the Walloon selector excludes in 2025, so the default changes no payment.",
       "citation": "Walloon family-benefits decree article 5 age and status windows (wallonia_family_benefits_article_5_age_or_status_condition_met); corpus_citation_path be-wal/statute/decret/2018/02/08/2018201006/article/5",
       "new_default": true
     },
@@ -1441,7 +1441,7 @@
       "input": "wallonia_family_benefits_household_annual_income",
       "class": "defaulted",
       "value": 70000.0,
-      "reason": "No income node exists yet. 70,000 exceeds the 50,000 upper ceiling (wallonia_family_benefits_income_middle_threshold at rulespec-be 632e1da1), so the large-family and single-parent supplements and the income-tested social supplement all pay 0 (the 65 EUR article 14 supplement for a household with a disabled member reads no income, and its own default withholds it), and the child gets the base amount alone, as in the module's own base-only test case. W3's income node, built over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE), will replace it; until then the default understates spending on households under the ceilings.",
+      "reason": "The graph calculates pay after family benefits and supplies no family income for the Walloon test. EUR 70,000 exceeds the EUR 50,000 ceiling (wallonia_family_benefits_income_middle_threshold at rulespec-be 632e1da1). This rules out the large-family, single-parent and income-tested social supplements and can understate benefits below the ceilings. A separate default rules out the EUR 65 article 14 disability supplement, which has no income test. Together with the defaults for foster care, orphans and the child's disability, these defaults leave only the base amount. W3's income node will replace this default, over the family benefit unit that unit_declarations.json declares or over the survey household, as that node's declaration decides (METHOD-CARD-BE).",
       "citation": "Walloon decree of 8 February 2018 on management and payment of family benefits, articles 11, 12, 13 and 14 (wallonia_family_benefits_large_family_supplement_monthly_amount, wallonia_family_benefits_single_parent_supplement_monthly_amount, wallonia_family_benefits_social_or_disabled_household_member_supplement_monthly_amount); corpus_citation_path be-wal/statute/decret/2018/02/08/2018201006/article/13 (recorded on the two income-threshold parameters)",
       "new_default": true
     },
@@ -1471,7 +1471,7 @@
       "input": "wallonia_family_benefits_no_government_obstacle_applies",
       "class": "defaulted",
       "value": true,
-      "reason": "The article 5 rule keeps the right up to 21 unless an obstacle applies, and the module leaves those delegated obstacles as a supplied input. The default treats no obstacle as applying, so every child under 21 keeps the base amount, enrolled or not; this overstates entitlement for any 18-to-20-year-old whom an obstacle would exclude.",
+      "reason": "Article 5 can extend entitlement at ages 18 to 20 if no obstacle applies. The model assumes no obstacle. The Walloon selector admits only children under 5 in 2025, so this default changes no payment.",
       "citation": "Walloon family-benefits decree article 5 age and status windows (wallonia_family_benefits_article_5_age_or_status_condition_met); corpus_citation_path be-wal/statute/decret/2018/02/08/2018201006/article/5",
       "new_default": true
     },
@@ -1824,7 +1824,7 @@
       "input": "belgium_self_employed_is_starter_main_activity",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't say when an activity began. Contributions are too high only for starters below pension age who have no pay and a positive profit below the main minimum income, EUR 17,008.88 in 2025. With pay or without a profit, the secondary rule applies and this flag isn't read.",
+      "reason": "The donor doesn't say when an activity began. This default can overstate contributions only for starters below pension age with no pay and a positive profit below about EUR 20,495.70 before contributions. At 20.5%, that profit limit corresponds to the 2025 main-activity minimum of EUR 17,008.88 after contributions. With pay or without a profit, the secondary rule applies and ignores this flag.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
       "new_default": true
     },
@@ -1834,7 +1834,7 @@
       "input": "belgium_self_employed_is_student",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't record student self-employed status. For people below pension age who hold it, contributions are too high only when profit is positive and below the main minimum income, EUR 17,008.88 in 2025. With pay as well, profit must also reach the secondary threshold, EUR 1,881.76, or nothing is due either way.",
+      "reason": "The donor doesn't record student self-employed status. For students with that status, this default can overstate contributions only if they are below pension age and earn a positive profit below about EUR 20,495.70 before contributions. At 20.5%, that profit limit corresponds to the 2025 main-activity minimum of EUR 17,008.88 after contributions. With pay as well, profit must also reach about EUR 2,267.52 before contributions, which corresponds to the secondary threshold of EUR 1,881.76 after contributions, or nothing is due either way.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12bis",
       "new_default": true
     },
@@ -2275,7 +2275,7 @@
       "input": "belgium_self_employed_is_starter_main_activity",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't say when an activity began. Contributions are too high only for starters below pension age who have no pay and a positive profit below the main minimum income, EUR 17,008.88 in 2025. With pay or without a profit, the secondary rule applies and this flag isn't read.",
+      "reason": "The donor doesn't say when an activity began. This default can overstate contributions only for starters below pension age with no pay and a positive profit below about EUR 20,495.70 before contributions. At 20.5%, that profit limit corresponds to the 2025 main-activity minimum of EUR 17,008.88 after contributions. With pay or without a profit, the secondary rule applies and ignores this flag.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12 section 1bis",
       "new_default": true
     },
@@ -2285,7 +2285,7 @@
       "input": "belgium_self_employed_is_student",
       "class": "defaulted",
       "value": false,
-      "reason": "The donor doesn't record student self-employed status. For people below pension age who hold it, contributions are too high only when profit is positive and below the main minimum income, EUR 17,008.88 in 2025. With pay as well, profit must also reach the secondary threshold, EUR 1,881.76, or nothing is due either way.",
+      "reason": "The donor doesn't record student self-employed status. For students with that status, this default can overstate contributions only if they are below pension age and earn a positive profit below about EUR 20,495.70 before contributions. At 20.5%, that profit limit corresponds to the 2025 main-activity minimum of EUR 17,008.88 after contributions. With pay as well, profit must also reach about EUR 2,267.52 before contributions, which corresponds to the secondary threshold of EUR 1,881.76 after contributions, or nothing is due either way.",
       "citation": "Royal Decree No. 38 of 27 July 1967, article 12bis",
       "new_default": true
     },
@@ -2540,7 +2540,7 @@
       "class": "encoded",
       "encoded_by": "graph_node",
       "node": "be.work.flags",
-      "reason": "True for someone aged 18 or over and below pension age whose self-employment is the main activity. Article 289ter leaves out a secondary activity. Pensions count in total net income, and the build has no pension amounts. Self-employed people must be adults, and the donor puts profits on some children."
+      "reason": "The flag requires main self-employment and an age of at least 18 but below pension age. Article 289ter excludes secondary activities. Pensions count towards total net income, but the credit calculation omits them. The age test also excludes children with reported profits."
     },
     {
       "rulespec_path": "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml",
@@ -2558,7 +2558,7 @@
       "class": "encoded",
       "encoded_by": "graph_node",
       "node": "be.work.credit_income",
-      "reason": "The tax module's belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income. The build has no pensions, benefits or other income to add."
+      "reason": "The tax module supplies belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income. The credit uses only pay and self-employment income. It omits pensions, benefits and other income, even though the graph carries private pensions, interest, dividends, rent and capital gains."
     }
   ]
 }

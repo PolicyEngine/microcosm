@@ -32,10 +32,11 @@ IDs or row values. Error messages contain no record values.
 
 The exit status is 0 when the check passes, 1 when it fails or reads
 inconclusive, and 2 when the file is refused or cannot be checked, so a script
-can gate on it. The check registers nothing. After it passes on the published H5
-itself, add the donor's build ID to the ACS-local release tool's
-``DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`` by hand: a tag donor's
-``release_id``, or a build-folder donor's ``build``.
+can gate on it. The check registers nothing. The ACS-local release tool runs the
+same check at materialize on its donor, when the donor's H5 marks its
+PUF-support rows, and keeps the inherited erasure in its register unless the
+check passes. Marks that cannot be resolved, which this command refuses, keep
+the erasure there too.
 
     uv run python tools/check_us_donor_social_security.py populace_us_2024.h5 \
         --out donor-social-security.json

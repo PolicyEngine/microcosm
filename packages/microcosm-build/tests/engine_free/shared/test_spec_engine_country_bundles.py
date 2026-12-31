@@ -295,6 +295,7 @@ def test_be_generation_zero_views_still_come_from_the_country_spec_seam() -> Non
         "reference_selection.json",
         "release_contract.json",
         "scenarios.json",
+        "self_employment_bands.json",
         "source_stages.json",
         "target_references.json",
         "transport_atomic_geography_support.json",

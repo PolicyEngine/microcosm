@@ -7,9 +7,14 @@ weight here is made up. The tax on pensions is in ``test_be_pension_tax``.
 
 from __future__ import annotations
 
+import ast
+import inspect
 import json
+import textwrap
+from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -17,6 +22,7 @@ import pytest
 
 from microcosm.build.ledger_targets import compile_ledger_target_references
 from microcosm.build.reference_profiles import reference_document_sha256
+from microcosm.build.transport.ordered_take_up import assign_ordered, cell_rate
 from microcosm.build.transport.target_kernels import (
     TARGET_SURFACE_TYPE,
     encode_target_surface,
@@ -27,7 +33,11 @@ from microcosm.graph import compile_graph
 from microcosm.graph.kernel import ArtifactValue, NumericScope
 from test_support.microcosm_build import be_pensions_on as on
 from test_support.microcosm_build.be_jobs_on import turn_jobs_on
-from test_support.microcosm_build.be_pay_off import pay_off_documents
+from test_support.microcosm_build.be_pay_off import (
+    packaged_without_steps,
+    pay_off_documents,
+)
+from test_support.microcosm_build.be_pensions_on import REGIONAL
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -86,7 +96,7 @@ def facts():
 
 @pytest.fixture(scope="module")
 def generated(facts):
-    """The 72 rate rows and the 98 band rows, as the generator writes them."""
+    """The 138 rate rows and the 98 band rows, as the generator writes them."""
     inventory = generator.Inventory(facts)
     return (
         generator.pension_rate_references(inventory),
@@ -112,30 +122,236 @@ def compiled(generated, facts):
     return _compile(on.activate(deepcopy([*rates, *bands])), facts)
 
 
+NATIONAL = {
+    "65_69": (24408, 29788),
+    "70_74": (15141, 19315),
+    "75_79": (9674, 12585),
+    "80_84": (5722, 7398),
+    "85_plus": (9026, 10868),
+}
+CODES = {
+    "widowed": 3,
+    "all_others": [1, 2, 4],
+    "married": 2,
+    "never_married": 1,
+    "widowed_or_divorced": [3, 4],
+    "": [1, 2, 3, 4],
+}
+MARITAL = {
+    "widowed": ["widowed"],
+    "all_others": ["never_married", "married", "separated", "divorced"],
+    "married": ["married", "separated"],
+    "never_married": ["never_married"],
+    "widowed_or_divorced": ["widowed", "divorced"],
+}
+
+
+def _ending(region, sex, band, group):
+    return f"{region.lower()}__{sex}__{band}" + (f"__{group}" if group else "")
+
+
 def test_each_rate_row_gives_its_published_count(generated, compiled):
     rates, _ = generated
-    assert len(rates) == len({row["name"] for row in rates}) == 72
-    values = {spec.name: spec.value for spec in compiled[2].specs}
     rows = {row["name"]: row for row in rates}
-    pensioners = residents = 0
-    for (sex, region), bands in on.CELLS.items():
-        for band, (cells, count, people) in zip(on.BANDS, bands, strict=True):
-            ending = f"{region.lower()}__{sex}__{band}"
+    assert len(rates) == len(rows) == 138
+    assert sum("__female__" in name for name in rows) == 102
+    assert sum("__male__" in name for name in rows) == 36
+    values = {spec.name: spec.value for spec in compiled[2].specs}
+    pensioners = residents = members = 0
+    for key, counts in REGIONAL.items():
+        codes = CODES[key[-1]]
+        for region, (count, people, size) in zip(REGIONS, counts, strict=True):
+            ending = _ending(region, *key)
             row = rows[f"{PENSIONERS}__{ending}"]
-            assert row["expected_member_count"] == cells
+            assert row["expected_member_count"] == size
             assert row["value_operation"] == "sum"
             assert values[row["name"]] == count
-            assert values[f"{RESIDENTS}__{ending}"] == people
+            below = rows[f"{RESIDENTS}__{ending}"]
+            assert values[below["name"]] == people
+            assert _values(below)["statbel.marital_status"] == codes
+            if isinstance(codes, list):
+                assert below["expected_member_count"] == len(codes)
+                assert below["value_operation"] == "sum"
+            else:
+                assert "expected_member_count" not in below
+                assert "value_operation" not in below
             pensioners += count
             residents += people
-    # PensionStat's total for residents of 60 and over.
-    assert pensioners == 2_405_321
-    assert sum(cells for bands in on.CELLS.values() for cells, *_ in bands) == 3_878
+            members += size
+    assert (pensioners, residents, members) == (2_405_321, 3_180_349, 3_878)
     for row in rates:
         assert row["entity"] == "person" and row["measure"] == "people"
         assert row["period_match_policy"] == "exact"
         assert row["metadata"]["precal_use"] == "pension_receipt_rate"
         assert row["metadata"]["reference_set"] == "precal"
+
+
+def test_all_59_rates_are_ratios_of_counts(compiled):
+    expected = {
+        _ending(region, *key): count / residents
+        for key, counts in REGIONAL.items()
+        if key[-1] != "never_married"
+        for region, (count, residents, _) in zip(REGIONS, counts, strict=True)
+    }
+    expected.update(
+        {
+            f"belgium__female__{band}__never_married": count / residents
+            for band, (count, residents) in NATIONAL.items()
+        }
+    )
+    assert len(expected) == 59
+    actual = {
+        cell["name"]: cell_rate(cell, compiled[2].specs)
+        for cell in builder.pension_cells()
+    }
+    assert actual == pytest.approx(expected, abs=1e-14)
+
+
+def test_every_home_fact_from_60_is_in_one_rate_row(facts, rate_documents):
+    _, inventory = rate_documents
+    keys = [
+        item["aggregate_fact_key"]
+        for row in inventory["resolved_reads"]
+        for item in row["base_facts"]
+    ]
+    expected = set()
+    for fact in facts:
+        dims = fact["dimensions"]
+        if "statbel.marital_status" in dims or (
+            dims.get("pensionstat.woonplaats") in ("BRU", "VLA", "WAL")
+            and dims["pensionstat.leeftijdsklasse"] != "a) <60"
+            and fact["observed_measure"]["source_measure_id"] == "aantal"
+        ):
+            expected.add(fact["aggregate_fact_key"])
+    assert len(keys) == len(set(keys)) == 3878 + 144
+    assert set(keys) == expected
+
+
+def test_no_breakdown_changes_no_bytes_but_143_cells_refuse(facts):
+    old = [fact for fact in facts if "statbel.marital_status" not in fact["dimensions"]]
+    new = [fact for fact in facts if "statbel.marital_status" in fact["dimensions"]]
+    assert len(new) == 144
+    document = packaged_without_steps()["precal_references"]
+    before = (
+        document["target_references"],
+        document["hierarchy"]["target_labels"],
+        document["description"],
+    )
+    original = json.dumps(before)
+    after = generator.add_pension_references(*before, generator.Inventory(old))
+    assert json.dumps(after) == original
+    with pytest.raises(ValueError, match="Expected one source cell"):
+        generator.add_pension_references(*before, generator.Inventory(old + new[1:]))
+    rows, labels, text = generator.add_pension_references(
+        *before, generator.Inventory(facts)
+    )
+    assert len(rows) == len(before[0]) + 138
+    assert set(labels) - before[1].keys() == {PENSIONERS, RESIDENTS}
+    assert all(
+        "and for women by marital status" in labels[key]
+        for key in (PENSIONERS, RESIDENTS)
+    )
+    assert generator.PENSION_AIMS in text
+    assert {row["family"] for row in rows[-138:]} == {"pension_receipt_rates"}
+
+
+def test_the_documents_are_built_with_the_pension_rows():
+    # Nobody can build the documents without the feed, so read how they are built.
+    source = textwrap.dedent(inspect.getsource(generator.build_reference_documents))
+    steps = ast.parse(source).body[0].body
+    (place,) = (
+        index
+        for index, step in enumerate(steps)
+        if "add_pension_references" in ast.unparse(step)
+    )
+    ((target,), call) = steps[place].targets, steps[place].value
+    names = ["precal", "precal_labels", "description['precal']"]
+    assert call.func.id == "add_pension_references" and not call.keywords
+    assert [ast.unparse(item) for item in target.elts] == names
+    assert [ast.unparse(item) for item in call.args] == [*names, "inventory"]
+    made = [ast.unparse(step).partition(" = ")[0] for step in steps[:place]]
+    assert "description" in made
+    loop = next(step for step in steps[place:] if isinstance(step, ast.For))
+    assert "documents[REFERENCE_FILES[reference_set]]" in ast.unparse(loop)
+
+
+def test_the_statement_on_aims_is_the_agreed_one():
+    assert generator.PENSION_AIMS == (
+        "Women's pension rates follow Belgium's published rates by marital status. So "
+        "the shares of widows and of married women with a pension are aims, not tests. "
+        "US records set no rate. They order people inside a cell and bar some people "
+        "under 65, and nothing shows that they say more about marriage than chance does."
+    )
+
+
+def test_the_widows_of_each_band_are_statbels():
+    """M1 weighs its five rates by these. The rows alone hold divorced women too."""
+    widows = [
+        sum(
+            generator.PENSION_COUNTS[region, "female", band][2][1]
+            for region in generator.REGIONS
+        )
+        for band in ("65_69", "70_74", "75_79", "80_84", "85_plus")
+    ]
+    assert widows == [43_456, 60_243, 81_551, 82_499, 165_084]
+
+
+@pytest.mark.parametrize("fault", ["one more", "not observed"])
+def test_the_marital_breakdown_must_be_statbels_144_counts(facts, fault):
+    changed = deepcopy(facts)
+    fact = next(f for f in changed if "statbel.marital_status" in f["dimensions"])
+    if fault == "one more":
+        extra = deepcopy(fact)
+        extra["dimensions"]["statbel.marital_status"] = 5
+        extra["aggregate_fact_key"] += "5"
+        changed.append(extra)
+    else:
+        fact["assertion"] = "projection"
+    message = "Unexpected facts" if fault == "one more" else "aren't an observed count"
+    with pytest.raises(ValueError, match=message):
+        generator.pension_rate_references(generator.Inventory(changed))
+
+
+def test_four_statuses_must_reproduce_every_old_count(facts):
+    totals = [
+        fact
+        for fact in facts
+        if set(fact["dimensions"]) == {"person.age_band", "person.sex"}
+    ]
+    assert len(totals) == 36
+    for total in totals:
+        changed = [dict(f, value=f["value"] + 1) if f is total else f for f in facts]
+        with pytest.raises(ValueError, match="don't add up"):
+            generator.pension_rate_references(generator.Inventory(changed))
+
+
+def test_statbel_status_must_be_numeric(facts):
+    changed = _change_fact(
+        {"statbel.marital_status": 3},
+        lambda fact: fact["dimensions"].update({"statbel.marital_status": "3"}),
+    )(facts)
+    with pytest.raises(ValueError, match="Expected one source cell"):
+        generator.pension_rate_references(generator.Inventory(changed))
+
+
+@pytest.mark.parametrize("pensioners", [True, False])
+def test_offsetting_changes_inside_one_group_refuse(facts, pensioners):
+    changed = deepcopy(facts)
+    if pensioners:
+        pair = [
+            next(
+                f
+                for f in changed
+                if f["dimensions"].get("pensionstat.burgerlijke_staat") == status
+            )
+            for status in ("Ongehuwd", "Gehuwd")
+        ]
+    else:
+        pair = [f for f in changed if "statbel.marital_status" in f["dimensions"]][:2]
+    pair[0]["value"] += 1
+    pair[1]["value"] -= 1
+    with pytest.raises(ValueError, match="published pension counts changed"):
+        generator.pension_rate_references(generator.Inventory(changed))
 
 
 @pytest.mark.parametrize("abroad", [True, False])
@@ -151,7 +367,7 @@ def test_a_missing_fact_refuses(generated, facts, abroad):
     if abroad:
         _compile(rates, left)
         return
-    with pytest.raises(ValueError, match="expected 75 members but resolved 74"):
+    with pytest.raises(ValueError, match="expected 43 members but resolved 42"):
         _compile(rates, left)
 
 
@@ -186,11 +402,11 @@ BRUSSELS = {"pensionstat.woonplaats": "BRU", "pensionstat.leeftijdsklasse": "b) 
     [
         (
             _drop(pensionstat_dot_woonplaats="WAL", pensionstat_dot_geslacht="V"),
-            "No fact in pensionstat.2025.gepensioneerden matches 6 of the 36",
+            "No fact in pensionstat.2025.gepensioneerden matches 24 of the 144",
         ),
         (
             _drop(pensionstat_dot_leeftijdsklasse="e) 75-79"),
-            "matches 6 of the 36 pension cells",
+            "matches 24 of the 144 pension cells",
         ),
         (
             _change_fact(
@@ -339,12 +555,17 @@ def test_a_band_that_moved_is_refused(facts):
     )
 
 
-def test_the_generator_writes_no_pension_row_into_the_package():
-    """The pinned feed holds their facts. They wait for the step's own release."""
+def test_the_package_holds_the_rate_rows_parked_and_no_band_by_sex():
     rows = READ("precal_references")["target_references"]
-    contracts = [row["metadata"]["contract_target_id"] for row in rows]
-    assert not set(contracts) & set(generator.PENSION_STEP_LABELS)
-    assert contracts.count(generator.PENSION_CONTRACT) == 26
+    contracts = Counter(row["metadata"]["contract_target_id"] for row in rows)
+    assert contracts[PENSIONERS] == contracts[RESIDENTS] == 69
+    assert generator.PENSION_BAND_CONTRACT not in contracts
+    assert contracts[generator.PENSION_CONTRACT] == 26
+    assert {
+        row["metadata"]["activation_status"]
+        for row in rows
+        if row["metadata"]["contract_target_id"] in (PENSIONERS, RESIDENTS)
+    } == {generator.PENSION_STEP_STATUS}
 
 
 # ---------------------------------------------------------------------------
@@ -358,17 +579,31 @@ def test_the_packaged_step_is_off():
     assert builder.pension_receipt_released(references, selection) is False
     assert not builder.pension_amounts_released(references, selection, False, parked)
     assert builder.pension_nodes(False, False) == []
-    assert set(builder.documents()) == {"transport_graph.json", "concept_mapping.json"}
+    # The switched self-employment step adds the closure.
+    documents = builder.documents()
+    assert set(documents) == {
+        "transport_graph.json",
+        "concept_mapping.json",
+        "axiom_input_closure.json",
+    }
+    for name, value in documents.items():
+        rendered = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+        assert rendered.encode() == (builder.BE / name).read_bytes()
     ids = {row["id"] for row in READ("transport_graph")["nodes"]}
     assert ids.isdisjoint([*WHO, *AMOUNTS, *TAX])
 
 
-def _park(rows, exempt, status="parked", held=True):
+def _park(rows, exempt, status=None, held=True):
     for row in rows:
-        row["metadata"]["activation_status"] = status
+        meta = row["metadata"]
+        meta["activation_status"] = status or "requires_pension_step_release"
         if held:
             exempt.append(
-                {"name": row["name"], "activation_status": status, "reason": "test"}
+                {
+                    "name": row["name"],
+                    "activation_status": meta["activation_status"],
+                    "reason": meta.get("parking_reason", "test"),
+                }
             )
 
 
@@ -439,6 +674,40 @@ def test_a_row_without_a_status_is_named(generated, kind, status):
         _released(kind, rows, [])
 
 
+@pytest.mark.parametrize("beside", [True, False])
+def test_the_old_72_names_are_refused(generated, beside):
+    rows = on.activate(deepcopy(generated[0]))
+    old = {}
+    for row in rows:
+        name = "__".join(row["name"].split("__")[:4])
+        old[name] = {**row, "name": name}
+    assert len(old) == 72
+    given = {row["name"]: row for row in rows} if beside else {}
+    with pytest.raises(ValueError, match="138 pension rate rows switch together"):
+        _released("rate", list((given | old).values()), [])
+    # A row known by its name only counts too.
+    (stray, *_) = deepcopy(list(old.values()))
+    stray["metadata"] |= {"precal_use": "another", "contract_target_id": "another"}
+    with pytest.raises(ValueError, match="138 pension rate rows switch together"):
+        _released("rate", [stray], [])
+
+
+@pytest.mark.parametrize("fault", ["reason", "status", "decision", "exemption"])
+def test_the_parked_rows_need_their_own_exemptions(generated, fault):
+    rows, exempt = deepcopy(generated[0]), []
+    _park(rows, exempt)
+    if fault == "reason":
+        exempt[0]["reason"] = "another"
+    elif fault == "status":
+        rows[0]["metadata"]["activation_status"] = "another"
+    elif fault == "decision":
+        rows[0]["metadata"]["method_card_status"] = "another"
+    else:
+        exempt[0]["activation_status"] = "another"
+    with pytest.raises(ValueError, match="parked with its own reason"):
+        _released("rate", rows, exempt)
+
+
 def test_todays_26_rows_never_switch_amounts_on():
     rows = [
         row
@@ -456,7 +725,7 @@ def test_todays_26_rows_never_switch_amounts_on():
 
 def test_amounts_wait_for_everything_they_need(generated):
     rows = on.activate(deepcopy(generated[1]))
-    with pytest.raises(ValueError, match="its 72 rate rows must be active too"):
+    with pytest.raises(ValueError, match="its rate rows must be active too"):
         _released("band", rows, [], receipt=False)
     for name, path in (
         ("removed_share", ("values", "male")),
@@ -618,8 +887,8 @@ def _receipt_off(documents):
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (_all_but_one_active, "72 pension rate rows switch together"),
-        (_one_active_and_exempt, "72 pension rate rows switch together"),
+        (_all_but_one_active, "138 pension rate rows switch together"),
+        (_one_active_and_exempt, "138 pension rate rows switch together"),
         (_one_without_a_status, "must state activation_status"),
         (_an_empty_constant, r"wait for .*json: \['tail_exponent'\]"),
         (_version(4), "only donor profile version 5 writes.*is version 4"),
@@ -631,7 +900,7 @@ def _receipt_off(documents):
             "needs donor profile 'populace-us-cps-asec', got 'another'",
         ),
         (_jobs_off, "needs the pay step and the job step"),
-        (_receipt_off, "72 rate rows must be active too"),
+        (_receipt_off, "rate rows must be active too"),
     ],
 )
 def test_the_builder_checks_the_switches(monkeypatch, tmp_path, change, message):
@@ -666,7 +935,8 @@ def test_the_step_needs_pay(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _rate_documents(facts, generated):
+@pytest.fixture(scope="module")
+def rate_documents(facts, generated):
     rows = on.activate(deepcopy(generated[0]))
     inventory = generator.Inventory(facts)
     return (
@@ -690,11 +960,47 @@ def _swap(rows, first, second):
     )
 
 
-_WOMEN_BE1 = f"{PENSIONERS}__be1__female__60_64"
+_WOMEN_BE1 = f"{PENSIONERS}__be1__female__60_64__widowed"
 _MEN_BE1 = f"{PENSIONERS}__be1__male__60_64"
 _OLD = f"{PENSIONERS}__be2__male__85_plus"
-_PEOPLE = f"{RESIDENTS}__be3__female__70_74"
+_PEOPLE = f"{RESIDENTS}__be3__female__70_74__widowed_or_divorced"
 _FAULTS = {
+    "another fact key": (
+        f"{RESIDENTS}__be1__female__60_64__widowed",
+        lambda row: row["ledger_selector"].update(aggregate_fact_key="another"),
+    ),
+    "another status": (
+        _WOMEN_BE1,
+        lambda row: _values(row).update({"pensionstat.burgerlijke_staat": "Gehuwd"}),
+    ),
+    "a status short": (
+        _PEOPLE,
+        lambda row: _values(row).update({"statbel.marital_status": 3}),
+    ),
+    "another resident count": (
+        _PEOPLE,
+        lambda row: row.update(expected_member_count=1),
+    ),
+    "another resident record set": (
+        _PEOPLE,
+        lambda row: row["ledger_selector"].update(record_set_id="another"),
+    ),
+    "another resident sex": (
+        _PEOPLE,
+        lambda row: _values(row).update({"person.sex": "male"}),
+    ),
+    "another use": (
+        _PEOPLE,
+        lambda row: row["metadata"].update(contract_target_id="another"),
+    ),
+    "a fact key on a sum": (
+        _PEOPLE,
+        lambda row: row["ledger_selector"].update(aggregate_fact_key="another"),
+    ),
+    "text code": (
+        _PEOPLE,
+        lambda row: _values(row).update({"statbel.marital_status": ["3", "4"]}),
+    ),
     "another region": (
         _WOMEN_BE1,
         lambda row: _values(row).update({"pensionstat.woonplaats": "VLA"}),
@@ -749,17 +1055,21 @@ _FAULTS = {
 
 
 @pytest.mark.parametrize("fault", list(_FAULTS))
-def test_each_rate_row_reads_its_own_cell(facts, generated, fault):
-    references, inventory = _rate_documents(facts, generated)
+def test_each_rate_row_reads_its_own_cell(rate_documents, fault):
+    references, inventory = deepcopy(rate_documents)
     builder.check_pension_rows(references, inventory)
     name, change = _FAULTS[fault]
-    change(next(r for r in references["target_references"] if r["name"] == name))
+    row = next(r for r in references["target_references"] if r["name"] == name)
+    change(row)
+    # A newly generated inventory would also have the changed selector's digest.
+    entry = next(e for e in inventory["resolved_reads"] if e["name"] == name)
+    entry["selector_sha256"] = generator.selector_digest(row)
     with pytest.raises(ValueError, match=f"{name} doesn't read its own cell"):
         builder.check_pension_rows(references, inventory)
 
 
-def test_men_and_women_cannot_trade_rows(facts, generated):
-    references, inventory = _rate_documents(facts, generated)
+def test_men_and_women_cannot_trade_rows(rate_documents):
+    references, inventory = deepcopy(rate_documents)
     rows = references["target_references"]
     names = [row["name"] for row in rows]
     _swap(rows, names.index(_WOMEN_BE1), names.index(_MEN_BE1))
@@ -767,14 +1077,53 @@ def test_men_and_women_cannot_trade_rows(facts, generated):
         builder.check_pension_rows(references, inventory)
 
 
+def _listed(documents, name):
+    """The row's entry in the inventory. A new one would have the new digest."""
+    entries = documents["reference_inventory"]["resolved_reads"]
+    return next(entry for entry in entries if entry["name"] == name)
+
+
 @pytest.mark.parametrize("fault", list(_FAULTS))
 def test_the_builder_checks_what_each_rate_row_reads(monkeypatch, tmp_path, fault):
     documents = on.turn_pensions_on(monkeypatch, tmp_path)
     name, change = _FAULTS[fault]
     rows = documents["precal_references"]["target_references"]
-    change(next(row for row in rows if row["name"] == name))
+    row = next(row for row in rows if row["name"] == name)
+    change(row)
+    _listed(documents, name)["selector_sha256"] = generator.selector_digest(row)
     with pytest.raises(ValueError, match=f"{name} doesn't read its own cell"):
         builder.documents()
+
+
+def test_a_row_must_match_the_reviewed_inventory(monkeypatch, tmp_path):
+    documents = on.turn_pensions_on(monkeypatch, tmp_path)
+    _listed(documents, _PEOPLE)["selector_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match=f"{_PEOPLE} doesn't read .*inventory"):
+        builder.documents()
+
+
+def test_parked_rows_are_checked_and_leave_the_graph_alone(
+    monkeypatch, tmp_path, generated
+):
+    documents = on.turn_pensions_on(monkeypatch, tmp_path)
+    refs = documents["precal_references"]
+    _receipt_off(documents)
+    before = builder.documents()
+    rows = deepcopy(generated[0])
+    refs["target_references"].extend(rows)
+    selection = documents["reference_selection"]["resources"]["precal_references"]
+    _park(rows, selection["exempt"])
+    assert json.dumps(builder.documents()) == json.dumps(before)
+    for name, change in _FAULTS.values():
+        row = next(row for row in rows if row["name"] == name)
+        original = deepcopy(row)
+        change(row)
+        _listed(documents, name)["selector_sha256"] = generator.selector_digest(row)
+        with pytest.raises(ValueError, match=f"{name} doesn't read its own cell"):
+            builder.documents()
+        row.clear()
+        row.update(original)
+        _listed(documents, name)["selector_sha256"] = generator.selector_digest(row)
 
 
 def test_the_builder_refuses_men_and_women_who_trade_rows(monkeypatch, tmp_path):
@@ -835,7 +1184,8 @@ def test_the_graph_holds_the_steps_nodes_or_none(made, jobs_only):
         )
         last = graph["pending_outputs"][-1]
         assert last == (
-            "Legal pensions are a stand-in ordered by US records, for test builds."
+            "Legal pensions are a stand-in ordered by US records, for test builds. "
+            f"{generator.PENSION_AIMS} {generator.PENSION_LIMITS}"
             + ("" if amounts else " Their amounts and tax are off.")
         )
     start = ids.index("be.earnings.cents") + 1
@@ -868,10 +1218,9 @@ def test_no_two_nodes_share_a_stream(made):
     assert assignment["classes"] == [1, 2, 3, 11, 12, 13, 14, 15, 16]
     assert assignment["barred_class"] == 99
     assert assignment["seed_column"] == "take_up_seed" and assignment["seed"] == 0
-    assert all(
-        len(cell["numerator"]) == len(cell["denominator"]) == 1
-        for cell in assignment["cells"]
-    )
+    for cell in assignment["cells"]:
+        rows = 3 if cell["name"].startswith("belgium__") else 1
+        assert len(cell["numerator"]) == len(cell["denominator"]) == rows
     assert nodes["be.pensions.draw"]["params"]["stream"] == "be:legal_pension_order:v1"
 
 
@@ -1056,6 +1405,27 @@ READERS = {
 }
 
 
+def test_only_the_choice_reads_marital_status_and_the_boundary_stays_six(made):
+    nodes = _nodes(made[True][1]["transport_graph.json"])
+    assert [
+        name
+        for name in [*WHO, *AMOUNTS, *TAX]
+        if ("person", "legal_marital_status") in builder.cells_read(nodes[name])
+    ] == ["be.pensions.choose"]
+    assert {
+        item["column"]
+        for name in ("be.pensions.receipt", "be.pensions.amount")
+        for item in nodes[name]["outputs"]
+    } == {
+        "receives_legal_pension",
+        "legal_pension_receipt_source",
+        "legal_pension_type",
+        "legal_pension_gross_monthly_cents",
+        "legal_pension_gross_annual_cents",
+        "legal_pension_amount_source",
+    }
+
+
 def test_each_pension_column_has_exactly_its_readers(made):
     found = {name: set() for name in READERS}
     graph = made[True][1]["transport_graph.json"]
@@ -1165,7 +1535,7 @@ def test_who_comes_before_calibration_and_amounts_after(made, composed, amounts)
 
 @pytest.fixture(scope="module")
 def surface(compiled, facts):
-    """be.facts.precal's surface: the 72 rate rows and the 98 band rows."""
+    """be.facts.precal's surface: the 138 rate rows and the 98 band rows."""
     document, parsed, registry = compiled
     payload = encode_target_surface(
         registry,
@@ -1193,6 +1563,7 @@ def _people(**columns):
         "age": 70,
         "sex": "female",
         "region_nuts1": "BE2",
+        "legal_marital_status": "married",
         "us_pension_record": "none",
         "us_pension_rank": 0.0,
         "labour_force_status": "retired",
@@ -1205,6 +1576,7 @@ def _people(**columns):
             "age": "int64",
             "sex": TEXT,
             "region_nuts1": TEXT,
+            "legal_marital_status": TEXT,
             "us_pension_record": TEXT,
             "us_pension_rank": "float64",
             "labour_force_status": TEXT,
@@ -1273,7 +1645,7 @@ def _who(composed, surface, person, weights):
 
 @pytest.fixture(scope="module")
 def crowd():
-    """400 people of equal weight in each of the 36 cells, and some under 60."""
+    """Each sex, region and band has 80 people per status, plus some under 60."""
     rng = np.random.default_rng(3)
     rows = [
         {
@@ -1294,6 +1666,9 @@ def crowd():
         for _ in range(400)
     ]
     table = pd.DataFrame(rows)
+    table["legal_marital_status"] = np.resize(
+        ["married", "widowed", "never_married", "divorced", "separated"], len(rows)
+    )
     ranks = np.where(
         table["us_pension_record"].isin(["retirement", "survivor", "no_reason"]),
         rng.uniform(0.001, 0.999, len(table)),
@@ -1315,22 +1690,233 @@ def chosen(composed, surface, crowd):
 
 def test_every_cell_gets_its_number(chosen):
     person, _ = chosen
-    for (sex, region), bands in on.CELLS.items():
-        for (first, last), (_, pensioners, residents) in zip(
-            AGES.values(), bands, strict=True
-        ):
+    for (sex, band, group), counts in REGIONAL.items():
+        first, last = AGES[band]
+        inside = (person["sex"] == sex) & person["age"].between(first, last)
+        if group:
+            inside &= person["legal_marital_status"].isin(MARITAL[group])
+        if group == "never_married":
+            places = [(None, NATIONAL[band])]
+        else:
+            places = zip(REGIONS, counts, strict=True)
+        for region, (pensioners, residents, *_) in places:
             cell = (
-                (person["region_nuts1"] == region)
-                & (person["sex"] == sex)
-                & person["age"].between(first, last)
+                inside
+                if region is None
+                else inside & (person["region_nuts1"] == region)
             )
-            assert cell.sum() == 400
-            wanted = pensioners / residents * 400 * WEIGHT
+            expected = 80 * len(MARITAL[group]) if group else 400
+            assert cell.sum() == expected * (3 if region is None else 1)
+            wanted = pensioners / residents * cell.sum() * WEIGHT
             got = WEIGHT * person.loc[cell, "receives_legal_pension"].sum()
             assert abs(got - wanted) <= WEIGHT / 2 + 1e-9
     young = person["age"] < 60
     assert young.sum() == 2_400
     assert not person.loc[young, "receives_legal_pension"].any()
+
+
+def _cell(place, sex, band, group):
+    first, last = AGES[band]
+    predicates = []
+    regions = REGIONS if place == "belgium" else (place,)
+    if place != "belgium":
+        predicates.append({"column": "region_nuts1", "operator": "eq", "value": place})
+    predicates += [
+        {"column": "sex", "operator": "eq", "value": sex},
+        {"column": "age", "operator": "ge", "value": first},
+    ]
+    if first < 85:
+        predicates.append({"column": "age", "operator": "lt", "value": last + 1})
+    if group:
+        predicates.append(
+            {
+                "column": "legal_marital_status",
+                "operator": "in",
+                "value": MARITAL[group],
+            }
+        )
+    names = [_ending(region, sex, band, group) for region in regions]
+    return {
+        "name": _ending(place, sex, band, group),
+        "predicates": predicates,
+        "numerator": [f"{PENSIONERS}__{name}" for name in names],
+        "denominator": [f"{RESIDENTS}__{name}" for name in names],
+    }
+
+
+def test_the_choice_is_the_59_cells_tried_in_the_preview(made):
+    nodes = _nodes(made[False][1]["transport_graph.json"])
+    assignment = json.loads(nodes[WHO[1]]["params"]["assignment"])
+    assert assignment["input_domains"]["legal_marital_status"] == {
+        "values": ["never_married", "married", "separated", "divorced", "widowed"]
+    }
+    assert assignment["cells"] == [
+        _cell(place, sex, band, group)
+        for sex, band, group in REGIONAL
+        for place in (("belgium",) if group == "never_married" else REGIONS)
+    ]
+
+
+def test_only_five_cells_use_three_rows_per_side():
+    national = regional = 0
+    for cell in builder.pension_cells():
+        regions = [p for p in cell["predicates"] if p["column"] == "region_nuts1"]
+        if regions:
+            assert (
+                len(regions) == len(cell["numerator"]) == len(cell["denominator"]) == 1
+            )
+            regional += 1
+        else:
+            assert cell["name"].startswith("belgium__female__")
+            assert cell["name"].endswith("__never_married")
+            assert len(cell["numerator"]) == len(cell["denominator"]) == 3
+            national += 1
+    assert (national, regional) == (5, 54)
+
+
+def test_every_status_has_one_cell_from_60(compiled):
+    rows = [
+        (region, sex, age, status)
+        for region in REGIONS
+        for sex in ("female", "male")
+        for age in [59, *range(60, 86), 100]
+        for status in ("married", "separated", "never_married", "divorced", "widowed")
+    ]
+    region, sex, age, status = zip(*rows, strict=True)
+    person = _people(region_nuts1=region, sex=sex, age=age, legal_marital_status=status)
+    person["pension_standin_class"] = 1
+    weights = np.ones(len(rows))
+    assignment = builder.pension_assignment()
+    _, receipt = assign_ordered(
+        person, assignment, weights=weights, rows=compiled[2].specs
+    )
+    counts = {cell["cell"]: cell["people"] for cell in receipt["cells"]}
+    assert counts["be1__female__65_69__married"] == 10
+    assert counts["be2__female__60_64__all_others"] == 20
+    assert counts["be3__male__75_79"] == 25
+    assert sum(counts.values()) == (person["age"] >= 60).sum()
+    broken = deepcopy(assignment)
+    married = next(
+        cell
+        for cell in broken["cells"]
+        if cell["name"] == "be1__female__65_69__married"
+    )
+    married["predicates"][-1]["value"].remove("separated")
+    with pytest.raises(ValueError, match="5 eligible person rows are in no cell"):
+        assign_ordered(person, broken, weights=weights, rows=compiled[2].specs)
+    person.loc[5, "legal_marital_status"] = "other"
+    with pytest.raises(ValueError, match="legal_marital_status"):
+        assign_ordered(person, assignment, weights=weights, rows=compiled[2].specs)
+
+
+def test_national_cell_can_fill_when_brussels_alone_cannot(compiled):
+    # Inject class 99 to test the choice in isolation. The pool bars nobody from 65.
+    person = _people(
+        age=[65] * 100,
+        legal_marital_status="never_married",
+        region_nuts1=["BE1"] * 10 + ["BE2"] * 45 + ["BE3"] * 45,
+    )
+    person["pension_standin_class"] = [99] * 10 + [1] * 90
+    assignment = builder.pension_assignment()
+    values = {"weights": np.ones(100), "rows": compiled[2].specs}
+    chosen, _ = assign_ordered(person, assignment, **values)
+    assert chosen["pension_standin"].sum() == 82
+    assert not chosen["pension_standin"][:10].any()
+    assignment["cells"] = [
+        _cell(region, "female", "65_69", "never_married") for region in REGIONS
+    ]
+    with pytest.raises(ValueError, match="be1__female__65_69__never_married.*runs out"):
+        assign_ordered(person, assignment, **values)
+
+
+def test_flanders_cannot_lower_the_rate_or_choose_barred_widows(composed, surface):
+    person = _people(
+        age=[64] * 100,
+        legal_marital_status="widowed",
+        labour_force_status=["disabled"] * 19 + ["retired"] * 81,
+    )
+    with pytest.raises(ValueError, match="be2__female__60_64__widowed.*runs out"):
+        _who(composed[False], surface, person, np.ones(100))
+    person.loc[18, "labour_force_status"] = "retired"
+    after, _ = _who(composed[False], surface, person, np.ones(100))
+    assert after["receives_legal_pension"].tolist() == [False] * 18 + [True] * 82
+
+
+def _old_assignment():
+    return {
+        "seed_column": "take_up_seed",
+        "seed": 0,
+        "stream": "be:legal_pensions:v1",
+        "class_column": "pension_standin_class",
+        "classes": [1, 2, 3, 11, 12, 13, 14, 15, 16],
+        "barred_class": 99,
+        "input_domains": {
+            "age": {"kind": "nonnegative_integer"},
+            "region_nuts1": {"values": list(REGIONS)},
+            "sex": {"values": ["female", "male"]},
+        },
+        "eligible": [{"column": "age", "operator": "ge", "value": 60}],
+        "cells": [
+            _cell(region, sex, band, "")
+            for region in REGIONS
+            for sex in ("female", "male")
+            for band in AGES
+        ],
+        "mode": "ordered",
+        "outputs": {"flag": "pension_standin", "class": "pension_standin_class_used"},
+    }
+
+
+def test_men_keep_the_same_pensions_person_by_person(crowd, chosen):
+    before = _old_assignment()
+    rows = []
+    for cell in before["cells"]:
+        place, sex, band = cell["name"].split("__")
+        # The old rows summed all statuses, with the same Statbel denominators.
+        counts = [
+            group[REGIONS.index(place.upper())]
+            for (who, ages, _), group in REGIONAL.items()
+            if who == sex and ages == band
+        ]
+        for index, side in enumerate(("numerator", "denominator")):
+            rows.append(
+                SimpleNamespace(
+                    name=cell[side][0],
+                    value=sum(pair[index] for pair in counts),
+                    entity="person",
+                    metadata={"ledger_measure_unit": "count"},
+                )
+            )
+    person = crowd.assign(
+        pension_standin_class=[
+            _class_by_hand(
+                row.age,
+                row.us_pension_record,
+                row.has_belgian_job,
+                row.labour_force_status,
+            )
+            for row in crowd.itertuples()
+        ]
+    )
+    old, _ = assign_ordered(
+        person, before, weights=np.full(len(person), WEIGHT), rows=rows
+    )
+    men = person["sex"] == "male"
+    assert (
+        old.loc[men, "pension_standin"].tolist()
+        == chosen[0].loc[men, "receives_legal_pension"].tolist()
+    )
+
+
+def test_reversing_the_cells_keeps_every_choice(crowd, chosen, compiled):
+    after = chosen[0]
+    person = crowd.assign(pension_standin_class=after["pension_standin_class"])
+    assignment = builder.pension_assignment()
+    assignment["cells"].reverse()
+    other, _ = assign_ordered(
+        person, assignment, weights=np.full(len(person), WEIGHT), rows=compiled[2].specs
+    )
+    assert other["pension_standin"].tolist() == after["receives_legal_pension"].tolist()
 
 
 def test_the_boundary_says_where_each_pension_comes_from(chosen):
@@ -1347,7 +1933,7 @@ def test_the_boundary_says_where_each_pension_comes_from(chosen):
 
 def test_a_disabled_person_of_63_is_never_chosen(composed, surface):
     """Nor when the cell runs short: the node stops."""
-    # A Brussels woman's rate at 60 to 64 is 12.6%, so 20 people want 2.5 of them.
+    # Brussels non-widows at 60 to 64 have a rate of 9.2%, or 1.85 of 20.
     status = ["disabled"] * 10 + ["retired"] * 10
     person = _people(
         age=[63] * 20,
@@ -1357,11 +1943,13 @@ def test_a_disabled_person_of_63_is_never_chosen(composed, surface):
     )
     weights = np.ones(20)
     after, _ = _who(composed[False], surface, person, weights)
-    assert after["receives_legal_pension"].sum() == 3
+    assert after["receives_legal_pension"].sum() == 2
     assert not after["receives_legal_pension"][:10].any()
-    person["labour_force_status"] = pd.array(["disabled"] * 18 + ["retired"] * 2, TEXT)
+    person["labour_force_status"] = pd.array(["disabled"] * 19 + ["retired"], TEXT)
     person, _ = on.run_node(composed[False].node(WHO[0]), person, weights)
-    with pytest.raises(ValueError, match="'be1__female__60_64' runs out of people"):
+    with pytest.raises(
+        ValueError, match="'be1__female__60_64__all_others' runs out of people"
+    ):
         on.run_node(composed[False].node(WHO[1]), person, weights, surface)
 
 

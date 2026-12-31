@@ -2462,7 +2462,7 @@ def test_main_runs_the_logbook_envelope_around_a_dense_build(tmp_path, monkeypat
             )
     manifest = json.loads((args.out / "rowwise_candidate_manifest.json").read_text())
     assert manifest["staging_delivery"]["enabled"] is False
-    assert manifest["staged_dataset"]["status"] == "skipped"
+    assert "staged_dataset" not in manifest
 
 
 def test_main_records_a_failed_attempt_when_the_build_raises(tmp_path, monkeypatch):
@@ -2546,10 +2546,13 @@ def test_source_phase_evidence_survives_later_exception(tmp_path, monkeypatch, r
     )
 
 
-def test_main_stages_the_bundle_locally_with_staging_local_only(
+def test_a_blocked_attempt_stages_its_bundle_locally_with_staging_local_only(
     tmp_path, monkeypatch, capsys
 ):
     """``--staging-local-only`` writes and validates the v2 bundle, uploads nothing.
+
+    Only an attempt its checks blocked stages its own bundle; a finished one
+    leaves it to ``run_uk_cut.py local``.
 
     The second half restores the candidate tool's bundle-inventory contract on
     the graph driver: the stdout manifest is the on-disk one, the run id is
@@ -2565,13 +2568,15 @@ def test_main_stages_the_bundle_locally_with_staging_local_only(
     from microcosm.build.staging_v2 import validate_v2_bundle
 
     staging_dir = tmp_path / "staging-bundle"
-    out = graph_dense_bundle(
+    status, out = run_dense_main(
         tmp_path,
         monkeypatch,
         "--staging-dir",
         str(staging_dir),
         staging="--staging-local-only",
+        failed=BLOCKED_AT_AREA_SUPPORT,
     )
+    assert status == 1
     manifest = json.loads((out / "rowwise_candidate_manifest.json").read_text())
     assert manifest["staging_delivery"]["mode"] == "local_only"
     assert manifest["staging_delivery"]["upload_attempts"] == 0
@@ -2585,7 +2590,7 @@ def test_main_stages_the_bundle_locally_with_staging_local_only(
     runs = sorted(path.name for path in (staging_dir / "runs").iterdir())
     assert len(runs) == 1
     bundle = validate_v2_bundle(staging_dir, runs[0])
-    assert bundle["progress"]["status"] == "completed"
+    assert bundle["progress"]["status"] == "blocked"
     assert bundle["run_manifest"]["run_kind"] == "calibration"
     transitions = [
         event["status"]
@@ -2635,7 +2640,6 @@ def test_main_stages_the_bundle_locally_with_staging_local_only(
         "output_bundle",
         "graph_execution",
         "dataset_staging",
-        "complete",
     ]
     assert [e["status"] for e in events if e["stage_id"] == "target_compilation"] == [
         "started"
@@ -2657,7 +2661,7 @@ def test_main_stages_the_bundle_locally_with_staging_local_only(
         assert hashlib.sha256((out / name).read_bytes()).hexdigest() == digest, name
     inventory = json.loads((out / STAGED_MANIFEST_FILENAME).read_text())
     assert inventory["run_id"] == run_id and inventory["files"] == staged["files"]
-    assert inventory["summary"]["releasable"] is True
+    assert inventory["summary"]["releasable"] is False
     assert inventory["telemetry"] == {
         "repository": None,
         "prefix": f"runs/{run_id}",
@@ -2778,9 +2782,13 @@ def _drive_epochs(args, telemetry, epochs: int = 2) -> None:
 
 
 def test_no_staging_records_both_opt_outs(tmp_path, monkeypatch):
+    """A blocked attempt, the one kind that stages its own bundle, records
+    both opt-outs."""
     pytest.importorskip("tables")
-    status, out = run_dense_main(tmp_path, monkeypatch, staging="--no-staging")
-    assert status == 0
+    status, out = run_dense_main(
+        tmp_path, monkeypatch, staging="--no-staging", failed=BLOCKED_AT_AREA_SUPPORT
+    )
+    assert status == 1
     assert not (out / "staging").exists()
     assert not (out / "sha256sums.txt").exists()
     manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
@@ -2820,7 +2828,6 @@ def test_invalid_local_telemetry_bundle_is_a_warning_not_the_runs_failure(
     assert "does not validate" in err and "synthetic bundle defect" in err
     manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
     assert manifest["staging_delivery"]["mode"] == "local_only"
-    assert manifest["staged_dataset"]["status"] == "skipped"
     rows = spool_rows(out)
     assert rows and rows[0].disposition == "iterating"
 
@@ -2910,7 +2917,7 @@ def test_telemetry_content_refusal_never_aborts_the_solve(
     assert spool_rows(out)[0].disposition == "iterating"
 
 
-def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
+def test_a_blocked_attempt_uploads_telemetry_and_its_bundle_in_one_commit(
     tmp_path, monkeypatch, capsys, fake_telemetry_emitters
 ):
     pytest.importorskip("tables")
@@ -2920,8 +2927,9 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
         monkeypatch,
         staging=None,
         on_prepare=_drive_epochs,
+        failed=BLOCKED_AT_AREA_SUPPORT,
     )
-    assert status == 0
+    assert status == 1
     err = capsys.readouterr().err
     run_id = single_run_id(out)
     manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
@@ -2949,7 +2957,7 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     remote_progress = json.loads(
         hub.files[("policyengine/populace-uk-staging", f"runs/{run_id}/progress.json")]
     )
-    assert remote_progress["status"] == "completed"
+    assert remote_progress["status"] == "blocked"
 
     # The bundle went to staged/<run_id>/ of the UK staging repository, beside
     # the run files, in one commit: every output, the manifest as built, and the two sidecars.
@@ -2989,7 +2997,7 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     assert remote_manifest["outputs"] == manifest["outputs"]
     rows = spool_rows(out)
     assert "dataset_staged" in rows[0].phases_reached
-    assert rows[0].disposition == "iterating"
+    assert rows[0].disposition == "failed"
 
     # The build handed the bundle to its own emitter: every file by path,
     # with its role, and with the SHA-256 and size of the bytes committed.
@@ -3100,13 +3108,15 @@ def test_remote_staging_uploads_telemetry_and_the_bundle_in_one_commit(
     assert (dest / dataset_name).read_bytes() == remote_h5
 
 
-def test_remote_staging_failure_is_recorded_and_the_build_still_succeeds(
+def test_a_blocked_attempts_staging_failure_is_recorded_and_its_outcome_stands(
     tmp_path, monkeypatch, capsys
 ):
     pytest.importorskip("tables")
     hub = _remote_hub(monkeypatch, fail_commit=True)
-    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
-    assert status == 0
+    status, out = run_dense_main(
+        tmp_path, monkeypatch, staging=None, failed=BLOCKED_AT_AREA_SUPPORT
+    )
+    assert status == 1
     err = capsys.readouterr().err
     assert "staged dataset upload failed" in err and "do-not-record" not in err
     manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
@@ -3115,12 +3125,12 @@ def test_remote_staging_failure_is_recorded_and_the_build_still_succeeds(
     assert staged["revision"] is None and staged["files"]
     assert "do-not-record" not in json.dumps(manifest)
     assert uk_staging_paths(hub, "staged") == []
-    # Telemetry still completed and recorded the outcome.
+    # Telemetry still closed as blocked and recorded the outcome.
     run_id = single_run_id(out)
     progress = json.loads(
         hub.files[("policyengine/populace-uk-staging", f"runs/{run_id}/progress.json")]
     )
-    assert progress["status"] == "completed"
+    assert progress["status"] == "blocked"
     events = [
         json.loads(line)
         for line in hub.files[
@@ -3138,7 +3148,7 @@ def test_remote_staging_failure_is_recorded_and_the_build_still_succeeds(
     assert done["details"]["status"] == "failed"
     assert done["details"]["error_code"] == "UPLOAD_FAILED"
     rows = spool_rows(out)
-    assert rows[0].disposition == "iterating"
+    assert rows[0].disposition == "failed"
     assert "dataset_stage_failed" in rows[0].phases_reached
     # The sidecars are in place for a later re-stage.
     assert (out / "sha256sums.txt").is_file() and (
@@ -3156,8 +3166,10 @@ def test_a_bundle_file_the_emitter_did_not_copy_stays_as_handed_over(
     hub = _remote_hub(
         monkeypatch, client_options={"never_copy": {cli.MANIFEST_FILENAME}}
     )
-    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
-    assert status == 0
+    status, out = run_dense_main(
+        tmp_path, monkeypatch, staging=None, failed=BLOCKED_AT_AREA_SUPPORT
+    )
+    assert status == 1
     captured = capsys.readouterr()
     run_id = single_run_id(out)
     remote_manifest = hub.files[
@@ -3174,18 +3186,52 @@ def test_a_bundle_file_the_emitter_did_not_copy_stays_as_handed_over(
     assert "dataset_staged" in spool_rows(out)[0].phases_reached
 
 
+def test_a_finished_local_area_attempt_leaves_staging_to_the_driver(
+    tmp_path, monkeypatch, fake_telemetry_emitters
+):
+    """A finished attempt hands its emitter no bundle and writes no staging
+    sidecars: ``run_uk_cut.py local``'s ``stage`` step stages it once, with
+    its verification report. It still uploads its run files and records
+    their delivery, which the assembler requires, and ``build.json`` binds
+    the manifest that records it."""
+    pytest.importorskip("tables")
+    hub = _remote_hub(monkeypatch)
+    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
+    assert status == 0
+    (client,) = [emitter.client for emitter in fake_telemetry_emitters]
+    assert client.bundle_requests == []
+    assert uk_staging_paths(hub, "staged") == []
+    assert uk_staging_paths(hub, "runs")
+    manifest_path = out / cli.MANIFEST_FILENAME
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest["staging_delivery"]["mode"] == "local_and_remote"
+    for key in ("staged_dataset", "staged_dataset_at_build", "staged_dataset_handover"):
+        assert key not in manifest, key
+    assert not (out / "staged_manifest.json").exists()
+    assert not (out / "sha256sums.txt").exists()
+    (row,) = spool_rows(out)
+    assert row.disposition == "iterating"
+    assert not [phase for phase in row.phases_reached if phase.startswith("dataset_")]
+    completion = json.loads((out / "build.json").read_text())
+    assert completion["rowwise_candidate_manifest"]["sha256"] == (
+        hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    )
+
+
 def test_a_build_with_the_hub_switched_off_hands_its_emitter_no_bundle(
     tmp_path, monkeypatch, capsys, fake_telemetry_emitters
 ):
     """The Modal runner sets ``HF_HUB_OFFLINE=1`` for every build it runs, so
-    a build there uploads nothing from its container: the bundle is verified,
-    its sidecars are written, and it is recorded as local, to be staged from
-    the workstation once the outputs are copied back."""
+    a blocked attempt there uploads nothing from its container: the bundle is
+    verified, its sidecars are written, and it is recorded as local, to be
+    staged from the workstation once the outputs are copied back."""
     pytest.importorskip("tables")
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     hub = _remote_hub(monkeypatch)
-    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
-    assert status == 0
+    status, out = run_dense_main(
+        tmp_path, monkeypatch, staging=None, failed=BLOCKED_AT_AREA_SUPPORT
+    )
+    assert status == 1
     (client,) = [emitter.client for emitter in fake_telemetry_emitters]
     assert "stage_dataset_bundle" not in client.calls
     assert "check_write_access" not in client.calls
@@ -3250,8 +3296,9 @@ def test_a_staged_dense_bundle_names_its_build_and_candidate_release_for_the_col
         "uk-dense-staging-run",
         staging=None,
         on_prepare=_drive_epochs,
+        failed=BLOCKED_AT_AREA_SUPPORT,
     )
-    assert status == 0
+    assert status == 1
     (row,) = spool_rows(out)
     assert row.build_id.startswith("uk-local-candidate-")
     (client,) = [emitter.client for emitter in fake_telemetry_emitters]
@@ -3894,8 +3941,10 @@ def _pending_dense_build(tmp_path, monkeypatch, queue):
             "never_copy": {f"{STEM}.h5"},
         },
     )
-    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
-    assert status == 0
+    status, out = run_dense_main(
+        tmp_path, monkeypatch, staging=None, failed=BLOCKED_AT_AREA_SUPPORT
+    )
+    assert status == 1
     staged = json.loads((out / cli.MANIFEST_FILENAME).read_text())["staged_dataset"]
     assert staged["error_code"] == "UPLOAD_PENDING"
     return hub, out
@@ -3973,8 +4022,10 @@ def test_the_restage_note_names_the_code_the_build_recorded(
 
 def _landed_dense_build(tmp_path, monkeypatch):
     hub = _remote_hub(monkeypatch)
-    status, out = run_dense_main(tmp_path, monkeypatch, staging=None)
-    assert status == 0
+    status, out = run_dense_main(
+        tmp_path, monkeypatch, staging=None, failed=BLOCKED_AT_AREA_SUPPORT
+    )
+    assert status == 1
     manifest = json.loads((out / cli.MANIFEST_FILENAME).read_text())
     assert manifest["staged_dataset"]["status"] == "uploaded"
     return hub, out
@@ -4034,8 +4085,13 @@ def test_the_restage_note_names_what_a_local_only_build_recorded(
     from test_support.microcosm_build.uk_rowwise_candidate import _FakeHub
 
     pytest.importorskip("tables")
-    status, out = run_dense_main(tmp_path, monkeypatch, staging="--staging-local-only")
-    assert status == 0
+    status, out = run_dense_main(
+        tmp_path,
+        monkeypatch,
+        staging="--staging-local-only",
+        failed=BLOCKED_AT_AREA_SUPPORT,
+    )
+    assert status == 1
     hub = _FakeHub()
     queue = FakeHandoverQueue()
     stager = load_tool("stage_uk_rowwise_candidate")
@@ -4130,9 +4186,13 @@ def test_no_staged_dataset_keeps_telemetry_remote_and_the_bundle_local(
     pytest.importorskip("tables")
     hub = _remote_hub(monkeypatch)
     status, out = run_dense_main(
-        tmp_path, monkeypatch, "--no-staged-dataset", staging=None
+        tmp_path,
+        monkeypatch,
+        "--no-staged-dataset",
+        staging=None,
+        failed=BLOCKED_AT_AREA_SUPPORT,
     )
-    assert status == 0
+    assert status == 1
     assert uk_staging_paths(hub, "staged") == []
     assert hub.commits == []
     assert uk_staging_paths(hub, "runs")
@@ -4378,7 +4438,7 @@ def test_dense_completion_marker_binds_the_closed_manifest(tmp_path, monkeypatch
     entry = completion["rowwise_candidate_manifest"]
     manifest_path = out / "rowwise_candidate_manifest.json"
     manifest = json.loads(manifest_path.read_text())
-    assert "staged_dataset" in manifest and "staging_delivery" in manifest
+    assert "staging_delivery" in manifest
     assert entry["sha256"] == hashlib.sha256(manifest_path.read_bytes()).hexdigest()
     assert entry["size_bytes"] == manifest_path.stat().st_size
     assert "note" not in entry

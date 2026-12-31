@@ -780,23 +780,32 @@ def _materialize_layout(
     return materialized, ledger
 
 
+def _batches(household_ids, chunk_sizes, batch) -> list[tuple]:
+    """The household ids of each engine batch, in order: each chunk's
+    households in consecutive batches of at most ``batch``."""
+
+    batches = []
+    low = 0
+    for chunk in chunk_sizes:
+        chunk_ids = tuple(int(value) for value in household_ids[low : low + chunk])
+        batches += [
+            chunk_ids[start : start + batch] for start in range(0, chunk, batch)
+        ]
+        low += chunk
+    return batches
+
+
 def _engine_runs(household_ids, chunk_sizes, batch) -> list[tuple]:
     """Each engine the fake engine should build, in order: its pass and its
     household ids.
 
-    Each chunk runs the base pass, then the one JCT reform family, each over
-    consecutive batches of at most ``batch`` of the chunk's households.
+    Each chunk runs the base pass over consecutive batches of at most
+    ``batch`` of the chunk's households. The one JCT reform family builds no
+    engine: it runs in a branch of each batch's simulation
+    (:func:`_branch_households`).
     """
 
-    runs = []
-    low = 0
-    for chunk in chunk_sizes:
-        chunk_ids = tuple(int(value) for value in household_ids[low : low + chunk])
-        batches = [chunk_ids[start : start + batch] for start in range(0, chunk, batch)]
-        runs += [("base", ids) for ids in batches]
-        runs += [("reform", ids) for ids in batches]
-        low += chunk
-    return runs
+    return [("base", ids) for ids in _batches(household_ids, chunk_sizes, batch)]
 
 
 def _ledger_runs(ledger) -> list[tuple]:
@@ -806,6 +815,12 @@ def _ledger_runs(ledger) -> list[tuple]:
         ("base" if run["reform"] is None else "reform", run["households"])
         for run in ledger.constructions
     ]
+
+
+def _branch_households(ledger) -> list[tuple]:
+    """The household ids of each branch the fake engine made, in order."""
+
+    return [entry["households"] for entry in ledger.branches]
 
 
 def _compiled_names(materialized) -> list[str]:
@@ -885,17 +900,22 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
         module, fixtures, release, monkeypatch, tmp_path, hh_chunk=hh_chunk, batch=batch
     )
 
-    # The reference ran one chunk, each engine over every household; the
-    # layout ran its chunks, each engine over one batch of a chunk.
+    # The reference ran one chunk, each engine and its JCT reform branch over
+    # every household; the layout ran its chunks, each engine and its branch
+    # over one batch of a chunk.
     household_ids = _copied_frame(fixtures).table("household")["household_id"]
     assert [stat["households"] for stat in reference.chunk_stats] == [15]
     assert _ledger_runs(reference_ledger) == _engine_runs(
+        household_ids, (15,), _COPIED_HOUSEHOLDS
+    )
+    assert _branch_households(reference_ledger) == _batches(
         household_ids, (15,), _COPIED_HOUSEHOLDS
     )
     assert [stat["households"] for stat in materialized.chunk_stats] == list(
         chunk_sizes
     )
     assert _ledger_runs(ledger) == _engine_runs(household_ids, chunk_sizes, batch)
+    assert _branch_households(ledger) == _batches(household_ids, chunk_sizes, batch)
     # Chunk 0's direct check covered other rows than the reference's when the
     # layout has several chunks (0601 against 3601).
     assert "3601" in _directly_checked_districts(reference)

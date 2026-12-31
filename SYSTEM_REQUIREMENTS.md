@@ -47,10 +47,10 @@ certified full national build and takes two more:
    calibrates the joined households to local targets.
 
 The local-area release also needs that national build's
-`us_snap_state_take_up.json`, which the published dataset doesn't include. From
-`calibrate` on, it accepts only the national builds listed in
-`REVIEWED_DONOR_LINEAGES` in its code, so a new build needs a reviewed entry
-first. The one build listed on 24 December 2026 can't be used, because
+`us_snap_state_take_up.json`, which the published dataset doesn't include. Any
+national build can be its donor: `materialize` measures the five limitations a
+release inherits from it, and no list in the code names the builds it accepts.
+The national build of 27 November 2026 (`12693b9db`) can't be used, because
 `materialize` refuses its SNAP file. The [County Files
 runbook](docs/us-county-files-final-build.md) gives the conditions and the
 commands.

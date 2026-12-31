@@ -2,11 +2,10 @@
 
 ``_materialize_target_frame_and_rows`` with a ``target_compilation_workers``
 request writes each household batch of the base frame once to its own file,
-then runs the base pass and every JCT reform pass the reform cache does not
-hold in spawned workers: one unit per base batch, one per eight consecutive
-batches of a reform (two in these tests, so that each reform has several),
-and the build process places each unit's values at its households'
-positions, in unit order. These tests run it on the compilation tests' fake
+then runs each batch in spawned workers, one unit per batch: the batch's base
+pass, and each JCT reform the reform cache does not hold in a branch of the
+batch's simulation. The build process places each unit's values at its
+households' positions, in unit order. These tests run it on the compilation tests' fake
 engine, which each worker installs on the tool it loads
 (``test_support.microcosm_build.us_pooled_target_compilation``), and
 require:
@@ -18,10 +17,9 @@ require:
 - a refusal in a worker to be raised with the serial loop's class and
   message, the first one in unit order, and the batch files to be removed;
 - a worker that ran out of memory to have its unit run again;
-- each worker to build a reform's rules once while that reform's units
-  follow one another, and to check the behavioral-response parameters where
-  it builds them;
-- reform values the cache holds to run no unit;
+- each worker to build no reform rules, and to make each reform's branch of
+  the batch's simulation;
+- reform values the cache holds to make no branch;
 - the target values stored as sparse rows (tracker task 2.4 · 1) to be
   the serial loop's, and the target frame to hold only the staged columns
   (tracker task 2.4 · 4);
@@ -120,7 +118,6 @@ def _compile(
     options=None,
     targets=POOLED_TARGETS,
     cache_dir=None,
-    reform_unit_batches=2,
     batch_size=BATCH_SIZE,
 ):
     """``_materialize_target_frame_and_rows``'s result: the target frame, the
@@ -129,7 +126,6 @@ def _compile(
     _install_fake_engine(
         builder, monkeypatch, reform_specs=POOLED_REFORMS, **fake_options()
     )
-    monkeypatch.setattr(builder, "REFORM_UNIT_BATCHES", reform_unit_batches)
     cache = (
         {}
         if cache_dir is None
@@ -223,19 +219,31 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert _batch_directories(out, builder) == []
         if workers == 1:
             # One worker reads variables from the fake engine's shared
-            # system and builds each reform's rules once, while that reform's
-            # units follow.
+            # system and builds no system and no reform rules. It builds one
+            # simulation per batch, and makes each reform's branch of it, in
+            # the reforms' order.
             (events,) = engine_log(log).values()
             systems = [
                 event["reform"] for event in events if event["event"] == "system"
             ]
-            assert systems == ["mock_credit", "eitc"]
-            engines = [event for event in events if event["event"] == "engine"]
-            assert [event["households"] for event in engines] == [
-                [household] for household in (1, 2, 3, 4, 5)
-            ] * 3
-            assert [event["reform"] for event in engines] == (
-                [None] * 5 + ["mock_credit"] * 5 + ["eitc"] * 5
+            assert systems == []
+            assert [
+                (event["event"], event["households"], event.get("variable"))
+                for event in events
+                if event["event"] != "system"
+            ] == [
+                (event, [household], variable)
+                for household in (1, 2, 3, 4, 5)
+                for event, variable in (
+                    ("engine", None),
+                    ("branch", "mock_credit"),
+                    ("branch", "eitc"),
+                )
+            ]
+            assert all(
+                event["reform"] is None
+                for event in events
+                if event["event"] == "engine"
             )
         return _outputs(compiled)
 
@@ -250,14 +258,10 @@ def test_pooled_compilation_matches_the_serial_loop_at_one_and_two_workers(
         assert plan["mode"] == "pooled"
         assert plan["chosen_by"] == f"{VARIABLE}={workers}"
         assert plan["workers"] == workers
-        # Five base units of one batch; three units of two batches per reform.
-        assert record["units"] == {
-            "base": 5,
-            "reform": 6,
-            "reform_unit_batches": 2,
-        }
+        # One unit per batch.
+        assert record["units"] == {"batches": 5}
         pool = record["pool"]
-        assert pool["units_completed"] == 11
+        assert pool["units_completed"] == 5
         assert pool["failed_attempts"] == []
         assert pool["worker_starts"] == workers
         assert pool["max_live_workers"] == workers
@@ -295,9 +299,8 @@ def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
     ("options", "targets", "match"),
     [
         # The engines of household 4's batch compute a population aggregate in
-        # the base pass and a baseline-branch reader in the reform passes: the
-        # base pass's refusal comes first in unit order, as in the serial
-        # loop, although a worker refuses the reform's unit too.
+        # the base pass and a baseline-branch reader in the reforms' branches:
+        # the base pass's refusal comes first, as in the serial loop.
         (
             {
                 "aggregate_reads": {
@@ -310,7 +313,7 @@ def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
             r"^Target materialization is not batch-invariant: the engine for "
             r"household batch 4/5 computed medicaid_slcsp_state_denominator@",
         ),
-        # Only the reform engines read the baseline branch.
+        # Only the reforms' branches read the baseline branch.
         (
             {
                 "aggregate_reads": {"income_tax": ["relative_income_change"]},
@@ -318,22 +321,19 @@ def test_pooled_compilation_builds_the_serial_loop_s_sparse_rows(
                 "aggregate_reform_only": True,
             },
             POOLED_TARGETS,
-            r"^Target materialization of JCT reform jct_mock_credit: the engine "
-            r"for household batch 3/5 computed relative_income_change@",
+            r"^Target materialization of JCT reform jct_mock_credit: the branch "
+            r"of household batch 3/5 computed relative_income_change@",
         ),
-        # The reform moves a behavioral-response parameter: refused where its
-        # rules are built.
+        # No batch simulation calculates the first reform's variable: the
+        # first batch refuses to branch for it.
         (
-            {
-                "moved_behavioral_response_parameters": [
-                    "gov.simulation.labor_supply_responses.elasticities.income"
-                ]
-            },
+            {"income_tax_reads": ["eitc"]},
             POOLED_TARGETS,
-            r"jct_mock_credit.* off baseline at ",
+            r"^Target materialization of JCT reform jct_mock_credit: the simulation "
+            r"of household batch 1/5 has not calculated mock_credit at ",
         ),
     ],
-    ids=["first_in_unit_order", "baseline_branch_reader", "behavioral_response"],
+    ids=["first_in_unit_order", "baseline_branch_reader", "unread_variable"],
 )
 def test_a_refusal_in_a_worker_is_the_serial_loop_s(
     builder, monkeypatch, tmp_path, options, targets, match
@@ -383,15 +383,15 @@ def test_pooled_compilation_adds_no_target_column_to_the_target_frame(
     target_frame, target_rows, _, compilation = _compile(
         builder, monkeypatch, pooling=_pooling(builder, tmp_path / "out", "2")
     )
-    # The pool ran the five base units.
-    assert compilation["target_compilation_workers"]["units"]["base"] == 5
+    # The pool ran the five batches.
+    assert compilation["target_compilation_workers"]["units"] == {"batches": 5}
     assert tuple(target_frame.table("household").columns) == staged_columns
     reform_measures = tuple(spec.measure for spec in POOLED_REFORMS)
     assert len(target_rows.row_names) > len(reform_measures)
     assert target_rows.row_names[-len(reform_measures) :] == reform_measures
 
 
-def test_reform_values_the_cache_holds_run_no_unit(
+def test_reform_values_the_cache_holds_make_no_branch(
     builder, monkeypatch, tmp_path
 ) -> None:
     serial = _outputs(_compile(builder, monkeypatch))
@@ -405,13 +405,18 @@ def test_reform_values_the_cache_holds_run_no_unit(
     assert canonical_result_bytes(from_cache["tables"]) == canonical_result_bytes(
         serial["tables"]
     )
+    log = tmp_path / "log"
+    log.mkdir()
+    monkeypatch.setenv(ENGINE_LOG, str(log))
     hits = _compile(
         builder, monkeypatch, cache_dir=cache, pooling=_pooling(builder, tmp_path, "1")
     )
     assert hits[3]["target_materialization_cache"]["hits"] == 2
     record = hits[3]["target_compilation_workers"]
-    assert record["units"] == {"base": 5, "reform": 0, "reform_unit_batches": 2}
+    assert record["units"] == {"batches": 5}
     assert record["pool"]["units_completed"] == 5
+    (events,) = engine_log(log).values()
+    assert [event["event"] for event in events] == ["system"] + ["engine"] * 5
 
 
 def test_serial_compiles_in_the_build_process(builder, monkeypatch, tmp_path) -> None:
@@ -580,13 +585,14 @@ def test_a_compilation_held_for_free_memory_gives_the_serial_loop_s_bytes(
     record = compiled[3]["target_compilation_workers"]
     assert record["plan"]["worker_peak_bytes"] == 6 * GIB
     pool = record["pool"]
-    assert pool["units_completed"] == 11
+    # One unit per batch, each with both JCT reforms.
+    assert pool["units_completed"] == 5
     assert pool["worker_starts"] == 1
     assert pool["max_live_workers"] == 1
     assert {
         name: pool.get(name)
         for name in ("holds", "units_sent_while_held", "lowest_free_memory_bytes")
-    } == {"holds": 1, "units_sent_while_held": 11, "lowest_free_memory_bytes": GIB}
+    } == {"holds": 1, "units_sent_while_held": 5, "lowest_free_memory_bytes": GIB}
     assert pool.get("held_seconds", 0) > 0
     # The printed plan also names free memory; these are the hold's lines.
     held_lines = [
@@ -763,7 +769,7 @@ def test_targets_with_no_jct_reform_run_only_base_units(
     )
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
     record = compiled[3]["target_compilation_workers"]
-    assert record["units"] == {"base": 5, "reform": 0, "reform_unit_batches": 2}
+    assert record["units"] == {"batches": 5}
     assert record["pool"]["units_completed"] == 5
 
 
@@ -782,12 +788,14 @@ def test_the_build_process_frees_each_result_before_it_takes_the_next(
 
     def watch(result) -> None:
         # A function of its own, so that no name in the pool's loop keeps a
-        # part of the result.
+        # part of the result: the batch's base columns and its reforms'
+        # income tax.
         handed_out.append(weakref.ref(result))
-        for value in result.values:
-            arrays = value.values() if isinstance(value, dict) else (value,)
+        for values in result.values:
             handed_out.extend(
-                weakref.ref(array) for array in arrays if isinstance(array, np.ndarray)
+                weakref.ref(array)
+                for array in values.values()
+                if isinstance(array, np.ndarray)
             )
 
     class InProcessPool:
@@ -830,16 +838,15 @@ def test_the_build_process_frees_each_result_before_it_takes_the_next(
     monkeypatch.setattr(builder, "WorkerPool", InProcessPool)
     compiled = _compile(builder, monkeypatch, pooling=_pooling(builder, tmp_path, "1"))
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
-    # Five base units, then three units of each of two reforms.
-    assert alive_when_asked == [0] * 11
+    # One unit per batch.
+    assert alive_when_asked == [0] * 5
 
 
 def test_one_batch_of_every_household_matches_the_serial_loop(
     builder, monkeypatch, tmp_path
 ) -> None:
-    """With no batch size, one base unit compiles every household (from the
-    base frame itself, as the serial loop does) and one unit compiles each
-    reform."""
+    """With no batch size, one unit compiles every household (from the base
+    frame itself, as the serial loop does), its reforms included."""
 
     serial = _outputs(_compile(builder, monkeypatch, batch_size=None))
     compiled = _compile(
@@ -850,8 +857,8 @@ def test_one_batch_of_every_household_matches_the_serial_loop(
     )
     assert canonical_result_bytes(_outputs(compiled)) == canonical_result_bytes(serial)
     record = compiled[3]["target_compilation_workers"]
-    assert record["units"] == {"base": 1, "reform": 2, "reform_unit_batches": 2}
-    assert record["pool"]["units_completed"] == 3
+    assert record["units"] == {"batches": 1}
+    assert record["pool"]["units_completed"] == 1
     # The compilation made the parent directory for its batch files, and
     # removed it with them.
     assert not (tmp_path / builder.US_TARGET_COMPILATION_BATCH_DIRECTORY).exists()
