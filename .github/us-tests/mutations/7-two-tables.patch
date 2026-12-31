@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py::test_one_run_uses_one_table
+# rule: one run may read two tables
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/heating_cost.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/heating_cost.py
+@@ -112,8 +112,6 @@
+             f"Missing state or national heating cost rows: {missing.tolist()}"
+         )
+     # One run draws, checks and records with one table.
+-    if _FIRST_READ.setdefault(path, digest) != digest:
+-        raise ValueError("Heating cost table changed while the program ran")
+     table.attrs["csv_sha256"] = digest
+     return table
+ 

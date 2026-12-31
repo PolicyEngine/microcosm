@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py::test_later_local_steps_refuse_a_run_from_another_table
+# rule: later steps skip the run's table check
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7840,7 +7840,6 @@
+                 "--stage materialize first."
+             )
+         return {}
+-    heating_cost.require_mode(identity, getattr(args, "heating_cost", "off"))
+     # microcosm#1661: before hashing the staging file or any later work.
+     county_surface.refuse_dropped_soi_rows(identity)
+     # microcosm#1731: older code gave no scored-only roles, so its district

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py::test_a_run_keeps_the_table_its_staging_file_was_drawn_from
+# rule: the run records the table on disk at its end
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7761,9 +7761,7 @@
+             {
+                 "staging_h5": str(Path(args.staging_h5).resolve()),
+                 # The table that the staging file was drawn from.
+-                **heating_cost.recorded(
+-                    staging_summary, getattr(args, "heating_cost", "off")
+-                ),
++                **heating_cost.input_list(getattr(args, "heating_cost", "off")),
+                 "feed": str(Path(args.feed).resolve()),
+                 "feed_sha256": _sha256(county_surface.feed_path(args.feed)),
+                 "staging_sha256": staging_sha,

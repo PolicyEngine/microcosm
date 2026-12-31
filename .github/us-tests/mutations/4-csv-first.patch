@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py::test_no_mixed_pair_stands_while_the_tool_replaces_one
+# rule: the old JSON stays while the new CSV comes
+--- a/tools/build_us_heating_cost_reference.py
++++ b/tools/build_us_heating_cost_reference.py
+@@ -15,7 +15,7 @@
+ def build(path, out=cost.REFERENCE, chunksize=100_000, check=None):
+     """Write the pair and return what ``check`` read from it before it replaced ``out``."""
+     named = out.with_suffix(".json")
+-    old = {p: p.with_name(p.name + ".previous") for p in (named, out)}
++    old = {p: p.with_name(p.name + ".previous") for p in (out, named)}
+     for kept in old.values():
+         if kept.exists():
+             raise ValueError(f"Look at {kept.name} and remove it first")

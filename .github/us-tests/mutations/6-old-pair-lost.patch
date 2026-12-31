@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_heating_cost.py::test_an_interrupted_replacement_keeps_the_old_pair
+# rule: an interrupted replacement loses the old pair
+--- a/tools/build_us_heating_cost_reference.py
++++ b/tools/build_us_heating_cost_reference.py
+@@ -62,7 +62,7 @@
+                 if path not in old:
+                     path.unlink(missing_ok=True)
+                 elif old[path].exists():
+-                    old[path].replace(path)
++                    old[path].unlink()
+             raise
+         for kept in old.values():
+             kept.unlink()
