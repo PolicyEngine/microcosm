@@ -60,6 +60,7 @@ import json
 import math
 import numbers
 import os
+import warnings
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
@@ -539,19 +540,21 @@ def _fit_gate_classifier(
     (:func:`_make_gate`).
     """
     held = _gate_validation(labels, weights, seed, groups)
-    if held is None:
-        return _make_gate(seed, len(labels), stop_early=False).fit(
-            features, labels, sample_weight=weights
+    # The library's threads change the process's warning filters (_fit_forest).
+    with warnings.catch_warnings():
+        if held is None:
+            return _make_gate(seed, len(labels), stop_early=False).fit(
+                features, labels, sample_weight=weights
+            )
+        fitted = ~held
+        return _make_gate(seed, int(fitted.sum())).fit(
+            features[fitted],
+            labels[fitted],
+            sample_weight=None if weights is None else weights[fitted],
+            X_val=features[held],
+            y_val=labels[held],
+            sample_weight_val=None if weights is None else weights[held],
         )
-    fitted = ~held
-    return _make_gate(seed, int(fitted.sum())).fit(
-        features[fitted],
-        labels[fitted],
-        sample_weight=None if weights is None else weights[fitted],
-        X_val=features[held],
-        y_val=labels[held],
-        sample_weight_val=None if weights is None else weights[held],
-    )
 
 
 def _log_proba(proba: np.ndarray) -> np.ndarray:
@@ -1505,23 +1508,25 @@ class _Forest:
                 predictions = np.full((stop - start, len(grid)), only_value)
             consume(positions, predictions)
 
-        if workers <= 1 or len(bounds) <= 1:
-            for bound in bounds:
-                _predict_chunk(bound)
-            return
+        # The library's threads change the process's warning filters (_fit_forest).
+        with warnings.catch_warnings():
+            if workers <= 1 or len(bounds) <= 1:
+                for bound in bounds:
+                    _predict_chunk(bound)
+                return
 
-        # Force the forest's own ``apply`` to run serially inside each worker:
-        # the outer pool already saturates the cores, so leaving it at the fit's
-        # ``n_jobs=-1`` would fan a thread pool under every worker and thrash.
-        # This synchronous pass owns the model, so the swap-and-restore is safe.
-        saved_n_jobs = self.model.n_jobs
-        self.model.n_jobs = 1
-        try:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                for _ in pool.map(_predict_chunk, bounds):
-                    pass
-        finally:
-            self.model.n_jobs = saved_n_jobs
+            # Force the forest's own ``apply`` to run serially inside each worker:
+            # the outer pool already saturates the cores, so leaving it at the fit's
+            # ``n_jobs=-1`` would fan a thread pool under every worker and thrash.
+            # This synchronous pass owns the model, so the swap-and-restore is safe.
+            saved_n_jobs = self.model.n_jobs
+            self.model.n_jobs = 1
+            try:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    for _ in pool.map(_predict_chunk, bounds):
+                        pass
+            finally:
+                self.model.n_jobs = saved_n_jobs
 
 
 #: Fine symmetric quantile grid used to read per-row draws. The interior is an
@@ -1548,10 +1553,11 @@ _QUANTILE_GRID = np.concatenate(
 #: how few workers split how many rows.
 _PREDICT_CHUNK_ROWS = 10_000
 
-#: How many leading fitted columns the draw sorts its query rows by. The sort
-#: runs on one thread before the draw's threads start, and ``np.lexsort`` makes
-#: one pass over every row per key column, so each further key column adds
-#: elapsed time that the draw's threads cannot share. At the US base build's
+#: How many leading fitted columns the grid prediction sorts its query rows by,
+#: for a draw and for ``quantile_positions`` alike. The sort runs on one thread
+#: before the prediction threads start, and ``np.lexsort`` runs one stable sort
+#: of the rows per key column, so each further key column adds elapsed time that
+#: the prediction threads cannot share. At the US base build's
 #: size (421,119 rows, 32 trees), a key of every column made a draw with 55
 #: columns take longer in elapsed time than no sort, while the first 4 columns
 #: made it faster with 7, 30 and 55 columns (microcosm#2453).
@@ -1761,7 +1767,11 @@ def _fit_forest(
         # regardless of worker count.
         n_jobs=_fit_n_jobs(),
     )
-    model.fit(x_fit, y_fit)
+    # Each thread the library starts saves, empties and restores the one list of
+    # warning filters the process has, and overlapping threads can restore it
+    # wrongly. Leaving this block puts the caller's own list back.
+    with warnings.catch_warnings():
+        model.fit(x_fit, y_fit)
     return _Forest(model=model, columns=columns)
 
 

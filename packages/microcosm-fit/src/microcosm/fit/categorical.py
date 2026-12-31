@@ -29,6 +29,7 @@ one.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -283,7 +284,11 @@ class CategoricalClassifier:
             max_iter=settings.max_iter,
             random_state=random_state,
         )
-        return model.fit(features.boosted_matrix(table), y, sample_weight=w)
+        matrix = features.boosted_matrix(table)
+        # scikit-learn's threads change the process's warning filters
+        # (microcosm.fit.qrf._fit_forest).
+        with warnings.catch_warnings():
+            return model.fit(matrix, y, sample_weight=w)
 
 
 @dataclass

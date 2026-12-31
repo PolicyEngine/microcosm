@@ -46,6 +46,7 @@ reads a row.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -508,11 +509,14 @@ def fit_housing_model(
     for column in HOUSING_CATEGORICAL_COLUMNS:
         features = model._features(predictors, observed)
         classifier = HistGradientBoostingClassifier(random_state=seed)
-        classifier.fit(
-            features.to_numpy(dtype=float),
-            targets[column].astype(str).to_numpy(),
-            sample_weight=weights,
-        )
+        # scikit-learn's threads change the process's warning filters
+        # (microcosm.fit.qrf._fit_forest).
+        with warnings.catch_warnings():
+            classifier.fit(
+                features.to_numpy(dtype=float),
+                targets[column].astype(str).to_numpy(),
+                sample_weight=weights,
+            )
         model.classifiers[column] = classifier
         observed[column] = targets[column].astype(str)
     features = model._features(predictors, observed)
