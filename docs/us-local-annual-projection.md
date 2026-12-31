@@ -95,7 +95,9 @@ Static aging changes two things, as on the national line
   calibration target, not an identity: a cell's projected count can miss it,
   within the calibration's fit and the weight cap below.
 - **Monetary amounts.** Each independent column uses the same national
-  factors in every county. As in the [national build](us-annual-static-aging.md),
+  factors in every county. The national line pools the four Social Security
+  payments, and the local line gives each its own factor.
+  As in the [national build](us-annual-static-aging.md),
   a listed part uses its whole's factor for the part's sign when both
   columns are present and the whole is nonzero on at least one person with
   nonzero weight. This keeps each person's share for same-sign amounts
