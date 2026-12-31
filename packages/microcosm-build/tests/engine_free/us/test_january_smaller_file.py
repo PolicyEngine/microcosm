@@ -271,6 +271,7 @@ pgrep() { return 1; }
         ),
     )
     (m.root / "reference/input_mass_reference.json").touch()
+    (m.root / "route_a.log").touch()
     return m
 
 
@@ -748,6 +749,7 @@ def test_later_step_keeps_the_counted_file(app, fault):
 
 def test_restart_before_the_first_log_line(app):
     assert app.main(["check"]) == 0
+    (app.root / "route_a.log").unlink()
     (app.HERE / app.STOP).write_text("exit(2)")
     (app.HERE / "exit").write_text("64")
     for _ in range(2):
@@ -964,7 +966,7 @@ def test_two_terminals_and_ctrl_c(app):
 def test_detached_certification(app, capsys):
     counted(app)
     sup = app.run / "certify-sup"
-    dump(sup / "COMMAND.json", {})
+    dump(sup / "COMMAND.json", dict(started_at_unix=time.time()))
     # The supervisor exits immediately, leaving a separate session behind.
     supervisor = """
 import subprocess
@@ -978,11 +980,22 @@ print(child.pid)
         (app.HERE / app.STOP).write_text("""
 import json, os, signal, sys
 from pathlib import Path
-sup = next(Path(sys.argv[1]).glob('*/certify-sup'))
+root = Path(sys.argv[1])
+if not (root / 'route_a.log').is_file():
+    sys.exit(2)
+sup = next(root.glob('*/certify-sup'))
 pid = json.loads((sup / 'PID.json').read_text())['pid']
+if not json.loads((sup / 'COMMAND.json').read_text())['started_at_unix']:
+    sys.exit(0)
 os.kill(pid, signal.SIGTERM)
 Path('stopped').touch()
 """)
+        # The driver has to find the first certification gone.
+        with app.JANUARY.open("a") as settings:
+            settings.write(
+                f"[[ $MODE != run ]] || ! kill -0 {pid} 2>/dev/null || touch both\n"
+            )
+        change(app.MEMORY, settings={})
         assert app.main(["certify"]) == 1
         advice = capsys.readouterr().out.splitlines()[-1]
         os.kill(pid, 0)
@@ -991,7 +1004,9 @@ Path('stopped').touch()
         exits = app.read(app.MEMORY)["history"][-1]["exits"]
         assert (app.HERE / "stopped").exists()
         assert exits.index(["Stop helper", 0]) < exits.index(["Certification", 1])
-        assert "run stop" in advice
+        assert not list(app.HERE.rglob("both"))
+        assert advice.startswith("STOP: Certification was started before")
+        assert advice.endswith(app.command_line("stop"))
     finally:
         try:
             os.kill(pid, signal.SIGTERM)
@@ -1085,7 +1100,7 @@ def test_wait_option(app, capsys, busy):
 def test_restart_message(app, capsys, command):
     assert app.main(["check"]) == 0
     if command == "check":
-        change(app.MEMORY, started=True)
+        change(app.MEMORY, started=True, resume=True)
     else:
         (app.HERE / "exit").write_text("130")
     assert app.main([command]) == 1
@@ -1093,6 +1108,122 @@ def test_restart_message(app, capsys, command):
     assert line.startswith("STOP: Build")
     assert "send us" in line and "start nothing" not in line
     assert line.endswith(app.command_line("build"))
+
+
+def test_lock_without_its_pid(app, monkeypatch):
+    lock = app.root / ".route_a.lock"
+    lock.mkdir()
+    waits = []
+    monkeypatch.setattr(time, "sleep", waits.append)
+    app.idle(app.root)
+    assert not lock.exists() and waits == [2]
+    # A driver that has just started writes its number during the wait.
+    lock.mkdir()
+    other = app.HERE / "number"
+    lock_folder, app_root = lock, app.root
+
+    def start(seconds):
+        lock_folder.rmdir()
+        lock_driver(app)
+        shutil.copy(app_root / ".route_a.lock/pid", other)
+
+    monkeypatch.setattr(time, "sleep", start)
+    with pytest.raises(app.BusyError):
+        app.idle(app.root)
+    assert (lock / "pid").read_text() == other.read_text()
+    (lock / "pid").rename(lock / "unknown")
+    monkeypatch.setattr(time, "sleep", waits.append)
+    with pytest.raises(app.StopError, match="no owner"):
+        app.idle(app.root)
+    assert (lock / "unknown").is_file()
+
+
+def test_check_after_a_failed_build(app, capsys):
+    assert app.main(["check"]) == 0
+    for code, resume in ((1, False), (130, True), (3, False)):
+        (app.HERE / "exit").write_text(str(code))
+        assert app.main(["build"]) == 1
+        capsys.readouterr()
+        assert app.main(["check"]) == 1
+        line = capsys.readouterr().out.splitlines()[-1]
+        assert line.endswith(app.command_line("build")) == resume
+        assert ("start nothing" in line) != resume
+
+
+@pytest.mark.parametrize("fault", ["attempts", "offline", "manifests"])
+def test_a_certification_runs_on_when_no_new_one_can_start(app, fault):
+    counted(app)
+    change(app.MEMORY, attempts=1 + (fault == "attempts"))
+    dump(app.run / "certify-sup/COMMAND.json", {})
+    if fault == "offline":
+        (app.HERE / "current").unlink()
+    elif fault == "manifests":
+        fail_after_scoring(app)
+        (app.run / "certify-sup/RESULT.json").unlink()
+    assert app.main(["certify", "--again-after-we-wrote"]) == 1
+    assert not (app.HERE / "stopped").exists()
+    assert not (app.HERE / "starts").exists()
+
+
+def test_missing_helper(app):
+    for name in (app.LOGIN, app.STOP):
+        text = (app.HERE / name).read_text()
+        (app.HERE / name).unlink()
+        assert app.main(["check"]) == 1
+        assert f"{name} is missing" in app.REPORT.read_text().splitlines()[-1]
+        (app.HERE / name).write_text(text)
+    counted(app)
+    change(app.MEMORY, attempts=1)
+    (app.HERE / app.STOP).unlink()
+    assert app.main(["certify", "--again-after-we-wrote"]) == 1
+    assert "stop_step.py is missing" in app.REPORT.read_text()
+    (app.HERE / app.STOP).write_text("exit(2)")
+    assert app.main(["certify", "--again-after-we-wrote"]) == 1
+    assert "Stop helper exited 2" in app.REPORT.read_text()
+    assert not (app.HERE / "starts").exists()
+
+
+@pytest.mark.parametrize("where", ["stop_step.py", "_count"])
+def test_second_interrupt(app, monkeypatch, capsys, where):
+    assert app.main(["check"]) == 0
+    sample(app.HERE, [6])
+    if where != "_count":
+        (app.HERE / "exit").write_text("130")
+    original, shown = subprocess.run, []
+
+    def interrupt(args, **kwargs):
+        if where in [Path(arg).name for arg in args[-2:]]:
+            shown.append(capsys.readouterr().out)
+            raise KeyboardInterrupt
+        return original(args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", interrupt)
+        assert app.main(["build"]) == 1
+    line = capsys.readouterr().out.splitlines()[-1]
+    assert line.startswith("STOP: Build interrupted.")
+    assert line.endswith(app.command_line("build"))
+    assert ("can take two minutes" in shown[0]) == (where != "_count")
+    assert app.main(["check"]) == 1
+    assert capsys.readouterr().out.splitlines()[-1].endswith(app.command_line("build"))
+
+
+def test_stop_clears_a_number_used_again(app):
+    assert app.main(["check"]) == 0
+    pid = app.root / ".route_a.lock/pid"
+    pid.parent.mkdir()
+    pid.write_text(str(os.getpid()))
+    assert app.main(["stop"]) == 0
+    assert not pid.parent.exists()
+    lock_driver(app)
+    assert app.main(["stop"]) == 0
+    assert pid.is_file()
+
+
+def test_login_warning(app):
+    path = app.HERE / app.LOGIN
+    path.write_text("print('a warning first')\n" + path.read_text())
+    assert app.main(["check"]) == 0
 
 
 @pytest.mark.parametrize("status", [0, 1, 2])
@@ -1103,6 +1234,7 @@ def test_stop_advice(app, capsys, status):
     lines = capsys.readouterr().out.splitlines()
     assert lines[-2] == advice
     assert lines[-1].startswith("STOP:" if status else "DONE:")
+    assert ("do what the line above says" in lines[-1]) == (status == 1)
     assert advice not in app.REPORT.read_text() + app.MEMORY.read_text()
 
 

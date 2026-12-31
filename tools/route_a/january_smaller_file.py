@@ -47,7 +47,15 @@ class StopError(Exception):
 
 
 class RestartBuildError(StopError):
-    """An interrupted build can be resumed once its steps have stopped."""
+    """An interrupted build can simply be started again."""
+
+
+class StartedError(StopError):
+    """A certification can still run although its window was closed."""
+
+
+class HelperError(StopError):
+    """The line that a helper printed says what to do."""
 
 
 class BusyError(Exception):
@@ -198,6 +206,14 @@ def count(root, state):
 
 def idle(root):
     pid = root / ".route_a.lock/pid"
+    if pid.parent.exists() and not pid.exists():
+        # A closing window can end the driver after it removed its pid file and
+        # before it removed the folder. A new driver writes the file at once.
+        time.sleep(2)
+        try:
+            pid.parent.rmdir()  # Removes nothing but an empty folder.
+        except OSError:
+            pass
     require(not pid.parent.exists() or pid.is_file(), "The driver lock has no owner")
     if pid.exists():
         number = int(pid.read_text())
@@ -442,6 +458,8 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         state = self.state
         state["checked"] = False
         self.save()
+        for name in (LOGIN, STOP):
+            require((HERE / name).is_file(), f"{name} is missing")
         self.checkout()
         self.locate()
         self.step = "Full build receipt"
@@ -476,10 +494,16 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
             str(p): digest(p) for p in self.sources | {OVERLAY, overlay}
         }
         state["reference"] = self.references()
-        login = self.call(
-            "Login", ["python3", "-I", HERE / LOGIN, JANUARY], cwd=HERE, show=True
+        try:
+            login = self.call(
+                "Login", ["python3", "-I", HERE / LOGIN, JANUARY], cwd=HERE, show=True
+            )
+        except StopError as error:
+            raise HelperError(str(error)) from None
+        require(
+            any(line.startswith("READY:") for line in login.splitlines()),
+            "Login is not ready",
         )
-        require(login.startswith("READY:"), "Login is not ready")
         self.step = "Disk space"
         require(
             shutil.disk_usage(self.root).free >= 100_000_000_000,
@@ -559,6 +583,15 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
 
     def stop(self, asked=False):
         self.step = "Stop helper"
+        # The driver writes its log before it starts a step.
+        if not (self.root / "route_a.log").is_file():
+            require(not asked, "There is no run folder")
+            return None
+        require((HERE / STOP).is_file(), f"{STOP} is missing")
+        print(
+            "Looking for a step that still runs. Ending one can take two minutes.",
+            flush=True,
+        )
         result = subprocess.run(
             ["python3", "-I", HERE / STOP, self.root],
             cwd=HERE,
@@ -572,10 +605,9 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
             print(result.stdout.rstrip("\n"))
         rc = result.returncode
         self.event["exits"].append([self.step, rc])
-        require(rc != 1, "A step is still running")
-        require(rc != 2 or not asked, "There is no run folder")
-        # A start that ended before its first log line left nothing to stop.
-        require(rc in (0, 2), f"Stop helper exited {rc}")
+        if rc == 1:
+            raise HelperError("A step is still running")
+        require(rc == 0, f"Stop helper exited {rc}")
         return f"No step is running, please send us {REPORT}"
 
     def driver(self, certify):
@@ -610,6 +642,7 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
     def build(self):
         state = self.state
         require(not state.get("attempts"), "Certification has already started")
+        state["resume"] = True  # Unless main() sees this start fail.
         if not state.get("finished"):
             if state.get("started"):
                 self.stop()
@@ -685,13 +718,12 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
             )
         ):
             started = max(started, 1)
-        if started and not late and again and not state.get("certified"):
-            # The supervisor can exit while its detached child is still scoring.
-            self.stop()
-            idle(self.root)
-            late = scored(run)
-        if not late and not (self.root / "ROUTE_A_BUILT.json").exists():
+        self.step = "Earlier certification"
+        if not late:
             manifests(folder, state["digest"])
+        if started and not again:
+            raise StartedError(STARTED)
+        require(started < 2 or late, "The extra attempt was used")
         self.step = "Counted files"
         dataset(self.root, state, late)
         require(
@@ -699,17 +731,13 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
             "Missing release input key",
         )
         self.references()
-        self.step = "Earlier certification"
-        if not late:
-            manifests(folder, state["digest"])
-        if started and not late and not again:
-            raise StopError(
-                "Certification already started, run stop, write to us and wait for our reply"
-            )
-        require(started < 2 or late, "The extra attempt was used")
-        require(
-            not started or again, "Certification already started, wait for our reply"
-        )
+        if started:
+            # The supervisor can be gone while its step goes on. End the step
+            # only here, where nothing else can prevent the new start.
+            self.stop()
+            self.step = "Earlier certification"
+            if not scored(run):
+                manifests(folder, state["digest"])
         idle(self.root)
         state["attempts"] = started + 1
         try:
@@ -754,6 +782,10 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
                     # A failed settings check can leave only our own evidence.
                     self.root = None
             if command == "stop":
+                try:
+                    idle(self.root)  # The helper trusts a number used again.
+                except BusyError:
+                    pass  # The helper says what to do.
                 return self.stop(asked=True)
             self.step = "Archive"
             if not MEMORY.exists() or not REPORT.exists():
@@ -804,13 +836,26 @@ def reason(error, step):
     return f"{step} failed ({type(error).__name__})"
 
 
-def finish(code, message, restart=False):
+STARTED = "Certification was started before, wait for our reply"
+
+
+def finish(code, message, error=None):
     if code == 75:
         print(f"WAIT: Another start is running, try later with {message}")
-    elif restart:
+    elif isinstance(error, RestartBuildError):
         print(
             f"STOP: {message}. Please send us {REPORT}. To resume, run "
             + command_line("build")
+        )
+    elif isinstance(error, StartedError):
+        print(
+            f"STOP: {message}. Please send us {REPORT}. Before that, run "
+            + command_line("stop")
+        )
+    elif isinstance(error, HelperError):
+        print(
+            f"STOP: {message}. Please do what the line above says. "
+            f"If that doesn't help, send us {REPORT}"
         )
     elif code:
         print(f"STOP: {message}, start nothing and send us {REPORT}")
@@ -847,26 +892,33 @@ def main(args):
             if state.get("certified"):
                 return finish(0, next_step("pack"))
             if state.get("attempts"):
-                return finish(1, "Certification has already started")
+                return finish(1, STARTED, StartedError())
             if state.get("go"):
                 return finish(0, next_step("certify"))
+            if state.get("resume"):
+                return finish(1, "Build unfinished", RestartBuildError())
             if not state.get("finished"):
-                return finish(1, "Build unfinished", restart=True)
+                return finish(1, "The build stopped with an error")
             return finish(1, "The build has no passing count")
         run = Run(state, command)
-        restart = False
+        error = None
         try:
             message = run.execute(command, again)
             code = 0
         except BusyError:
             code, message = 75, command_line(*args)
-        except (Exception, KeyboardInterrupt) as error:
-            restart = isinstance(error, RestartBuildError)
+        except (Exception, KeyboardInterrupt) as caught:
+            error = caught
+            if command == "build" and isinstance(caught, KeyboardInterrupt):
+                error = RestartBuildError("Build interrupted")
             code, message = 1, reason(error, run.step)
+        if command == "build":
+            # A later check repeats the advice of this start.
+            state["resume"] = code == 75 or isinstance(error, RestartBuildError)
         run.event.update(end=time.time(), exit=code, result=message)
         if owner:
             run.save()
-        return finish(code, message, restart=restart)
+        return finish(code, message, error)
 
 
 if __name__ == "__main__":
