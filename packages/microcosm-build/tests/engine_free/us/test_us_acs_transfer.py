@@ -4899,6 +4899,7 @@ def test_the_early_gap_fill_asks_for_nothing_the_tax_file_step_makes():
     """Its donor is the survey half before that step, so a predictor with a
     part from the step would stop every stacked pool build."""
     from microcosm.build.us_runtime.stacked_spine import (
+        CANONICAL_STACKED_GAP_FILL_SURFACE,
         CANONICAL_STACKED_POST_PUF_PUF_PRODUCER_SURFACE,
     )
 
@@ -4921,6 +4922,11 @@ def test_the_early_gap_fill_asks_for_nothing_the_tax_file_step_makes():
     assert set(acs_transfer_module.ACS_EARLY_GAP_FILL_COMBINED_PREDICTORS) == {
         feature for feature, targets in later.items() if not targets
     }
+    early_person_targets = set().union(
+        *CANONICAL_STACKED_GAP_FILL_SURFACE["person"].values()
+    )
+    for feature in acs_transfer_module.ACS_EARLY_GAP_FILL_COMBINED_PREDICTORS:
+        assert set(parts[feature]) <= early_person_targets
 
 
 def test_complete_predictors_preserve_draws_and_bank_identity(tmp_path, monkeypatch):
