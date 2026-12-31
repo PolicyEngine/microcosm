@@ -1183,10 +1183,15 @@ def _write_index(
             "stop": index.stop,
             "step": index.step,
         }
+    # The series keeps the index's dtype: without it, pandas' string inference
+    # gives strings of an ``object`` index the ``str`` dtype, and the index
+    # read back would not match the dtype recorded above.
     return {
         **base,
         "kind": "values",
-        "series": _write_series(writer, prefix, pd.Series(index.array, copy=False)),
+        "series": _write_series(
+            writer, prefix, pd.Series(index.array, dtype=index.dtype, copy=False)
+        ),
     }
 
 
