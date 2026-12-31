@@ -819,6 +819,23 @@ def _arguments(person):
     return person, person["weight_before"], person["weight_after"]
 
 
+def test_income_unemployment_withholds_breakdowns(capsys):
+    from test_support.microcosm_build import be_self_employment_on as on
+    from tools import build_be_transport_graph as builder
+
+    person = _who(_people())
+    person[builder.SIDE_WORK_FLAG] = False
+    for column in (builder.NET_INCOME, builder.NET_CONTRIBUTION, builder.GROSS_INCOME):
+        person[column] = 0.0
+    for private in (False, True):
+        found = report.unemployment_report(
+            *_arguments(person), state="income", internal=private
+        )
+        assert found["state"] == "income" and found["marks"]
+        on.assert_income_disclosure(found)
+    assert not capsys.readouterr().out
+
+
 def test_main_worker_payment_is_refused():
     person = _who(_people())
     marks = _report(person)["marks"]

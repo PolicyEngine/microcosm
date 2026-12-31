@@ -590,6 +590,25 @@ def test_both_y_prices():
     )
 
 
+def test_component_means_use_their_own_weights_and_include_zeros(finished):
+    person, weights = finished
+    marks = report.self_employment_report(person, weights, state="income")["marks"]
+    for name in ("positive", "other"):
+        assert all(marks["classes"][name])
+        assert marks["mean_main_by_component"][name]["status"] == "reported"
+    # Same unweighted mean, opposite weighted deviations. Non-workers are excluded.
+    result = report._component_means(
+        np.array([1, 1, 2, 2, 0]),
+        np.array([0, 70000, 0, 70000, 0]),
+        np.array([3, 1, 1, 3, 100]),
+    )
+    assert result["positive"]["relative_to_main_aim"] == "below"
+    assert result["other"]["relative_to_main_aim"] == "above"
+    assert (
+        report._component_means(np.array([1]), np.zeros(1), np.ones(1))["other"] is None
+    )
+
+
 def test_opposite_class_errors_do_not_cancel():
     keys = np.arange(1, 1001)
     weights = np.ones(1000)
@@ -606,8 +625,53 @@ def test_opposite_class_errors_do_not_cancel():
     )
 
 
+@pytest.mark.parametrize("tax", [b.WORK_TAX, b.TOTAL_TAX])
+def test_order_totals_use_weighted_final_rules_by_person(tax):
+    person = pd.DataFrame(
+        {
+            "person_id": [1, 2],
+            b.SELF_EMPLOYED: [2, 2],
+            b.WORK_TAX: [0, 0],
+            tax: [-1, 2],
+        }
+    )
+    # Equal unweighted totals, opposite weighted changes. Tax can be signed.
+    changed = person.assign(**{b.SELF_EMPLOYED: [3, 1], tax: [-2, 3]}).iloc[::-1]
+    names = ["random", "nonpositive_below", "nonpositive_above", *report.STREAMS]
+    tables = dict.fromkeys(names, changed)
+    tables.update({"random" + tag: person for tag in report.STREAMS})
+    results = report.income_order_comparisons(person, [1, 3], iter(tables.items()))
+    assert len(results) == 43
+    for name in names:
+        assert results[name] == {
+            "status": "reported",
+            "contributions": "below",
+            "income_tax": "above",
+        }
+    for tag in report.STREAMS:
+        assert results["random" + tag]["income_tax"] == "equal"
+    with pytest.raises(ValueError, match="same people"):
+        report.income_order_comparisons(person, [1, 3], {"random": changed.iloc[:1]})
+    with pytest.raises(ValueError, match="Missing"):
+        report.income_order_comparisons(person, [1, 3], {"random": changed})
+
+
+def test_order_totals_require_rule_tables(finished):
+    person, weights = finished
+    result = report.self_employment_report(person, weights, state="income")
+    assert "be.self.contribution" in result["order_totals"]["graph"]
+    runs = dict.fromkeys((*report.FIXED_ORDERS, *report.STREAMS), person)
+    result = report.self_employment_report(person, weights, state="income", reruns=runs)
+    assert len(result["order_totals"]) == 23
+    assert result["order_totals"][":y20"]["income_tax"] == "equal"
+
+
 @pytest.fixture(scope="module")
 def finished(rule_documents):
+    return _finished(rule_documents)
+
+
+def _finished(rule_documents, variant=None):
     people = workers(100, 100)
     people.loc[200, b.PROFIT_CENTS[0]] = -1
     people.loc[0, "age"] = 70
@@ -618,9 +682,11 @@ def finished(rule_documents):
     engine.run_node(b.income_order_node(), tables, {})
     table = tables["person"]
     table[b.MAIN_MAP] = report._map(
-        table[b.MAIN_ORDER], weights, "main", table[b.MAIN_COMPONENT]
+        table[b.MAIN_ORDER], weights, "main", table[b.MAIN_COMPONENT], variant=variant
     )
-    table[b.SIDE_MAP] = report._map(table[b.SIDE_ORDER], weights, "side")
+    table[b.SIDE_MAP] = report._map(
+        table[b.SIDE_ORDER], weights, "side", variant=variant
+    )
     engine.run_node(b.net_income_node(), tables, {})
     table = tables["person"]
     cases = [
@@ -647,11 +713,140 @@ def finished(rule_documents):
     return result, weights
 
 
+def test_map_alternatives_keep_the_published_classes_and_use_packaged_bounds():
+    documents = b.read(b.SELF_BANDS_NAME)["activities"]
+    for activity, pairs in (("main", [(2, 0.5)]), ("side", [(2, 0.5), (4, 1 / 3)])):
+        bands, tail = report._distribution(activity)
+        even, same_tail = report._distribution(activity, "even")
+        assert same_tail == tail
+        for i, cut in pairs:
+            total = bands[i]["share"] + bands[i + 1]["share"]
+            assert even[i]["share"] == pytest.approx(total * cut)
+            assert even[i + 1]["share"] == pytest.approx(total * (1 - cut))
+        bounds = documents[activity]["tail"]["estimator"]["bracket"]
+        for variant, alpha in zip(("tail_lower", "tail_upper"), bounds, strict=True):
+            unchanged, changed = report._distribution(activity, variant)
+            assert unchanged == bands
+            assert changed["alpha"] == float(alpha)
+        known, unknown = (int(gen.SELF_PEOPLE[activity][k]) for k in ("all", "unknown"))
+        for variant, position in (("unknown_low", 0), ("unknown_high", -1)):
+            changed, same_tail = report._distribution(activity, variant)
+            assert same_tail == tail
+            expected = (bands[position]["share"] * known + unknown) / (known + unknown)
+            assert changed[position]["share"] == pytest.approx(expected)
+            assert sum(row["share"] for row in changed) == pytest.approx(1)
+
+
+def test_map_comparisons_repeat_marks_without_changing_the_named_map(
+    finished, rule_documents
+):
+    person, weights = finished
+    other, _ = _finished(rule_documents, "even")
+    result = report.self_employment_report(
+        person, weights, state="income", map_reruns={"even": other}
+    )
+    maps = result["map_comparisons"]
+    assert set(maps) == {
+        "even",
+        "tail_lower",
+        "tail_upper",
+        "unknown_low",
+        "unknown_high",
+    }
+    assert maps["even"]["marks"]["contributions"] is False
+    assert maps["even"]["marks"]["tariffs"] is True
+    assert all(result["marks"]["classes"]["positive"])
+    assert not all(maps["even"]["marks"]["classes"]["positive"])
+    for name, comparison in maps.items():
+        assert comparison["marks"].keys() == result["marks"].keys()
+        assert comparison["controls"]["named"]["rule"]["Y"] == comparison["marks"]["Y"]
+        assert len(comparison["controls"]["streams"]) == 20
+        if name != "even":
+            assert comparison["marks"]["contributions"] is None
+            assert "rerun" in comparison["rules"]
+    for name, direction in (("unknown_low", "below"), ("unknown_high", "above")):
+        assert set(maps[name]["means_relative_to_named"].values()) == {direction}
+    assert maps["tail_lower"]["means_relative_to_named"]["main"] == "above"
+    assert maps["tail_upper"]["means_relative_to_named"]["main"] == "below"
+    with pytest.raises(ValueError, match="weighted ranks"):
+        report.self_employment_report(
+            person, weights, state="income", map_reruns={"even": person}
+        )
+
+
+def test_side_reference_distinguishes_the_survey_and_register(finished):
+    person, weights = finished
+    result = report.self_employment_report(person, weights, state="income")
+    rows = result["comparisons"]
+    missing = rows["side_people_by_age"]
+    assert missing["status"] == "missing reference"
+    assert "by age group" in missing["missing"] and "lfsa_e2gps" in missing["missing"]
+    survey = rows["Eurostat, second job at ages 15 to 64"]
+    assert survey["status"] == "reported"
+    assert survey["at_least_published"] == work.WITHHELD
+    assert survey["published"] != rows["INASTI, side activity"]["published"]
+    assert "INASTI, activity after pension age" in rows
+    notes = " ".join(result["notes"])
+    assert "side work rests on US records" in notes
+    assert "Survey counts of main self-employment are inputs" in notes
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_income_report_states_the_map_assumptions(finished, private):
+    person, weights = finished
+    notes = report.self_employment_report(
+        person, weights, state="income", internal=private
+    )["notes"]
+    text = " ".join(notes).lower()
+    for phrase in (
+        "real incomes have stayed unchanged since 2022",
+        "shape inside the bands comes from the older actuarial study",
+        "unknown incomes are assumed to follow the same distribution as known incomes",
+        "count losses as zero",
+        "upper tails are estimated separately",
+    ):
+        assert phrase in text
+
+
+def test_unknown_high_can_exhaust_the_loss_band(finished):
+    person, weights = finished
+    person = person.copy()
+    person.loc[200:224, b.PROFIT_CENTS[0]] = -1
+    person.loc[200:224, b.SIDE_ORDER] = b.SIDE_OFFSET - 1
+    signed = person[b.PROFIT_CENTS[0]].to_numpy()
+    for variant, fits in (("unknown_low", True), ("unknown_high", False)):
+        result, _ = report._map_checks(
+            person, weights, signed, person.take_up_seed.to_numpy(), variant=variant
+        )
+        assert result["marks"]["losses"] is fits
+        if not fits:
+            assert result["stop"]
+
+
+@pytest.mark.parametrize(
+    "leak",
+    [
+        {"pay_by_sex": {}},
+        {"by_sex": {"self_employment_income": {}}},
+        {"contributions": [{"name": "women"}]},
+        {"tax_by_gender": {}},
+        {"household_income_distribution": {}},
+        {"income_deciles": {"winners": {}}},
+        {"losers_by_income": {}},
+        {"family_by_earnings_rank": {}},
+    ],
+)
+def test_income_disclosure_rejects_forbidden_keys(leak):
+    with pytest.raises(AssertionError):
+        on.assert_income_disclosure({"runs": [{"marks": leak}]})
+
+
 @pytest.mark.parametrize("internal", [True, False])
 def test_income_report_and_joint_suppression(finished, internal, capsys):
     person, weights = finished
     options = {"state": "income", "internal": internal}
     result = report.self_employment_report(person, weights, **options)
+    on.assert_income_disclosure(result)
     assert result["figures"] == work.WITHHELD
     assert result["marks"]["losses"] and result["marks"]["children"]
     assert {k: len(v) for k, v in result["marks"]["classes"].items()} == {
@@ -673,24 +868,48 @@ def test_income_report_and_joint_suppression(finished, internal, capsys):
         person.loc[200, [b.NET_INCOME, b.NET_CONTRIBUTION, b.GROSS_INCOME]] == 0
     ).all()
     totals = work.work_income_totals(person, weights, **options)
+    on.assert_income_disclosure(totals)
     assert all(
         row["value"] == work.WITHHELD for key, row in totals.items() if key != "notice"
     )
-    held = {
-        "comparisons": [
-            {
-                "name": "fpb_net_mixed_income",
-                "measure": b.GROSS_INCOME,
-                "comparator": 123,
-                "model": 456,
-                "difference": 333,
-                "ratio": 456 / 123,
-            }
-        ]
+    measures = {
+        "fpb_net_mixed_income": b.GROSS_INCOME,
+        "eurostat_d51a_c1_individual_income_tax": b.WORK_TAX,
+        "onss_worker_personal_contributions": work.BEFORE,
+        "rsz_people_with_pay": "people_with_pay",
+        "rsz_pay": work.PAY,
+        "fpb_gross_wages_and_salaries": work.PAY,
     }
-    row = work.comparison_rows(held, {"comparisons": []}, person, **options)[-1]
+    assert measures.keys() == work.ROWS.keys()
+
+    def inputs(role):
+        return {
+            "comparisons": [
+                {
+                    "name": name,
+                    "measure": measures[name],
+                    "comparator": 123,
+                    "model": 456,
+                    "difference": 333,
+                    "ratio": 456 / 123,
+                }
+                for name, entry in work.ROWS.items()
+                if entry["role"] == role
+            ]
+        }
+
+    rows = work.comparison_rows(
+        inputs("holdout"), inputs("dependent diagnostic"), person, jobs=True, **options
+    )
+    on.assert_income_disclosure(rows)
+    row = next(item for item in rows if item.get("name") == "fpb_net_mixed_income")
     assert "different concept" in row["caveats"][0]
-    assert all(row[k] == work.WITHHELD for k in ("modelled", "difference", "ratio"))
+    assert all(
+        item[k] == work.WITHHELD
+        for item in rows
+        if "name" in item
+        for k in ("modelled", "difference", "ratio")
+    )
     assert capsys.readouterr().out == ""
 
 

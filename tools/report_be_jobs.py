@@ -2307,6 +2307,13 @@ def jobs_report(
             mark = report["marks"][name]
             mark["label"] = mark["label"].format(count=len(declared[draw].names))
         if state == SELF_INCOME:
+            # Keep the overall I verdict in each run. Do not release separate
+            # pay results for men and women, even in the internal version.
+            for run in report["marks"]["I"]["runs"].values():
+                run["lines"] = []
+            report["marks"]["side_people"]["label"] = (
+                "Employees with side work identified from signed US records."
+            )
             report["limits_of_the_count"] = [
                 *LIMITS,
                 WHO_LIMITS[1],

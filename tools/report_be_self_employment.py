@@ -6,6 +6,7 @@ Both versions give verdicts only until all linked reports have been reviewed tog
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import cache
 from math import fsum
 
@@ -59,17 +60,37 @@ ZERO = float(facts.SELF_ZERO_TOP)
 MEANS = {"main": (34059.86, 0.01), "side": (4967.22, 0.02)}
 CONTRIBUTIONS = 5245.1e6
 STREAMS = tuple(f":y{i:02d}" for i in range(1, 21))
+FIXED_ORDERS = ("random", "nonpositive_below", "nonpositive_above")
+MAP_VARIANTS = {
+    "even": "Spread each published closed class evenly, keeping its full count.",
+    "tail_lower": "Use the lower Pareto exponent bound in each packaged estimator.",
+    "tail_upper": "Use the upper Pareto exponent bound in each packaged estimator.",
+    "unknown_low": "Put all unknown incomes in the zero class.",
+    "unknown_high": "Put all unknown incomes in the open class.",
+}
+RERUN_GRAPH = (
+    "On the finished weights, vary be.self.order and be.self.map as in the income "
+    "controls. For streams, suffix only be.self.draw's income stream. Replay "
+    "be.self.net, be.self.contribution, be.self.gross and all dependent rules "
+    "including be.work.contribution_costs, the credit and final work tax, through "
+    "be.income_tax.total when pension tax is on."
+)
 
 
 @cache
-def _distribution(activity):
-    """Rebuild the shares and the fitted tail from the reviewed class counts."""
+def _distribution(activity, variant=None):
+    """Vary one assumption at a time. Keep the tail fit on the known counts."""
+    if variant is not None and variant not in MAP_VARIANTS:
+        raise ValueError("Unknown income map comparison.")
     people = facts.SELF_PEOPLE[activity]
-    counts = [
-        float(int(people[name]) * (facts.band_weight(activity, name, part) or 1))
-        for name, part in facts.SELF_BANDS[activity]
-    ]
-    document = facts.self_employment_bands_document()["activities"][activity]
+    counts = []
+    for name, part in facts.SELF_BANDS[activity]:
+        share = facts.band_weight(activity, name, part) or 1
+        if variant == "even" and part is not None:
+            cut = facts.SELF_CUTS[activity, name][0]
+            share = cut if part == "lower" else 1 - cut
+        counts.append(float(int(people[name]) * share))
+    document = graph.read(graph.SELF_BANDS_NAME)["activities"][activity]
     rows = document["map_bands"]["bands"]
     anchors, bracket, iterations = parse_grouped_pareto_declaration(
         document["tail"]["estimator"]
@@ -83,15 +104,20 @@ def _distribution(activity):
         bracket=bracket,
         iterations=iterations,
     )
+    alpha = fit.alpha_float
+    if variant in ("tail_lower", "tail_upper"):
+        alpha = float(bracket[0 if variant == "tail_lower" else 1])
+    if variant in ("unknown_low", "unknown_high"):
+        counts[0 if variant == "unknown_low" else -1] += int(people["unknown"])
     bands = [
         {"lower": row["lower"], "upper": row["upper"], "share": count / fsum(counts)}
         for row, count in zip(rows, counts, strict=True)
     ]
-    return bands, {"method": "pareto", "alpha": fit.alpha_float}
+    return bands, {"method": "pareto", "alpha": alpha}
 
 
-def _map(keys, weights, activity, group=None):
-    bands, tail = _distribution(activity)
+def _map(keys, weights, activity, group=None, *, variant=None):
+    bands, tail = _distribution(activity, variant)
     return quantile_map(keys, weights, bands, interpolation=tail, group=group)
 
 
@@ -110,6 +136,87 @@ def class_checks(activity, keys, mapped, weights):
         within(abs(fsum(weights[position == i]) / total - row["share"]), limit)
         for i, row in enumerate(bands)
     ]
+
+
+def _relative_to(value, reference):
+    """Give direction only. No tolerance is defined for this comparison."""
+    return "above" if value > reference else "below" if value < reference else "equal"
+
+
+def _rule_totals(table, ids, weights, tax):
+    """Align the two final rule outputs to the named run's person weights."""
+    if (graph.TOTAL_TAX in table) != (tax == graph.TOTAL_TAX):
+        raise ValueError("The runs must use the same final tax column.")
+    rows = table[["person_id", graph.SELF_EMPLOYED, tax]].set_index("person_id")
+    if (
+        not rows.index.is_unique
+        or len(rows) != len(ids)
+        or not rows.index.isin(ids).all()
+    ):
+        raise ValueError("The reruns must have the same people as the main order.")
+    rows = rows.loc[ids, [graph.SELF_EMPLOYED, tax]]
+    return {
+        name: fsum(
+            weights
+            * one_per_person(column, rows[column], len(ids), signed=column == tax)
+        )
+        for name, column in (
+            ("contributions", graph.SELF_EMPLOYED),
+            ("income_tax", tax),
+        )
+    }
+
+
+def income_order_comparisons(person, weights, reruns):
+    """Compare final rule tables from RERUN_GRAPH with the main order.
+
+    Supply a mapping or an iterable of (name, person table) pairs, so only one
+    rerun need be in memory. Use FIXED_ORDERS and STREAMS for the three fixed
+    alternatives and 20 repeated rules. The repeated random controls can also
+    be supplied as 'random:y01' through 'random:y20'. Contributions are the
+    actual personal charges on main and side activity, as in the main mark.
+    """
+    ids = person[["person_id"]].set_index("person_id").index
+    if ids.hasnans or not ids.is_unique:
+        raise ValueError("Each person needs a unique ID.")
+    weights = one_per_person("Calibrated weights", weights, len(ids))
+    if not len(ids) or (weights <= 0).any():
+        raise ValueError("Each person needs one positive calibrated weight.")
+    tax = graph.TOTAL_TAX if graph.TOTAL_TAX in person else graph.WORK_TAX
+    baseline = _rule_totals(person, ids, weights, tax)
+    required = {*FIXED_ORDERS, *STREAMS}
+    optional = {"random" + tag for tag in STREAMS}
+    results = {}
+    for name, table in reruns.items() if isinstance(reruns, Mapping) else reruns:
+        if name in results or name not in required | optional:
+            raise ValueError("Unexpected or repeated income order.")
+        totals = _rule_totals(table, ids, weights, tax)
+        results[name] = {
+            "status": "reported",
+            **{
+                key: _relative_to(value, baseline[key]) for key, value in totals.items()
+            },
+        }
+    if required - results.keys() or (
+        optional & results.keys() and optional - results.keys()
+    ):
+        raise ValueError("Missing income order reruns.")
+    return results
+
+
+def _component_means(component, net, weights):
+    """The main mean limit applies to all main workers together (design §7)."""
+    result = {}
+    for name, group in (("positive", component == 1), ("other", component == 2)):
+        if not group.any():
+            result[name] = None
+            continue
+        mean = np.average(net[group], weights=weights[group])
+        result[name] = {
+            "status": "reported",
+            "relative_to_main_aim": _relative_to(mean, MEANS["main"][0]),
+        }
+    return result
 
 
 def y_prices(gap):
@@ -164,12 +271,12 @@ def _draw(seeds, suffix=""):
     )
 
 
-def _controls(seeds, signed, men, weights):
+def _controls(seeds, signed, men, weights, *, variant=None):
     """Keep the people and weights fixed. Only the income order varies."""
     positive = signed > 0
 
     def gaps(key, groups=None):
-        amounts = _map(key, weights, "main", groups)
+        amounts = _map(key, weights, "main", groups, variant=variant)
         return _gaps(np.where(amounts <= ZERO, 0, amounts), men, weights)
 
     def compare(suffix):
@@ -218,8 +325,136 @@ def _orders(person, main, side, seeds):
     return signed
 
 
-def self_employment_report(person, weights, *, state, internal=False):
-    """Verify the finished table and return marks without disclosing model figures."""
+def _map_checks(person, weights, signed, seeds, *, variant=None, rules=None):
+    """Score each map against the original targets, including the original splits."""
+    main, side = (
+        person[name].to_numpy(bool)
+        for name in (graph.MAIN_WORK_FLAG, graph.SIDE_WORK_FLAG)
+    )
+    loss = side & (signed < 0)
+    side_count = fsum(weights[side])
+    capacity = _distribution("side", variant)[0][0]["share"]
+    fits = not side_count or fsum(weights[loss]) / side_count <= capacity
+    if not fits and variant is None:
+        raise ValueError("Side losses exceed the zero band's capacity.")
+    net = np.zeros(len(person))
+    component = person[graph.MAIN_COMPONENT].to_numpy()
+    classes, means, mean_checks = {}, {}, {}
+    for activity, mask, key, column in (
+        ("main", main, graph.MAIN_ORDER, graph.MAIN_MAP),
+        ("side", side, graph.SIDE_ORDER, graph.SIDE_MAP),
+    ):
+        order = person[key].to_numpy()
+        groups = component if activity == "main" else None
+        raw = _map(order, weights, activity, groups, variant=variant)
+        if rules is not None:
+            actual = one_per_person(column, rules[column], len(person))
+            # The compiler multiplies counts by floating point split weights.
+            # Here the split is a fraction until the final conversion.
+            if not np.allclose(actual, raw, rtol=1e-12, atol=0):
+                raise ValueError(f"The {activity} map differs from its weighted ranks.")
+            raw = actual
+        net[mask] = np.where(raw[mask] <= ZERO, 0, raw[mask])
+        for name, group in (
+            {"positive": component == 1, "other": component == 2}
+            if activity == "main"
+            else {"side": side}
+        ).items():
+            classes[name] = class_checks(
+                activity, order[group], raw[group], weights[group]
+            )
+        target, limit = MEANS[activity]
+        mean = np.average(net[mask], weights=weights[mask]) if mask.any() else None
+        means[activity] = mean
+        mean_checks[activity] = (
+            within(abs(mean / target - 1), limit) if mean is not None else None
+        )
+    contributions = None
+    if rules is not None:
+        if not np.array_equal(rules[graph.NET_INCOME], net):
+            raise ValueError("The map decodes to another net income.")
+        paid = fsum(weights * rules[graph.SELF_EMPLOYED].to_numpy())
+        contributions = within(abs(paid / CONTRIBUTIONS - 1), 0.086)
+    losses = fits and not net[loss].any()
+    sex = person["sex"].to_numpy()
+    if not np.isin(sex[main], ["male", "female"]).all():
+        raise ValueError("The main income comparison needs sex.")
+    men = sex[main] == "male"
+    return {
+        "marks": {
+            "side_people": SIDE_RANGE[0] <= side_count <= SIDE_RANGE[1],
+            "classes": classes,
+            "mean_main_by_component": _component_means(component, net, weights),
+            "mean_main": mean_checks["main"],
+            "mean_side": mean_checks["side"],
+            "losses": losses,
+            "children": True,
+            "tariffs": True if rules is not None else None,
+            "contributions": contributions,
+            **_sex_checks(_gaps(net[main], men, weights[main])),
+        },
+        "stop": not (
+            losses
+            and all(mean_checks.values())
+            and all(all(checks) for checks in classes.values())
+        ),
+        "controls": _controls(
+            seeds[main], signed[main], men, weights[main], variant=variant
+        )
+        if main.any()
+        else None,
+    }, means
+
+
+def _map_comparisons(person, weights, signed, seeds, baseline, map_reruns):
+    if map_reruns.keys() - MAP_VARIANTS.keys():
+        raise ValueError("Unknown income map rerun.")
+    comparisons = {}
+    for variant, description in MAP_VARIANTS.items():
+        rules = map_reruns.get(variant)
+        if rules is not None:
+            self_employment_step(rules, graph.SELF_INCOME, graph.INCOME_COLUMNS)
+            check_mapped_income(rules)
+            fixed = [
+                "person_id",
+                "age",
+                graph.JOB_FLAG,
+                graph.MAIN_WORK_FLAG,
+                graph.SIDE_WORK_FLAG,
+                graph.RECEIPT,
+                *graph.PROFIT_CENTS,
+            ]
+            if any(not np.array_equal(rules[c], person[c]) for c in fixed):
+                raise ValueError("A map rerun changed the people, order or activities.")
+        result, means = _map_checks(
+            person, weights, signed, seeds, variant=variant, rules=rules
+        )
+        comparisons[variant] = {
+            "assumption": description,
+            "status": "reported",
+            "means_relative_to_named": {
+                k: _relative_to(mean, baseline[k]) if mean is not None else None
+                for k, mean in means.items()
+            },
+            **result,
+        }
+        if rules is None:
+            comparisons[variant]["rules"] = (
+                "Tariffs, actual contributions and the contribution part of the loss check "
+                "need a rerun from be.self.net through the contribution and tax rules."
+            )
+    return comparisons
+
+
+def self_employment_report(
+    person, weights, *, state, internal=False, reruns=None, map_reruns=None
+):
+    """Verify the finished table and return marks without disclosing model figures.
+
+    See income_order_comparisons for reruns. Optional map_reruns maps MAP_VARIANTS
+    names to final person tables in the original row order, after varying only
+    be.self.map and be.self.side_map and replaying their dependent rules.
+    """
     if state != graph.SELF_INCOME:
         raise ValueError("The income report needs the income state.")
     self_employment_step(person, state, graph.INCOME_COLUMNS)
@@ -234,54 +469,7 @@ def self_employment_report(person, weights, *, state, internal=False):
         for name in (graph.MAIN_WORK_FLAG, graph.SIDE_WORK_FLAG)
     )
     signed = _orders(person, main, side, seeds)
-    loss = side & (signed < 0)
-    side_count = fsum(weights[side])
-    if (
-        side_count
-        and fsum(weights[loss]) / side_count > _distribution("side")[0][0]["share"]
-    ):
-        raise ValueError("Side losses exceed the zero band's capacity.")
-    net = person[graph.NET_INCOME].to_numpy()
-    component = person[graph.MAIN_COMPONENT].to_numpy()
-    classes, means = {}, {}
-    for activity, mask, key, column in (
-        ("main", main, graph.MAIN_ORDER, graph.MAIN_MAP),
-        ("side", side, graph.SIDE_ORDER, graph.SIDE_MAP),
-    ):
-        raw = one_per_person(column, person[column], len(person))
-        order = person[key].to_numpy()
-        groups = component if activity == "main" else None
-        # The compiler multiplies counts by floating point split weights.
-        # Here the split is a fraction until the final conversion.
-        if not np.allclose(
-            raw, _map(order, weights, activity, groups), rtol=1e-12, atol=0
-        ):
-            raise ValueError(f"The {activity} map differs from its weighted ranks.")
-        if not np.array_equal(net[mask], np.where(raw[mask] <= ZERO, 0, raw[mask])):
-            raise ValueError(f"The {activity} map decodes to another net income.")
-        for name, group in (
-            {"positive": component == 1, "other": component == 2}
-            if activity == "main"
-            else {"side": side}
-        ).items():
-            classes[name] = class_checks(
-                activity, order[group], raw[group], weights[group]
-            )
-        target, limit = MEANS[activity]
-        means[activity] = (
-            within(
-                abs(np.average(net[mask], weights=weights[mask]) / target - 1), limit
-            )
-            if mask.any()
-            else None
-        )
-    sex = person["sex"].to_numpy()
-    if not np.isin(sex[main], ["male", "female"]).all():
-        raise ValueError("The main income comparison needs sex.")
-    men = sex[main] == "male"
-    marks = _sex_checks(_gaps(net[main], men, weights[main]))
-    paid = fsum(weights * person[graph.SELF_EMPLOYED].to_numpy())
-    contributions = within(abs(paid / CONTRIBUTIONS - 1), 0.086)
+    named, means = _map_checks(person, weights, signed, seeds, rules=person)
     ages = person["age"].to_numpy()
     surveyed_ages = (ages >= 15) & (ages <= 64)
     survey = fsum(weights[side & surveyed_ages])
@@ -302,23 +490,13 @@ def self_employment_report(person, weights, *, state, internal=False):
             "contributions_eur_and_relative_limit": [CONTRIBUTIONS, 0.086],
             "class_shares": "Each group's largest weight tied on one key divided by the group's total weight.",
         },
-        "marks": {
-            "side_people": SIDE_RANGE[0] <= side_count <= SIDE_RANGE[1],
-            "classes": classes,
-            "mean_main": means["main"],
-            "mean_side": means["side"],
-            "losses": True,
-            "children": True,
-            "tariffs": True,
-            "contributions": contributions,
-            **marks,
-        },
-        "stop": not (
-            all(means.values()) and all(all(checks) for checks in classes.values())
+        **named,
+        "map_comparisons": _map_comparisons(
+            person, weights, signed, seeds, means, map_reruns or {}
         ),
-        "controls": _controls(seeds[main], signed[main], men, weights[main])
-        if main.any()
-        else None,
+        "order_totals": income_order_comparisons(person, weights, reruns)
+        if reruns is not None
+        else {"status": "reruns required", "graph": RERUN_GRAPH},
         "prices": {
             "indices": CPI,
             "indexed_gap": CPI_GAP,
@@ -326,12 +504,21 @@ def self_employment_report(person, weights, *, state, internal=False):
         },
         "comparisons": {
             "Eurostat, second job at ages 15 to 64": {
+                "status": "reported",
                 "published": SIDE_RANGE[0],
                 "model": WITHHELD,
                 "difference": WITHHELD,
                 "at_least_published": WITHHELD
                 if small_difference
                 else survey >= SIDE_RANGE[0],
+            },
+            "side_people_by_age": {
+                "status": "missing reference",
+                "missing": (
+                    "No packaged counts by age group for Belgian employees with a "
+                    "self-employed second job in 2025 (Eurostat lfsa_e2gps). "
+                    "Only the combined ages 15 to 64 have a survey comparison."
+                ),
             },
             "INASTI, side activity": {"published": 350351, "model": WITHHELD},
             "INASTI, activity after pension age": {
@@ -340,10 +527,19 @@ def self_employment_report(person, weights, *, state, internal=False):
             },
         },
         "notes": [
+            "Survey counts of main self-employment are inputs to the work draw. The administrative fit is unchanged.",
+            "Who has side work rests on US records. A Belgian employee needs a nonzero signed farm or nonfarm component, even if the two cancel.",
+            f"The map assumes real incomes have stayed unchanged since {facts.SELF_INCOME_YEAR}. Only prices change.",
+            f"The shape inside the bands comes from the older actuarial study of {facts.SELF_STUDY_YEAR} incomes.",
+            "Unknown incomes are assumed to follow the same distribution as known incomes in each activity.",
+            "The published classes count losses as zero. Every signed side loss must map to zero.",
+            "The upper tails are estimated separately for main and side work from the last two published classes.",
+            "The order makes no claim about individual ranks or the workers in mark D self.",
             "The register includes helpers. Age alone cannot identify retirement status.",
             "The Planning Bureau measures net mixed income, which also includes returns on capital.",
             "The contribution forecast includes people abroad and all activity statuses.",
             "The US comparison on the new employee draw is about five times too high.",
-            "Income by sex and totals of contributions and income tax are withheld pending joint review.",
+            "Both reports withhold pay, self-employment income, contributions and income tax by sex, household income distributions, gains or losses by income and family comparisons based on earnings order.",
+            "Totals of contributions and income tax are withheld pending joint review.",
         ],
     }

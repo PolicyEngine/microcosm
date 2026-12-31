@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -345,3 +346,77 @@ def who_works(graph, made, rates=None, weights=None, stop=None):
         else:
             run_node(row, made, {})
     return receipts
+
+
+def assert_income_disclosure(document):
+    """Look for forbidden breakdowns in nested report keys and named lines."""
+
+    def visit(item, path):
+        if isinstance(item, list):
+            for row in item:
+                visit(row, path)
+        elif isinstance(item, dict):
+            if isinstance(item.get("name"), str):
+                path = (*path, item["name"])
+            for key, value in item.items():
+                here = (*path, str(key))
+                words = set(re.findall("[a-z]+", " ".join(here).lower()))
+                sex = words & {"sex", "gender", "men", "women", "male", "female"}
+                money = words & {
+                    "pay",
+                    "wage",
+                    "wages",
+                    "earnings",
+                    "income",
+                    "contribution",
+                    "contributions",
+                    "tax",
+                    "taxes",
+                }
+                family = words & {
+                    "family",
+                    "families",
+                    "couple",
+                    "couples",
+                    "partner",
+                    "spouse",
+                    "parents",
+                    "children",
+                }
+                order = words & {
+                    "order",
+                    "rank",
+                    "ranks",
+                    "ranking",
+                    "earnings",
+                    "earner",
+                    "earners",
+                }
+                income = words & {
+                    "income",
+                    "decile",
+                    "deciles",
+                    "quintile",
+                    "quintiles",
+                    "percentile",
+                    "percentiles",
+                }
+                changes = words & {
+                    "gain",
+                    "gains",
+                    "winners",
+                    "loss",
+                    "losses",
+                    "losers",
+                    "gainers",
+                    "loses",
+                }
+                assert not (sex and money), here
+                assert not (income and words & {"household", "households"}), here
+                assert not (income and changes), here
+                assert not (family and order), here
+                if key in ("model", "modelled"):
+                    assert value in (None, "withheld"), here
+                visit(value, here)
+
+    visit(document, ())

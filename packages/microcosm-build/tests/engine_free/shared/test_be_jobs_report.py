@@ -2834,6 +2834,32 @@ def _split_rates(graph):
     return rates
 
 
+def test_income_jobs_withhold_breakdowns_in_every_run(monkeypatch, capsys):
+    given = _split_draws(monkeypatch, controls=True)
+    given["state"] = builder.SELF_INCOME
+    for table in (given["person"], *given["controls"].values()):
+        for cents, (_, amount) in zip(
+            builder.PROFIT_CENTS, (builder.NONFARM, builder.FARM), strict=True
+        ):
+            table[cents] = (100 * table[amount]).astype("int64")
+        side = table[JOB] & table[list(builder.PROFIT_CENTS)].ne(0).any(axis=1)
+        table[builder.SIDE_WORK_FLAG] = side
+        table[builder.NET_INCOME] = np.where(
+            side | table[builder.MAIN_WORK_FLAG], 5000.0, 0.0
+        )
+        table[builder.NET_CONTRIBUTION] = 0.0
+        table[builder.GROSS_INCOME] = table[builder.NET_INCOME]
+    for private in (False, True):
+        found = report.jobs_report(**given, internal=private)
+        self_on.assert_income_disclosure(found)
+        assert found["state"] == "income"
+        by_run = found["marks"]["I"]["runs"]
+        assert set(by_run) == set(RUNS)
+        for run in by_run.values():
+            assert "verdict" in run and not run["lines"]
+    assert not capsys.readouterr().out
+
+
 def test_the_split_rule_refuses_a_table_under_another_runs_name(monkeypatch):
     given = _split_draws(monkeypatch, controls=True)
     report.jobs_report(**given)
