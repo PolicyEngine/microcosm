@@ -5449,7 +5449,7 @@ _TAKE_UP_RUNS: Mapping[str, _TakeUpRun] = MappingProxyType(
     {
         DECEMBER_SSI_RUN: _TakeUpRun("person", "_DECEMBER_SSI_PASS", np.float64),
         MEDICAID_ELIGIBILITY_RUN: _TakeUpRun(
-            "person", "_MEDICAID_ELIGIBILITY_PASS", np.bool_
+            "person", "_MEDICAID_ELIGIBILITY_PASS", np.uint8
         ),
         ACA_SOURCE_INPUT_RUN: _TakeUpRun("tax_unit", "_ACA_SOURCE_INPUT_PASS"),
         # microcosm#1712 part B: each SPM unit's share of 2024's twelve months

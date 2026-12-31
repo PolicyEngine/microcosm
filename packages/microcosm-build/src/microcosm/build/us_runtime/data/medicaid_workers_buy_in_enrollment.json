@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "country": "us",
+  "title": "People enrolled in each state's Medicaid buy-in for workers with disabilities",
+  "use": "The Medicaid sign-up step signs up people whose only way into Medicaid is a workers' buy-in, up to these counts.",
+  "notes": [
+    "Each count is the published one nearest December 2024, the month of the CMS state totals, except Colorado's and Georgia's (see their notes). It is used as published, with no growth or other adjustment.",
+    "'covers' says what a count holds: 'one_month' is the people enrolled in one month, 'average_month' an average over the months of the period, and 'any_time_in_period' everyone enrolled at some point in the period, which is more than one month's enrollment.",
+    "Arkansas, Idaho, South Carolina, South Dakota and Texas: no newer count was found, so these come from the federal evaluation of 2002 to 2010.",
+    "Florida: no count was found. The model finds nobody there whose only way in is the buy-in."
+  ],
+  "sources": {
+    "ca_dhcs": {
+      "title": "California DHCS, Medi-Cal certified eligible individuals by aid code",
+      "url": "https://data.chhs.ca.gov/dataset/statewide-medi-cal-certified-eligible-individuals-by-aid-code-2013-2017"
+    },
+    "cms_evaluation": {
+      "title": "Mathematica for CMS, Enrollment, Employment, and Earnings in the Medicaid Buy-In Program, 2010 (May 2013), Table A.2",
+      "url": "https://www.mathematica.org/-/media/publications/pdfs/health/medicaid_buy-in_enroll_2010.pdf#page=49"
+    },
+    "co_hcpf": {
+      "title": "Colorado HCPF, presentation to the Medicaid commission, June 17, 2026",
+      "url": "https://content.leg.colorado.gov/sites/default/files/FINAL%20Director%20Hammer%20Medicaid%20Commission%206.17.26.pdf#page=16"
+    },
+    "ga_dch": {
+      "title": "Georgia DCH, monthly enrollment by aid category, state fiscal years 2016 to 2022",
+      "url": "https://dch.georgia.gov/document/document/med-std-enrollment-aid-category-m-sfy2016-sfy2022-jan22/download#page=21"
+    },
+    "hi_dhs": {
+      "title": "Hawaii DHS, testimony on SB 451, February 10, 2025",
+      "url": "https://data.capitol.hawaii.gov/sessions/Session2025/Testimony/SB451_TESTIMONY_HHS_02-10-25_.PDF#page=2"
+    },
+    "il_hfs": {
+      "title": "Illinois HFS, Health Benefits for Workers with Disabilities, program statistics",
+      "url": "https://hfs.illinois.gov/medicalprograms/hbwd/enrollment.html"
+    },
+    "la_ldh": {
+      "title": "Louisiana LDH, Medicaid enrollment trends, June 2025",
+      "url": "https://ldh.la.gov/assets/medicaid/MedicaidEnrollmentReports/EnrollmentTrends/EnrollmentTrends_202506.pdf#page=1"
+    },
+    "md_mdh": {
+      "title": "Maryland Department of Health, report on Employed Individuals with Disabilities premiums, December 2024",
+      "url": "https://health.maryland.gov/mmcp/Documents/JCRs/2024/EIDpremiumJCRfinal12-24.pdf#page=4"
+    },
+    "nj_dhs": {
+      "title": "New Jersey DHS, responses on the fiscal year 2026 budget",
+      "url": "https://pub.njleg.state.nj.us/publications/budget/governors-budget/2026/dhs_response_2026.pdf#page=29"
+    },
+    "ny_doh": {
+      "title": "New York Department of Health, public notice of November 6, 2024",
+      "url": "https://www.health.ny.gov/health_care/medicaid/redesign/med_waiver_1115/2024-11-06_abb_pub_notice.htm"
+    },
+    "or_odhs": {
+      "title": "Oregon DHS, presentation on SB 20, 2025 session",
+      "url": "https://apps.oregonlegislature.gov/liz/2025R1/Downloads/CommitteeMeetingDocument/307311#page=4"
+    },
+    "wy_wdh": {
+      "title": "Wyoming Department of Health, state fiscal year 2025 per member per month report, Table 18",
+      "url": "https://health.wyo.gov/wp-content/uploads/2026/05/SFY-2025-PMPM-Report.pdf#page=32"
+    }
+  },
+  "states": {
+    "05": {
+      "state": "AR",
+      "count": 199,
+      "period": "2010",
+      "covers": "any_time_in_period",
+      "source": "cms_evaluation"
+    },
+    "06": {
+      "state": "CA",
+      "count": 22659,
+      "period": "December 2024",
+      "covers": "one_month",
+      "source": "ca_dhcs",
+      "note": "Aid code 6G, the 250% Working Disabled Program. Final figure."
+    },
+    "08": {
+      "state": "CO",
+      "count": 22000,
+      "period": "May 2026",
+      "covers": "one_month",
+      "source": "co_hcpf",
+      "note": "Published as about 22,000 working adults. The state's caseload report has 26,883 people in its Disabled Buy-In column for December 2024, but that column seems to hold the children's buy-in too: for May 2026 it has 23,993, close to the 22,000 adults and about 2,000 children published for that month."
+    },
+    "13": {
+      "state": "GA",
+      "count": 1,
+      "period": "July 2016 to January 2022",
+      "covers": "one_month",
+      "source": "ga_dch",
+      "note": "The most people in any month: 1 person in 17 of the 67 months, the last in June 2019, and nobody in the rest."
+    },
+    "15": {
+      "state": "HI",
+      "count": 9,
+      "period": "February 2025",
+      "covers": "one_month",
+      "source": "hi_dhs",
+      "note": "Published as fewer than 10 people."
+    },
+    "16": {
+      "state": "ID",
+      "count": 1252,
+      "period": "2010",
+      "covers": "any_time_in_period",
+      "source": "cms_evaluation"
+    },
+    "17": {
+      "state": "IL",
+      "count": 727,
+      "period": "November 2014",
+      "covers": "one_month",
+      "source": "il_hfs",
+      "note": "People who paid that month's premium."
+    },
+    "22": {
+      "state": "LA",
+      "count": 2870,
+      "period": "December 2024",
+      "covers": "one_month",
+      "source": "la_ldh",
+      "note": "Medicaid Purchase Plan."
+    },
+    "24": {
+      "state": "MD",
+      "count": 839,
+      "period": "July to September 2024",
+      "covers": "any_time_in_period",
+      "source": "md_mdh"
+    },
+    "34": {
+      "state": "NJ",
+      "count": 8668,
+      "period": "December 2024",
+      "covers": "one_month",
+      "source": "nj_dhs"
+    },
+    "36": {
+      "state": "NY",
+      "count": 12500,
+      "period": "November 2024",
+      "covers": "one_month",
+      "source": "ny_doh",
+      "note": "Published as approximately 12,500."
+    },
+    "41": {
+      "state": "OR",
+      "count": 3021,
+      "period": "August 2024",
+      "covers": "one_month",
+      "source": "or_odhs"
+    },
+    "45": {
+      "state": "SC",
+      "count": 51,
+      "period": "2007",
+      "covers": "any_time_in_period",
+      "source": "cms_evaluation"
+    },
+    "46": {
+      "state": "SD",
+      "count": 300,
+      "period": "2010",
+      "covers": "any_time_in_period",
+      "source": "cms_evaluation"
+    },
+    "48": {
+      "state": "TX",
+      "count": 269,
+      "period": "2010",
+      "covers": "any_time_in_period",
+      "source": "cms_evaluation"
+    },
+    "56": {
+      "state": "WY",
+      "count": 174,
+      "period": "July 2024 to June 2025",
+      "covers": "average_month",
+      "source": "wy_wdh",
+      "note": "2,093 member months divided by 12."
+    }
+  }
+}

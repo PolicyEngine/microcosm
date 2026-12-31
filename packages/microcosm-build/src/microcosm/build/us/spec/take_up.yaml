@@ -184,7 +184,14 @@ programs:
       always take up, and the fill is calibrated to CMS state monthly-snapshot enrollment counts (Ledger
       facts), the native ACA stage pattern. States where modeled eligible weight falls below the CMS count
       saturate (all eligibles enrolled) and are recorded as saturated in diagnostics, not treated as landmines
-      - the shortfall is an eligibility-undercount question, out of scope here.'
+      - the shortfall is an eligibility-undercount question, out of scope here. People whose only way
+      in is a buy-in for workers with disabilities sign up to the state''s published count for that program
+      instead (microcosm.build.us_runtime.data/medicaid_workers_buy_in_enrollment.json): survey reporters
+      always, others in draw order while the count has room for their whole weight, the rest False. That
+      group is everyone eligible in 2024 with medicaid_category WORKING_DISABLED_BUY_IN who passes the
+      immigration test, and everyone not eligible in 2024 who passes the buy-in and immigration tests
+      in 2026. Those signed up count toward the CMS state total. A state with such people and no published
+      count keeps the usual steps and is listed in the diagnostics.'
   pipeline:
   - kind: assignment
     kernel: kernel:binary_assignment
@@ -767,5 +774,8 @@ legacy_contract_metadata:
       on interview-point survey coverage and calibrated to month-tagged administrative enrollment snapshots,
       never to ever-enrolled-in-year counts (which run ~10M+ higher for Medicaid and would overstate spending
       against per-full-year-equivalent cost denominators). Precedent: Urban HIPSM targets the CMS point-in-time
-      snapshot ''rather than an annual average'' (HIPSM 2020 methodology). Within-year churn is out of
-      scope for take-up stages (longitudinal frame direction, DESIGN.md). populace #332.'
+      snapshot ''rather than an annual average'' (HIPSM 2020 methodology). One disclosed exception: for
+      the workers'' buy-in inside Medicaid, the only counts found for six states (AR, ID, MD, SC, SD,
+      TX) cover more than one month; the state''s Medicaid total still calibrates to the CMS monthly snapshot.
+      Within-year churn is out of scope for take-up stages (longitudinal frame direction, DESIGN.md).
+      populace #332.'

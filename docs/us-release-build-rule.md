@@ -1364,7 +1364,9 @@ stops certification.
   build's own simulations hold `PERIOD` alone: the five in-build sites
   (target frame, whose batch simulations' branches score the JCT reforms, ACA
   source inputs, Medicaid, SNAP and December SSI) ask
-  `_dataset_from_frame(..., through_year=PERIOD)`. `through_year` has no
+  `_dataset_from_frame(..., through_year=PERIOD)`. Medicaid is the exception:
+  it asks for 2026, because it also reads who passes a state's buy-in for
+  workers with disabilities that year. `through_year` has no
   default, so every caller names the last year it reads.
 - Each reform builds one tax-benefit system and scores its measures batch by
   batch: one pass per measure, or one pass for the measures a stage asks for

@@ -520,7 +520,8 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     monkeypatch,
 ) -> None:
     """In-build simulations read only PERIOD, so they ask for datasets that
-    stop there (``through_year=PERIOD``).
+    stop there (``through_year=PERIOD``). Medicaid's also reads the workers'
+    buy-in for a later year, so its dataset stops at that year.
 
     Values must match policyengine-us's own projection to later years: the
     target frame with one JCT reform (a branch of the batch simulation on the
@@ -603,15 +604,18 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
         return dataset_from_frame(*args, **kwargs)
 
     def projecting(*args, **kwargs):
-        # The in-build sites ask for PERIOD alone; give them the projection.
+        # The in-build sites stop at the last year they read; give them the
+        # projection.
         return dataset_from_frame(*args, **{**kwargs, "through_year": last_cpi_u_year})
 
     monkeypatch.setattr(builder, "_dataset_from_frame", recording)
     with_period_alone = run()
-    # Every site run here asked for PERIOD alone: the target frame, whose
+    # Every site run here asked for PERIOD alone (the target frame, whose
     # batch simulation's branch scores the JCT reform, the ACA source inputs,
-    # Medicaid, SNAP and December SSI.
-    assert len(asked) >= 5 and set(asked) == {builder.PERIOD}, asked
+    # SNAP and December SSI), except Medicaid.
+    later_year = builder._MEDICAID_BUY_IN_LATER_YEAR
+    assert asked.count(later_year) == 1, asked
+    assert len(asked) >= 5 and set(asked) == {builder.PERIOD, later_year}, asked
     monkeypatch.setattr(builder, "_dataset_from_frame", projecting)
     with_projection = run()
 

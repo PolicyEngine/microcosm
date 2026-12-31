@@ -16,6 +16,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime.medicaid_take_up import (
+    split_us_medicaid_eligibility_codes,
+)
+from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_input_batch_loops import (
     INPUT_LOOPS,
     POPULATION_AGGREGATE_PROBE_VARIABLE,
@@ -91,6 +95,13 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
             magi = actual["aca_magi_fraction"].to_numpy()
             assert np.isfinite(magi).all()
             assert len(set(magi.tolist())) > 1
+        elif loop.name == "medicaid_eligibility":
+            # The run now returns codes, which also say whether a workers'
+            # buy-in is the only way in; the eligibility in them is main's.
+            eligible, _ = split_us_medicaid_eligibility_codes(actual)
+            assert_same_bytes(
+                eligible, expected, label=f"{loop.name}, batch size {batch_size}"
+            )
         else:
             assert_same_bytes(
                 actual, expected, label=f"{loop.name}, batch size {batch_size}"
@@ -188,6 +199,40 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
             full_actual["is_aca_ptc_eligible"].to_numpy(dtype=bool),
             direct_elig & (np.isfinite(direct_ptc) & (direct_ptc > 0)),
         )
+
+
+def test_medicaid_codes_mark_a_workers_buy_in_on_the_installed_engine(builder) -> None:
+    """Three single Californians aged 45, on the installed policyengine-us.
+
+    Wages of $30,000 are above the adult group's limit (138% of the poverty
+    line, $20,783 in 2024) and inside the 250% Working Disabled Program's, so
+    that program is the disabled worker's only way in. At $10,000 another
+    group comes first. Without a disability, $30,000 gives no way in, in the
+    build year or in the later year the run reads."""
+    ids = np.arange(1, 4, dtype="int64")
+    person = pd.DataFrame(
+        {
+            "person_id": ids,
+            "age": 45.0,
+            "employment_income_before_lsr": [30_000.0, 10_000.0, 30_000.0],
+            "is_disabled": [True, True, False],
+        }
+    )
+    tables = {"person": person}
+    for entity in US_SCHEMA.entities:
+        if entity != "person":
+            person[f"person_{entity}_id"] = ids
+            tables[entity] = pd.DataFrame({f"{entity}_id": ids})
+    tables["household"]["state_fips"] = 6
+    frame = Frame(
+        tables, US_SCHEMA, {"household": Weights(np.ones(3), WeightKind.DESIGN)}
+    )
+
+    codes = builder._medicaid_person_eligibility(frame, maximum_microsim_batch_size=2)
+
+    eligible, buy_in_only = split_us_medicaid_eligibility_codes(codes)
+    assert eligible.tolist() == [True, True, False]
+    assert buy_in_only.tolist() == [True, False, False]
 
 
 def test_aca_source_candidate_support_is_invariant_to_prior_take_up_for_nonfilers(

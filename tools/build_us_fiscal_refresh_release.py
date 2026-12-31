@@ -528,6 +528,11 @@ from microcosm.build.us_runtime.ledger_filter_rules import (  # noqa: F401
     _soi_requires_positive_eitc_filter,
     _unsupported_soi_ledger_filters,
 )
+from microcosm.build.us_runtime.medicaid_take_up import (
+    US_MEDICAID_BUY_IN_CODE,
+    US_MEDICAID_ELIGIBLE_CODE,
+    split_us_medicaid_eligibility_codes,
+)
 from microcosm.build.us_runtime.medicare_irmaa_holdout import (
     medicare_irmaa_holdout_from_sim,
     medicare_irmaa_holdout_unavailable,
@@ -5639,6 +5644,9 @@ def _run_input_batches(
 # before the next one is built, also when its batch raised.
 _ACA_SOURCE_INPUT_PASS = "The ACA source-input pass"
 _MEDICAID_ELIGIBILITY_PASS = "The Medicaid eligibility pass"
+#: The later year the Medicaid pass reads the workers' buy-in for. Louisiana
+#: and Hawaii widened theirs after ``PERIOD``.
+_MEDICAID_BUY_IN_LATER_YEAR = 2026
 _DECEMBER_SSI_PASS = "The December SSI pass"
 _SNAP_ELIGIBILITY_PASS = "The SNAP eligibility pass"
 
@@ -5665,9 +5673,12 @@ _ACA_SOURCE_FILL_COLUMNS = (
 )
 
 
-def _input_batch_engine(batch_frame: Frame, microsimulation_cls=None):
+def _input_batch_engine(
+    batch_frame: Frame, microsimulation_cls=None, *, through_year: int = PERIOD
+):
     """A fresh policyengine-us engine on one household batch, for the
-    batch's period alone; ``microsimulation_cls`` defaults to
+    batch's period, and later years only when ``through_year`` names one;
+    ``microsimulation_cls`` defaults to
     ``policyengine_us.Microsimulation``, looked up when it is called."""
     if microsimulation_cls is None:
         from policyengine_us import Microsimulation
@@ -5677,7 +5688,7 @@ def _input_batch_engine(batch_frame: Frame, microsimulation_cls=None):
         dataset=_dataset_from_frame(
             batch_frame,
             assert_no_formula_owned_columns=False,
-            through_year=PERIOD,
+            through_year=through_year,
         )
     )
 
@@ -6073,6 +6084,34 @@ def _person_state_fips(frame: Frame) -> np.ndarray:
     return np.asarray(_state_fips_text(frame.broadcast("state_fips").to_numpy()))
 
 
+def _medicaid_eligibility_codes(simulation) -> np.ndarray:
+    """Each person's Medicaid eligibility code: ``US_MEDICAID_ELIGIBLE_CODE``
+    when ``is_medicaid_eligible`` holds in ``PERIOD``, plus
+    ``US_MEDICAID_BUY_IN_CODE`` when a workers' buy-in is the only way in.
+
+    The take-up flag is one value for every year, so the buy-in group also
+    holds people who are not eligible in ``PERIOD`` but pass the buy-in and
+    immigration tests in ``_MEDICAID_BUY_IN_LATER_YEAR``. Reading those two
+    tests costs far less than the later year's whole category.
+    """
+
+    def holds(variable: str, period: int = PERIOD) -> np.ndarray:
+        return _calculate_array(simulation, variable, period=period) > 0
+
+    eligible = holds("is_medicaid_eligible")
+    category = _calculate_array(simulation, "medicaid_category").astype(str)
+    buy_in_only = np.where(
+        eligible,
+        (category == "WORKING_DISABLED_BUY_IN")
+        & holds("is_medicaid_immigration_status_eligible"),
+        holds("is_working_disabled_buy_in_for_medicaid", _MEDICAID_BUY_IN_LATER_YEAR)
+        & holds("is_medicaid_immigration_status_eligible", _MEDICAID_BUY_IN_LATER_YEAR),
+    )
+    return (
+        US_MEDICAID_ELIGIBLE_CODE * eligible + US_MEDICAID_BUY_IN_CODE * buy_in_only
+    ).astype(np.uint8)
+
+
 def _medicaid_eligibility_batch(
     batch_frame: Frame,
     *,
@@ -6081,9 +6120,11 @@ def _medicaid_eligibility_batch(
     refuse_population_aggregates: bool,
 ) -> tuple[np.ndarray, np.ndarray]:
     """One household batch of the Medicaid eligibility run: the batch's
-    person IDs and their ``is_medicaid_eligible``, from a fresh batch engine
-    that ``checked_batch_engine`` checks and releases."""
-    batch_simulation = _input_batch_engine(batch_frame)
+    person IDs and their :func:`_medicaid_eligibility_codes`, from a fresh
+    batch engine that ``checked_batch_engine`` checks and releases."""
+    batch_simulation = _input_batch_engine(
+        batch_frame, through_year=_MEDICAID_BUY_IN_LATER_YEAR
+    )
     with checked_batch_engine(
         batch_simulation,
         refuse_population_aggregates=refuse_population_aggregates,
@@ -6092,11 +6133,8 @@ def _medicaid_eligibility_batch(
         work=_MEDICAID_ELIGIBILITY_PASS,
         remedy=INPUT_PASS_POPULATION_AGGREGATE_REMEDY,
     ):
-        eligible = (
-            _calculate_array(batch_simulation, "is_medicaid_eligible", map_to="person")
-            > 0
-        )
-    return batch_frame.table("person")["person_id"].to_numpy(), eligible
+        codes = _medicaid_eligibility_codes(batch_simulation)
+    return batch_frame.table("person")["person_id"].to_numpy(), codes
 
 
 def _medicaid_person_eligibility(
@@ -6107,16 +6145,16 @@ def _medicaid_person_eligibility(
     refuse_population_aggregates: bool | None = None,
     input_run_workers: _InputRunPooling | None = None,
 ) -> np.ndarray:
-    """Engine-computed person-level ``is_medicaid_eligible``, batched like ACA.
+    """Every person's :func:`_medicaid_eligibility_codes`, batched like ACA.
 
     ``input_run_workers`` runs the batches in the shared worker pool when the
     operator's setting and the machine allow (:func:`_run_input_batches`).
     """
     if simulation is not None:
-        return _calculate_array(simulation, "is_medicaid_eligible", map_to="person") > 0
+        return _medicaid_eligibility_codes(simulation)
 
     person_ids = frame.table("person")["person_id"].to_numpy()
-    eligibility = np.zeros(len(person_ids), dtype=bool)
+    eligibility = np.zeros(len(person_ids), dtype=np.uint8)
     person_positions = pd.Series(
         np.arange(len(person_ids), dtype=np.int64), index=person_ids
     )
@@ -6135,12 +6173,12 @@ def _medicaid_person_eligibility(
         )
 
     def place(result: tuple[np.ndarray, np.ndarray]) -> None:
-        batch_person_ids, batch_eligible = result
+        batch_person_ids, batch_codes = result
         _place_batch_values_by_id(
             eligibility,
             person_positions,
             batch_person_ids,
-            batch_eligible,
+            batch_codes,
             unknown_ids_message=(
                 "Medicaid eligibility batch produced person_id values not "
                 "present in the full person table."
@@ -6410,7 +6448,7 @@ def _with_medicaid_take_up_outputs(
     substitution and the ``us_medicaid_take_up.json`` release artifact records
     exactly which states shipped a substituted point-in-time count.
     ``eligibility_recorder``, when given, receives the frame and the
-    eligibility array computed on it, before the take-up assignment.
+    eligibility codes computed on it, before the take-up assignment.
     ``input_run_workers`` runs the eligibility batches in the shared worker
     pool when the operator's setting and the machine allow.
     """
@@ -6430,9 +6468,11 @@ def _with_medicaid_take_up_outputs(
     )
     if eligibility_recorder is not None:
         eligibility_recorder(frame, eligibility)
+    eligible, buy_in_only = split_us_medicaid_eligibility_codes(eligibility)
     return with_us_medicaid_take_up(
         frame,
-        is_medicaid_eligible=eligibility,
+        is_medicaid_eligible=eligible,
+        buy_in_only=buy_in_only,
         state_fips=_person_state_fips(frame),
         state_targets=target_table,
         seed=seed,
@@ -6598,8 +6638,8 @@ def _medicaid_diagnostics_for_existing_output(
 ) -> dict[str, object]:
     """Diagnose persisted Medicaid flags on actual release weights.
 
-    ``eligibility`` is the person-aligned ``is_medicaid_eligible`` of
-    ``frame`` when the caller already has it (the post-calibration reuse of
+    ``eligibility`` is the person-aligned eligibility codes of
+    ``frame`` when the caller already has them (the post-calibration reuse of
     the first pass); otherwise this runs the pass.
     """
 
@@ -6618,9 +6658,11 @@ def _medicaid_diagnostics_for_existing_output(
             "Final Medicaid eligibility must hold one value per export person: "
             f"{frame.n('person')} people, shape {np.shape(eligibility)}."
         )
+    eligible, buy_in_only = split_us_medicaid_eligibility_codes(eligibility)
     assigned = us_medicaid_source_person_table(
         frame,
-        is_medicaid_eligible=eligibility,
+        is_medicaid_eligible=eligible,
+        buy_in_only=buy_in_only,
         state_fips=_person_state_fips(frame),
         seed=seed,
     )
@@ -7008,8 +7050,10 @@ def _dataset_from_frame(
     projection to that last year holds for it. Given one year
     alone, policyengine-us would add every year to that last one, store them
     all, and copy them again into each branch it opens. In-build simulations
-    read only ``PERIOD`` (``_calculate_array``, and the December SSI month);
-    post-export scoring reads each pass's keys' years.
+    read only ``PERIOD`` (``_calculate_array``, and the December SSI month),
+    except the Medicaid run, which also reads the workers' buy-in for
+    ``_MEDICAID_BUY_IN_LATER_YEAR``; post-export scoring reads each pass's
+    keys' years.
 
     A read after ``through_year`` is not refused: the engine carries or
     uprates leaf inputs itself and reads a stored formula-owned column as its

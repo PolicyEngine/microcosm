@@ -109,8 +109,11 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # The SSI screen in ssi_disability_criteria reading policyengine-us's own
     # current-law system (tracker task 6.2 · 3) moves it again through the seed
     # protocol; no draw changes.
+    # Signing Medicaid's workers' buy-in group up to its own published counts,
+    # in medicaid_take_up, moves it again through the seed protocol; no draw
+    # changes.
     assert first.spec_sha256 == (
-        "375361c3e6fbfd0899c81e93b8eaeaf503620fa0b505e304af724f89d62bab17"
+        "bf6569874bd9e82ef5296193619bf4160a9072e42a0c36bb3c05d1cdbb81a2a6"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
