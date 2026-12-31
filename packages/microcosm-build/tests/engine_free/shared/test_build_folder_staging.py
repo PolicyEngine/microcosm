@@ -33,6 +33,7 @@ from microcosm.data.contract import US_LOCAL_RELEASE_ID
 from microcosm.data.registry import spec_for_release
 from test_support.microcosm_build.emitter import FakeEmitterClient
 from test_support.microcosm_build.multi_repository_hub import MultiRepositoryHub
+from test_support.microcosm_build.us_county_files import load_tool
 from test_support.microcosm_build.verification_folders import (
     FAILING_ERROR,
     PASSING_ERROR,
@@ -1337,6 +1338,26 @@ def test_be_bundles_go_to_the_be_staging_repository():
         assert build_folder_staging.staging_repository(release) == (
             contract.staging_repo
         )
+
+
+def test_the_fetch_tool_finds_a_be_bundle_by_its_release(monkeypatch, tmp_path):
+    fetcher = load_tool("fetch_staged_bundle")
+    read = []
+    monkeypatch.setattr(fetcher, "_hub_api", lambda: None)
+    monkeypatch.setattr(
+        fetcher,
+        "HuggingFaceDatasetStorage",
+        lambda repository, api: read.append(repository),
+    )
+    monkeypatch.setattr(fetcher, "fetch_bundle", lambda **_: [])
+    release = "microcosm-be-2026-national"
+
+    exit_code = fetcher.main(
+        ["--release", release, "--run-id", RUN_ID, "--dest", str(tmp_path)]
+    )
+
+    assert exit_code == 0
+    assert read == [build_folder_staging.staging_repository(release)]
 
 
 def test_a_registered_release_goes_to_its_registry_entrys_staging_repository():
