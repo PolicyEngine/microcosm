@@ -947,3 +947,51 @@ def test_two_terminals_and_ctrl_c(app):
         assert "STOP: Build interrupted" in output
     assert (app.HERE / "stopped").read_text() == str(app.root)
     assert (app.HERE / "starts").read_text().splitlines() == ["0 0"]
+
+
+def test_detached_certification(app, capsys):
+    counted(app)
+    sup = app.run / "certify-sup"
+    dump(sup / "COMMAND.json", {})
+    # The supervisor exits immediately, leaving a separate session behind.
+    supervisor = """
+import subprocess
+child = subprocess.Popen(['/bin/sleep', '60'], start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+print(child.pid)
+"""
+    pid = int(subprocess.check_output([sys.executable, "-c", supervisor]))
+    try:
+        dump(sup / "PID.json", {"pid": pid})
+        (app.HERE / app.STOP).write_text("""
+import json, os, signal, sys
+from pathlib import Path
+sup = next(Path(sys.argv[1]).glob('*/certify-sup'))
+pid = json.loads((sup / 'PID.json').read_text())['pid']
+os.kill(pid, signal.SIGTERM)
+Path('stopped').touch()
+""")
+        assert app.main(["certify"]) == 1
+        advice = capsys.readouterr().out.splitlines()[-1]
+        os.kill(pid, 0)
+        (app.HERE / "exit").write_text("1")
+        assert app.main(["certify", "--again-after-we-wrote"]) == 1
+        exits = app.read(app.MEMORY)["history"][-1]["exits"]
+        assert (app.HERE / "stopped").exists()
+        assert exits.index(["Stop helper", 0]) < exits.index(["Certification", 1])
+        assert "run stop" in advice
+    finally:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+
+def test_manifests_without_result(app, capsys):
+    counted(app)
+    fail_after_scoring(app)
+    (app.run / "certify-sup/RESULT.json").unlink()
+    (app.folder / "certification_failures.json").unlink()
+    assert app.main(["certify", "--again-after-we-wrote"]) == 1
+    assert "manifests are complete but no result" in capsys.readouterr().out
+    assert not (app.HERE / "starts").exists()

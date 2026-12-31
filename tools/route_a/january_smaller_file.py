@@ -234,6 +234,10 @@ def manifests(folder, record_sha):
             and build["build"] == release.get("build")
         ):
             continue
+        require(
+            (folder.parents[1] / "certify-sup/RESULT.json").is_file(),
+            "Certification manifests are complete but no result was written",
+        )
         checks = build.get("build_checks")
         if checks is not None:
             require(
@@ -636,6 +640,22 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         # Scoring is over and only a later step failed or was cut off. The
         # driver keeps that certification and goes on after it.
         late = scored(run) and not state.get("certified")
+        started = state.get("attempts", 0)
+        if any(
+            path.exists()
+            for path in (
+                run / "certify-sup",
+                run / "certify-config.json",
+                folder / "certification_failures.json",
+                folder / "releases",
+            )
+        ):
+            started = max(started, 1)
+        if started and not late and again and not state.get("certified"):
+            # The supervisor can exit while its detached child is still scoring.
+            self.stop()
+            idle(self.root)
+            late = scored(run)
         if not late and not (self.root / "ROUTE_A_BUILT.json").exists():
             manifests(folder, state["digest"])
         self.step = "Counted files"
@@ -648,17 +668,10 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
         self.step = "Earlier certification"
         if not late:
             manifests(folder, state["digest"])
-        started = state.get("attempts", 0)
-        if any(
-            path.exists()
-            for path in (
-                run / "certify-sup",
-                run / "certify-config.json",
-                folder / "certification_failures.json",
-                folder / "releases",
+        if started and not late and not again:
+            raise StopError(
+                "Certification already started, run stop, write to us and wait for our reply"
             )
-        ):
-            started = max(started, 1)
         require(started < 2 or late, "The extra attempt was used")
         require(
             not started or again, "Certification already started, wait for our reply"
