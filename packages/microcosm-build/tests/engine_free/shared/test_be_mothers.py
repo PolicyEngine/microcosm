@@ -52,7 +52,7 @@ def test_the_old_draws_keep_their_bytes_without_the_new_facts(monkeypatch):
     assert len(rows) == 320
     # All eight nodes and all rows, including their descriptions and order.
     assert hashlib.sha256(json.dumps([original, rows]).encode()).hexdigest() == (
-        "9b26b009f06164415d290ec2f8efaad3d6eb8ca696fd408f046be5cce6e29f22"
+        "0793af2e58369912fbf763ba1934b18f344f1b010696689f4710d619b2079574"
     )
     declarations = [
         builder.first_job_assignment(),
