@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_a_certification_runs_on_when_no_new_one_can_start
+# rule: a running certification ends although no new one can start
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -727,6 +727,8 @@
+         self.step = "Earlier certification"
+         if not late:
+             manifests(folder, state["digest"])
++        if started:
++            self.stop()
+         require(started < 2 or late, USED)
+         if started and not again:
+             raise StartedError(STARTED)

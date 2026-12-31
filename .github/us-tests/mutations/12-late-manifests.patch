@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_manifests_that_appear_during_the_checks
+# rule: a certification that has just finished is ended
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -743,7 +743,7 @@
+             # have finished since the look above.
+             for end in (True, False):
+                 self.step = "Earlier certification"
+-                if not scored(run):
++                if not end and not scored(run):
+                     manifests(folder, state["digest"])
+                 if end:
+                     self.stop()

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_check_after_a_failed_build
+# rule: check offers to repeat a build that failed
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -920,7 +920,7 @@
+         if command == "build":
+             # A later check repeats the advice of the last start that ran.
+             restart = isinstance(error, RestartBuildError)
+-            state["resume"] = before if code == 75 else restart
++            state["resume"] = True
+         run.event.update(end=time.time(), exit=code, result=message)
+         if owner:
+             run.save()

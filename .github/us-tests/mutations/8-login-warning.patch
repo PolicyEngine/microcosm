@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_login_warning
+# rule: a warning before the login line reads as not ready
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -501,7 +501,7 @@
+         except StopError as error:
+             raise HelperError(str(error)) from None
+         require(
+-            any(line.startswith("READY:") for line in login.splitlines()),
++            login.startswith("READY:"),
+             "Login is not ready",
+         )
+         self.step = "Disk space"

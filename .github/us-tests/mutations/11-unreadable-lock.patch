@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_stop_clears_a_number_used_again
+# rule: stop gives up on a lock it can't read
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -796,7 +796,7 @@
+                     # another window starts now takes the lock itself.
+                     if self.owner:
+                         idle(self.root)
+-                except (BusyError, StopError, OSError, ValueError):
++                except BusyError:
+                     pass  # The helper looks for steps whatever the lock says.
+                 return self.stop(asked=True)
+             self.step = "Archive"

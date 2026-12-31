@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_stop_clears_a_number_used_again
+# rule: stop trusts a number that another program has now
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -795,7 +795,7 @@
+                     # The helper trusts a number used again. A driver that
+                     # another window starts now takes the lock itself.
+                     if self.owner:
+-                        idle(self.root)
++                        pass
+                 except (BusyError, StopError, OSError, ValueError):
+                     pass  # The helper looks for steps whatever the lock says.
+                 return self.stop(asked=True)

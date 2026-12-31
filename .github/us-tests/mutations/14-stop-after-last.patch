@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_no_stop_after_the_last_attempt
+# rule: the last certification is told to stop
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -904,8 +904,6 @@
+             idle(Path(state["root"]))
+             if state.get("certified"):
+                 return finish(0, next_step("pack"))
+-            if state.get("attempts", 0) > 1:
+-                return finish(1, USED)
+             if state.get("attempts"):
+                 return finish(1, STARTED, StartedError())
+             if state.get("go"):

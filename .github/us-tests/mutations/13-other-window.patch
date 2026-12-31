@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_stop_leaves_the_lock_to_the_other_window
+# rule: stop removes the lock of a driver in another window
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -794,8 +794,7 @@
+                 try:
+                     # The helper trusts a number used again. A driver that
+                     # another window starts now takes the lock itself.
+-                    if self.owner:
+-                        idle(self.root)
++                    idle(self.root)
+                 except (BusyError, StopError, OSError, ValueError):
+                     pass  # The helper looks for steps whatever the lock says.
+                 return self.stop(asked=True)

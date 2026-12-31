@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_missing_helper
+# rule: a missing stop helper counts as nothing runs
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -587,7 +587,8 @@
+         if not (self.root / "route_a.log").is_file():
+             require(not asked, "There is no run folder")
+             return None
+-        require((HERE / STOP).is_file(), f"{STOP} is missing")
++        if not (HERE / STOP).is_file():
++            return None
+         print(
+             "Looking for a step that still runs. Ending one can take two minutes.",
+             flush=True,
