@@ -27681,3 +27681,13 @@ def test_blank_scaling_repairs(small_frame, capsys):
             0.0000,
             0.0000,
         ]
+
+
+def test_saved_reference_blank_counts_are_unknown(monkeypatch, small_frame):
+    builder = _load_builder_module()
+    totals = builder.us_input_mass_totals(small_frame, columns=["income"])
+    record = _current_build_record(dict(totals))
+    gate = _export_check(monkeypatch, builder, totals, record)
+    assert gate.passed, gate.failures
+    assert gate.details["candidate_blanks"]["income"]["blank_records"] == 0
+    assert gate.details["reference_blanks"] is None

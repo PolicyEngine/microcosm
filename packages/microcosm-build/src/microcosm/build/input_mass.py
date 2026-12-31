@@ -114,11 +114,10 @@ class InputMassTotals(dict[str, float]):
 def input_mass_blank_details(
     candidate: Mapping[str, float], reference: Mapping[str, float]
 ) -> dict[str, object]:
-    """Saved numeric totals alone cannot establish a blank count."""
+    """Use null for unknown counts when only saved numeric totals remain."""
     return {
-        f"{side}_blanks": totals.blanks
+        f"{side}_blanks": totals.blanks if isinstance(totals, InputMassTotals) else None
         for side, totals in (("candidate", candidate), ("reference", reference))
-        if isinstance(totals, InputMassTotals)
     }
 
 
