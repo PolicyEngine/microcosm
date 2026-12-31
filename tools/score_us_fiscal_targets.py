@@ -32,14 +32,22 @@ from microcosm.calibrate.solve import CalibrationResult
 from microcosm.data.us_engine_variables import ACA_PRICE_RESPONSE_INPUTS
 
 
-def add_soi_population_argument(parser: argparse.ArgumentParser) -> None:
+def add_soi_population_argument(
+    parser: argparse.ArgumentParser, *, use_recorded: bool = False
+) -> None:
+    default_help = (
+        "By default use the file's recorded filing settings, or filers if absent. "
+        if use_recorded
+        else "Use filers by default. "
+    )
     parser.add_argument(
         "--soi-population",
         type=dependent_filing.parse_population,
         metavar="{filers,all-tax-units,filers+dependent-returns@SHARE}",
-        default="filers",
+        default=None if use_recorded else "filers",
         help=(
-            "Score IRS SOI counts and amounts for filers (default). Filer scoring "
+            default_help
+            + "Specify filers to exclude separate dependent returns. Filer scoring "
             "requires both the voluntary filing flag and the ACA take-up flag, "
             "and all four ACA price-response inputs or none. Use all-tax-units "
             "to include nonfilers in every SOI comparison."
@@ -49,7 +57,7 @@ def add_soi_population_argument(parser: argparse.ArgumentParser) -> None:
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    add_soi_population_argument(parser)
+    add_soi_population_argument(parser, use_recorded=True)
     parser.add_argument(
         "--filing-settings-from",
         type=Path,
@@ -455,12 +463,14 @@ def _recorded_population(h5: Path) -> str:
 
 def _scoring_population(h5, soi_population, filing_settings_from):
     if filing_settings_from is not None:
-        if soi_population != "filers" or not h5py.is_hdf5(filing_settings_from):
+        if soi_population not in (None, "filers") or not h5py.is_hdf5(
+            filing_settings_from
+        ):
             raise ValueError(
                 "--filing-settings-from requires a candidate H5 and filer scoring."
             )
         return _recorded_population(filing_settings_from)
-    if soi_population == "filers":
+    if soi_population is None:
         return _recorded_population(h5)
     return soi_population
 
@@ -478,7 +488,7 @@ def score_frame(
     congressional_district_vintage_crosswalk: Path | None = None,
     target_materialization_cache_dir: Path | None = None,
     legacy_pe_flat_h5: bool = False,
-    soi_population: str = "filers",
+    soi_population: str | None = None,
     filing_settings_from: Path | None = None,
 ) -> tuple[CalibrationResult, object, dict[str, object], dict[str, object]]:
     soi_population = _scoring_population(h5, soi_population, filing_settings_from)

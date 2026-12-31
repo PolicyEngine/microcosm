@@ -137,5 +137,32 @@ def test_candidate_overrides_reference_in_both_directions(release, tmp_path, sha
         with h5py.File(path, "w") as dataset:
             dataset.attrs.update(dependent_filing.h5_attributes(probability))
     expected = "filers" if share is None else f"filers+dependent-returns@{share}"
-    assert scorer._scoring_population(candidate, "filers", None) == expected
+    assert scorer._scoring_population(candidate, None, None) == expected
     assert scorer._scoring_population(reference, "filers", candidate) == expected
+
+
+@pytest.mark.parametrize(
+    "option",
+    [None, "filers", "all-tax-units", "filers+dependent-returns@0.5"],
+)
+def test_population_choice(release, tmp_path, monkeypatch, option):
+    import score_us_fiscal_targets as fiscal
+    import score_us_release_head_to_head as comparison
+
+    args = [] if option is None else ["--soi-population", option]
+    monkeypatch.setattr(
+        "sys.argv", ["score", "--ledger-facts", "b", "--out", "c", *args]
+    )
+    requested = fiscal._parse_args().soi_population
+    common = comparison._parse_args(
+        ["--incumbent", "a", "--ledger-facts", "b", "--out-prefix", "c", *args]
+    )
+    assert common.soi_population == (option or "filers")
+    for share in (None, 0.25):
+        path = tmp_path / f"{share}.h5"
+        with h5py.File(path, "w") as dataset:
+            dataset.attrs.update(dependent_filing.h5_attributes(share))
+        recorded = "filers" if share is None else "filers+dependent-returns@0.25"
+        assert fiscal._scoring_population(path, requested, None) == (option or recorded)
+        if option is None:
+            assert fiscal._scoring_population(path, requested, path) == recorded
