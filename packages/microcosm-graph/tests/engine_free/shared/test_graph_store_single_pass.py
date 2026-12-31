@@ -26,6 +26,13 @@ Payload files are stored once per SHA-256, under the store's ``payloads/``
 (``microcosm-graph-content-store-v2``), and several names, of one object or
 of several, can share one file. So each count below is per file under
 ``payloads/``: a load reads a file once for each name that refers to it.
+A step that changes rows stores each of its columns, and its weights, as a
+column object whose files are all files of its frame. Its cache hit reads
+each of its frame's and its bytes objects' files once per name, and reads
+no file for its column objects or its weights: the frame's load has checked
+every one of those files, so each column object is only checked by
+``check_metadata``, and the weights come from the loaded frame when the
+weight column's values file is the frame's weights file.
 
 The audit hook below records ``open`` events, and only inside ``_opens``.
 Synthetic data only: no data file, no country package, no engine.
@@ -810,10 +817,11 @@ def _create_node(frame: Frame) -> Node:
     )
 
 
-def test_a_hit_of_a_step_that_changes_rows_reads_each_payload_file_once(
+def test_a_hit_of_a_step_that_changes_rows_reads_only_its_frame_and_bytes_files(
     tmp_path: Path,
 ) -> None:
-    """Every column object, the frame and the step's bytes, each file once."""
+    """The frame and the step's bytes, each file once per name; the column
+    objects, whose files are all frame files, add no read."""
 
     frame = _frame()
     node = _create_node(frame)
@@ -832,18 +840,16 @@ def test_a_hit_of_a_step_that_changes_rows_reads_each_payload_file_once(
         opaque_artifacts={"diagnostic": b"created"},
         verify_existing=True,
     )
-    objects = [
-        *(entry["key"] for entry in record["columns"]),
-        record["frame_key"],
-        *(entry["key"] for entry in record["opaque"]),
-    ]
+    columns = [entry["key"] for entry in record["columns"]]
+    read = [record["frame_key"], *(entry["key"] for entry in record["opaque"])]
+    frame_files = set(_names_per_file(store, [record["frame_key"]]))
+    for column_key in columns:
+        assert set(_names_per_file(store, [column_key])) <= frame_files, column_key
 
     with _opens() as opens:
         graph_executor._load_cached_result(store, node, None, record)
 
-    for object_key in objects:
-        assert _payload_names(store.object_path(object_key)), object_key
-    assert _payload_file_reads(opens, store) == _names_per_file(store, objects)
+    assert _payload_file_reads(opens, store) == _names_per_file(store, read)
 
 
 # --------------------------------------------------------------------------
@@ -910,6 +916,29 @@ def _reweight(context: KernelContext) -> KernelResult:
     return KernelResult(weights=Weights(before * 2.0, WeightKind.IMPORTANCE))
 
 
+def _clone(context: KernelContext) -> KernelResult:
+    """Household 10 and its two people are cloned as household 30."""
+
+    return KernelResult(
+        expand={
+            "person": pd.Series(
+                [1, 2], index=pd.Index([5, 6], name="person_id"), dtype="int64"
+            ),
+            "household": pd.Series(
+                [10], index=pd.Index([30], name="household_id"), dtype="int64"
+            ),
+        },
+        columns={
+            ("household", "is_clone"): pd.Series(
+                [False, False, True],
+                index=pd.Index([10, 20, 30], name="household_id"),
+                dtype="bool",
+            )
+        },
+        weights=Weights(np.asarray([1.0, 4.0, 1.0]), WeightKind.IMPORTANCE),
+    )
+
+
 def _registry(calls: Counter[str]) -> KernelRegistry:
     def counted(ref: str, compute):
         def run(context: KernelContext) -> KernelResult:
@@ -925,6 +954,7 @@ def _registry(calls: Counter[str]) -> KernelRegistry:
         ("double@1", StructuralDelta.NONE, _double),
         ("keep@1", StructuralDelta.FILTER, _keep),
         ("reweight@1", StructuralDelta.REWEIGHT, _reweight),
+        ("clone@1", StructuralDelta.EXPAND, _clone),
     ):
         capabilities = (
             deterministic
@@ -982,6 +1012,26 @@ def _graph() -> Graph:
     )
 
 
+def _expanding_graph() -> Graph:
+    """survey -> kept -> pool -> clone: a FILTER, a REWEIGHT and an EXPAND step."""
+
+    survey, _doubled, kept, pool = _graph().nodes
+    clone = Node(
+        "clone",
+        "clone@1",
+        structural=StructuralDelta.EXPAND,
+        base="pool",
+        params={
+            "expand_cells": (("household", "is_clone", "bool"),),
+            "expand_weight_entity": "household",
+            "expand_weight_kind": "importance",
+        },
+        mass="free",
+        entrants=True,
+    )
+    return Graph("toy-expanding", (SOURCE,), (survey, kept, pool, clone))
+
+
 def _run(
     tmp_path: Path, store: ContentStore, calls: Counter[str], *, resume: str
 ) -> object:
@@ -1023,8 +1073,36 @@ def _record_files(store: ContentStore) -> set[str]:
     }
 
 
+def _objects_a_hit_reads(store: ContentStore, objects: Iterable[str]) -> list[str]:
+    """The objects whose files the steps' hits read: every frame and bytes
+    object, and the column objects of ordinary steps. A column object of a
+    step that changes rows, its weights' included, shares its node key with
+    that step's frame, and each of its files is a file of that frame."""
+
+    metadata = {
+        key: json.loads((store.object_path(key) / "meta.json").read_bytes())
+        for key in objects
+    }
+    frames = {
+        entry["node_key"]: key
+        for key, entry in metadata.items()
+        if entry["kind"] == "frame"
+    }
+    read: list[str] = []
+    for key, entry in sorted(metadata.items()):
+        frame = frames.get(entry["node_key"])
+        if entry["kind"] != "column" or frame is None:
+            read.append(key)
+            continue
+        assert set(_names_per_file(store, [key])) <= set(
+            _names_per_file(store, [frame])
+        ), key
+    return read
+
+
 def test_a_required_resume_reads_each_payload_file_once(tmp_path: Path) -> None:
-    """The preflight reads no payload; each step's hit reads each file once.
+    """The preflight reads no payload; each step's hit reads each file once
+    per name of its frame, its bytes and an ordinary step's columns.
 
     Each step's cache record is read by both, as before; it is not counted.
     """
@@ -1037,6 +1115,8 @@ def test_a_required_resume_reads_each_payload_file_once(tmp_path: Path) -> None:
         for key in objects
     )
     assert kinds["frame"] == 3 and kinds["bytes"] == 1 and kinds["column"] > 3
+    read = _objects_a_hit_reads(store, objects)
+    assert len(read) < len(objects)
 
     calls: Counter[str] = Counter()
     with _opens() as opens:
@@ -1044,13 +1124,116 @@ def test_a_required_resume_reads_each_payload_file_once(tmp_path: Path) -> None:
 
     assert all(item.hit for item in manifest.nodes.values())
     assert sum(calls.values()) == 0
-    expected = _names_per_file(store, objects)
+    expected = _names_per_file(store, read)
     records = _record_files(store)
     assert records and records.isdisjoint(expected)
     reads = _payload_file_reads(opens, store)
     assert Counter({name: reads[name] for name in reads if name not in records}) == (
         expected
     )
+
+
+@pytest.mark.parametrize("step", ["kept", "pool", "clone"])
+def test_a_hit_of_a_filter_reweight_or_expand_step_reads_only_its_frame_files(
+    tmp_path: Path, step: str
+) -> None:
+    """Each of the step's column objects and its weights, when it has them,
+    names only files of its frame, and the hit reads each frame file once
+    per name and nothing else."""
+
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "value.txt").write_text("0", encoding="utf-8")
+    store = ContentStore(tmp_path / "store")
+    graph = _expanding_graph()
+    manifest = run_graph(
+        compile_graph(graph),
+        sources={"survey": source},
+        store=store,
+        kernels=_registry(Counter()),
+        resume="auto",
+    )
+    node = {declared.id: declared for declared in graph.nodes}[step]
+    record = store.load_json(graph_executor._cache_record_key(manifest.nodes[step].key))
+    frame_key = str(record["frame_key"])
+    weight = record["weight"]
+    beside_frame = [
+        *(str(entry["key"]) for entry in record["columns"]),
+        *([str(weight["key"])] if weight is not None else []),
+    ]
+    assert (weight is not None) is (step != "kept")
+    assert record["opaque"] == []
+    frame_files = set(_names_per_file(store, [frame_key]))
+    for column_key in beside_frame:
+        assert set(_names_per_file(store, [column_key])) <= frame_files, column_key
+
+    # A store opened afresh, as by a later run, has checked no file yet.
+    reopened = ContentStore(store.root)
+    with _opens() as opens:
+        result, _artifacts = graph_executor._load_cached_result(
+            reopened, node, None, record
+        )
+
+    assert _payload_file_reads(opens, reopened) == _names_per_file(
+        reopened, [frame_key]
+    )
+    if weight is not None:
+        stored = reopened.load_column(str(weight["key"]))
+        assert result.weights is not None
+        assert result.weights.values.tobytes() == stored.to_numpy().tobytes()
+
+
+def test_a_hit_returns_the_stored_weights_when_its_frame_holds_other_bytes(
+    tmp_path: Path,
+) -> None:
+    """A kernel may return a frame whose weights equal its returned weights
+    under ``np.array_equal`` but not byte for byte, such as a ``-0.0``. The
+    step's weight column then holds other bytes than its frame's weights
+    file, and the hit returns the weight column's values, as it always has."""
+
+    frame = _source_frame()
+    returned = Weights(np.asarray([-0.0, 2.0]), WeightKind.IMPORTANCE)
+    assert np.array_equal(returned.values, [0.0, 2.0])
+    node = Node(
+        "pool",
+        "reweight@1",
+        structural=StructuralDelta.REWEIGHT,
+        base="kept",
+        inputs=(Slice("household", ("size",)),),
+        weights=WeightTransition("household", "importance", mass="free"),
+        mass="free",
+    )
+    frame = Frame(
+        {entity: frame.table(entity) for entity in frame.entities},
+        frame.schema,
+        {"household": Weights(np.asarray([0.0, 2.0]), WeightKind.IMPORTANCE)},
+        frame.strata,
+    )
+    store = ContentStore(tmp_path / "store")
+    _artifacts, record = graph_executor._write_node(
+        store,
+        node,
+        key=NODE_KEY,
+        kernel_impl_hash=hashlib.sha256(b"reweight@1").hexdigest(),
+        capabilities=Capabilities(
+            Determinism.DETERMINISTIC, structural=StructuralDelta.REWEIGHT
+        ),
+        result=KernelResult(weights=returned),
+        population=Population.from_frame(frame, node.id),
+        receipt={"rows": frame.n("person")},
+        opaque_artifacts={},
+        verify_existing=True,
+    )
+
+    result, _hit_artifacts = graph_executor._load_cached_result(
+        ContentStore(store.root), node, None, record
+    )
+
+    assert result.weights is not None
+    assert result.weights.kind is WeightKind.IMPORTANCE
+    assert np.signbit(result.weights.values).tolist() == [True, False]
+    assert result.frame is not None
+    assert not np.signbit(result.frame.weights_for("household").values).any()
 
 
 _DAMAGED_PAYLOADS = {

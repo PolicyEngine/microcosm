@@ -749,11 +749,13 @@ def test_a_structural_hit_checks_every_column_in_order_and_decodes_none(
 ) -> None:
     """The hit checks each column object, and decodes none of them.
 
-    It checks each column its record lists, in the record's order, with
-    ``store.metadata``, which reads each of the object's files once to compare
-    its SHA-256, and then loads the frame. It never calls ``load_column``, so
-    it holds no column beside the frame, and it returns only the frame and
-    the record's artifacts.
+    It reads the frame's payload table with ``store.check_metadata`` and loads
+    the frame, which reads and checks each of the frame's files. Then it
+    checks each column its record lists, in the record's order, with
+    ``store.check_metadata``, which reads no payload: each of a column
+    object's files is a file of the frame. It never calls ``store.metadata``
+    or ``load_column``, so it reads no file twice and holds no column beside
+    the frame, and it returns only the frame and the record's artifacts.
     """
 
     frame = _every_dtype_frame()
@@ -761,11 +763,16 @@ def test_a_structural_hit_checks_every_column_in_order_and_decodes_none(
     artifacts, record = _write(store, frame)
     calls: list[tuple[str, str, str | None]] = []
     metadata = store.metadata
+    check_metadata = store.check_metadata
     load_frame = store.load_frame
 
     def watched_metadata(key: str, *, kind: str | None = None) -> Mapping[str, object]:
         calls.append(("metadata", key, kind))
         return metadata(key, kind=kind)
+
+    def watched_check(key: str, *, kind: str) -> Mapping[str, object]:
+        calls.append(("check_metadata", key, kind))
+        return check_metadata(key, kind=kind)
 
     def refused_column(key: str, **_options: object) -> pd.Series:
         raise AssertionError(f"a structural hit decoded column {key}")
@@ -775,6 +782,7 @@ def test_a_structural_hit_checks_every_column_in_order_and_decodes_none(
         return load_frame(key)
 
     monkeypatch.setattr(store, "metadata", watched_metadata)
+    monkeypatch.setattr(store, "check_metadata", watched_check)
     monkeypatch.setattr(store, "load_column", refused_column)
     monkeypatch.setattr(store, "load_frame", watched_frame)
     result, hit_artifacts = graph_executor._load_cached_result(
@@ -783,8 +791,9 @@ def test_a_structural_hit_checks_every_column_in_order_and_decodes_none(
 
     entries = _column_entries(record)
     assert calls == [
-        *(("metadata", entry["key"], "column") for entry in entries),
+        ("check_metadata", record["frame_key"], "frame"),
         ("load_frame", record["frame_key"], None),
+        *(("check_metadata", entry["key"], "column") for entry in entries),
     ]
     assert len(entries) == len(_all_coordinates(frame))
     assert dict(result.columns) == {}
