@@ -1,5 +1,23 @@
 # Dependents who file their own returns
 
+## Fitting and scoring
+
+The national fiscal refresh and local ACS builds count dependents' own
+returns in IRS targets when you pass `--separate-dependent-returns` with
+`--dependent-voluntary-filing-share SHARE`. Required returns count in full.
+The share, from 0 to 1, applies to other dependents with positive wages.
+Both builds leave this option off by default.
+
+`score_us_fiscal_targets.py` uses the file's recorded setting by default
+and falls back to `filers` for older files. Pass `--soi-population filers`
+to exclude separate returns even on a file built with them. To score a
+reference under a candidate's settings, use `--filing-settings-from` with
+the candidate H5. Head-to-head scoring defaults to `filers` for both files.
+Both scorers accept `--soi-population filers+dependent-returns@SHARE` and
+record the rule used.
+
+## Running the diagnostic
+
 Run the diagnostic on a finished file with its ledger facts.
 
 ```sh

@@ -39,7 +39,9 @@ expenses, credit targets and the count of people on returns. Checkpoints
 record the options. Changing either requires new target rows.
 
 Certification scores both files with the candidate's settings. The standalone
-`tools/score_us_fiscal_targets.py` reads the settings from the H5 it scores.
+`tools/score_us_fiscal_targets.py` reads the settings from the H5 it scores
+by default. Pass `--soi-population filers` to use only the original units
+even when the file records separate dependent returns.
 Pass `--filing-settings-from candidate.h5` to apply that same rule to a
 reference file. The score records the choice in `soi_population`.
 
@@ -812,7 +814,7 @@ On the pinned feed:
 |---|---|---:|---|
 | `usda_snap` | `country` | 3 | every local mode |
 | `cms_medicaid` | `country` | 3 | every local mode |
-| `irs_soi` | `country` | 405 | every local mode |
+| `irs_soi` | `country` | 423 | every local mode |
 | `irs_soi` | `congressional_district` | 28,280 | `state` and `state_county` |
 | `census_population` | `country` | 18 | every local mode, with the `age` clause on |
 | `census_population` | `congressional_district` | 7,848 | `state`, `totals` and `state_county`, with the `age` clause on |
