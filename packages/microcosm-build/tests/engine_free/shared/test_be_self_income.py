@@ -233,10 +233,10 @@ def test_who_unchanged_byte_for_byte(monkeypatch, tmp_path):
     served = on.turn_self_employment_on(monkeypatch, tmp_path)
     who = b.documents()
     original = json.dumps(who, indent=2, ensure_ascii=False).encode()
-    # All documents on be-women-rates at 676bb0244, with the pooled work draw.
+    # All documents on main at 43c80b5f7 (microcosm#2452), before the income step.
     assert (
         hashlib.sha256(original).hexdigest()
-        == "c6e469224f684388d10fbbe1d5b81b817102c35063f53f5bff6cb4d32881651d"
+        == "5d3f80ab1b831326b1dd7ddca3490628a9ad44090e334678b3c6f5c90243e795"
     )
     served[b.CLOSURE] = who["axiom_input_closure.json"]
     served[b.SELF_BANDS_NAME] = gen.self_employment_bands_document()
