@@ -1,0 +1,7 @@
+packages/microcosm-build/tests/engine_free/shared/test_spec_engine_loader.py
+packages/microcosm-build/tests/engine_free/shared/test_spec_engine_seeds.py
+packages/microcosm-build/tests/engine_free/us/test_us_post_export_requests.py
+packages/microcosm-build/tests/engine_free/us/test_us_release_frees_after_last_use.py
+packages/microcosm-graph/tests/engine_free/shared/test_acceptance_h_parity.py
+packages/microcosm-graph/tests/engine_free/shared/test_graph_parity_pins.py
+packages/microcosm-graph/tests/engine_free/shared/test_graph_serialize.py
