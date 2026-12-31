@@ -5008,3 +5008,34 @@ def test_production_transfers_declare_combined_predictors():
                     missing.append(f"{path.relative_to(root)}:{call.lineno}")
     assert not missing
     assert not exceptions
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        "RNT_VAL",
+        "taxable_interest_income",
+        "qualified_dividend_income",
+        "non_qualified_dividend_income",
+    ],
+)
+def test_gap_fill_preflights_only_survey_investment_parts(monkeypatch, column):
+    from microcosm.build.us_runtime import stacked_spine
+
+    donor, _ = _conditioning_frames()
+    survey = donor.replace_tables(
+        person=donor.person.drop(
+            columns=["tax_exempt_interest_income", "estate_income"]
+        )
+    )
+    started = []
+
+    def evaluate(frame, **kwargs):
+        started.append(frame)
+
+    monkeypatch.setattr(stacked_spine, "_gap_fill_stacked_spine_evaluate", evaluate)
+    with pytest.raises(ValueError, match=f"before gap fill.*{column}"):
+        stacked_spine.gap_fill_stacked_spine(_drop_column(survey, "person", column))
+    assert not started
+    stacked_spine.gap_fill_stacked_spine(survey)
+    assert started == [survey]

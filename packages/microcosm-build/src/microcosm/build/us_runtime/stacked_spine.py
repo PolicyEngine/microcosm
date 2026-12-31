@@ -10320,6 +10320,27 @@ def _attach_post_transfer_calibration_receipts(
     return target_receipts
 
 
+def _require_survey_investment_columns(frame: Frame) -> None:
+    """Check survey inputs before gap filling, without changing the fit.
+
+    Resuming from an older checkpoint past gap filling bypasses this check.
+    The tax-file step supplies the two remaining components later.
+    """
+    feature = acs_transfer_runtime._INVESTMENT_FEATURE
+    tax_file_columns = {"tax_exempt_interest_income", "estate_income"}
+    columns = frame.person.columns
+    missing = [
+        column
+        for column in acs_transfer_runtime._DONOR_COMBINED_COMPONENTS[feature]
+        if column not in tax_file_columns and column not in columns
+    ]
+    if missing:
+        raise ValueError(
+            f"ACS combined predictor {feature!r} requires missing "
+            f"survey person columns before gap fill: {', '.join(missing)}"
+        )
+
+
 def gap_fill_stacked_spine(
     frame: Frame,
     *,
@@ -10337,6 +10358,7 @@ def gap_fill_stacked_spine(
             f"got {max_targets_per_fit}."
         )
 
+    _require_survey_investment_columns(frame)
     return _gap_fill_stacked_spine_evaluate(
         frame,
         authority=_production_stacked_authority(),
