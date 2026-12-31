@@ -8768,17 +8768,23 @@ def do_calibrate(args, *, code: dict | None = None) -> None:
             solved_by = None
         if (
             not isinstance(solved_by, dict)
+            or not isinstance(solved_by.get("commit"), str)
             or not solved_by.get("commit")
             or not isinstance(solved_by.get("dirty"), bool)
-            or (
-                done < args.epochs
-                and (solved_by["commit"], solved_by["dirty"])
-                != (code["commit"], code["dirty"])
-            )
         ):
             raise SystemExit(
-                "Missing or incompatible solver identity in weights_latest.npz. "
+                "Missing or invalid solver identity in weights_latest.npz. "
                 "Recalibrate without --resume."
+            )
+        if done < args.epochs and (solved_by["commit"], solved_by["dirty"]) != (
+            code["commit"],
+            code["dirty"],
+        ):
+            raise SystemExit(
+                f"The unfinished solve started at {solved_by['commit']} "
+                f"(dirty={solved_by['dirty']}) and is now at {code['commit']} "
+                f"(dirty={code['dirty']}). Restore the original checkout and "
+                "its local changes to continue with --resume."
             )
         if len(warm) != n_households:
             raise SystemExit(

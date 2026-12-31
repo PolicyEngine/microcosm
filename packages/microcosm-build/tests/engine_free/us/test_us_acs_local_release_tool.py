@@ -16472,7 +16472,14 @@ def test_resume_requires_a_known_solver_and_same_code_to_continue(
         np.savez(path, **old)
     else:
         args.epochs += 2
-    with pytest.raises(SystemExit, match="Missing or incompatible solver identity"):
+    # Only a missing record needs a fresh solve. A moved solve can continue.
+    match = (
+        "Missing or invalid solver identity.*Recalibrate without --resume"
+        if legacy
+        else r"started at a{40} \(dirty=False\).*now at b{40} \(dirty=False\).*"
+        "Restore the original checkout.*continue with --resume"
+    )
+    with pytest.raises(SystemExit, match=match):
         module.do_calibrate(args)
     assert events.count("solve") == 1
 
