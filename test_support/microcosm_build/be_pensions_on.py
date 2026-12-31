@@ -394,6 +394,9 @@ def pensions_on_documents(amounts=False, unemployment=False):
         if "linear_combination" not in operations:
             operations.append("linear_combination")
     rows = [*rows, *added]
+    if amounts:
+        holdouts = documents["holdout_references"] = builder.read("holdout_references")
+        generator.compare_pension_tax(rows, holdouts["target_references"])
     labels = {
         **references["hierarchy"]["target_labels"],
         **generator.PENSION_STEP_LABELS,

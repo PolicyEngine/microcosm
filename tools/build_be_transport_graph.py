@@ -60,6 +60,7 @@ from tools.generate_be_target_references import (
     JOB_RESIDENTS_USE,
     JOB_SEXES,
     LARGE,
+    LEGAL_PENSIONS,
     LONE_HOME,
     MAIN_WORK_AGES,
     MAIN_WORK_CONTRACT,
@@ -101,6 +102,8 @@ from tools.generate_be_target_references import (
     SELF_INCOME_USE,
     SELF_ZERO_TOP,
     SEXES,
+    TAX_HOLDOUT,
+    TOTAL_TAX,
     UNEMPLOYMENT_LABELS,
     UNEMPLOYMENT_TARGET,
     UNEMPLOYMENT_USE,
@@ -111,6 +114,7 @@ from tools.generate_be_target_references import (
     WOMEN_LAST_AGE,
     WOMEN_RESIDENTS_CONTRACT,
     WOMEN_RESIDENTS_USE,
+    WORK_TAX,
     YOUNG,
     check_self_rows,
     job_employees_name,
@@ -176,7 +180,6 @@ RULES_WITHOUT_LAST_DAY = {
 }
 CLOSURE_DTYPES = {"bool": "bool", "int": "int64", "float": "float64"}
 PAY_SCENARIOS = ROOT / "tools/be_pay_scenarios.json"
-LEGAL_PENSIONS = ROOT / "tools/be_legal_pensions.json"
 RATES = "additional_tax_rates"
 REGIONS = ("BE1", "BE2", "BE3")
 NONFARM = ("person", "nonfarm_self_employment_income")
@@ -205,7 +208,6 @@ REFERENCE_DAYS = 260
 # The pension step. Version 5 of the donor profile writes the two US columns. The
 # 26 parked rows are the amount bands of all careers and both sexes, which nothing reads.
 PENSION_PROFILE_VERSION, PENSION_PARKED_ROWS = 5, 26
-TAX_HOLDOUT = "eurostat_d51a_c1_individual_income_tax"
 PENSION_RECORD, PENSION_RANK = "us_pension_record", "us_pension_rank"
 PENSION_CLASS, PENSION_FLAG = "pension_standin_class", "pension_standin"
 PENSION_CLASS_USED = "pension_standin_class_used"
@@ -233,9 +235,6 @@ PENSION_AMOUNT_SOURCE = "legal_pension_amount_source"
 PENSIONER_FILE = "be/statutes/income_tax/individual/pensioner_pit_oracle_pipeline.yaml"
 PENSIONER_SHA256 = "0ddb549dc8e9bdbd842be392002a976753874dd702550e70b7f51507dc2abd58"
 WORK_TAX_FILE = "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml"
-WORK_TAX = (
-    "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
-)
 PENSIONER_GROSS = "belgium_pit_pensioner_annual_gross_pension"
 PENSIONER_LEGAL = "belgium_pit_pensioner_annual_legal_pension"
 PENSIONER_AGE = "belgium_pit_pensioner_has_reached_legal_retirement_age"
@@ -248,7 +247,7 @@ PENSIONER_NET = "belgium_pit_pensioner_net_pension"
 PENSIONER_TAXABLE = "belgium_pit_pensioner_taxable_income"
 PENSIONER_TAX = "belgium_pit_pensioner_federal_and_local_tax_before_withholding"
 HAS_PROFIT = "has_self_employment_income"
-TOTAL_TAX, TOTAL_TAX_FILE = "individual_income_tax_total", "income_tax_file"
+TOTAL_TAX_FILE = "income_tax_file"
 PENSIONER_RUNS = (
     "be.rules.pensioner_tax_before_reductions",
     "be.rules.pensioner_tax",
@@ -962,12 +961,12 @@ def closure_evidence_inputs(bindings, closure):
     return slices
 
 
-def evidence_nodes(graph, money, bindings, closure):
+def evidence_nodes(graph, money, bindings, closure, checks):
     # The composer derives this same roster from terminal and problem reads.
     spec = {
         "country": "be",
         "resources": {
-            "checks": read("checks"),
+            "checks": checks,
             "money_normalization": money,
             "transport_graph": graph,
         },
@@ -3747,7 +3746,12 @@ def merge_pension_receipt(parked, closure):
     closure = deepcopy(closure)
     reasons = parked["texts"]["receipt"]["reasons"]
     for name, reason in reasons.items():
-        entries = [entry for entry in closure["entries"] if entry["input"] == name]
+        # The pensioner file has its own reasons for two of these inputs.
+        entries = [
+            entry
+            for entry in closure["entries"]
+            if entry["input"] == name and entry["rulespec_path"] != PENSIONER_FILE
+        ]
         if not entries:
             raise ValueError(
                 f"{LEGAL_PENSIONS.name} rewords {name}, which no file has."
@@ -3757,15 +3761,57 @@ def merge_pension_receipt(parked, closure):
     return closure
 
 
-def merge_legal_pensions(parked, bindings, closure, mapping, checks, holdouts):
-    """The five documents with the pensioner tax added, as copies.
+def pension_openings(parked, bindings, closure):
+    """The texts that introduce the pensioner file before the other modules."""
+    texts = parked["texts"]["amounts"]
+    for name, held in (("bindings", bindings), ("closure", closure)):
+        for path, opening in texts[name].items():
+            *parents, key = path.split(".")
+            holder = held
+            for parent in parents:
+                holder = holder[parent]
+            yield holder, key, opening
+
+
+def formula_owned_export(checks):
+    (check,) = (row for row in checks["checks"] if row["id"] == "formula_owned_export")
+    return check["parameters"]
+
+
+def refuse_pension_merge(parked, bindings, closure, checks, receipt):
+    """The mapping is regenerated from the shared file. These files need restoring."""
+    reasons = parked["texts"]["receipt"]["reasons"]
+    if not receipt and any(
+        entry.get("reason") == reasons.get(entry["input"], ())
+        for entry in closure["entries"]
+    ):
+        raise ValueError(
+            f"The pension step is off, but {CLOSURE}.json still describes it."
+        )
+    variables = {name for row in parked["bindings"] for name in row["variables"]}
+    if (
+        any(row["id"] in parked["runs"] for row in bindings["bindings"])
+        or PENSIONER_FILE in closure["rulespec_paths"]
+        or any(row["rulespec_path"] == PENSIONER_FILE for row in closure["entries"])
+        or variables.intersection(formula_owned_export(checks)["formula_owned_columns"])
+        or any(
+            opening in holder[key]
+            for holder, key, opening in pension_openings(parked, bindings, closure)
+        )
+    ):
+        raise ValueError(
+            "The pension tax is off. Restore the bindings, closure and checks from "
+            "before the switch."
+        )
+
+
+def merge_legal_pensions(parked, bindings, closure, mapping, checks):
+    """The four documents with the pensioner tax added, as copies.
 
     It accepts one version of the pensioner file, because the graph works around a
     fault in it.
     """
-    bindings, closure, mapping, checks, holdouts = deepcopy(
-        (bindings, closure, mapping, checks, holdouts)
-    )
+    bindings, closure, mapping, checks = deepcopy((bindings, closure, mapping, checks))
     hashes = [row["sha256"] for row in parked["bindings"]] + [
         *parked["rulespec_paths"].values()
     ]
@@ -3779,59 +3825,49 @@ def merge_legal_pensions(parked, bindings, closure, mapping, checks, holdouts):
             "tax. A corrected file would count the regional tax twice."
         )
 
-    def bound(rows):
-        return {
-            (row["module"], row["engine_entity"], row["engine_input"]) for row in rows
-        }
-
-    for packaged, added in (
-        (
-            {row["id"] for row in bindings["bindings"]},
-            {row["id"] for row in parked["bindings"]},
-        ),
-        (set(closure["rulespec_paths"]), set(parked["rulespec_paths"])),
-        (bound(mapping["bindings"]), bound(parked["mapping_bindings"])),
-    ):
-        if repeated := sorted(packaged & added):
+    def add(rows, additions, key):
+        keys = {key(row) for row in additions}
+        present = [row for row in rows if key(row) in keys]
+        if not present:
+            rows.extend(deepcopy(additions))
+        elif canonical_json(present) != canonical_json(additions):
             raise ValueError(
-                f"{LEGAL_PENSIONS.name} repeats packaged entries: {repeated}."
+                f"{LEGAL_PENSIONS.name} repeats packaged entries, but the content "
+                f"differs: {sorted(keys)}."
             )
-    removed = bound(parked["mapping_removals"])
-    if missing := sorted(removed - bound(mapping["bindings"])):
+
+    add(bindings["bindings"], parked["bindings"], lambda row: row["id"])
+    paths = closure["rulespec_paths"]
+    if paths.setdefault(PENSIONER_FILE, PENSIONER_SHA256) != PENSIONER_SHA256:
+        raise ValueError(f"The packaged hash for {PENSIONER_FILE} differs.")
+    add(closure["entries"], parked["entries"], lambda row: row["rulespec_path"])
+
+    def bound(row):
+        return row["module"], row["engine_entity"], row["engine_input"]
+
+    removed = set(map(bound, parked["mapping_removals"]))
+    present = set(map(bound, mapping["bindings"]))
+    if present.intersection(map(bound, parked["mapping_bindings"])):
+        if present & removed:
+            raise ValueError(
+                f"{LEGAL_PENSIONS.name} repeats packaged entries in the mapping."
+            )
+    elif missing := sorted(removed - present):
         raise ValueError(
             f"{LEGAL_PENSIONS.name} removes mapping bindings that aren't there: "
             f"{missing}."
         )
-    bindings["bindings"] += deepcopy(parked["bindings"])
-    closure["rulespec_paths"].update(parked["rulespec_paths"])
-    closure["entries"] += deepcopy(parked["entries"])
     mapping["bindings"] = [
-        row for row in mapping["bindings"] if not bound([row]) & removed
-    ] + deepcopy(parked["mapping_bindings"])
-    texts = parked["texts"]["amounts"]
-    # The packaged texts describe the other modules. Each opening says what was added.
-    for name, held in (("bindings", bindings), ("closure", closure)):
-        for path, opening in texts[name].items():
-            *parents, key = path.split(".")
-            holder = held
-            for parent in parents:
-                holder = holder[parent]
+        row for row in mapping["bindings"] if bound(row) not in removed
+    ]
+    add(mapping["bindings"], parked["mapping_bindings"], bound)
+    for holder, key, opening in pension_openings(parked, bindings, closure):
+        if not holder[key].startswith(opening):
             holder[key] = f"{opening} {holder[key]}"
-    (check,) = (row for row in checks["checks"] if row["id"] == "formula_owned_export")
-    check["parameters"]["formula_owned_columns"] = sorted(
+    formula_owned_export(checks)["formula_owned_columns"] = sorted(
         {name for row in bindings["bindings"] for name in row["variables"]}
     )
-    (row,) = (
-        row for row in holdouts["target_references"] if row["name"] == TAX_HOLDOUT
-    )
-    if row["measure"] != WORK_TAX:
-        raise ValueError(f"{TAX_HOLDOUT} must measure {WORK_TAX} before the merge.")
-    row["measure"] = TOTAL_TAX
-    for before, after in (texts["holdout_notes"], texts["holdout_scope"]):
-        if row["notes"].count(before) != 1:
-            raise ValueError(f"{TAX_HOLDOUT}'s notes must hold {before!r} once.")
-        row["notes"] = row["notes"].replace(before, after)
-    return bindings, closure, mapping, checks, holdouts
+    return bindings, closure, mapping, checks
 
 
 def unemployment_pool_expression(pensions=False, main_work=False):
@@ -5993,18 +6029,29 @@ def documents():
         check_pension_profile(read("donor_profile"))
         closure = merge_pension_receipt(parked, closure)
         merged[f"{CLOSURE}.json"] = closure
+    checks = read("checks")
     if amounts:
-        holdouts = "holdout_references"
-        bindings, closure, mapping, checks, compared[holdouts] = merge_legal_pensions(
-            parked, bindings, closure, mapping, read("checks"), compared[holdouts]
+        bindings, closure, mapping, checks = merge_legal_pensions(
+            parked, bindings, closure, mapping, checks
         )
         runs = parked["runs"]
         merged |= {
             f"{RULES_BINDINGS}.json": bindings,
             f"{CLOSURE}.json": closure,
             "checks.json": checks,
-            f"{holdouts}.json": compared[holdouts],
         }
+    else:
+        refuse_pension_merge(parked, bindings, closure, checks, receipt)
+    (tax,) = (
+        row
+        for row in compared["holdout_references"]["target_references"]
+        if row["name"] == TAX_HOLDOUT
+    )
+    measure = TOTAL_TAX if amounts else WORK_TAX
+    if tax["measure"] != measure:
+        raise ValueError(
+            f"{TAX_HOLDOUT} must measure {measure}. Run tools/generate_be_target_references.py."
+        )
     if state == SELF_INCOME:
         describe_mapped_income(bindings)
         merged[f"{RULES_BINDINGS}.json"] = bindings
@@ -6167,7 +6214,9 @@ def documents():
     }
     battery = next(row for row in graph["nodes"] if row["id"] == "be.gates.terminal")
     index = graph["nodes"].index(battery)
-    graph["nodes"][index:index] = evidence_nodes(graph, money, bindings, closure)
+    graph["nodes"][index:index] = evidence_nodes(
+        graph, money, bindings, closure, checks
+    )
     validate_rules(graph, assignment, money, state)
     validate_money(graph, money, read(AGING), year)
     check_pay_nodes(graph, released, bool(active_rows(compared[DIAGNOSTICS])))

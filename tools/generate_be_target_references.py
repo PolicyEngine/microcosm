@@ -404,6 +404,12 @@ TRANSPORTED_INPUTS = {"employment_income"}
 # The donor's non-farm plus farm profit, both signed. The Belgian rules read this
 # sum as an input, so it is a prepared column despite its rulespec-be name.
 SELF_EMPLOYMENT_INCOME = "belgium_self_employed_gross_professional_income"
+TAX_HOLDOUT = "eurostat_d51a_c1_individual_income_tax"
+WORK_TAX = (
+    "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding"
+)
+TOTAL_TAX = "individual_income_tax_total"
+LEGAL_PENSIONS = Path(__file__).with_name("be_legal_pensions.json")
 # BE-MC3's quantile surfaces (B4a). RSZ T17 counts employees at the end of
 # 2025-Q1 by daily-wage class, age and sex; each class spans one record set per
 # sex, so a class's row sums its 24 age and sex cells. T17 prints its classes as
@@ -3846,6 +3852,23 @@ def _surface_evidence(inventory, wage_rows, wages, pension_rows, pensions):
     }
 
 
+def compare_pension_tax(precal, holdouts):
+    """Compare the total tax only when the pension amount bands are active."""
+    if not any(
+        row["metadata"].get("contract_target_id") == PENSION_BAND_CONTRACT
+        and row["metadata"]["activation_status"] == "active"
+        for row in precal
+    ):
+        return
+    (row,) = (row for row in holdouts if row["name"] == TAX_HOLDOUT)
+    row["measure"] = TOTAL_TAX
+    texts = json.loads(LEGAL_PENSIONS.read_text())["texts"]["amounts"]
+    for before, after in (texts["holdout_notes"], texts["holdout_scope"]):
+        if row["notes"].count(before) != 1:
+            raise ValueError(f"{TAX_HOLDOUT}'s notes must hold {before!r} once.")
+        row["notes"] = row["notes"].replace(before, after)
+
+
 def mixed_income_compared():
     """What the comparison with FPB's net mixed income reads in each state."""
     if SELF_INCOME_STATUS == "active":
@@ -3916,11 +3939,11 @@ def holdout_references(inventory, pairs):
     declarations = (
         (
             d51,
-            "eurostat_d51a_c1_individual_income_tax",
+            TAX_HOLDOUT,
             None,
             "eurostat.income_tax",
             "person",
-            "belgium_pit_self_employment_federal_regional_and_local_tax_before_withholding",
+            WORK_TAX,
             "income_tax",
             "active",
             "BE-MC5",
@@ -6811,6 +6834,7 @@ def build_reference_documents(artifact, *, package_dir=SPEC, feed_pin=None):
     precal, precal_labels, description["precal"] = add_pension_references(
         precal, precal_labels, description["precal"], inventory
     )
+    compare_pension_tax(precal, holdouts)
     for reference_set, rows, labels, operations in (
         (
             "calibration",
