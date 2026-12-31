@@ -207,6 +207,8 @@ def test_report_release_candidate_refuses_an_unknown_release() -> None:
         (US_LOCAL, None): "local",
         (UK_NATIONAL, None): "national_release",
         (UK_LOCAL, None): "local",
+        ("microcosm-be-2025-national", None): "national_release",
+        ("microcosm-be-2026-national", None): "national_release",
     }
     parts = _parts("us", _part("us", "national"), _part("us", "national_release"))
     with pytest.raises(ValueError, match="'microcosm-us-2024-evidence'"):

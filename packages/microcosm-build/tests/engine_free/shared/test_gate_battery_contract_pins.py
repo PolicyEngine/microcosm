@@ -969,7 +969,7 @@ class TestCheckResultsMirrors:
 
     @staticmethod
     def _country(release: str) -> str:
-        return "us" if release.startswith("microcosm-us-") else "uk"
+        return release.split("-")[1]
 
     def test_the_contract_s_manifest_parts_are_build_parts_of_the_check_files(
         self,
@@ -983,6 +983,8 @@ class TestCheckResultsMirrors:
             ("microcosm-us-2024-local", None),
             ("microcosm-uk-2024-25-national", None),
             ("microcosm-uk-2024-25-dense", None),
+            ("microcosm-be-2025-national", None),
+            ("microcosm-be-2026-national", None),
         }
         for (release, _), parts in data_contract._BUILD_MANIFEST_CHECK_PARTS.items():
             gates = load_country_spec(self._country(release)).gates
@@ -1000,11 +1002,16 @@ class TestCheckResultsMirrors:
                 stage.split(".", 1)[0] for stage in gates.promotion_phases
             }
             assert data_contract._PROMOTION_CHECK_PARTS == promotion_parts, country
+        # BE publishes no local-area release.
+        assert {
+            stage.split(".", 1)[0]
+            for stage in load_country_spec("be").gates.promotion_phases
+        } == {"national_promotion"}
 
     def test_the_contract_s_check_file_path_mirrors_the_runner(self) -> None:
         from microcosm.build.check_run import checks_file_record
 
-        for country in ("us", "uk"):
+        for country in ("us", "uk", "be"):
             assert (
                 data_contract._CHECKS_FILE_PATH.format(country=country)
                 == (checks_file_record(country)["path"])
@@ -1029,6 +1036,8 @@ class TestCheckResultsMirrors:
     ) -> None:
         preflight = "preflight_uk_local_release_candidate.py"
         us_national = "build_us_fiscal_refresh_release.py"
+        from microcosm.build import spec_release_assembly
+
         # Both source-enrichment tools record the part their shared end
         # runs (tracker task 3.1 · 10).
         from microcosm.build.us_runtime.source_enrichment_publication import (
@@ -1056,6 +1065,13 @@ class TestCheckResultsMirrors:
                 *self._tool_constant(preflight, "BUILD_CHECK_PARTS"),
                 self._tool_constant(preflight, "LOCAL_RELEASE_PART"),
             ),
+            **{
+                (release, None): (
+                    spec_release_assembly.BUILD_PART,
+                    spec_release_assembly.RELEASE_PART,
+                )
+                for release in data_contract.BE_RELEASES
+            },
         }
 
         assert dict(data_contract._BUILD_MANIFEST_CHECK_PARTS) == written

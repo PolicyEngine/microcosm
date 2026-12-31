@@ -48,7 +48,12 @@ from types import FunctionType, MappingProxyType, MethodType, ModuleType
 import pytest
 
 import microcosm.build.transport as transport_package
-from microcosm.build import check_registry, graph_atomic_geography
+from microcosm.build import (
+    check_registry,
+    check_run,
+    graph_atomic_geography,
+    graph_check_runs,
+)
 from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.transport import (
     binding_identity,
@@ -250,13 +255,29 @@ _DECODED_TARGETS_REASON = (
     "evidence kernels' module lists leave the hierarchy out on the same "
     "premise (HIERARCHY_GUARD in test_transport_income_evidence_kernels)"
 )
+DECODED_TARGET_KERNELS = (
+    "transport.native_band_report@1",
+    "transport.omission_register@1",
+)
+#: The check node's stop: the bindings a check run takes when it is given none.
+CHECK_RUN_DEFAULT_BINDINGS = ("microcosm.build.check_registry", "check_bindings")
 KERNEL_HALTS: dict[str, dict[tuple[str, str], str]] = {
-    ref: {
-        ("microcosm.calibrate.hierarchy", "CalibrationHierarchy"): (
-            _DECODED_TARGETS_REASON
+    **{
+        ref: {
+            ("microcosm.calibrate.hierarchy", "CalibrationHierarchy"): (
+                _DECODED_TARGETS_REASON
+            )
+        }
+        for ref in DECODED_TARGET_KERNELS
+    },
+    "gates.battery@1": {
+        CHECK_RUN_DEFAULT_BINDINGS: (
+            "the check run looks a country's bindings up only when it is "
+            "given none (check_run.open_check_run), and the node gives it its "
+            "own, whose source closures its key holds "
+            "(KEYS_BEYOND_SOURCE_HASH)"
         )
-    }
-    for ref in ("transport.native_band_report@1", "transport.omission_register@1")
+    },
 }
 #: Names a kernel reads from a module its key does not hash, each with why.
 #: None: every name the rule stops at lies inside its kernel's key.
@@ -573,7 +594,7 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
 
 
 def test_the_kernel_halts_hold_where_their_reasons_say() -> None:
-    """Each kernel's own halts are met through calibrate.target's Target
+    """The evidence kernels' halts are met through calibrate.target's Target
     alone, the class their reason names; without them, the kernel's walk
     reaches the halted modules and nothing else outside its key; and the
     target decoder passes no hierarchy, the premise the income evidence
@@ -581,7 +602,8 @@ def test_the_kernel_halts_hold_where_their_reasons_say() -> None:
     there)."""
     kernels = transport_kernels()
     target = ("microcosm.calibrate.target", "Target")
-    for ref, halts in KERNEL_HALTS.items():
+    for ref in DECODED_TARGET_KERNELS:
+        halts = KERNEL_HALTS[ref]
         (halted,) = _transport_rule_walks()[ref].values()
         assert {stop: halted.walk.met.get(stop) for stop in halts} == dict.fromkeys(
             halts, frozenset({target})
@@ -591,6 +613,46 @@ def test_the_kernel_halts_hold_where_their_reasons_say() -> None:
             module for module, _ in halts
         }, ref
     assert "hierarchy" not in inspect.getsource(calibrate_artifacts._read_target)
+
+
+def test_the_check_node_gives_its_check_run_its_own_bindings() -> None:
+    """The check node's halt is met through ``open_check_run`` alone, which
+    looks a country's bindings up only under ``registry is None``; and the node
+    passes its own bindings, which reach it unchanged."""
+    ref = "gates.battery@1"
+    assert set(KERNEL_HALTS[ref]) == {CHECK_RUN_DEFAULT_BINDINGS}
+    (halted,) = _transport_rule_walks()[ref].values()
+    assert halted.walk.met[CHECK_RUN_DEFAULT_BINDINGS] == frozenset(
+        {(check_run.__name__, "open_check_run")}
+    )
+
+    opened = ast.parse(inspect.getsource(check_run.open_check_run))
+    lookups = {
+        id(sub)
+        for sub in ast.walk(opened)
+        if isinstance(sub, ast.Name) and sub.id == CHECK_RUN_DEFAULT_BINDINGS[1]
+    }
+    (default,) = [
+        sub
+        for sub in ast.walk(opened)
+        if isinstance(sub, ast.If) and ast.unparse(sub.test) == "registry is None"
+    ]
+    assert lookups
+    assert lookups <= {id(sub) for sub in ast.walk(default)}
+
+    def passed(source, callee: str) -> list[str]:
+        return [
+            ast.unparse(keyword.value)
+            for call in ast.walk(ast.parse(inspect.cleandoc(source)))
+            if isinstance(call, ast.Call) and ast.unparse(call.func) == callee
+            for keyword in call.keywords
+            if keyword.arg == "registry"
+        ]
+
+    node = inspect.getsource(gate_kernels)
+    assert passed(node, "run_stage_in_node") == ["self.registry"]
+    stage = inspect.getsource(graph_check_runs.run_stage_in_node)
+    assert passed(stage, "open_check_run") == ["registry"]
 
 
 def test_the_registry_hands_the_kernels_what_the_tables_list(toy_registry) -> None:
