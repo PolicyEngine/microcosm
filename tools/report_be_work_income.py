@@ -10,8 +10,8 @@ Both withhold the count and amounts of a group with 1 to 999 surveyed people, an
 any figure that would give them back by subtraction. ``internal=True`` writes
 everything and says first that the result is not for publication.
 
-The caller says whether a Belgian draw says who is self-employed (the ``state``, ``who``
-or ``off``), and the table is checked against that. With ``who`` the rules get no
+The caller gives the state. With ``income`` the Belgian maps supply gross income.
+Both versions withhold figures pending joint disclosure review. With ``who`` the rules get no
 self-employment, so contributions and income tax mean nothing. Both functions then
 refuse a table where any self-employed amount isn't zero, and write no total of
 contributions or income tax, ``internal`` or not. Without ``internal`` they give no
@@ -30,15 +30,27 @@ import numpy as np
 
 from tools.build_be_transport_graph import (
     CREDIT_CONDITIONS,
+    CREDIT_INPUT,
     HAS_PROFIT,
+    INCOME_COLUMNS,
+    JOB_FLAG,
     MAIN_WORK_FLAG,
+    NET_CONTRIBUTION,
+    NET_INCOME,
+    PENSION_AGE,
+    POLICY_YEAR,
+    PROFIT_CENTS,
     RECEIPT,
+    RECEIVES_PENSION,
     SECONDARY,
     SELF_EMPLOYMENT_AMOUNTS,
+    SELF_INCOME,
     SELF_OFF,
     SELF_READERS,
     SELF_WHO,
+    SIDE_WORK_FLAG,
     TOTAL_TAX,
+    pension_age_threshold,
 )
 
 # A group with fewer surveyed people than this is withheld. Rows count, not weights.
@@ -375,14 +387,13 @@ def surveyed_people(person):
 
 
 def self_employment_step(person, state, needed=(), table="person"):
-    """Whether the build says who is self-employed. Refuse a table of another state.
-
-    The caller says the ``state``, ``who`` or ``off``. The table never decides it: a
-    column that is missing, or one too many, stops the report. ``needed`` are more
-    columns that a report reads in the state ``who``.
-    """
-    if state not in (SELF_OFF, SELF_WHO):
-        raise ValueError(f"The state must be {SELF_OFF!r} or {SELF_WHO!r}.")
+    """Check the declared state and return whether the work draw is on."""
+    if state not in (SELF_OFF, SELF_WHO, SELF_INCOME):
+        raise ValueError("The state must be 'off' or 'who' or 'income'.")
+    if state != SELF_INCOME and any(name in person for name in INCOME_COLUMNS):
+        raise ValueError(
+            f"The {table} table holds income map columns in state {state!r}."
+        )
     if state == SELF_OFF:
         if held := [name for name in SELF_READERS if name in person]:
             raise ValueError(
@@ -390,12 +401,130 @@ def self_employment_step(person, state, needed=(), table="person"):
                 f"a build with the state {SELF_WHO!r} writes them."
             )
         return False
-    names = dict.fromkeys((MAIN_WORK_FLAG, *needed))
+    mapped = (
+        (SIDE_WORK_FLAG, NET_INCOME, NET_CONTRIBUTION, SELF_EMPLOYMENT)
+        if state == SELF_INCOME
+        else ()
+    )
+    names = dict.fromkeys((MAIN_WORK_FLAG, *needed, *mapped))
     if missing := [name for name in names if name not in person]:
         raise ValueError(
-            f"The state is {SELF_WHO!r}, but the {table} table has no {missing}."
+            f"The state is {state!r}, but the {table} table has no {missing}."
         )
+    if mapped:
+        net, charge, gross = (
+            one_per_person(name, person[name], len(person)) for name in mapped[1:]
+        )
+        if not np.array_equal(gross, net + charge):
+            raise ValueError(
+                "Gross income must equal net income plus its contribution."
+            )
+        if HAS_PROFIT in person and not np.array_equal(person[HAS_PROFIT], gross > 0):
+            raise ValueError(
+                "The profit flag differs from positive Belgian gross income."
+            )
     return True
+
+
+def check_mapped_income(person):
+    """Check the activity, tariff and solved costs for every person."""
+    needed = (
+        MAIN_WORK_FLAG,
+        SIDE_WORK_FLAG,
+        JOB_FLAG,
+        *PROFIT_CENTS,
+        "age",
+        PENSION_AGE,
+        RECEIPT,
+        SECONDARY,
+        CREDIT_CONDITIONS,
+        NET_INCOME,
+        NET_CONTRIBUTION,
+        SELF_EMPLOYMENT,
+        COSTS,
+        SELF_EMPLOYED,
+        "belgium_self_employed_article_14_index_factor",
+    )
+    if missing := [name for name in needed if name not in person]:
+        raise ValueError(f"The income check needs {missing}.")
+
+    def numbers(name):
+        return one_per_person(name, person[name], len(person))
+
+    def flag(name):
+        if person[name].dtype.kind != "b" or person[name].isna().any():
+            raise ValueError(f"{name} must be true or false for every person.")
+        return person[name].to_numpy(bool)
+
+    main, side, job = map(flag, (MAIN_WORK_FLAG, SIDE_WORK_FLAG, JOB_FLAG))
+    first, second = (person[name].to_numpy() for name in PROFIT_CENTS)
+    if any(values.dtype.kind != "i" for values in (first, second)):
+        raise ValueError("The two components must be signed cents.")
+    if (main & (job | (numbers("age") < 18))).any() or not np.array_equal(
+        side, job & ((first != 0) | (second != 0))
+    ):
+        raise ValueError(
+            "The main or side activity flag disagrees with age, jobs or signed cents."
+        )
+    reached = flag(PENSION_AGE)
+    if not np.array_equal(
+        reached, numbers("age") >= pension_age_threshold(POLICY_YEAR)
+    ):
+        raise ValueError("The pension age flag disagrees with age.")
+    pensioner = reached & flag(RECEIPT)
+    secondary = flag(SECONDARY)
+    if not np.array_equal(secondary, ~main & ~pensioner):
+        raise ValueError(
+            "The contribution tariff disagrees with activity or pension receipt."
+        )
+    eligible = main & ~reached
+    if RECEIVES_PENSION in person:
+        eligible &= ~flag(RECEIVES_PENSION)
+    if not np.array_equal(flag(CREDIT_CONDITIONS), eligible):
+        raise ValueError(
+            "The credit conditions disagree with main activity or pension receipt."
+        )
+    if CREDIT in person or CREDIT_INPUT in person:
+        if CREDIT not in person or CREDIT_INPUT not in person:
+            raise ValueError(
+                "The credit check needs both the credit and the tax input."
+            )
+        credit = numbers(CREDIT)
+        if credit[~eligible].any() or not np.array_equal(credit, numbers(CREDIT_INPUT)):
+            raise ValueError("The credit disagrees with eligibility or the tax input.")
+    net, charge, gross = map(numbers, (NET_INCOME, NET_CONTRIBUTION, SELF_EMPLOYMENT))
+    costs, paid = numbers(COSTS), numbers(SELF_EMPLOYED)
+    zero = ~(main | side) | (side & (first < -second))
+    if any(values[zero].any() for values in (net, charge, gross, paid)):
+        raise ValueError(
+            "Inactive people and side losses must have zero income and contributions."
+        )
+    if np.any(np.abs(gross - costs - net) > CENT):
+        raise ValueError(
+            "Solved costs do not return the mapped net income within a cent."
+        )
+    # Check the pinned schedule independently. The solver can land just below
+    # an exemption even when the mapped base was exactly on the threshold.
+    index = numbers("belgium_self_employed_article_14_index_factor")
+    exempt = np.where(pensioner, 811.20, 405.60) * index
+    base = np.where(main & ~pensioner, np.maximum(net, 3666.15 * index), net)
+    first_limit, ceiling = 15831.12 * index, 23330.06 * index
+    due = np.minimum(base, first_limit) * np.where(pensioner, 0.147, 0.205)
+    due += np.maximum(0, np.minimum(base, ceiling) - first_limit) * 0.1416
+    due[(secondary | pensioner) & (base < exempt)] = 0
+    near = (
+        (secondary | pensioner)
+        & (paid == 0)
+        & (net >= exempt)
+        & (net - exempt <= CENT)
+        & (gross - costs < exempt)
+    )
+    if (np.abs(charge - due) > CENT).any() or (
+        (np.abs(paid - charge) > CENT) & ~near
+    ).any():
+        raise ValueError(
+            "The contribution disagrees with the mapped base or its tariff."
+        )
 
 
 def check_no_self_employment(person, table="person"):
@@ -414,11 +543,13 @@ def check_no_self_employment(person, table="person"):
 
 
 def _income_step(person, state):
-    """The same, for a table of incomes, which must hold each of those amounts."""
-    who = self_employment_step(person, state, SELF_EMPLOYED_AMOUNTS)
-    if who:
+    """Check the income table and return whether the rules got zero."""
+    self_employment_step(person, state, SELF_EMPLOYED_AMOUNTS)
+    if state == SELF_INCOME:
+        check_mapped_income(person)
+    if state == SELF_WHO:
         check_no_self_employment(person)
-    return who
+    return state == SELF_WHO
 
 
 def withhold_linked(held, links):
@@ -492,7 +623,18 @@ def comparison_rows(
             amounts = one_per_person(
                 row["measure"], person[row["measure"]], len(person), signed=True
             )
-            if who and row["measure"] not in (PAY, "people_with_pay"):
+            if state == SELF_INCOME:
+                if row["measure"] == SELF_EMPLOYMENT:
+                    rows[-1].update(
+                        label="Belgian gross self-employment income before social contributions",
+                        caveats=[
+                            "The Planning Bureau's net mixed income is a different concept. It includes returns on capital."
+                        ],
+                    )
+                rows[-1].update(
+                    dict.fromkeys(("modelled", "difference", "ratio"), WITHHELD)
+                )
+            elif who and row["measure"] not in (PAY, "people_with_pay"):
                 money = row["measure"] == SELF_EMPLOYMENT
                 if money and row["model"] != 0:
                     raise ValueError(
@@ -763,6 +905,16 @@ def work_income_totals(person, weights, *, state, internal=False):
     )
     payers = held(PAY), held("people_with_pay")
     couples = couple_counts(person, weights, internal=everything)
+    if state == SELF_INCOME:
+        rows = {
+            name: {"label": text["label"], "value": WITHHELD}
+            for name, text in TOTALS.items()
+        }
+        rows["self_employed_contributions"]["label"] = (
+            "Personal contributions on main and side activities"
+        )
+        rows["self_employment_corrections"]["check"] = "pass"
+        return {"notice": INTERNAL, **rows} if internal else rows
     if who:
         if (np.abs(held(TAX_BEFORE) - held(TAX_BEFORE_CREDIT)) > CENT).any():
             raise ValueError(

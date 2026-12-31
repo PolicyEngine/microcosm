@@ -4,9 +4,9 @@ Public API. ``decl`` and ``kernel`` are the frozen interfaces; the runtime
 modules implement execution, storage, provenance, and inspection against them.
 
 Declarations and the compiler schema need only the standard library, so they
-import eagerly. Exports from the runtime modules, which need numpy, pandas and
-microcosm-frame, load on first access: a process that only reads saved schemas
-and execution overlays needs none of those dependencies. Microcosm makes no
+import eagerly. Exports from the runtime modules, which need numpy, pandas,
+pyarrow and microcosm-frame, load on first access: a process that only reads
+saved schemas and execution overlays needs none of those dependencies. Microcosm makes no
 Orrery documents; the collector projects a build's saved schema, execution
 overlay and upstream files with its own copy of the projection.
 """

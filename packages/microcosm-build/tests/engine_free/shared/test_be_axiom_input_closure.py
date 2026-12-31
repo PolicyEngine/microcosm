@@ -41,6 +41,7 @@ from microcosm.frame.input_closure import ClosureClass, EncodedBy, InputClosure
 from test_support.microcosm_build.be_pensions_on import turn_pensions_on
 from test_support.microcosm_build.be_self_employment_on import (
     park,
+    turn_income_on,
     turn_self_employment_on,
 )
 from test_support.paths import paths_for
@@ -744,7 +745,7 @@ def test_the_pension_step_leaves_the_packaged_closure_alone(monkeypatch, tmp_pat
 
 #: Defaults, and encoded inputs by what writes them, while the draw of main
 #: self-employment is off and while it says who is self-employed.
-STATES = {"off": (211, 33, 15), "who": (213, 31, 15)}
+STATES = {"off": (211, 33, 15), "who": (213, 31, 15), "income": (211, 31, 17)}
 GROSS = "belgium_self_employed_gross_professional_income"
 GROSS_MODULES = [
     "be/regulations/social_security/self_employed/contributions.yaml",
@@ -762,7 +763,8 @@ def made_states(tmp_path_factory):
     found = {}
     for state in STATES:
         with pytest.MonkeyPatch.context() as patch:
-            served = turn_self_employment_on(patch, tmp_path_factory.mktemp(state))
+            turn_on = turn_income_on if state == "income" else turn_self_employment_on
+            served = turn_on(patch, tmp_path_factory.mktemp(state))
             if state == "off":
                 park(served)
             made = builder.documents()
@@ -839,8 +841,8 @@ def test_the_state_sets_the_closure_from_any_state(made_states):
             assert again == (closure, mapping)
             rendered = json.dumps(closure, indent=2, ensure_ascii=False) + "\n"
             assert (rendered == packaged) == (after == "off")
-    with pytest.raises(ValueError, match="No closure is declared .*'income'"):
-        builder.set_gross_income("income", made_states["off"][0], shared)
+    with pytest.raises(ValueError, match="No closure is declared .*'other'"):
+        builder.set_gross_income("other", made_states["off"][0], shared)
     short = copy.deepcopy(made_states["off"][0])
     short["entries"] = [
         row

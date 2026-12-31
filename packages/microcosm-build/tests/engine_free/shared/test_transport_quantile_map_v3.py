@@ -182,6 +182,19 @@ def _v3(surface, amounts, flag, fill=None, **kwargs):
     return _run(TRANSPORT_QUANTILE_MAP_V3, surface, amounts, flag, fill, **kwargs)
 
 
+def test_first_band_capacity_counts_the_entire_tie(surface):
+    # The first band holds 500/980. The heavier person alone exceeds it,
+    # even though the tied block's midpoint would be inside the band.
+    flag = np.ones(2, bool)
+    _v3(surface, [1, 2], flag, first_band_below=2)
+    with pytest.raises(ValueError, match="capacity"):
+        _v3(surface, [2, 1], flag, first_band_below=2)
+    with pytest.raises(ValueError, match="capacity"):
+        _v3(surface, [1, 1], flag, first_band_below=2)
+    with pytest.raises(ValueError, match="single distribution"):
+        _v3(surface, [1, 1], flag, first_band_below=2, component_column="sex")
+
+
 @settings(
     max_examples=40,
     deadline=None,

@@ -142,9 +142,11 @@ def _without_collection() -> Iterator[None]:
 
 
 def _object_bytes(store: ContentStore) -> dict[str, bytes]:
+    """Every file of the store's objects and payloads, by its path in the store."""
     return {
-        path.relative_to(store.objects).as_posix(): path.read_bytes()
-        for path in sorted(store.objects.rglob("*"))
+        path.relative_to(store.root).as_posix(): path.read_bytes()
+        for folder in (store.objects, store.payloads)
+        for path in sorted(folder.rglob("*"))
         if path.is_file()
     }
 
@@ -749,11 +751,13 @@ def test_a_structural_hit_checks_every_column_in_order_and_decodes_none(
 ) -> None:
     """The hit checks each column object, and decodes none of them.
 
-    It checks each column its record lists, in the record's order, with
-    ``store.metadata``, which reads each of the object's files once to compare
-    its SHA-256, and then loads the frame. It never calls ``load_column``, so
-    it holds no column beside the frame, and it returns only the frame and
-    the record's artifacts.
+    It reads the frame's payload table with ``store.check_metadata`` and loads
+    the frame, which reads and checks each of the frame's files. Then it
+    checks each column its record lists, in the record's order, with
+    ``store.check_metadata``, which reads no payload: each of a column
+    object's files is a file of the frame. It never calls ``store.metadata``
+    or ``load_column``, so it reads no file twice and holds no column beside
+    the frame, and it returns only the frame and the record's artifacts.
     """
 
     frame = _every_dtype_frame()
@@ -761,11 +765,16 @@ def test_a_structural_hit_checks_every_column_in_order_and_decodes_none(
     artifacts, record = _write(store, frame)
     calls: list[tuple[str, str, str | None]] = []
     metadata = store.metadata
+    check_metadata = store.check_metadata
     load_frame = store.load_frame
 
     def watched_metadata(key: str, *, kind: str | None = None) -> Mapping[str, object]:
         calls.append(("metadata", key, kind))
         return metadata(key, kind=kind)
+
+    def watched_check(key: str, *, kind: str) -> Mapping[str, object]:
+        calls.append(("check_metadata", key, kind))
+        return check_metadata(key, kind=kind)
 
     def refused_column(key: str, **_options: object) -> pd.Series:
         raise AssertionError(f"a structural hit decoded column {key}")
@@ -775,6 +784,7 @@ def test_a_structural_hit_checks_every_column_in_order_and_decodes_none(
         return load_frame(key)
 
     monkeypatch.setattr(store, "metadata", watched_metadata)
+    monkeypatch.setattr(store, "check_metadata", watched_check)
     monkeypatch.setattr(store, "load_column", refused_column)
     monkeypatch.setattr(store, "load_frame", watched_frame)
     result, hit_artifacts = graph_executor._load_cached_result(
@@ -783,8 +793,9 @@ def test_a_structural_hit_checks_every_column_in_order_and_decodes_none(
 
     entries = _column_entries(record)
     assert calls == [
-        *(("metadata", entry["key"], "column") for entry in entries),
+        ("check_metadata", record["frame_key"], "frame"),
         ("load_frame", record["frame_key"], None),
+        *(("check_metadata", entry["key"], "column") for entry in entries),
     ]
     assert len(entries) == len(_all_coordinates(frame))
     assert dict(result.columns) == {}
@@ -813,11 +824,27 @@ def test_a_structural_hit_still_refuses_a_damaged_or_repeated_column(
     with pytest.raises(StoreCorrupt, match=r"repeats column benunit\.aa"):
         graph_executor._load_cached_result(store, node, None, repeated)
 
-    payload = store.object_path(artifacts[("person", "zeta")]) / "values.npy"
-    damaged = bytearray(payload.read_bytes())
+    # The column object and the frame share their payload files, and a
+    # damaged shared file fails at the frame. So the damage goes into a file
+    # only the column names: other bytes under a SHA-256 the frame lacks.
+    column_key = artifacts[("person", "zeta")]
+    original = store.payload_path(column_key, "values.npy").read_bytes()
+    damaged = bytearray(original)
     damaged[-1] ^= 1
+    other_name = hashlib.sha256(original + b"only the column names it").hexdigest()
+    frame_digests = {
+        entry["sha256"]
+        for entry in store.metadata(str(record["frame_key"]))["payloads"].values()
+    }
+    assert other_name not in frame_digests
+    payload = store.root / "payloads" / other_name[:2] / other_name
+    payload.parent.mkdir(parents=True, exist_ok=True)
     payload.write_bytes(damaged)
-    failed = f"{payload.parent.name}: payload 'values.npy' failed"
+    meta_path = store.object_path(column_key) / "meta.json"
+    metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+    metadata["payloads"]["values.npy"]["sha256"] = other_name
+    meta_path.write_text(json.dumps(metadata), encoding="utf-8")
+    failed = f"{column_key}: payload 'values.npy' failed"
     with pytest.raises(StoreCorrupt, match=re.escape(failed)):
         graph_executor._load_cached_result(store, node, None, record)
     # The frame still loads, so the refusal is the damaged column's.

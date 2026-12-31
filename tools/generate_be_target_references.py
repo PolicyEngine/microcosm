@@ -950,8 +950,7 @@ SELF_PARKED = "requires_self_employment_step"
 SELF_STATUS = SELF_PARKED
 SELF_INCOME_STATUS = SELF_PARKED
 SELF_DECISION = SESSION_DECISION
-# The method is decided. The step that uses it isn't in the package yet.
-SELF_INCOME_DECISION = "decided_d4718_not_built"
+SELF_INCOME_DECISION = "decided_d4718"
 WOMEN_EMPLOYEES_CONTRACT = "rsz_employees_by_residence_region_women_group_age"
 WOMEN_RESIDENTS_CONTRACT = "statbel_residents_by_region_women_group_age"
 MAIN_WORK_CONTRACT = "eurostat_self_employed_main_work_by_region_group_age"
@@ -1004,9 +1003,10 @@ SELF_NOTE = (
     "who works. It is never fitted."
 )
 SELF_INCOME_REASON = (
-    "Nothing maps what self-employed people earn yet. The builder refuses these 14 "
-    "rows while they are active, because the state that reads them isn't in the "
-    "package. The Belgium session decided its method on December 30, 2026 (d4718)."
+    "The map of self-employment income is off. be.self.map and be.self.side_map read "
+    "this row only when all 14 rows of the map and every row on who works are active "
+    "and none is exempt. The Belgium session decided the method on December 30, 2026 "
+    "(d4718)."
 )
 SELF_INCOME_NOTE = (
     "The map of self-employment income reads this class after calibration."
@@ -1433,10 +1433,13 @@ _MONEY_NOTES = (
     "public_pension_income is dropped at CREATE and isn't declared (choice M11, "
     "card d4553)."
 )
-# Who tells the rules what self-employed people earn. With the draw of main work on,
-# nobody does yet: both gross-income inputs default to zero (be.work.no_self_employment).
+# Who tells the rules what self-employed people earn. With only the draw of main work
+# on, nobody does: both gross-income inputs default to zero (be.work.no_self_employment).
 _MONEY_SELF_ROUTE = (
-    "be.encode.work passes the two self-employment columns to the contribution and "
+    "No rule reads the two self-employment columns: be.self.gross gives the rules the "
+    "Belgian income that is mapped, and FPB net mixed income is compared with that."
+    if SELF_INCOME_STATUS == "active"
+    else "be.encode.work passes the two self-employment columns to the contribution and "
     "tax rules, and FPB net mixed income is compared with their sum."
     if SELF_STATUS == SELF_PARKED
     else "No rule reads the two self-employment columns: the rules' gross-income "
@@ -3843,6 +3846,28 @@ def _surface_evidence(inventory, wage_rows, wages, pension_rows, pensions):
     }
 
 
+def mixed_income_compared():
+    """What the comparison with FPB's net mixed income reads in each state."""
+    if SELF_INCOME_STATUS == "active":
+        return (
+            "Neither part reaches the rules. The signed US parts say which employees "
+            "have side work, and give the order of side workers and of main workers with "
+            "a positive sum. be.self.gross writes the Belgian income that is mapped to "
+            "them, and be.evidence.work_income_holdouts compares that. "
+            "FPB's net mixed income also includes returns on capital. "
+        )
+    if SELF_STATUS != SELF_PARKED:
+        return (
+            "Neither part reaches the rules while a Belgian draw says who is "
+            "self-employed and nothing says what they earn, so "
+            "be.evidence.work_income_holdouts compares zero. "
+        )
+    return (
+        "be.encode.work adds them, and "
+        "be.evidence.work_income_holdouts compares the total. "
+    )
+
+
 def holdout_references(inventory, pairs):
     """Eight rows, compared and never fitted: none carries a tolerance.
 
@@ -3935,16 +3960,7 @@ def holdout_references(inventory, pairs):
             "BE-MC3",
             "FPB household net mixed income, 2025",
             "be.money.normalize converts and ages the two parts, non-farm and farm "
-            "profit (choices 10, 20 and M4). "
-            + (
-                "be.encode.work adds them, and "
-                "be.evidence.work_income_holdouts compares the total. "
-                if SELF_STATUS == SELF_PARKED
-                else "Neither part reaches the rules while a Belgian draw says who is "
-                "self-employed and nothing says what they earn, so "
-                "be.evidence.work_income_holdouts compares zero. "
-            )
-            + "FPB "
+            "profit (choices 10, 20 and M4). " + mixed_income_compared() + "FPB "
             "gross wages grew 3.1993% and its mixed income 8.6046%. From an equal "
             "2024 base, the wage-indexed 2025 level is 4.98% below the "
             "mixed-income-indexed one. No comparison of real donor totals has "
@@ -5420,9 +5436,10 @@ def self_employment_bands_document():
         "status": SELF_INCOME_DECISION,
         "description": (
             "Yearly bands of self-employment income in euros of "
-            f"{POLICY_YEAR}, from INASTI's classes of {SELF_INCOME_YEAR}. No node reads "
-            "them yet: the step that maps what self-employed people earn isn't in the "
-            "package. The Belgium session decided its method on December 30, 2026 "
+            f"{POLICY_YEAR}, from INASTI's classes of {SELF_INCOME_YEAR}. be.self.map "
+            "and be.self.side_map read them when the map of self-employment income is "
+            f"on. It is {'on' if SELF_INCOME_STATUS == 'active' else 'off'}. The "
+            "Belgium session decided its method on December 30, 2026 "
             "(d4718). The income is after costs and social "
             "contributions and before income tax. Counts stay in Chronicle."
         ),
@@ -5482,8 +5499,11 @@ def _self_surface():
     return {
         "status": SELF_INCOME_DECISION,
         "activation": (
-            f"Parked: its references carry activation_status {SELF_PARKED}. The builder "
-            "refuses them while they are active, because no node maps these incomes."
+            "Active: be.self.map and be.self.side_map read its references."
+            if SELF_INCOME_STATUS == "active"
+            else f"Parked: its references carry activation_status {SELF_PARKED}. The "
+            "builder maps these incomes only when they are active together with the "
+            "rows on who works."
         ),
         "ranked_entity": "person",
         "unit": "eur_per_year",
@@ -6854,10 +6874,17 @@ def _method_card_status(counts):
     """Who decided what. ``counts`` says which rows the feed gives."""
     held = counts[REFERENCE_FILES["precal"]]["by_contract"]
     exceptions = (
-        "yet, with two exceptions. Legal pensions and GRAPA (pending_d4553) wait for a "
-        "step that is off. The Belgium session decided on December 30, 2026 how "
-        "self-employment income will be mapped (decided_d4718_not_built): its 14 rows "
-        "stay parked, because the step that reads them isn't in the package. "
+        (
+            "yet, except that legal pensions and GRAPA (pending_d4553) wait for a step "
+            "that is off. The Belgium session decided on December 30, 2026 how "
+            "self-employment income is mapped (decided_d4718). Its 14 rows are active: "
+            "the two maps read them. "
+            if SELF_INCOME_STATUS == "active"
+            else "yet, with two exceptions. Legal pensions and GRAPA (pending_d4553) "
+            "wait for a step that is off. The Belgium session decided on December 30, "
+            "2026 how self-employment income is mapped (decided_d4718). Its 14 rows stay "
+            "parked while that step is off. "
+        )
         if SELF_INCOME_CONTRACT in held
         else "yet, except that legal pensions and GRAPA (pending_d4553) wait for a step "
         "that is off. "

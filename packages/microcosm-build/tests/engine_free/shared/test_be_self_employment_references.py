@@ -814,11 +814,16 @@ def test_the_income_rows_keep_every_known_person(pooled):
 def test_the_bands_document(pooled):
     document = generator.self_employment_bands_document()
     assert not _carried_value_keys(document)
-    assert document["status"] == "decided_d4718_not_built"
+    assert document["status"] == "decided_d4718"
     # The packaged summary says the same: decided, and still parked.
     inventory = builder.read("reference_inventory")
     summary, counts = inventory["method_card_status"], inventory["reference_counts"]
-    assert "(decided_d4718_not_built): its 14 rows stay parked" in summary
+    assert "(decided_d4718). Its 14 rows stay parked while" in summary
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generator, "SELF_INCOME_STATUS", "active")
+        on = generator._method_card_status(counts)
+    assert "Its 14 rows are active" in on and "stay parked" not in on
+    assert "two exceptions" in summary and "two exceptions" not in on
     assert "pending_d4718" not in summary
     # A feed from before the step gives no such rows, and the summary names none.
     assert summary == generator._method_card_status(counts)

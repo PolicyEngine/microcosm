@@ -13,7 +13,7 @@ The draw aims at ONEM's counts, so hitting them says nothing about the rule. The
 are age, living alone and the regions, all after calibration.
 
 A build may also say who is self-employed as main work. The caller gives that state,
-``who`` or ``off``, and the table is checked against it. With ``who`` nobody with that
+``who``, ``income`` or ``off``, and the table is checked against it. With ``who`` nobody with that
 flag may be paid, and the report adds the supply of all seven draws, a check of the
 pool, one more figure by age and the blind test of the rule, ``V_women``. Every mark
 says whether it is an aim, a test or a check. A public report then holds verdicts only.
@@ -33,15 +33,20 @@ import pandas as pd
 
 from tools.build_be_transport_graph import (
     BARRED_FROM_POOL,
+    GROSS_INCOME,
     IN_POOL,
     JOB_FLAG,
     JOBSEEKER_FLAG,
     MAIN_WORK_FLAG,
+    NET_CONTRIBUTION,
+    NET_INCOME,
     OTHER_FLAG,
     RECEIVES_PENSION,
     REGIONS,
+    SELF_INCOME,
     SELF_OFF,
     SELF_WHO,
+    SIDE_WORK_FLAG,
     UNEMPLOYMENT_AGES,
     UNEMPLOYMENT_FLAG,
     UNEMPLOYMENT_POOL,
@@ -190,6 +195,8 @@ PROFIT_FLAGS = ("has_us_nonfarm_profit", "has_us_farm_profit")
 
 #: What the person table must also hold while the build says who is self-employed.
 WHO_COLUMNS = (MAIN_WORK_FLAG, "take_up_seed", "source_household_id")
+#: And what it must hold too while the build maps what they earn.
+INCOME_STATE_COLUMNS = (SIDE_WORK_FLAG, NET_INCOME, NET_CONTRIBUTION, GROSS_INCOME)
 SHORT = (
     "Stop: too few people may be chosen here. Don't lower a rate and don't try other "
     "random numbers."
@@ -862,7 +869,7 @@ def unemployment_report(person, before, after, *, state, internal=False):
     ``person`` holds everybody in the finished build. ``before`` and ``after`` are each
     person's household weight before and after calibration, in the table's order.
     Figures for small groups are withheld, unless the report is ``internal``.
-    ``state`` says whether the build says who is self-employed: ``who`` or ``off``. With
+    ``state`` says whether the build says who is self-employed: ``who``, ``income`` or ``off``. With
     ``who`` the table also holds ``WHO_COLUMNS``, and the report holds no figure from
     the model, unless it is ``internal``.
     """
@@ -903,7 +910,7 @@ def unemployment_report(person, before, after, *, state, internal=False):
         supply, least = _supply_marks(cells, weights["before"])
         marks |= supply
         more = {
-            "state": SELF_WHO,
+            "state": state,
             "least_supply_over_demand": least,
             "case_v": CASE_V,
             "blind_test": BLIND_TEST,
@@ -926,7 +933,7 @@ def unemployment_report(person, before, after, *, state, internal=False):
             person, seeker, other, final, alone, weights, figures
         ),
     }
-    if who and not internal:
+    if who and (not internal or state == SELF_INCOME):
         return public_copy(report, WHO_PUBLIC)
     if not internal:
         _withhold(figures.listed, count)
@@ -946,16 +953,17 @@ def main(argv=None):
         "mark isn't measured.\nAdd the jobs step's "
         + " and ".join(PROFIT_FLAGS)
         + ".\nIf the build says who is self-employed, add\n"
-        + "\n".join(f"  {name}" for name in WHO_COLUMNS),
+        + "\n".join(f"  {name}" for name in WHO_COLUMNS)
+        + "\nIf it also maps their incomes, add\n"
+        + "\n".join(f"  {name}" for name in INCOME_STATE_COLUMNS),
     )
     parser.add_argument("people", type=Path, help="PEOPLE.parquet, described below")
     parser.add_argument("--out", type=Path, required=True, help="JSON: a new file")
     parser.add_argument(
         "--state",
-        choices=(SELF_OFF, SELF_WHO),
+        choices=(SELF_OFF, SELF_WHO, SELF_INCOME),
         required=True,
-        help=f"{SELF_WHO} if the build says who is self-employed, else {SELF_OFF}. The "
-        "table is checked against it",
+        help="The self-employment state of the build. The table is checked against it",
     )
     parser.add_argument(
         "--internal",

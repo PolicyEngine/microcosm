@@ -4900,72 +4900,72 @@
         {
           "name": "inasti_self_employed_by_income_class__main__band_1",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__main__band_2",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__main__band_3",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__main__band_4",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__main__band_5",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__main__band_6",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__side__band_1",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__side__band_2",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__side__band_3",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__side__band_4",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__side__band_5",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__side__band_6",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__side__band_7",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "inasti_self_employed_by_income_class__side__band_8",
           "activation_status": "requires_self_employment_step",
-          "reason": "Nothing maps what self-employed people earn yet. The builder refuses these 14 rows while they are active, because the state that reads them isn't in the package. The Belgium session decided its method on December 30, 2026 (d4718)."
+          "reason": "The map of self-employment income is off. be.self.map and be.self.side_map read this row only when all 14 rows of the map and every row on who works are active and none is exempt. The Belgium session decided the method on December 30, 2026 (d4718)."
         },
         {
           "name": "pensionstat_legal_pensioners__be1__female__60_64__widowed",

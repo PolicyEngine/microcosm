@@ -1819,6 +1819,36 @@ def _off(people, paid):
     return _table(changed)
 
 
+def test_income_pensions_withhold_breakdowns_with_both_tax_runs(capsys):
+    from test_support.microcosm_build import be_self_employment_on as on
+    from tools import build_be_transport_graph as builder
+
+    people = _taxed()
+
+    def activate(table):
+        _main_work(people)(table)
+        table[builder.SIDE_WORK_FLAG] = False
+        table[builder.NET_INCOME] = 0.0
+        table[builder.NET_CONTRIBUTION] = 0.0
+        table[builder.HAS_PROFIT] = False
+
+    credits_off = _off(people, 3400)
+    activate(credits_off)
+    for private in (False, True):
+        found = _report(
+            people,
+            change=activate,
+            state="income",
+            internal=private,
+            credits_off=credits_off,
+            tax_rates=TAX_RATES,
+            job_rates=_job_rates(),
+        )
+        assert found["state"] == "income" and found["tax"]["marks"]
+        on.assert_income_disclosure(found)
+    assert not capsys.readouterr().out
+
+
 def _tax(people, **more):
     if "credits_off" not in more:
         more["credits_off"] = _off(people, 3_400)
