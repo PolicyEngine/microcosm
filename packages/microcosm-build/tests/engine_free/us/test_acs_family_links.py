@@ -469,3 +469,81 @@ def test_reference_parent_pointers_stay_absent(tmp_path, home):
         people = frame.table("person")
         reference = people.loc[people.RELSHIPP.eq(20), ["PEPAR1", "PEPAR2"]]
         assert reference.values.tolist() == [[0, 0]]
+
+
+STUDENT_PARENT_HOME = [
+    _member(20, 48, married=True),
+    _member(21, 46, married=True, sex=2),
+    dict(_member(25, 20, 3, sex=2), SCHG=15, WAGP=0),
+    _member(30, 1, 5),
+]
+
+
+@pytest.mark.parametrize(
+    "links,students,units",
+    [
+        (False, False, {(1, 2, 4): "JOINT", (3,): "SINGLE"}),
+        (True, False, {(1, 2): "JOINT", (3, 4): "HEAD_OF_HOUSEHOLD"}),
+        (False, True, {(1, 2, 3, 4): "JOINT"}),
+        (True, True, {(1, 2, 3, 4): "JOINT"}),
+    ],
+)
+def test_student_parent_units(tmp_path, links, students, units):
+    source = _archive(tmp_path, STUDENT_PARENT_HOME)
+    frame, metadata = build_acs_pums_unit_frame(
+        source, family_links=links, student_rule=students
+    )
+    assert _units(frame) == units
+    assert frame.table("person").PEPAR1.iloc[3] == (3 if links else 0)
+    if not links and not students:
+        legacy, original = build_acs_pums_unit_frame(
+            _archive(tmp_path, STUDENT_PARENT_HOME, missing=("SFN", "SFR"))
+        )
+        assert metadata == original
+        for entity in legacy.entities:
+            pd.testing.assert_frame_equal(frame.table(entity), legacy.table(entity))
+        assert frame.weights_for("household").values.tolist() == [10]
+
+
+def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from microcosm.build.us_runtime import acs_multispine
+
+    source = _archive(tmp_path, STUDENT_PARENT_HOME)
+    base, _ = build_acs_pums_unit_frame(source)
+    base = base.with_columns("person", takes_up_wic_if_eligible=False)
+    column = "own_children_in_household"
+
+    def transfer(recipient, donor, **options):
+        return SimpleNamespace(
+            frame=recipient.with_columns("person", own_children_in_household=4),
+            imputed_inputs=(),
+            fit_records=(),
+            deferred_inputs=(),
+            resolved_donor_channel="puf_support",
+        )
+
+    def wic(frame, **options):
+        assert frame.table("person")[column].tolist() == [1, 1, 1, 4]
+        # A sentinel exposes even a repeat write of the same counts.
+        return frame.with_columns(
+            "person", own_children_in_household=7, takes_up_wic_if_eligible=False
+        ), {}
+
+    monkeypatch.setattr(acs_multispine, "normalize_acs_pension_donor", lambda f: f)
+    monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", transfer)
+    monkeypatch.setattr(
+        acs_multispine, "with_acs_local_student_flag", lambda f, d, **kw: (f, {})
+    )
+    monkeypatch.setattr(acs_multispine, "with_acs_local_wic_take_up", wic)
+    monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", lambda b, f, **kw: f)
+    result = acs_multispine.build_optional_acs_multispine(
+        base,
+        source,
+        student_rule=True,
+        family_links=True,
+        own_children_from_relationship=True,
+        wic_take_up=True,
+    )
+    assert result.frame.table("person")[column].tolist() == [7] * 4
