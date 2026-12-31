@@ -43,15 +43,12 @@ def head_or_spouse(frame):
 def separate(frame, dependent, retained, *, standard_only=False):
     # Only the tax-unit links change. Never inherit a claimant's unit inputs.
     person = frame.person.copy()
-    n = frame.n("tax_unit")
-    ids = np.arange(1, n + dependent.sum() + 1)
-    links = (
-        pd.Index(frame.table("tax_unit").tax_unit_id).get_indexer(
-            person.person_tax_unit_id
-        )
-        + 1
-    )
-    links[dependent] = ids[n:]
+    # Medicaid claims still point to the original tax units.
+    original = frame.table("tax_unit").tax_unit_id.to_numpy(dtype=np.int64)
+    added = original.max(initial=0) + np.arange(1, dependent.sum() + 1)
+    ids = np.concatenate((original, added))
+    links = person.person_tax_unit_id.to_numpy(dtype=np.int64, copy=True)
+    links[dependent] = added
     person["person_tax_unit_id"] = links
     person["tax_unit_role_input"] = np.where(
         dependent, "HEAD", person.tax_unit_role_input

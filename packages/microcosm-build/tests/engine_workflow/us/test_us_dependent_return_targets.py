@@ -389,3 +389,20 @@ def test_dependent_gifts_stay_on_original_return(shared):
     # Giving away the cash must not give this filer a second deduction.
     plain = columns(release, homes(2), targets, 0)
     assert separate["own_taxable"][1] == plain["own_taxable"][1] > 0
+
+
+def test_medicaid_claims_keep_original_units():
+    from microcosm.build.us_runtime import dependent_returns
+
+    people = homes(2).person.copy()
+    original = np.array([17, 17, 17, 90, 90, 90])
+    people["person_tax_unit_id"] = original
+    people["medicaid_claiming_tax_unit_id"] = original
+    frame = _frame(people, [48, 48])
+    split = dependent_returns.separate(
+        frame, ~dependent_returns.head_or_spouse(frame), ()
+    )
+    assert split.table("tax_unit").tax_unit_id.tolist() == [17, 90, 91, 92]
+    assert split.person.person_tax_unit_id.tolist() == [17, 17, 91, 90, 90, 92]
+    np.testing.assert_array_equal(split.person.medicaid_claiming_tax_unit_id, original)
+    np.testing.assert_array_equal(frame.person.person_tax_unit_id, original)
