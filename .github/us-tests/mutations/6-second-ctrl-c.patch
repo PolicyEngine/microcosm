@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_second_interrupt
+# rule: a second Ctrl-C forbids to start the build again
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -909,7 +909,7 @@
+             code, message = 75, command_line(*args)
+         except (Exception, KeyboardInterrupt) as caught:
+             error = caught
+-            if command == "build" and isinstance(caught, KeyboardInterrupt):
++            if False:
+                 error = RestartBuildError("Build interrupted")
+             code, message = 1, reason(error, run.step)
+         if command == "build":

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_lock_without_its_pid
+# rule: a lock folder without its pid file stops every command
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -206,7 +206,7 @@
+ 
+ def idle(root):
+     pid = root / ".route_a.lock/pid"
+-    if pid.parent.exists() and not pid.exists():
++    if False:
+         # A closing window can end the driver after it removed its pid file and
+         # before it removed the folder. A new driver writes the file at once.
+         time.sleep(2)

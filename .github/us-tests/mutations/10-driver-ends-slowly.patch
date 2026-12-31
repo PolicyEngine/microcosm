@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_interrupt_while_the_driver_ends
+# rule: a Ctrl-C forbids to start again while the driver still ends
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -635,8 +635,7 @@
+                 self.stop()
+             except HelperError:
+                 # The driver can need a moment longer. The next build looks again.
+-                if certify:
+-                    raise
++                raise
+             if not certify:
+                 raise RestartBuildError("Build interrupted")
+             raise StopError("Certification interrupted")

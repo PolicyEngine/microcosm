@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_january_smaller_file.py::test_detached_certification
+# rule: the line after a closed certification names no command
+--- a/tools/route_a/january_smaller_file.py
++++ b/tools/route_a/january_smaller_file.py
+@@ -847,7 +847,7 @@
+             f"STOP: {message}. Please send us {REPORT}. To resume, run "
+             + command_line("build")
+         )
+-    elif isinstance(error, StartedError):
++    elif False:
+         print(
+             f"STOP: {message}. Please send us {REPORT}. Before that, run "
+             + command_line("stop")
