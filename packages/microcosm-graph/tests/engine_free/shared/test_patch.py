@@ -12,8 +12,10 @@ only when a write reaches it. These tests pin that contract:
 - a table pandas holds in more than 100 NumPy blocks is rebuilt once, which
   costs one copy of that table and no copy of any other;
 - over 120 steps that each rewrite a different column of one table, and over
-  100 steps that rewrite the same column, the memory the latest population
-  holds after every step stays within 2.2 copies of the table;
+  100 steps that rewrite the same column, the NumPy arrays held after every
+  step, which are what the latest population's tables are made of, stay within
+  2.2 copies of the table (a ``tracemalloc`` snapshot of arrays alone, so
+  memory that Python allocates for itself meanwhile doesn't count);
 - a step's result must name the owned ids exactly, without a cast between
   integer and float labels;
 - ``run_graph`` compares the shared columns and weight vectors of every
@@ -77,8 +79,8 @@ from microcosm.graph.weight_update import weight_update_receipt
 #: The most a step that stores a changed column or a frame mass record may
 #: allocate above its input, as a share of the population's tables.
 ONE_STEP_SHARE = 0.2
-#: The most memory the latest population may hold after the column chain, in
-#: copies of the table the chain rewrites.
+#: The most memory the arrays of the latest population may hold after the
+#: column chain, in copies of the table the chain rewrites.
 CHAIN_HELD_COPIES = 2.2
 #: pandas warns of a fragmented table above this many blocks, and ``patch``
 #: rebuilds a table that holds more NumPy blocks than this.
@@ -179,6 +181,19 @@ def _table_bytes(frame: Frame, entities: tuple[str, ...] | None = None) -> int:
         int(frame.table(entity).memory_usage(index=True, deep=True).sum())
         for entity in (frame.entities if entities is None else entities)
     )
+
+
+def _array_bytes_held() -> int:
+    """Bytes of the NumPy arrays allocated since tracing started and still held.
+
+    NumPy marks its arrays' memory with its own ``tracemalloc`` domain, so this
+    leaves out what Python itself allocates in the meantime, such as its table
+    of interned strings, which grows by 15 MB at once.
+    """
+
+    arrays = tracemalloc.DomainFilter(True, np.lib.tracemalloc_domain)
+    held = tracemalloc.take_snapshot().filter_traces([arrays])
+    return sum(trace.size for trace in held.traces)
 
 
 def _traced_peak[Result](run: Callable[[], Result]) -> tuple[int, Result]:
@@ -422,13 +437,11 @@ def test_a_step_that_rebuilds_a_fragmented_table_copies_only_that_table() -> Non
 
 def test_memory_held_after_120_column_rewrites_stays_within_two_tables() -> None:
     steps = 120
-    _warm_up()
     tracemalloc.start()
     try:
-        started, _ = tracemalloc.get_traced_memory()
-        # Each new column also costs pandas and the shared-column check a few
-        # kilobytes whatever the number of rows; with 10,000 people that stays
-        # small next to the table.
+        # pandas also keeps a few small arrays for each block, such as its
+        # columns' positions, whatever the number of rows; with 10,000 people
+        # they stay small next to the table.
         population = _wide_population(people=10_000, person_columns=steps + 10)
         person_bytes = _table_bytes(population.frame, ("person",))
         most_held = 0
@@ -439,8 +452,7 @@ def test_memory_held_after_120_column_rewrites_stays_within_two_tables() -> None
             population = patch(population, _rewrite(column), result)
             del result
             gc.collect()
-            held, _ = tracemalloc.get_traced_memory()
-            most_held = max(most_held, held - started)
+            most_held = max(most_held, _array_bytes_held())
             largest_block_count = max(
                 largest_block_count,
                 _numpy_block_count(population.frame.table("person")),
@@ -475,24 +487,6 @@ def _nullable_population(*, people: int, nullable_columns: int) -> Population:
     )
 
 
-def _warm_up() -> None:
-    """Build a small population and store a step, outside any measurement.
-
-    A process allocates some memory once, the first time it imports a module
-    or builds a kind of pandas object, and keeps it. Doing that before
-    ``tracemalloc`` starts keeps it out of what a test reads, whichever tests
-    ran before it in the process.
-    """
-
-    population = _nullable_population(people=10, nullable_columns=2)
-    for step in range(2):
-        patch(
-            population,
-            _rewrite("person_value_0"),
-            _new_values(population, "person_value_0", float(step)),
-        )
-
-
 def test_memory_held_after_100_rewrites_of_one_column_stays_within_two_tables() -> None:
     """Rewriting one column again and again never rebuilds the table.
 
@@ -502,14 +496,10 @@ def test_memory_held_after_100_rewrites_of_one_column_stays_within_two_tables() 
     """
 
     steps = 100
-    _warm_up()
     tracemalloc.start()
     try:
-        started, _ = tracemalloc.get_traced_memory()
-        # pandas keeps a list of references for each block it shares, and
-        # clears the list once it passes 500 entries, which adds up to about
-        # 200 KiB whatever the number of rows; with 5,000 people that stays
-        # small next to the table.
+        # As above, with 5,000 people the small arrays pandas keeps for each
+        # block stay small next to the table.
         population = _nullable_population(people=5_000, nullable_columns=40)
         person_bytes = _table_bytes(population.frame, ("person",))
         most_held = 0
@@ -518,8 +508,7 @@ def test_memory_held_after_100_rewrites_of_one_column_stays_within_two_tables() 
             population = patch(population, _rewrite("person_value_0"), result)
             del result
             gc.collect()
-            held, _ = tracemalloc.get_traced_memory()
-            most_held = max(most_held, held - started)
+            most_held = max(most_held, _array_bytes_held())
     finally:
         tracemalloc.stop()
 
