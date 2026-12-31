@@ -1,1 +1,2 @@
 - US exports fail verification if an exported target or its calibration estimate is non-finite.
+- Calibration reports the target, filter and affected count when membership is unknown.

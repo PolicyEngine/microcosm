@@ -196,6 +196,13 @@ class Target:
         if self.filter is None:
             return np.ones(n, dtype=np.float64)
         mask = self._record_values(frame, self.filter, n)
+        blanks = int(np.count_nonzero(~np.isfinite(mask)))
+        if blanks:
+            column = getattr(self.filter, "__name__", self.filter)
+            raise ValueError(
+                f"Target {self.name!r}: filter {column!r} has {blanks} "
+                "blank or non-finite records."
+            )
         return (mask != 0).astype(np.float64)
 
     def constraint_row(self, frame: Frame) -> np.ndarray:

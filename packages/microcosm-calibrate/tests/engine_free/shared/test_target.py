@@ -100,3 +100,17 @@ def test_period_defaults_and_is_carried(landmine_frame) -> None:
     )
     assert t.period == 2030
     _ = np  # keep import used if fixtures change
+
+
+def test_blank_filter_membership(feasible_frame):
+    frame, _ = feasible_frame(n=3)
+    frame.table("household")["is_renter"] = [np.nan, 0, np.nan]
+    target = Target(
+        name="renters",
+        entity="household",
+        value=1,
+        measure="income",
+        filter="is_renter",
+    )
+    with pytest.raises(ValueError, match="renters.*is_renter.*2 blank"):
+        target.constraint_row(frame)
