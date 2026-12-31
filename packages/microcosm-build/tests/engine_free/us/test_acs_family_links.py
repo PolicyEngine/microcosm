@@ -459,3 +459,13 @@ def test_linked_parent_counts(tmp_path, home, draw, expected):
         if entity == "person":
             before = before.assign(own_children_in_household=expected)
         pd.testing.assert_frame_equal(result.table(entity), before)
+
+
+@pytest.mark.parametrize("home", [PARENTS, MOTHER])
+def test_reference_parent_pointers_stay_absent(tmp_path, home):
+    source = _archive(tmp_path, home)
+    for links in (False, True):
+        frame, _ = build_acs_pums_unit_frame(source, family_links=links)
+        people = frame.table("person")
+        reference = people.loc[people.RELSHIPP.eq(20), ["PEPAR1", "PEPAR2"]]
+        assert reference.values.tolist() == [[0, 0]]
