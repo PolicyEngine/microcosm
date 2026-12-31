@@ -48,6 +48,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from itertools import zip_longest
 from pathlib import Path, PurePosixPath
+from types import MappingProxyType
 from typing import TypedDict
 from urllib.parse import urlsplit
 
@@ -840,6 +841,9 @@ def _acs_local_release_argv(
         ]
     if "donor_snap_take_up" in plan.inputs:
         argv += ["--donor-snap-take-up", input_paths["donor_snap_take_up"]]
+    for name, flag in ACS_LOCAL_DONOR_INPUT_FLAGS.items():
+        if name in plan.inputs:
+            argv += [flag, input_paths[name]]
     if "county_facts" in plan.inputs:
         argv += [
             "--county-facts",
@@ -854,7 +858,11 @@ def _acs_local_release_argv(
         str(state / ACS_LOCAL_RELEASE_ARTIFACT),
     ]
     if plan.stage in {"package", "all"}:
-        argv += ["--out", str(state / "out")]
+        # A Modal run's package step stages nothing (tracker task 3.1 · 9):
+        # the container holds no Hugging Face credential, and the build is
+        # verified, staged and uploaded from a build machine
+        # (docs/us-modal-stage-runbook.md).
+        argv += ["--out", str(state / "out"), "--no-staging"]
     return argv
 
 
@@ -865,6 +873,20 @@ _ACS_BASE_INPUTS = ("staging_h5", "staging_summary", "ladder")
 # the build program refuses a county materialize without it, and the check
 # runs that program's parser.
 _ACS_MATERIALIZE_INPUTS = (*_ACS_BASE_INPUTS, "feed", "donor_snap_take_up")
+#: The national donor's files, which materialize reads to measure the
+#: limitations a release inherits from it (tracker task 3.1 · 8), and the flag
+#: each reaches the program as. Staging records its own container's paths,
+#: so a Modal materialize has the files only as inputs. Each is optional: a
+#: limitation whose figures need a file left out stays in the release's
+#: register as not measured.
+ACS_LOCAL_DONOR_INPUT_FLAGS = MappingProxyType(
+    {
+        "donor_h5": "--donor-h5",
+        "donor_release_manifest": "--donor-release-manifest",
+        "donor_build_manifest": "--donor-build-manifest",
+        "donor_calibration_diagnostics": "--donor-calibration-diagnostics",
+    }
+)
 #: What materialize leaves for every later stage: the digests it built from.
 ACS_RUN_IDENTITY = StateFile("checkpoints/run_identity.json", "materialize")
 US_ACS_LOCAL_RELEASE = ToolSpec(
@@ -877,6 +899,7 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         "ladder",
         "donor_snap_take_up",
         "county_facts",
+        *ACS_LOCAL_DONOR_INPUT_FLAGS,
     ),
     stages={
         "materialize": StageSpec("materialize", LONG, _ACS_MATERIALIZE_INPUTS),
@@ -938,6 +961,7 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
             "--feed",
             "--feed-sha256",
             "--donor-snap-take-up",
+            *ACS_LOCAL_DONOR_INPUT_FLAGS.values(),
             "--county-facts",
             "--county-facts-sha256",
             "--ladder",
@@ -954,6 +978,8 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
             # The mode of the tool's checks. The runner never passes it, so
             # every step of a Modal run stops where its checks block.
             "--checks",
+            # The runner passes it to package and all.
+            "--no-staging",
         }
     ),
     argv_builder=_acs_local_release_argv,
@@ -2172,6 +2198,9 @@ US_NATIONAL_CERTIFICATION = ToolSpec(
             # build that needs one is certified by hand, not from a plan.
             "--allow-missing-staging",
             "--allow-incomplete-reform-validation",
+            # A plan certifies with --checks enforce, the default; certifying
+            # a failed build in report mode is Route A's (tracker task 3.1 · 6).
+            "--checks",
         }
     ),
     argv_builder=_us_national_certification_argv,
@@ -4544,8 +4573,9 @@ def prior_state_problems(
 
 ATTEMPT_SCHEMA = "microcosm-modal-us-stage-attempt/1"
 # How often a running attempt rewrites its record. The record runs from the
-# start of ``_run_stage`` until the attempt's final record, so the lock wait,
-# staging, the tool, hashing and mirroring are all inside it. A preempted
+# start of ``_run_stage`` until the attempt's final record, so the branch
+# check, the lock wait, staging, the tool, hashing and mirroring are all
+# inside it. A preempted
 # attempt is charged from its start to its last record, which undercounts
 # what Modal bills for it by: the container's cold start and image load
 # before ``_run_stage`` begins; up to one interval after the last record
@@ -4562,8 +4592,9 @@ MIN_ATTEMPT_SECONDS = 60
 
 # How an attempt ended. A running (or preempted) attempt has no outcome.
 OUTCOME_RECEIPT = "receipt"  # the tool ran and a receipt was written
-# A check before staging stopped it: the lock, the budget, the disk, the hash
-# seed or the collector token.
+# A check before staging stopped it: the image's clone, the lock, the run's
+# state after the lock's wait, the budget, the disk, the hash seed or the
+# collector token.
 OUTCOME_REFUSED = "refused"
 #: How much of a refusal's or an error's message an attempt record keeps as
 #: its note. A refusal names its remedy within it.
@@ -4606,7 +4637,7 @@ def unfinished_attempts(
     plan: Plan,
     plan_sha256: str,
     *,
-    exclude: str | None = None,
+    before: str | None = None,
 ) -> list[dict[str, object]]:
     """Attempts of this exact plan and stage that are charged to its budget.
 
@@ -4616,8 +4647,18 @@ def unfinished_attempts(
     that raised after its first record (a digest mismatch, a failed pull or
     mirror, a runner bug). A finished attempt is not: one that wrote a
     receipt, COMPLETED or FAILED (including a stop at the budget, after
-    which the same plan starts again with its whole budget), and one the
-    lock or the budget refused. ``exclude`` is the caller's own attempt.
+    which the same plan starts again with its whole budget), and one that a
+    check before staging refused.
+
+    ``before`` is the caller's own ``attempt_id``: only attempts that
+    started before it are kept, in the order the run's lock uses
+    (``live_attempts``; an ``attempt_id`` is its start time, which sorts as
+    it reads), so the caller's own record is left out too. A later attempt
+    is not the caller's to charge: while the caller runs, a later one
+    refuses itself at the lock and ends finished, and a later one that died
+    is charged by any launch after it. Without ``before`` every unfinished
+    attempt is kept, as the check, which has no attempt of its own, reads
+    them.
     """
 
     return [
@@ -4627,7 +4668,7 @@ def unfinished_attempts(
         and record.get("run_id") == plan.run_id
         and record.get("stage") == plan.stage
         and record.get("plan_sha256") == plan_sha256
-        and record.get("attempt_id") != exclude
+        and (before is None or str(record.get("attempt_id") or "") < before)
         and not record.get("finished")
     ]
 

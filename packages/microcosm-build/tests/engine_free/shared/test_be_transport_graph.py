@@ -22,6 +22,10 @@ from microcosm.build.transport.compose import (
 )
 from microcosm.graph import Owned, compile_graph
 from test_support.microcosm_build.be_pay_off import turn_pay_off
+from test_support.microcosm_build.be_self_employment_on import (
+    park,
+    turn_self_employment_on,
+)
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -1665,7 +1669,8 @@ def test_a_new_inventory_never_admits_a_compared_fact(name):
     ("name", "field"),
     [
         ("fpb_net_mixed_income", "semantic_facts"),
-        ("onss_worker_personal_contributions", "operand_facts"),
+        ("onss_worker_personal_contributions", "semantic_facts"),
+        ("nbb_household_gross_disposable_income", "operand_facts"),
         ("rsz_people_with_pay", "operand_facts"),
         ("rsz_pay", "semantic_facts"),
     ],
@@ -1697,15 +1702,23 @@ def test_an_identifier_outside_the_selector_is_refused(resource):
 
 
 def test_reads_the_inventory_leaves_out_are_refused():
-    """The digest covers neither the operation nor what a base operand moves."""
+    """An operation that nobody reviewed, or one that the inventory can't list."""
     references, row = _rewritten({})
     row["ledger_selector"] = _read("target_references")["target_references"][0][
         "ledger_selector"
     ]
     _check_reads(references)
-    for operation in ("linear_combination", "scaled_by_ratio"):
+    # The digest covers the operation, so a reviewed row can't change it alone.
+    for operation in (
+        "sum",
+        "scaled_by_ratio",
+        "rolled_forward_by_ratio",
+        "linear_combination",
+    ):
         row["value_operation"] = operation
-        with pytest.raises(ValueError, match=f"because of its operation {operation}"):
+        with pytest.raises(
+            ValueError, match="reads facts that reference_inventory.json doesn't list"
+        ):
             _check_reads(references)
     moved = {**_REPLACED["equivalent-selector"], "value_operation": "sum"}
     moved["value_operands"] = [{"role": "base", "geography_id": "BE2"}]
@@ -1714,6 +1727,12 @@ def test_reads_the_inventory_leaves_out_are_refused():
         "operand_facts": [],
         "semantic_facts": [],
     }
+    # With a new digest, an operation still needs one that the inventory lists, and a
+    # linear combination reads no base fact.
+    for operation in ("difference", "linear_combination"):
+        change = {**_REPLACED["equivalent-selector"], "value_operation": operation}
+        with pytest.raises(ValueError, match=f"because of its operation {operation}"):
+            _check_reads(*_reviewed_again(change, **own))
     with pytest.raises(ValueError, match="or its base operand"):
         _check_reads(*_reviewed_again(moved, **own))
 
@@ -1831,7 +1850,9 @@ def test_calibration_itself_never_selects_diagnostic_rows():
 def test_the_builder_refuses_diagnostic_rows_before_calibration(monkeypatch):
     made = builder.calibration_nodes
     reader = _reader("be.central", _CARRIES_DIAGNOSTICS["document"])
-    monkeypatch.setattr(builder, "calibration_nodes", lambda: [*made(), reader])
+    monkeypatch.setattr(
+        builder, "calibration_nodes", lambda **options: [*made(**options), reader]
+    )
     with pytest.raises(ValueError, match="be.toy.reader selects or embeds"):
         builder.documents()
 
@@ -2585,3 +2606,247 @@ def test_composes_through_export_with_test_receipt():
         assert {item.name: item.producer for item in graph.node(node).artifact_inputs}[
             "diagnostics"
         ] == "be.calibration.diagnostics"
+
+
+# ---------------------------------------------------------------------------
+# The states of the self-employment step
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def self_states(tmp_path_factory):
+    """What check_self_employment_state takes, with the draw parked and with it on."""
+    found = {}
+    for state in ("off", "who"):
+        with pytest.MonkeyPatch.context() as patch:
+            path = tmp_path_factory.mktemp(state)
+            served = turn_self_employment_on(patch, path)
+            if state == "off":
+                park(served)
+            made = builder.documents()
+            found[state] = {
+                "graph": made["transport_graph.json"],
+                "bindings": _read("axiom_rules_bindings"),
+                "closure": made["axiom_input_closure.json"],
+                "mapping": made["concept_mapping.json"],
+                "references": deepcopy(served["precal_references"]),
+                "selection": deepcopy(served["reference_selection"]),
+            }
+    # As plain JSON, so no two parts share an object.
+    return json.dumps(found)
+
+
+@pytest.fixture
+def self_who(self_states):
+    """The parts with the draw on, and the parts with it parked."""
+    found = json.loads(self_states)
+    return found["who"], found["off"]
+
+
+def _take(name):
+    """Put the off state's own node in the place of this one."""
+
+    def change(who, off):
+        rows = who["graph"]["nodes"]
+        rows[rows.index(_node(who["graph"], name))] = _node(off["graph"], name)
+
+    return change
+
+
+def _part(name):
+    return lambda who, off: who.update({name: off[name]})
+
+
+def _one_gross_entry(place):
+    def change(who, off):
+        ours, theirs = (
+            [
+                row
+                for row in parts["closure"]["entries"]
+                if row["input"] == builder.GROSS_INCOME
+            ][place]
+            for parts in (who, off)
+        )
+        ours.clear()
+        ours.update(theirs)
+
+    return change
+
+
+def _one_gross_binding(place):
+    def change(who, off):
+        gross = [
+            row
+            for row in off["mapping"]["bindings"]
+            if row["engine_input"] == builder.GROSS_INCOME
+        ]
+        who["mapping"]["bindings"].append(gross[place])
+
+    return change
+
+
+def _extra(kernel="transport.group_columns@1", reads=("age",), writes=(), **more):
+    def change(who, off):
+        who["graph"]["nodes"].append(
+            builder.node(
+                "toy.extra",
+                kernel,
+                population=builder.FAMILY_BENEFITS,
+                inputs=[builder.slice_("person", reads)],
+                outputs=[
+                    {**builder.owned("person", name, "float64"), **more}
+                    for name in writes
+                ],
+            )
+        )
+
+    return change
+
+
+def _reads_main_work(name):
+    def change(who, off):
+        _node(who["graph"], name)["inputs"][0]["columns"].append(builder.MAIN_WORK_FLAG)
+
+    return change
+
+
+def _copy_of(name):
+    def change(who, off):
+        row = deepcopy(_node(who["graph"], name))
+        who["graph"]["nodes"].append({**row, "id": "be.toy.copy"})
+
+    return change
+
+
+def _without(name):
+    return lambda who, off: who["graph"]["nodes"].remove(_node(who["graph"], name))
+
+
+def _stop_that_forgets(name):
+    """The stop without one of its amounts, in what it reads and in its test."""
+
+    def change(who, off):
+        row = _node(who["graph"], builder.NO_SELF_EMPLOYMENT_NODE)
+        row["inputs"][0]["columns"].remove(name)
+        test = f'["eq",["column","{name}"],0]'
+        declared = row["params"]["declaration"]
+        assert test in declared
+        row["params"]["declaration"] = declared.replace(test, '["eq",0,0]')
+
+    return change
+
+
+_JOB_NODES = "the job and self-employment nodes are"
+_CLOSURE_STATE = "the closure or the mapping of belgium_self_employed_gross"
+_STOP = "be.work.no_self_employment belongs to another state"
+MIXED_STATES = {
+    "old work flags": (_take("be.work.flags"), "be.work.flags isn't that state's"),
+    "old encoder": (_take("be.encode.work"), "be.encode.work isn't that state's"),
+    "old job choice": (_take("be.jobs.choose"), _JOB_NODES),
+    "old pool": (_take("be.unemployment.pool"), "be.unemployment.pool belongs to"),
+    "old graph": (_part("graph"), _JOB_NODES),
+    "old closure": (_part("closure"), _CLOSURE_STATE),
+    "old mapping": (_part("mapping"), _CLOSURE_STATE),
+    "one old entry, contributions": (_one_gross_entry(0), _CLOSURE_STATE),
+    "one old entry, tax": (_one_gross_entry(1), _CLOSURE_STATE),
+    "one old binding, contributions": (_one_gross_binding(0), _CLOSURE_STATE),
+    "one old binding, tax": (_one_gross_binding(1), _CLOSURE_STATE),
+    "no order of the second draw": (_without("be.jobs.order"), _JOB_NODES),
+    "no draw": (_without("be.self.choose"), _JOB_NODES),
+    "no stop": (_without(builder.NO_SELF_EMPLOYMENT_NODE), _STOP),
+    "the stop forgets an amount": (
+        _stop_that_forgets(builder.CONTRIBUTION_BEFORE),
+        _STOP,
+    ),
+    "the draw twice": (_copy_of("be.self.choose"), _JOB_NODES),
+    "a second writer of the draw": (
+        _extra(writes=[builder.MAIN_WORK_FLAG], rewrite=True),
+        _JOB_NODES,
+    ),
+    "the encoder reads the draw": (
+        _reads_main_work("be.encode.work"),
+        "be.encode.work reads self_employed_main_work",
+    ),
+    "a rule reads the draw": (
+        _reads_main_work("be.rules.self_employed_contributions"),
+        "contributions reads self_employed_main_work",
+    ),
+    "a correction reads the draw": (
+        _reads_main_work("be.work.contribution_costs"),
+        "costs reads self_employed_main_work",
+    ),
+    "a second writer of gross income": (
+        _extra(writes=[builder.GROSS_INCOME]),
+        "comes from .'be.encode.work', 'be.toy.extra'",
+    ),
+    "a node that rewrites gross income": (
+        _extra(writes=[builder.GROSS_INCOME], rewrite=True),
+        "comes from .'be.encode.work', 'be.toy.extra'",
+    ),
+    "a reader of US profit": (
+        _extra(reads=[builder.FARM[1]]),
+        "be.toy.extra reads .'farm_self_employment_income'",
+    ),
+    "a reader of its cents": (
+        _extra(reads=[f"{builder.NONFARM[1]}_cents"]),
+        "be.toy.extra reads .'nonfarm_self_employment_income_cents'",
+    ),
+    "an income map": (
+        _extra(kernel="transport.quantile_map@3"),
+        "be.toy.extra maps another income",
+    ),
+    "an income order": (
+        _extra(kernel="takeup.draw@1"),
+        "be.toy.extra draws another number",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", MIXED_STATES)
+def test_mixed_self_employment_state_is_refused(self_who, name):
+    who, off = self_who
+    builder.check_self_employment_state(**who)
+    builder.check_self_employment_state(**off)
+    change, message = MIXED_STATES[name]
+    change(who, off)
+    with pytest.raises(ValueError, match=f"state is 'who', but .*{message}"):
+        builder.check_self_employment_state(**who)
+
+
+@pytest.mark.parametrize("part", ["graph", "closure", "mapping"])
+def test_a_part_of_the_draw_is_refused_while_it_is_off(self_who, part):
+    who, off = self_who
+    off[part] = who[part]
+    with pytest.raises(ValueError, match="state is 'off', but"):
+        builder.check_self_employment_state(**off)
+
+
+def test_the_stop_is_refused_while_the_draw_is_off(self_who):
+    who, off = self_who
+    stop = _node(who["graph"], builder.NO_SELF_EMPLOYMENT_NODE)
+    off["graph"]["nodes"].append(stop)
+    with pytest.raises(ValueError, match=f"state is 'off', but {_STOP}"):
+        builder.check_self_employment_state(**off)
+
+
+def test_the_builder_checks_the_state_itself(monkeypatch, tmp_path):
+    """No other check of documents() refuses a draw with a stream of its own."""
+    turn_self_employment_on(monkeypatch, tmp_path)
+    builder.documents()
+    made = builder.terminal_nodes
+    order = builder.node(
+        "toy.order",
+        "takeup.draw@1",
+        population=builder.TERMINAL,
+        inputs=[builder.slice_("person", ("take_up_seed",))],
+        outputs=[builder.owned("person", "toy_order", "float64")],
+        params={
+            "seed_column": "take_up_seed",
+            "stream": "toy:order:v0",
+            "seed": 0,
+            "output": "toy_order",
+        },
+    )
+    monkeypatch.setattr(builder, "terminal_nodes", lambda *a: [*made(*a), order])
+    with pytest.raises(ValueError, match="be.toy.order draws another number"):
+        builder.documents()

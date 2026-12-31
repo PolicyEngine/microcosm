@@ -28,6 +28,7 @@ __all__ = [
     "support_channel_column",
     "support_clone_index_column",
     "support_copy_rank_series",
+    "support_role_metadata_columns",
     "support_role_series",
     "support_gate_source_channel_series",
     "support_source_id_column",
@@ -433,6 +434,25 @@ def support_source_id_column(entity: str) -> str:
 
     _require_entity_name(entity)
     return f"{entity}_source_id"
+
+
+def support_role_metadata_columns(entity: str) -> tuple[str, ...]:
+    """Return every column :func:`support_role_series` may read for ``entity``.
+
+    A reader that loads only some of a table's columns loads these too, so
+    that role resolution, and the check of an assembled table's provenance
+    it runs first, see all of the table's support metadata. The raw
+    spine-record ID is among them: without it an assembled table would be
+    taken for a historical one.
+    """
+
+    _require_entity_name(entity)
+    return (
+        support_channel_column(entity),
+        support_clone_index_column(entity),
+        support_source_id_column(entity),
+        spine_source_id_column(entity),
+    )
 
 
 def without_support_role_metadata(

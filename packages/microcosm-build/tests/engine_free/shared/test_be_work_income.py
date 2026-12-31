@@ -31,16 +31,25 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json
 from test_support.microcosm_build.be_income_engines import (
+    ACTIVITY,
     LOCAL_TAX,
+    PROFIT,
     REGIONAL_TAX,
     STATE_TAX,
     WORK_NODES,
+    people,
     real_engines,
+    run_node,
     run_rules,
+    stand_ins,
 )
 from test_support.microcosm_build.be_income_engines import nodes_by_id as _nodes
 from test_support.microcosm_build.be_income_engines import supply as _supply
 from test_support.microcosm_build.be_pay_off import serve, turn_pay_off
+from test_support.microcosm_build.be_pensions_on import turn_pensions_on
+from test_support.microcosm_build.be_self_employment_on import (
+    turn_self_employment_on,
+)
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 
@@ -129,6 +138,44 @@ def test_switch_on_runs_every_income_node(merged):
         1,
     ]
     assert len(nodes["be.encode.work"]["outputs"]) == 46 + 11
+
+
+@pytest.mark.parametrize("amounts", [False, True], ids=["who", "amounts and tax"])
+def test_the_pension_step_adds_its_own_binding_only_with_tax(
+    monkeypatch, tmp_path, merged, amounts
+):
+    """The four income bindings, their roots and their nodes stay as they are."""
+    turn_pensions_on(monkeypatch, tmp_path, amounts)
+    made = {**merged, **builder.documents()}
+    before = {row["id"]: row for row in merged["axiom_rules_bindings.json"]["bindings"]}
+    after = {row["id"]: row for row in made["axiom_rules_bindings.json"]["bindings"]}
+    added = ["pensioner_tax"] if amounts else []
+    assert list(after) == [*before, *added]
+    assert {name: after[name] for name in before} == before
+    others = builder.other_bindings(made["axiom_rules_bindings.json"])
+    counts = [row["root_input_count"] for row in others]
+    assert counts == [4, 20, 59, 42] + [99] * amounts
+    entries = made["axiom_input_closure.json"]["entries"]
+    assert len(entries) == 170 + 89 + 86 * amounts
+    nodes, old = _nodes(made), _nodes(merged)
+    for name in WORK_NODES[4:]:
+        assert nodes[name] == old[name]
+    new = nodes["be.encode.work"]
+    assert new["params"]["rulespec_paths"] == [row["rulespec_path"] for row in others]
+    # The tax adds 12 defaults of its own and 35 for rules that its results don't need. The rest
+    # of what its file reads is encoded already, or comes from another node.
+    names = {item["column"] for item in new["outputs"]}
+    names -= {item["column"] for item in old["be.encode.work"]["outputs"]}
+    assert len(names) == (47 if amounts else 0)
+    # The six inputs of the credit for low self-employment income aren't among them. The
+    # corrections of the work file supply them: four real columns and two defaults.
+    credit = {
+        row["input"]
+        for row in merged["axiom_input_closure.json"]["entries"]
+        if row["input"].startswith("belgium_pit_article_289ter_")
+    }
+    assert len(credit) == 6
+    assert not names & credit
 
 
 def test_switch_on_says_who_set_the_income_defaults(merged):
@@ -662,7 +709,7 @@ def test_income_rules_compose_and_never_reach_the_weights(merged):
 def test_income_comparisons_compose_after_calibration(monkeypatch, tmp_path, onss):
     """Uses the shared kernel list as it is, so it fails without compose.py's line.
 
-    ONSS worker contributions are parked until their 2025 figure is pinned. The
+    ONSS worker contributions are parked until a review of the comparison. The
     second case shows that the graph takes them as it takes the others.
     """
     parked = "onss_worker_personal_contributions"
@@ -900,3 +947,187 @@ def test_each_income_assumption_has_its_decision_record(merged):
         2025, value["receipt"]
     )
     assert builder.pension_age_threshold(2025) == value["pension_age_on_1_january"]
+
+
+# ---------------------------------------------------------------------------
+# While a Belgian draw says who is self-employed, the rules get no self-employment
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def who_only(tmp_path_factory):
+    """The rules files and the graph with that draw on."""
+    with pytest.MonkeyPatch.context() as patch:
+        turn_self_employment_on(patch, tmp_path_factory.mktemp("who"))
+        made = builder.documents()
+    return {f"{name}.json": READ(name) for name in RULES_FILES} | made
+
+
+#: Age, pay, business profit, farm profit, and where the person lives.
+WHO_PEOPLE = [
+    (40, 0, 0, 0, *A),
+    (40, 0, 20_000, 0, *A),
+    (40, 0, 0, 25_000, *A),
+    (40, 0, -5_000, 0, *A),
+    (40, 0, -5_000, 1, *A),
+    (40, 0, 3_000, -3_000, *A),
+    (40, 30_000, 0, 0, *A),
+    (40, 30_000, 20_000, 0, *A),
+    (40, 30_000, -5_000, 0, "21001", "BE1"),
+    (17, 0, 20_000, 0, *A),
+    (18, 0, 20_000, 0, *A),
+    (64, 0, 9_000, 0, *A),
+    (66, 0, 0, 0, *A),
+    (66, 0, 5_000, 0, *A),
+    (66, 10_000, 5_000, -1, *A),
+    # Low pay, so the work bonus and the tax credits for it count too.
+    (40, 24_000, 8_000, 0, *A),
+]
+
+
+def test_who_only_has_no_self_employment(merged, who_only):
+    """The two nodes that read US profit lose it, and the rules get a zero."""
+    old, new = _nodes(merged), _nodes(who_only)
+    profits = {name for _, name in (builder.NONFARM, builder.FARM)}
+    for name in ("be.work.flags", "be.encode.work"):
+        before, after = (
+            set(nodes[name]["inputs"][0]["columns"]) for nodes in (old, new)
+        )
+        assert before - after == profits and not after - before
+        assert old[name]["outputs"] == new[name]["outputs"]
+    for name in WORK_NODES[1:3] + WORK_NODES[4:]:
+        assert old[name] == new[name]
+    person = _supply(WHO_PEOPLE, who_only, state="who")["person"]
+    assert person[PROFIT].dtype == "float64" and (person[PROFIT] == 0).all()
+    # The encoder still writes everything else.
+    assert person.loc[6, "belgium_pit_article_23_worker_remuneration"] == 30_000
+
+
+@pytest.mark.parametrize("receipt", ["all_past_pension_age", "none"])
+def test_who_only_flags_are_those_of_two_zero_profits(receipt):
+    """With the tax on pensions on or off, on every person of the table."""
+    zero = [(age, pay, 0, 0, *place) for age, pay, _, _, *place in WHO_PEOPLE]
+    for tax in (False, True):
+        tables = people(WHO_PEOPLE), people(zero)
+        states = ("who", "off")
+        for found, state in zip(tables, states, strict=True):
+            row = builder.work_flags_node(2025, receipt, tax, state=state)
+            run_node(row, found, {})
+        new, old = (found["person"] for found in tables)
+        written = [item["column"] for item in row["outputs"]]
+        assert len(written) == (7 if tax else 5)
+        assert new[written].equals(old[written])
+        assert not new[builder.CREDIT_CONDITIONS].any()
+        # Everybody but the pensioners has the flag that leads to no contribution.
+        pensioner = (new["age"] >= 65) & (receipt != "none")
+        assert (new[builder.SECONDARY] == ~pensioner).all()
+        if tax:
+            assert not new[builder.HAS_PROFIT].any()
+
+
+#: Every amount of self-employment that must be zero for everybody.
+SELF_AMOUNTS = (
+    PROFIT,
+    builder.COSTS,
+    builder.SELF_EMPLOYED,
+    builder.CONTRIBUTION_BEFORE,
+    ACTIVITY,
+    builder.CREDIT,
+    builder.CREDIT_INPUT,
+)
+STOP = "be.work.no_self_employment"
+
+
+def _worked_out(rows, documents, state, receipt, engines):
+    """Each person after every work node of one state."""
+    tables = _supply(rows, documents, receipt, state)
+    run_rules(tables, documents, engines)
+    profits = [name for _, name in (builder.NONFARM, builder.FARM)]
+    return tables["person"].drop(columns=profits)
+
+
+def _check_that_who_equals_pay_alone(merged, who_only, receipt, engines):
+    """Person by person: as if both US profits were zero. Returns that table."""
+    zero = [(age, pay, 0, 0, *place) for age, pay, _, _, *place in WHO_PEOPLE]
+    who = _worked_out(WHO_PEOPLE, who_only, "who", receipt, engines)
+    pay_alone = _worked_out(zero, merged, "off", receipt, engines)
+    assert list(who) == list(pay_alone)
+    for column in who:
+        assert who[column].equals(pay_alone[column]), column
+    for column in SELF_AMOUNTS:
+        assert (who[column] == 0).all(), column
+    # The same people with their US profits do pay contributions while the step is off.
+    with_profits = _worked_out(WHO_PEOPLE, merged, "off", receipt, engines)
+    assert (with_profits[builder.SELF_EMPLOYED] > 0).any()
+    assert not who.equals(with_profits)
+    return who
+
+
+@pytest.mark.parametrize("receipt", ["all_past_pension_age", "none"])
+def test_who_only_equals_pay_alone(merged, who_only, receipt):
+    """On the stand-in engines, which leave out pay."""
+    _check_that_who_equals_pay_alone(merged, who_only, receipt, stand_ins())
+
+
+@pytest.mark.parametrize("receipt", ["all_past_pension_age", "none"])
+def test_real_engine_who_only_equals_pay_alone(merged, who_only, rulespec, receipt):
+    """Local only. On the pinned rules, with employee contributions and the tax."""
+    engines = real_engines(rulespec)
+    who = _check_that_who_equals_pay_alone(merged, who_only, receipt, engines)
+    paid = who["employment_income"] > 0
+    assert paid.any() and not paid.all()
+    # So the comparison isn't one of zeros.
+    ordinary = "belgium_employee_social_security_ordinary_worker_contribution"
+    for column in (ordinary, STATE_TAX, builder.FINAL_TAX, builder.TAX_BEFORE):
+        assert (who.loc[paid, column] != 0).any(), column
+    assert (who.loc[~paid, ordinary] == 0).all()
+    _stop(who, who_only)
+
+
+# ---------------------------------------------------------------------------
+# The stop for an amount of self-employment
+# ---------------------------------------------------------------------------
+
+
+def _stop(person, documents):
+    """Run the graph's own stop on these people. Returns what it writes."""
+    tables = {**people(WHO_PEOPLE), "person": person.copy()}
+    run_node(_nodes(documents)[STOP], tables, documents)
+    return tables["person"]["self_employment_amount_is_not_zero"]
+
+
+@pytest.fixture(scope="module")
+def without_profit(who_only):
+    return _worked_out(WHO_PEOPLE, who_only, "who", "all_past_pension_age", stand_ins())
+
+
+def test_the_stop_passes_a_build_without_self_employment(
+    merged, who_only, without_profit
+):
+    assert (_stop(without_profit, who_only) == 0).all()
+    # Below zero by nothing is still zero.
+    assert (_stop(without_profit.assign(**{ACTIVITY: -0.0}), who_only) == 0).all()
+    assert STOP not in _nodes(merged)
+    # The kernel is given no weight, so someone who weighs nothing counts, too.
+    (reads, table) = _nodes(who_only)[STOP]["inputs"]
+    assert set(reads["columns"]) == set(SELF_AMOUNTS)
+    assert table == builder.slice_("household", ("source_household_id",))
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered")
+@pytest.mark.parametrize("amount", [0.01, -0.01, 1e-9, 5_000.0])
+@pytest.mark.parametrize("column", SELF_AMOUNTS)
+def test_one_amount_of_one_person_stops_the_build(
+    who_only, without_profit, column, amount
+):
+    person = without_profit.copy()
+    person.loc[3, column] = amount
+    with pytest.raises(ValueError, match="non-finite .*amount_is_not_zero"):
+        _stop(person, who_only)
+
+
+def test_a_missing_amount_stops_the_build(who_only, without_profit):
+    person = without_profit.copy()
+    person.loc[3, builder.SELF_EMPLOYED] = np.nan
+    with pytest.raises(ValueError, match="needs complete finite"):
+        _stop(person, who_only)

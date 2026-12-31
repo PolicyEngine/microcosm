@@ -2550,7 +2550,14 @@ def _close_attempt(
     record: dict,
     telemetry,
 ) -> None:
-    """Stage the published bundle, close the telemetry, spool the Logbook row."""
+    """Stage a blocked attempt's bundle, close the telemetry, write the Logbook row.
+
+    Only an attempt its checks blocked stages its own bundle. A finished
+    attempt leaves that to ``run_uk_cut.py local``'s ``stage`` step, which
+    stages the verified release folder once, with its verification report;
+    its manifest still records the delivery of its run files
+    (``staging_delivery``), which the release assembler requires.
+    """
     state: AttemptState = attempt["state"]
     _stage_graph_execution(telemetry, record)
     manifest = record.get("manifest")
@@ -2558,31 +2565,39 @@ def _close_attempt(
     classified = classify_return(status, record.get("gate_block"))
     if manifest is not None:
         append_phase(state, "published")
-        args._gate_report = {"gates": record.get("gate_rows", {})}
-        staged = stage_dataset(
-            args,
-            manifest=manifest,
-            output_paths={"manifest": output / MANIFEST_FILENAME},
-            run_id=state.build_id if telemetry is None else telemetry.run_id,
-            staging_bundle=telemetry,
-            build_id=state.build_id,
-        )
-        staged_dataset = staged.delivery
-        append_phase(state, STAGED_DATASET_PHASES[staged_dataset["status"]])
+        staged: StagedBundleHandOver | None = None
+        if blocked:
+            args._gate_report = {"gates": record.get("gate_rows", {})}
+            staged = stage_dataset(
+                args,
+                manifest=manifest,
+                output_paths={"manifest": output / MANIFEST_FILENAME},
+                run_id=state.build_id if telemetry is None else telemetry.run_id,
+                staging_bundle=telemetry,
+                build_id=state.build_id,
+            )
+            append_phase(state, STAGED_DATASET_PHASES[staged.delivery["status"]])
+
+        def may_rewrite(path: Path) -> bool:
+            return staged is None or not _kept_for_emitter(staged, path)
+
         try:
             _close_staging(args, telemetry, classified, record)
         finally:
-            _record_staged_dataset(manifest, staged, staging_delivery(telemetry))
+            if staged is None:
+                manifest["staging_delivery"] = staging_delivery(telemetry)
+            else:
+                _record_staged_dataset(manifest, staged, staging_delivery(telemetry))
             manifest_path = output / MANIFEST_FILENAME
             sums_path = output / SHA256SUMS_FILENAME
             # Only files the emitter copied, or that are not in the bundle,
             # may change now.
-            if not _kept_for_emitter(staged, manifest_path):
+            if may_rewrite(manifest_path):
                 _with_stage_resources(args, manifest)
                 replace_manifest(manifest_path, manifest)
-                if sums_path.is_file() and not _kept_for_emitter(staged, sums_path):
+                if sums_path.is_file() and may_rewrite(sums_path):
                     refresh_sha256sums_entry(output, MANIFEST_FILENAME)
-                if not _kept_for_emitter(staged, output / "build.json"):
+                if may_rewrite(output / "build.json"):
                     _refresh_completion(
                         output, {"rowwise_candidate_manifest": manifest_path}
                     )
@@ -4252,6 +4267,20 @@ def _execute_national_build(
     return 0
 
 
+def _national_attempt_stages_its_own_bundle(outcome: RunOutcome) -> bool:
+    """Whether a national attempt with ``outcome`` stages its own bundle.
+
+    Only an attempt its checks stopped does (tracker task 3.1 · 6): a finished
+    attempt is staged once, by the UK driver's ``stage`` step, with its
+    verification report. Builds of earlier commits staged every finished
+    attempt themselves; the re-stage command
+    (``tools/stage_uk_rowwise_candidate.py``) still reads those builds' own
+    hand-overs.
+    """
+
+    return outcome is RunOutcome.BLOCKED
+
+
 def _close_national_attempt(
     args: argparse.Namespace,
     attempt: dict,
@@ -4261,9 +4290,16 @@ def _close_national_attempt(
     record: dict,
     telemetry,
 ) -> None:
-    """Stage the published bundle, evaluate, close the telemetry, spool the row.
+    """Evaluate, close the telemetry, spool the row; stage a stopped attempt.
 
-    The seam's order: the manifest and the staged bundle's hand-over first,
+    A finished attempt stages no bundle of its own: the UK driver's
+    ``stage`` step stages the verified release folder with its verification
+    report (``tools/run_uk_cut.py``). Only an attempt its checks stopped
+    stages its bundle here; in this path none reaches the hand-over, since a
+    blocked build returns before it sets a manifest, and an attempt without
+    one stages its failure evidence instead.
+
+    The seam's order: the manifest and any staged bundle's hand-over first,
     then the comparison with the reference, which waits for no upload and runs before
     the telemetry completes, then the build record and the manifest rewritten
     with the delivery summary and the sums refreshed. The build record is
@@ -4285,16 +4321,21 @@ def _close_national_attempt(
     if manifest is not None:
         append_phase(state, "published")
         args._gate_report = record["gate_report"]
-        staged = stage_dataset(
-            args,
-            manifest=manifest,
-            output_paths=paths,
-            run_id=state.build_id if telemetry is None else telemetry.run_id,
-            staging_bundle=telemetry,
-            build_id=state.build_id,
-        )
-        staged_dataset = staged.delivery
-        append_phase(state, STAGED_DATASET_PHASES[staged_dataset["status"]])
+        staged: StagedBundleHandOver | None = None
+        if _national_attempt_stages_its_own_bundle(classified.outcome):
+            staged = stage_dataset(
+                args,
+                manifest=manifest,
+                output_paths=paths,
+                run_id=state.build_id if telemetry is None else telemetry.run_id,
+                staging_bundle=telemetry,
+                build_id=state.build_id,
+            )
+            append_phase(state, STAGED_DATASET_PHASES[staged.delivery["status"]])
+
+        def may_rewrite(path: Path) -> bool:
+            return staged is None or not _kept_for_emitter(staged, path)
+
         evaluation = national_role.evaluate_against_reference(
             args,
             reference=record.get("reference"),
@@ -4308,7 +4349,10 @@ def _close_national_attempt(
             _close_staging(args, telemetry, classified, record)
         finally:
             delivery = staging_delivery(telemetry)
-            _record_staged_dataset(manifest, staged, delivery)
+            if staged is None:
+                manifest["staging_delivery"] = delivery
+            else:
+                _record_staged_dataset(manifest, staged, delivery)
             manifest["evaluation"] = evaluation
             if evaluation.get("status") == "completed":
                 manifest["outputs"]["score_receipt"] = evaluation["receipt"]
@@ -4316,8 +4360,8 @@ def _close_national_attempt(
             # may change now. The manifest records the build record's digest,
             # so the build record changes only with the manifest.
             rewritten: dict[str, Path] = {}
-            if not _kept_for_emitter(staged, paths["manifest"]):
-                if not _kept_for_emitter(staged, paths["build_record"]):
+            if may_rewrite(paths["manifest"]):
+                if may_rewrite(paths["build_record"]):
                     build_record = json.loads(paths["build_record"].read_text())
                     build_record["staging_delivery"] = validate_staging_delivery(
                         delivery
@@ -4337,7 +4381,7 @@ def _close_national_attempt(
             # The sums file lists the bundle by name, as it is staged; the
             # build record is listed with the files in build/.
             sums_path = files / SHA256SUMS_FILENAME
-            if sums_path.is_file() and not _kept_for_emitter(staged, sums_path):
+            if sums_path.is_file() and may_rewrite(sums_path):
                 if "build_record" in rewritten:
                     refresh_sha256sums_entry(
                         files,
@@ -4350,7 +4394,7 @@ def _close_national_attempt(
                     )
                 if "rowwise_candidate_manifest" in rewritten:
                     refresh_sha256sums_entry(files, MANIFEST_FILENAME)
-            if rewritten and not _kept_for_emitter(staged, files / "build.json"):
+            if rewritten and may_rewrite(files / "build.json"):
                 _refresh_completion(files, rewritten)
     else:
         from .orrery_inputs import stage_graph_evidence

@@ -96,7 +96,7 @@ def test_regional_fractions_are_bounded_by_source_coverage(document):
         builder.regional_rate({"regional": []}, "BE2", 2025)
 
 
-def test_transport_nodes_do_not_use_the_rates():
+def test_transport_nodes_do_not_reference_the_additional_tax_rates_resource():
     graph = json.loads((BE / "transport_graph.json").read_bytes())
     assert "additional_tax_rates" not in json.dumps(graph["nodes"])
 

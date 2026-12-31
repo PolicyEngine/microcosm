@@ -930,7 +930,7 @@ def _stage_start_pool_events(*, batch_size: int | None = 2_000) -> _Events:
             pool_records={
                 "pooled_target_compilation": {
                     "plan": compilation,
-                    "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                    "units": {"batches": 177},
                     "pool": _pool_report(6 * GIB),
                 }
             },
@@ -1328,7 +1328,7 @@ def _add_compilation_pool(
             pool_records={
                 "pooled_target_compilation": {
                     "plan": plan,
-                    "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                    "units": {"batches": 177},
                     "pool": _pool_report(worker_gib * GIB),
                 }
             },
@@ -1465,6 +1465,130 @@ def test_a_run_with_a_household_limit_is_skipped() -> None:
     assert result.readings == ()
     assert result.skipped is not None
     assert "--asec-max-households" in result.skipped
+
+
+# ---------------------------------------------------------------------------
+# Modal runs whose figures do not say threads were left out (tracker task
+# 5.2 · 3)
+# ---------------------------------------------------------------------------
+
+#: What ``materialize`` sent when it ended in
+#: ``us-steps-sample-local-area-15dab735d.materialize``, a Modal run of
+#: 25 December 2026 at sample fraction 0.04 (tracker task 4.2 · 4). gVisor,
+#: which runs Modal's containers, listed each worker's threads as children of
+#: the build process, and the recorder then read each of them as a process:
+#: the tree peak counts each worker once for each of its threads.
+MODAL_MATERIALIZE_FIGURES = _figures(
+    tree=802_722_066_432,
+    main=10_660_839_424,
+    child=4_466_307_072,
+    cpu_user=8544.78,
+    cpu_system=2003.15,
+    wall=5534.517,
+)
+
+
+def _materialize_run(
+    environment: dict[str, object],
+    *,
+    run_id: str = "us-acs-local-release-20261206T090000Z-0a1b2c3d",
+    resource_plan: dict[str, object] | None = None,
+    **figures: object,
+) -> dict:
+    """A local-area release build, at sample fraction 0.04 unless
+    ``resource_plan`` says otherwise, whose one stage, ``materialize``, ends
+    with :data:`MODAL_MATERIALIZE_FIGURES` and ``figures``, on
+    ``environment``'s machine."""
+    events = (
+        _Events()
+        .stage("materialize", "started", 0)
+        .stage(
+            "materialize",
+            "completed",
+            5_535,
+            **MODAL_MATERIALIZE_FIGURES,
+            **figures,
+        )
+    )
+    return _run(
+        events,
+        pipeline="us_acs_local_release",
+        run_kind="build",
+        run_id=run_id,
+        environment=environment,
+        resource_plan=(
+            {"schema_version": 1, "sample": {"fraction": 0.04}}
+            if resource_plan is None
+            else resource_plan
+        ),
+    )
+
+
+def test_a_modal_run_recorded_before_threads_were_left_out_is_skipped() -> None:
+    """Since ac7dd7c76 the recorder's Linux process list keeps only
+    processes, and since tracker task 5.2 · 3 each stage's figures say so
+    (``linux_threads_left_out``). A Modal run whose figures do not say so
+    gives no readings, since they may be from before ac7dd7c76; one whose
+    figures say so is read, and so is a run off Modal without the field. A
+    run that an earlier check skips keeps that check's reason."""
+    for recorded_before in (
+        _materialize_run(LINUX),
+        _materialize_run(LINUX, linux_threads_left_out=False),
+    ):
+        skipped = readings_from_run(recorded_before)
+        assert skipped.readings == ()
+        assert skipped.skipped is not None
+        assert "ac7dd7c76" in skipped.skipped
+        assert "Modal container" in skipped.skipped
+
+    recorded_after = readings_from_run(
+        _materialize_run(LINUX, linux_threads_left_out=True)
+    )
+    assert recorded_after.skipped is None
+    keyed = _only(recorded_after.readings, "materialize")
+    assert keyed.key.sample_fraction == 0.04
+    assert (keyed.reading.tree_peak.bytes, keyed.reading.tree_peak.source) == (
+        802_722_066_432,
+        "stage_end_figures",
+    )
+
+    # A Mac, and a Linux machine outside Modal, list only processes, so their
+    # runs are read whatever commit recorded them.
+    for off_modal in (DARWIN, {**LINUX, "kind": "local"}):
+        result = readings_from_run(_materialize_run(off_modal))
+        assert result.skipped is None
+        assert len(result.readings) == 1
+
+    # 4.2 · 4's staging run: its run ID carries -sample- and its plan records
+    # no fraction, a check that comes before this one.
+    staging = readings_from_run(
+        _materialize_run(
+            LINUX,
+            run_id="us-steps-sample-staging-15dab735d.all",
+            resource_plan={"schema_version": 1},
+        )
+    )
+    assert staging.readings == ()
+    assert staging.skipped is not None
+    assert "-sample-" in staging.skipped
+    assert "ac7dd7c76" not in staging.skipped
+
+    # And the last of the earlier checks: a US run whose plan records a
+    # household recipe, which only a UK run records.
+    with_recipe = readings_from_run(
+        _materialize_run(
+            LINUX,
+            resource_plan={
+                "schema_version": 1,
+                "sample": {"fraction": 0.04},
+                "household_recipe": {"survey_years": 1, "household_copies": 1},
+            },
+        )
+    )
+    assert with_recipe.readings == ()
+    assert with_recipe.skipped is not None
+    assert "household_recipe" in with_recipe.skipped
+    assert "ac7dd7c76" not in with_recipe.skipped
 
 
 # ---------------------------------------------------------------------------

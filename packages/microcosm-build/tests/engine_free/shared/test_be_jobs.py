@@ -1,6 +1,6 @@
 """Belgium's job step: who has a Belgian job, decided before calibration.
 
-The package keeps the step off, because the pinned feed holds no ONSS table 6. These
+The package holds the step's 360 rows parked and exempt, so the step is off. These
 tests switch it on in memory, on the facts that ``be_jobs_on`` makes up. Every person,
 weight and count here is made up, except table 17's class counts, which the pay map
 reads from the same fixture as in ``test_be_pay_map``.
@@ -45,12 +45,17 @@ from microcosm.graph import KernelRegistry, Owned, Population, compile_graph
 from microcosm.graph.canonical import canonical_json
 from microcosm.graph.executor import _project_context
 from microcosm.graph.kernel import ArtifactValue, NumericScope
+from test_support.microcosm_build import be_self_employment_on as self_on
 from test_support.microcosm_build.be_jobs_on import (
     activate,
     job_facts,
     turn_jobs_on,
 )
-from test_support.microcosm_build.be_pay_off import pay_off_documents, serve
+from test_support.microcosm_build.be_pay_off import (
+    packaged_without_steps,
+    pay_off_documents,
+    serve,
+)
 from test_support.paths import paths_for
 from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
@@ -173,10 +178,23 @@ def _rates_by_hand(facts):
 def test_the_packaged_step_is_off():
     references, selection = READ("precal_references"), READ("reference_selection")
     assert builder.jobs_step_released(references, selection) is False
-    text = json.dumps([references, selection])
-    assert generator.JOB_CONTRACT not in text
-    assert generator.JOB_RESIDENTS_CONTRACT not in text
-    assert "job_rate:" not in text and "job step" not in text
+    rows = [
+        row
+        for row in references["target_references"]
+        if row["metadata"]["contract_target_id"] in generator.JOB_LABELS
+    ]
+    contracts = Counter(row["metadata"]["contract_target_id"] for row in rows)
+    assert contracts == {
+        generator.JOB_CONTRACT: 288,
+        generator.JOB_RESIDENTS_CONTRACT: 72,
+    }
+    parked = {"requires_job_step_release"}
+    assert {row["metadata"]["activation_status"] for row in rows} == parked
+    exempt = {
+        entry["name"]: entry["activation_status"]
+        for entry in selection["resources"]["precal_references"]["exempt"]
+    }
+    assert {exempt[row["name"]] for row in rows} == parked
     graph = READ("transport_graph")
     assert len(graph["nodes"]) == 61
     assert not any(row["id"].startswith("be.jobs.") for row in graph["nodes"])
@@ -184,6 +202,61 @@ def test_the_packaged_step_is_off():
     assert pay_map["kernel"] == "transport.quantile_map@2"
     assert pay_map == json.loads(json.dumps(builder.pay_nodes(True)[0]))
     assert builder.pay_nodes(True, False) == builder.pay_nodes(True)
+
+
+def test_the_helper_takes_out_the_four_steps_rows_and_nothing_else():
+    documents = packaged_without_steps()
+    made, packaged = documents["precal_references"], READ("precal_references")
+    assert len(packaged["target_references"]) == 596 + 360 + 21 + 545 + 138
+    assert made["target_references"] == packaged["target_references"][:596]
+    taken = {row["name"] for row in packaged["target_references"][596:]}
+    assert len(taken) == 360 + 21 + 545 + 138
+
+    # Put back what a step adds, and the rest is the package's.
+    said, job, rate = (
+        made["description"],
+        *(
+            getattr(generator, name)
+            for name in ("JOB_SENTENCE", "UNEMPLOYMENT_SENTENCE")
+        ),
+    )
+    assert job not in said and rate not in said
+    said = said.replace(generator.IDENTITY_SENTENCE, rate) + job
+    said += generator.work_sentence()
+    said += f" {generator.PENSION_AIMS} {generator.PENSION_LIMITS}"
+    assert said == packaged["description"]
+    assert made["allowed_value_operations"] == ["identity", "sum"]
+    assert packaged["hierarchy"]["target_labels"] == (
+        made["hierarchy"]["target_labels"]
+        | generator.JOB_LABELS
+        | generator.UNEMPLOYMENT_LABELS
+        | generator.SELF_LABELS
+        | {
+            name: generator.PENSION_STEP_LABELS[name]
+            for name in (
+                generator.PENSIONERS_CONTRACT,
+                generator.PENSION_RESIDENTS_CONTRACT,
+            )
+        }
+    )
+    changed = {
+        "description",
+        "allowed_value_operations",
+        "hierarchy",
+        "target_references",
+    }
+    assert {key for key in packaged if made[key] != packaged[key]} == changed
+
+    reads = READ("reference_inventory")
+    del reads["self_employment"]
+    kept = [entry for entry in reads["resolved_reads"] if entry["name"] not in taken]
+    assert len(reads["resolved_reads"]) - len(kept) == len(taken)
+    assert documents["reference_inventory"] == reads | {"resolved_reads": kept}
+    selection = READ("reference_selection")
+    held = selection["resources"]["precal_references"]
+    held["exempt"] = [row for row in held["exempt"] if row["name"] not in taken]
+    assert documents["reference_selection"] == selection and len(held["exempt"]) == 26
+    assert documents["donor_profile"] == READ("donor_profile")
 
 
 @pytest.mark.parametrize("found", ["nothing", "residents", "all_but_table_6"])
@@ -303,7 +376,7 @@ def test_the_rule_makes_360_rows():
 
 
 def test_the_generator_adds_the_rows_at_the_end():
-    packaged = READ("precal_references")
+    packaged = packaged_without_steps()["precal_references"]
     rows, text = packaged["target_references"], packaged["description"]
     labels = packaged["hierarchy"]["target_labels"]
     nothing = generator.Inventory([fact for fact in job_facts() if _statbel(fact)])
@@ -340,8 +413,9 @@ def test_the_generator_adds_the_rows_at_the_end():
     # After the description is made, and before the loop that builds the documents.
     made = [ast.unparse(step).partition(" = ")[0] for step in steps[:place]]
     assert "description" in made
-    assert isinstance(steps[place + 1], ast.For)
-    assert "documents[REFERENCE_FILES[reference_set]]" in ast.unparse(steps[place + 1])
+    # Another step may add its own rows in between.
+    loop = next(step for step in steps[place:] if isinstance(step, ast.For))
+    assert "documents[REFERENCE_FILES[reference_set]]" in ast.unparse(loop)
 
 
 def test_an_active_row_is_what_the_generator_would_write(monkeypatch):
@@ -805,8 +879,8 @@ def test_a_job_row_without_a_status_is_named(status, parked):
 
 
 def test_parked_rows_that_are_all_exempt_keep_the_step_off(switched_on):
-    """As the package will hold them if the facts arrive before the decision."""
-    selection = switched_on["reference_selection"] = READ("reference_selection")
+    """As the package holds them: the facts arrived before the decision."""
+    selection = switched_on["reference_selection"]
     exempt = selection["resources"]["precal_references"]["exempt"]
     references = switched_on["precal_references"]
     assert builder.jobs_step_released(references, selection) is True
@@ -996,7 +1070,9 @@ def test_the_builder_checks_the_job_nodes(monkeypatch, tmp_path, on):
     if on:
         turn_jobs_on(monkeypatch, tmp_path)
     calibration = builder.calibration_nodes
-    monkeypatch.setattr(builder, "calibration_nodes", lambda: [*calibration(), EXTRA])
+    monkeypatch.setattr(
+        builder, "calibration_nodes", lambda **on: [*calibration(**on), EXTRA]
+    )
     with pytest.raises(ValueError, match="'be.jobs.extra'.*exactly the step's own"):
         builder.documents()
 
@@ -1073,7 +1149,9 @@ def test_only_the_flags_node_reads_money_before_calibration(graph, change, messa
 def test_the_builder_refuses_a_second_flags_node(monkeypatch, switched_on):
     calibration = builder.calibration_nodes
     second = {**builder.job_flags_node(), "id": "be.toy.flags"}
-    monkeypatch.setattr(builder, "calibration_nodes", lambda: [*calibration(), second])
+    monkeypatch.setattr(
+        builder, "calibration_nodes", lambda **on: [*calibration(**on), second]
+    )
     with pytest.raises(ValueError, match="be.toy.flags runs transport.positive_flags"):
         builder.documents()
 
@@ -1217,7 +1295,7 @@ def test_the_seven_pay_runs_still_build(switched_on, run):
     rows = documents["precal_references.json"]["target_references"]
     assert rows[-360:] == _job_rows(switched_on)
     assert builder.jobs_step_released(
-        documents["precal_references.json"], READ("reference_selection")
+        documents["precal_references.json"], switched_on["reference_selection"]
     )
 
 
@@ -1705,6 +1783,7 @@ def test_the_report_reads_what_the_kernels_write(composed, surface, chosen):
         receipt=receipt,
         controls=controls,
         annual_factor=READ("earnings_bands")["annual_factor"],
+        state="off",
         internal=True,
     )
     # Every run keeps the cells and the numbers, so each cell gets its number.
@@ -1725,3 +1804,91 @@ def test_the_report_reads_what_the_kernels_write(composed, surface, chosen):
     )
     assert 0 < alone < 72 and f"In {alone} of 72 cells" in found["first_class"]
     assert json.loads(json.dumps(found)) == found
+
+
+# ---------------------------------------------------------------------------
+# Two job draws, while the step of main self-employment is on
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def two_draws(tmp_path_factory):
+    """The graph with a first job draw, by the rule for all mothers together.
+
+    ``test_be_mothers.py`` tests the split. The rule stays as long as the graph.
+    """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generator, "SPLIT_MOTHERS", False)
+        path = tmp_path_factory.mktemp("two")
+        self_on.turn_self_employment_on(patch, path, unemployment=False)
+        yield builder.documents()["transport_graph.json"]
+
+
+def test_the_first_draw_and_the_order_of_the_second(two_draws):
+    first, second = (
+        json.loads(_node(two_draws, name)["params"]["assignment"])
+        for name in ("be.jobs.choose_women", "be.jobs.choose")
+    )
+    assert first["stream"] == "be:jobs:women:v0" and first["mode"] == "ordered"
+    assert (first["class_column"], first["barred_class"]) == ("us_work_class", 9)
+    assert first["classes"] == list(range(1, 9)) and len(first["cells"]) == 18
+    assert first["outputs"] == {
+        "flag": "wins_first_job_draw",
+        "class": "first_job_draw_class",
+    }
+    # Only the classes of the second draw change, not its cells, rates or stream.
+    assert second == builder.job_assignment() | {
+        "class_column": "second_job_draw_class",
+        "classes": list(range(1, 10)),
+        "barred_class": 10,
+    }
+    receipts = READ("receipt_contract")["receipts"]
+    builder.check_jobs_nodes(two_draws, True, receipts, "who")
+    with pytest.raises(ValueError, match="must be exactly the step's own"):
+        builder.check_jobs_nodes(two_draws, True, receipts)
+
+
+def test_first_draw_winners_keep_their_jobs(two_draws):
+    made = self_on.country()
+    receipts = self_on.who_works(two_draws, made)
+    person = made["person"]
+    group, order = person["women_household_group"], person["second_job_draw_class"]
+    winner, job = person["wins_first_job_draw"], person["has_belgian_job"]
+    lone_or_childless = group.isin([1, 2])
+    assert winner.any() and job[winner].all()
+    builder.check_first_draw_jobs(person)
+
+    # The winners come first, and nobody else of their two groups gets a job.
+    assert (order[winner] == 1).all()
+    assert (order[lone_or_childless & ~winner] == 10).all()
+    assert not job[lone_or_childless & ~winner].any()
+    others = ~lone_or_childless
+    assert (order[others] == person.loc[others, "us_work_class"] + 1).all()
+    assert (order[person["us_work_class"] == 9] == 10).all()
+    assert not winner[others].any()
+
+    # Lone mothers are one cell in each region, and childless women one for each age.
+    for cell in receipts["be.jobs.choose_women"]["cells"]:
+        region, kind, _ = cell["cell"].split("__")
+        size = 100 if kind == "lone_mothers" else 20
+        assert (cell["people"], cell["got"]) == (size, 0.4 * size)
+    # Each cell of the second draw still gets its own number of jobs.
+    for cell in receipts["be.jobs.choose"]["cells"]:
+        assert abs(cell["got"] - cell["wanted"]) <= 0.5
+    women = (person["sex"] == "female") & person["age"].between(25, 29)
+    assert women.sum() == 180 and job[women].sum() == 3 * 27
+    assert job[women & (group == 3)].sum() == 81 - winner[women].sum()
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered")
+def test_a_winner_who_loses_the_job_is_refused(two_draws):
+    """Too few jobs in a cell for its winners. The kernel says nothing about it."""
+    rates = {"be2__female__25_29": 0.1}
+    made = self_on.country()
+    self_on.who_works(two_draws, made, rates, stop="be.self.pool")
+    person = made["person"]
+    assert (person["wins_first_job_draw"] & ~person["has_belgian_job"]).any()
+    with pytest.raises(ValueError, match="won the first job draw and has no Belgian"):
+        builder.check_first_draw_jobs(person)
+    with pytest.raises(ValueError, match="non-finite person.main_work_class"):
+        self_on.who_works(two_draws, self_on.country(), rates)

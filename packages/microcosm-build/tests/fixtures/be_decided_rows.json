@@ -2477,7 +2477,7 @@
       "rows": [
         {
           "name": "rsz_employed_workers_by_daily_wage_class__lt100",
-          "selector_sha256": "c902833b602cf0e1676f250295bc51a06a8864d6804383478dfee09b23943648",
+          "selector_sha256": "293d4b4357b5751977124c78d20579f7fb3b51ea1e22208c1508c41b3ac529a9",
           "metadata": {
             "quantile_surface_resource": "quantile_surfaces.json",
             "daily_wage_class": "<100",
@@ -2487,7 +2487,7 @@
         },
         {
           "name": "rsz_employed_workers_by_daily_wage_class__100_149",
-          "selector_sha256": "aeb51fac3f56522553d23f6538e82da66ac6e7839bf79455e12e784bc3ad4a28",
+          "selector_sha256": "91bc49d42e4207ef92a45a25cda3d55c72950805587aa47396575ec1787a1c6b",
           "metadata": {
             "quantile_surface_resource": "quantile_surfaces.json",
             "daily_wage_class": "100 - 149",
@@ -2497,7 +2497,7 @@
         },
         {
           "name": "rsz_employed_workers_by_daily_wage_class__150_199",
-          "selector_sha256": "31fad8cacab584fc7109efe8160550610b5beb7db38276882d4799087ade1279",
+          "selector_sha256": "aa7c61e736d4aace3074fe89e6dcbf07ee7eac29ae72a9594d43d3a9aa484e3d",
           "metadata": {
             "quantile_surface_resource": "quantile_surfaces.json",
             "daily_wage_class": "150 - 199",
@@ -2507,7 +2507,7 @@
         },
         {
           "name": "rsz_employed_workers_by_daily_wage_class__200_299",
-          "selector_sha256": "f35a30201b3ddcd7f2b64bc2138c708697b67174b415faf572c5cee571459145",
+          "selector_sha256": "2df757e0ab035ee58e1cff55122833e3caac969b4b2fb6231d060ee9650cbee9",
           "metadata": {
             "quantile_surface_resource": "quantile_surfaces.json",
             "daily_wage_class": "200 - 299",
@@ -2517,7 +2517,7 @@
         },
         {
           "name": "rsz_employed_workers_by_daily_wage_class__300_plus",
-          "selector_sha256": "a5fe0feee53d3cdadcba6f1cdcb2d6395a0316fa9198beaf648ac8189234251c",
+          "selector_sha256": "32af596d51696967042027bd691c2d7e656e77b0a8b05ffd04aa06b35b2a4cd4",
           "metadata": {
             "quantile_surface_resource": "quantile_surfaces.json",
             "daily_wage_class": ">= 300",
@@ -2686,7 +2686,7 @@
       "rows": [
         {
           "name": "rsz_people_with_pay",
-          "selector_sha256": "6d17d695b26cbc83063cff4f39c64ca58ba92f54d174581bbeb615c6d73f7f63",
+          "selector_sha256": "9d3bf03ec4a36a600e5933f2603116393a00890e91981f626f76721f2296759f",
           "metadata": {
             "source_period": "2025-Q1",
             "reuses_inputs": []
@@ -2728,7 +2728,7 @@
       "rows": [
         {
           "name": "rsz_pay",
-          "selector_sha256": "21110eddd2f177c3b06a42a328c2273ae0254f3b1498b68a5cae209cb8850d37",
+          "selector_sha256": "adaa8a016c8d019f3a7f415cd496e1e31c27bc258a5fb0886bef587b93ca4365",
           "metadata": {
             "source_period": "2025",
             "reuses_inputs": [

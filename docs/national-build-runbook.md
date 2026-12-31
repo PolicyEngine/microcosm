@@ -30,6 +30,7 @@ when you run it, and step 3 is a pull request in another repository.
 - [Step 2: upload and promotion](#step-2-upload-and-promotion)
 - [Step 3: .py's certification](#step-3-pys-certification)
 - [UK local-area builds](#uk-local-area-builds)
+  - [The whole build: `local`](#the-whole-build-local)
 - [Builds made before `tools/certify_build.py`](#builds-made-before-toolscertify_buildpy)
 
 ## Before you start
@@ -72,9 +73,8 @@ Then one command certifies either country's build
 cd <clean checkout of main>
 uv sync --all-packages --locked --extra uk
 export HF_TOKEN=…
-uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and certify
-# add --publish to upload the build; it becomes current only when its
-# verification report allows it (step 2)
+uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build, certify, verify, stage and upload
+# --checks promotion=skip uploads the build without making it current (step 2)
 ```
 
 `tools/run_uk_cut.py all` runs these steps in order:
@@ -107,8 +107,25 @@ uv run --no-sync python tools/run_uk_cut.py all --label sat24        # build and
    weighted totals with the comparison build's
    (`tools/measure_uk_weighted_integrity_baselines.py`; `--previous-h5`
    names another file). It refuses nothing.
-10. The upload preflight (`microcosm-publish-release-build --preflight-only`).
-11. The upload, only with `--publish` (step 2).
+10. `verify`: `microcosm-verify-release-build` on the release folder, with
+    the run's part files of check results, which writes the build's
+    verification report; a report that fails is an outcome of the run, not a
+    failed step. `state.json` records what the step gave verification: the
+    checks modes, each part file's SHA-256 and the report's. A resumed run
+    verifies the folder again when any of them changed, as when it is
+    resumed with other `--checks`, and stops instead when the build is
+    already uploaded; a verification that wrote no new report stops the run.
+11. `stage`: the verified folder staged as one bundle
+    (`microcosm-stage-release-build`); `--no-staging` skips it.
+12. `upload`: `microcosm-publish-release-build` (step 2), only when the
+    report's build group passed and the report names a release candidate.
+    It makes the build the release's current build when the report allows.
+    `--publish` is refused: every run that verifies a passing build uploads
+    it (tracker task 3.1 · 6).
+
+Before any step, the run checks that `HF_TOKEN` can write the UK release
+and staging repositories, and stops with a message naming each repository
+and what is missing when it cannot.
 
 The national calibration refuses to start until the reviewed exclusion of
 `household.atomic_area_basis` in the register of degenerate surfaces applies
@@ -179,7 +196,10 @@ that is not on `origin/main`, unless you pass
 #### Running the UK build on Modal
 
 `tools/modal_uk_cut.py` runs the same command in a Modal container, for when
-the build Mac is busy, short of disk or asleep. The container:
+the build Mac is busy, short of disk or asleep. `--build national` runs this
+build, `run_uk_cut.py all`; `--build local` runs the local-area build
+([The UK local-area build on Modal](#the-uk-local-area-build-on-modal)). The
+option has no default, so nobody starts the wrong one. The container:
 
 - clones a pushed commit on `main`;
 - syncs that commit's own lock with the `uk` extra;
@@ -218,7 +238,8 @@ Three things move to Modal with a run:
   volume.
 - The app and its image, built from the pushed commit.
 
-**Time and price.** The container has 8 cores and no more, 96 GiB of memory
+**Time and price.** The national build's container has 8 cores and no more,
+96 GiB of memory
 and up to 24 hours, on a machine Modal does not interrupt, which Modal bills at
 three times its usual price: $3.43 an hour at its list prices, and at most $82
 for one launch. Memory above 96 GiB is billed as it is used, at about $0.024 a
@@ -238,12 +259,21 @@ app before its entry point can refuse, so the token is attached only when
 `MICROCOSM_UK_CUT_MODAL_RUN=1` is set:
 
 ```bash
-python tools/modal_uk_cut.py --commit <sha on main> --label sat24                         # plan, sends nothing
-MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --commit <sha> --label sat24 --run [--publish]  # paid
+python tools/modal_uk_cut.py --build national --commit <sha on main> --label sat24   # plan, sends nothing
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build national --commit <sha> --label sat24 --run  # paid
 ```
 
-`--retry-spine`, `--retry-national` and `--re-resolve-reference` go on to the
-build, as on a Mac.
+`--retry-spine`, `--retry-national`, `--re-resolve-reference` and `--checks`
+go on to the build, as on a Mac. `--checks` takes its modes in one value, as
+in `--checks 'build=enforce promotion=report'`, on the launch and on the plan,
+which prints them in the launch. Before anything starts, the launch refuses
+`--publish`, since the build uploads every finished build itself, and the
+local-area build's options (`--retry-local-build`, `--gate-review-date`). The
+container also passes `--require-collector-record`:
+the emitter's queue of events the collector hasn't accepted yet goes with the
+container, so a build that became current before the collector accepted its
+record ends the run with exit 2. The message names the command that sends
+the record again from a person's machine.
 
 **When the build reaches its time limit.** The build gets 23.5 of the
 container's 24 hours. Then the container sends SIGTERM to the build's process
@@ -251,9 +281,9 @@ group, gives its steps up to a minute to record their end, and sends SIGKILL
 to what is left. It prints in its own log (`modal app logs <app ID>`) the
 launch that goes on, saves the volume, and exits 75. The telemetry emitter
 runs in a session of its own and ends by itself once the build has. The launch
-it prints has the option the step left unfinished needs (`--retry-spine`,
-`--retry-national` or `--re-resolve-reference`), or none for a step that
-starts again by itself. A step an earlier launch left marked running counts
+it prints keeps the `--checks` this launch was given, then has the option the
+step left unfinished needs (`--retry-spine`, `--retry-national` or
+`--re-resolve-reference`), or none for a step that starts again by itself. A step an earlier launch left marked running counts
 only when this launch was given its option and did not run the step: then that
 option is passed on. A stop while the certify step assembles the release
 prints first what it had assembled: the release folder
@@ -270,9 +300,10 @@ modal volume get microcosm-uk-cuts <printed path> <local folder> \
   && modal volume rm -r microcosm-uk-cuts <printed path>
 ```
 
-**At the end.** The volume keeps the inputs, the archives in `cache/` and
-the build until someone deletes them. Once the build is certified, and
-uploaded if you passed `--publish`:
+**At the end.** The volume keeps the inputs, the archives in
+`cache/` and the build until someone deletes them. Once the build is
+certified, verified, staged and, when its report's build group passed,
+uploaded:
 
 1. Copy back what upload reads, the release folder and `artifacts/`, and the
    build's record: `build/`, with the checks' results and the certification
@@ -453,12 +484,13 @@ Every US national build makes two release builds on one base. The dense
 build keeps every household and is the run's household file. The sparse
 build, of `SPARSE_HOUSEHOLDS` households, is made after it on the same base
 and compiled targets by the release tool's L0 and refit arm, and is the
-build the run probes, certifies and hands over. To make another sparse build
-from a finished run, set another `SPARSE_HOUSEHOLDS` in `route_a.env` and
-run step 4 again on the same `RUN_ROOT`: the dense build stays, only the
-sparse stages run again, and step 6 then certifies the new sparse build.
-Set it in `route_a.env`, not in one command's environment, since step 6
-reads it again. The separate script
+build the run probes, certifies, verifies, stages, uploads and hands over.
+To make another sparse build from a finished run, set another
+`SPARSE_HOUSEHOLDS` in `route_a.env` and run step 4 again on the same
+`RUN_ROOT`: the dense build stays, and only the sparse stages and the stages
+after them (certification through the upload) run again. Set it in
+`route_a.env`, not in one command's environment, since a resumed run and the
+probe read it again. The separate script
 that made a sparse build from a finished run in a `RUN_ROOT` of its own
 (microcosm#1928) is retired, and its `SPARSE_CUT_*` settings are refused. See
 "The sparse national build" in
@@ -571,45 +603,88 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    driver passes the base no allow flag, so a base it builds lists none. The
    script in [Reading the quick check](#reading-the-quick-check) applies
    these rules.
-4. **Build** (about 7 to 9 hours for the dense build, then the sparse
-   build's dry run and build): `bash tools/route_a/route_a.sh`. It keeps the
-   accepted base, preflight and dry run, and runs calibration, the export and
-   the build's checks, first for the dense build, then for the sparse build.
-   If a stage
-   stops, `ROUTE_A_FAILED` in `RUN_ROOT` says which; once the cause is fixed,
-   the same command resumes and skips every accepted stage. Success:
-   `ROUTE A BUILT` in `route_a.log` and `ROUTE_A_BUILT.json` in `RUN_ROOT`,
-   whose `build_dir` is the sparse build's folder and `dense_build` names the
-   dense build. Exit 3 is a sparse build that failed one of its checks: it
-   keeps its dataset and record, with `release_gates_failed: true` in
-   `ROUTE_A_BUILT.json` (the dense build's result is under `dense_build`,
-   and a dense build that failed its checks does not stop the sparse one).
-   With changed settings at the same commit, `--rebuild` sets both builds
-   aside and builds again on the same base; a rerun without it refuses
-   changed settings, except the sparse settings, which build only the sparse
-   build again. A change to code needs a new build at a new commit.
-5. **Probe** (about 10 hours, optional): `bash tools/route_a/route_a.sh --probe`
+4. **Build, certify, verify, stage and upload** (about 7 to 9 hours for the
+   dense build, then the sparse build's dry run and build, then
+   certification, not yet timed for a sparse build; a dense build of 345,942
+   households, `populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z`, took
+   8.0 hours to certify on the 128 GiB, 18-core build Mac with 8 workers on
+   16 December 2026, not counting 2.3 hours when the Mac was asleep):
+   `bash tools/route_a/route_a.sh`, once the release's owner agrees. It
+   keeps the accepted base, preflight and dry run, and runs calibration, the
+   export and the build's checks, first for the dense build, then for the
+   sparse build. It then runs
+   `tools/certify_build.py` on the sparse build's folder
+   ([Certifying the build](#certifying-the-build-both-countries)) into
+   `microcosm-us-2024-national`, the preflight of the build's checks on the
+   release manifest, verification, staging of the verified folder, and the
+   upload (step 2) when the verification report's build group passed. The
+   dense build is the run's household file: it is named beside the sparse
+   build as `dense_build` in the hand-off. Unless `LOCAL_AREA=0`, the run
+   then certifies, verifies, stages and uploads the dense build without
+   making it current, and builds the US local-area release from it
+   ("The US local-area build" in
+   [tools/route_a/README.md](../tools/route_a/README.md#the-us-local-area-build);
+   set `LOCAL_PUMA_LADDER`). That adds the dense build's certification
+   (about 48 hours, as the sparse build's), about 2 hours for the staging
+   and about 12 hours for the local-area tool's steps. If a
+   stage stops, `ROUTE_A_FAILED` in `RUN_ROOT` says which; once the cause is
+   fixed, the same command resumes and skips every accepted stage, so a
+   failed certification reruns alone and the builds are never rerun. An
+   accepted `verify` stage is kept only while the checks modes and part
+   files the run gives verification are the ones it was given: a run resumed
+   with another promotion mode, or once its blocked preflights ran, verifies
+   the build again. The release stage's run already holds the build with
+   the first report, so the bundle is staged under its own run ID,
+   `<build>-v<verified_at>`, which the staging pages show as an entry of
+   its own, and the run goes on to the upload. Once the sparse build's
+   stages end, the run writes `ROUTE_A_DONE.json` (or
+   `ROUTE_A_BLOCKED.json`), which records the verification report's verdict,
+   the staged run, and whether the build was uploaded and made the release's
+   current build; the dense and local-area stages then add their results to
+   it as each ends, and its `local_area.stopped` is null once they have. Exit 0: the build is
+   the release's current build. Exit 5: uploaded and not made current. When
+   its report's promotion group did not pass, `promote_command` in the
+   hand-off makes it current with a reason (none is printed when
+   `REFERENCE_BUILD` pinned the comparison); when the group passed and the
+   upload kept it (`releases.json` unreadable, the current build changed
+   after verification, or waived outcomes), the hand-off's `next` gives the
+   upload's reason and what to do. Exit 3: not uploaded, because the sparse build
+   failed one of its checks (it is certified with `--checks report`,
+   verified, staged with its failed report unless `ROUTE_A_STAGING=0`, and
+   keeps its dataset and record; a dense build that failed its checks does
+   not stop the sparse one) or its checks were skipped
+   (`ROUTE_A_CHECKS=skip`, which stops after the sparse build with
+   `ROUTE_A_BUILT.json`; its base's checks were skipped too, so a build to
+   ship is built again under a fresh `RUN_ROOT` without `BASE_FROM_RUN`, and
+   a run with stricter checks on the same `RUN_ROOT` stops at its start).
+   Exit 4: the release-gate preflight is
+   blocked; the build is verified and, unless `ROUTE_A_STAGING=0`, staged;
+   it is not uploaded, and no local-area build runs. A blocked run whose
+   report does not allow the upload either exits 3. After a local-area
+   build the exit code is the worse of the two builds' outcomes, in the order
+   3, 4, 5, 0. Exit 6: the local-area build's reviewed-fill check found a
+   fill the register has no ruling for; commit the ruling, then rerun with
+   `LOCAL_COMMIT` set to that pushed commit, which keeps every finished
+   stage. Before any
+   stage, the run checks that the builder's token can write the US staging
+   and release repositories it stages and uploads to. With changed settings
+   at the same commit, a rerun refuses them, except the sparse settings,
+   which build only the sparse build again. Before certification is
+   accepted, `--rebuild` sets both builds aside and builds again on the same
+   base; it refuses a certified build, which builds again under a fresh
+   `RUN_ROOT` with `BASE_FROM_RUN` naming this run, on the same base. A
+   build that was not uploaded is certified, so it builds again that way
+   too. A change to code needs a new build at a new commit.
+5. **Probe** (about 10 hours for a 25,827-household sample of a
+   352,932-household export, 2 October 2026; a sparse build's probe has not
+   been timed; optional): `bash tools/route_a/route_a.sh --probe`
+   on an accepted build, for example one whose certification failed,
    samples about 7% of the sparse build's export households and runs certification's own
    checks after export on the sample, certifying nothing
    ([Probing an export on a household subsample](us-release-build-rule.md#probing-an-export-on-a-household-subsample)).
-   It shows what certification would find before its two days start.
    Success: `ROUTE A PROBED` in `route_a.log`, and
    `run-<12-character commit>/probe/report/probe_report.json` with every stage
    `completed` in `summary.stage_status`.
-6. **Certify** (about 48 hours): `bash tools/route_a/route_a.sh --certify`,
-   once the release's owner agrees. On the same `RUN_ROOT` the driver skips
-   the accepted stages and runs `tools/certify_build.py` on the sparse build's folder
-   ([Certifying the build](#certifying-the-build-both-countries)), at the
-   tier `ROUTE_A_CERTIFY_TIER` names: `certified`, the default, or
-   `evidence` with `ROUTE_A_EVIDENCE_FAILURE_OWNERS`. It then runs the
-   preflight of the build's checks on the release manifest and the upload
-   preflight (`microcosm-publish-release-build --preflight-only`), and writes
-   `ROUTE_A_DONE.json` or `ROUTE_A_BLOCKED.json` with `published: false`. A
-   failed certification reruns alone with `--certify`; the build is never
-   rerun. Success: the release manifest exists, the preflight of the build's
-   checks exits 0 or 2, and the upload preflight prints
-   `{"valid": true ...}`. `ROUTE_A_DONE.json` prints the upload and promotion commands for
-   step 2.
 
 #### Reading the quick check
 
@@ -703,8 +778,8 @@ uv run --no-sync python tools/certify_build.py <US build folder> \
     --evidence-release --evidence-failure-owners owners.json
 ```
 
-Each builder runs this for you (the UK `certify` step, Route A's
-`--certify`), and you can run it by hand on any finished build folder. The
+Each builder runs this for you (the UK `certify` step, Route A's `certify`
+stage), and you can run it by hand on any finished build folder. The
 command reads `build_record.json` to find the country: a US record's `kind`
 is `microcosm_us_national_build_record`, and a UK record names the UK
 national pipeline, `uk-frs-calibration`. It refuses anything else.
@@ -855,11 +930,12 @@ which `releases.json` still names; otherwise it uploads it only, and
 `not_current_reason` in its output says why.
 
 The repository is `policyengine/populace-us` for the US and
-`policyengine/populace-uk-private` for the UK. The builders print the exact
-commands: Route A in `ROUTE_A_DONE.json`, and `tools/run_uk_cut.py` at the end
-of a run (with `--publish` it uploads the build itself, which becomes current
-only when its verification report allows it; a rerun uploads nothing once
-`releases.json` lists the build).
+`policyengine/populace-uk-private` for the UK. Both builders upload the
+build themselves at the end of every run whose verification report's build
+group passed, with the builder's own token (Route A's `upload` stage and
+`tools/run_uk_cut.py`'s `upload` step; tracker task 3.1 · 6), so the
+commands above are for a build uploaded by hand. A rerun whose upload
+finished uploads nothing again.
 
 Upload a UK build from a checkout at the build's own commit. A UK build
 that finished before a change to its parts' checks merged is also certified
@@ -870,7 +946,7 @@ upload the UK part of the release contract compares the certification
 record's check-declaration digests and scopes with the uploading checkout's
 pins, and those pins change often on `main`, so an upload from a newer
 checkout can be refused with an error that names only scopes and digests.
-The UK builder's `--publish` uploads from the build's own commit.
+The UK builder's `upload` step uploads from the build's own commit.
 
 **What upload checks**, before the emitter takes the build (the release
 contract lists every refusal in order, in
@@ -1002,6 +1078,29 @@ itself. The other regional routes and every option are in policyengine.py's
 
 ## UK local-area builds
 
+### The whole build: `local`
+
+`local` runs the UK local-area build from its inputs to its upload in one
+run folder: it resolves the local-area release's current build as its
+reference, builds the output-area ladder and the dense spine below, runs the
+local-area build, assembles the release folder, then verifies, stages and
+uploads it, as `all` does for the national release. When build 1 fails
+checks that a sign-off can exclude, it stops (exit 6) for a person to draft
+and merge the sign-off, and the same command run again at the sign-off's head
+continues the run folder with build 2:
+
+```bash
+cd <clean checkout of the commit to build>
+uv sync --all-packages --locked --extra uk
+export HF_TOKEN=…
+uv run --no-sync python tools/run_uk_cut.py local --label <label> --review-date <YYYY-MM-DD>
+```
+
+It holds the same 58 GiB memory floor and 400 GB of free disk as
+`dense-spine`, and needs write access to the release and staging
+repositories. Its steps, the sign-off, retries and exit codes are in
+[the local-area runbook](uk-dense-release-assembly-runbook-762.md#run-it-with-run_uk_cutpy-local).
+
 ### The dense spine
 
 The UK local-area release's spine pools three FRS years, 2022-23, 2023-24
@@ -1080,6 +1179,8 @@ check's notes stops the binding. They do not hold the stage code, the stage
 declarations or a resource a stage reads without declaring it, so build the
 local-area release at the spine's commit
 ([uk-dense-release-assembly-runbook-762.md](uk-dense-release-assembly-runbook-762.md)).
+`local` builds the spine and build 1 at one commit, in one run folder; build
+2 runs at the sign-off's head, which differs from it only by the sign-off.
 
 The memory floor comes from the full-sample spine of 9 December 2026, of three
 FRS years at 5 copies, built at commit `f86cbdca4`. Its process peaked at 52.2
@@ -1094,6 +1195,166 @@ recipe can need more: a spine of one survey year at 15 copies peaked at 68.4
 GiB on 24 November 2026, on older code. A spine of more survey years or more
 copies than the measured one isn't refused for it, but the build says which
 recipe its floor was measured on. The step figures record each build's own.
+
+### The UK local-area build on Modal
+
+`tools/modal_uk_cut.py --build local` runs the whole local-area build,
+`tools/run_uk_cut.py local`, in a Modal container: the dense spine, the first
+build, a person's review if the first build needs one, the second build, its
+checks, the assembly, staging and upload. The container is the national
+build's ([Running the UK build on Modal](#running-the-uk-build-on-modal)),
+with 128 GiB of memory instead of 96: the same image, the volume
+`microcosm-uk-cuts`, `HF_TOKEN` for that run only, and the same check of the
+volume before the build. No local-area build has been made on Modal yet, so
+the times and prices below are estimates.
+
+```bash
+python tools/modal_uk_cut.py --build local --commit <sha on main> --label k5   # plan, sends nothing
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build local --commit <sha> --label k5 --run   # paid
+```
+
+`--retry-spine`, `--retry-local-build`, `--gate-review-date` and `--checks`
+go on to the build. Before anything starts, the launch refuses `--publish`,
+`--retry-national` and `--re-resolve-reference`, and a `--gate-review-date`
+not written as YYYY-MM-DD. As for the national build, the container passes
+`--require-collector-record`, so this build too ends the run with exit 2 when
+it became current before the collector accepted its record, naming the command
+that sends the record again from a person's machine. A launch that goes on
+after that stops again without uploading. Every later launch of a build goes in the Modal
+environment of its first launch, with the same `--env <name>` if you gave
+one: each environment has its own volume.
+
+**Memory.** On 19 December 2026 the first build peaked at 87.1 GiB on a 32 GB
+Mac, and a US step needed up to 24 GB more on Modal than on a Mac, so the
+container has 128 GiB, with the national build's 8 cores. Memory above 128
+GiB is billed as it is used, at about $0.024 a GiB an hour.
+
+**Time and price.** The build took about 11.6 hours on a Mac: 2 hours 14
+minutes for the dense spine (9 December 2026), 8 hours 32 minutes for the
+first build and 50 minutes for the second (19 December). Modal took 2.2 to 3.9
+times a Mac's time on US stages (microcosm#1645), so expect 26 to 45 hours of
+work on Modal. A launch runs the build for at most 23.5 hours. The dense spine
+and the first build take 10.8 hours on the Mac, so 23.7 to 42 hours on Modal,
+more than one launch even at 2.2 times: expect two launches before the review
+and one after it. A launch that goes on reuses the steps the build finished,
+which the run folder's graph store keeps, but not a solve that was stopped,
+which starts again from its beginning. Above about 2.9 times the Mac's time,
+the dense spine and the solve can't both end in the first launch. A solve
+stopped when it starts, as the next section says, loses little; one the time
+limit cuts off loses up to 15 hours, $62, at 3.9 times. At 3.9 times the
+second launch also has only about an hour left after its solve, so the first
+build needs a third launch before the review: four launches in all. A run
+whose first build needs no review takes one launch fewer. The container costs
+$4.20 an hour at Modal's list prices, at most $100.82 for one launch: expect
+$107 to $190, about $250 with a solve the time limit cut off, and at most $403
+for four whole launches. The plan prints the container's figures.
+
+**The solve has to end within one launch.** The first build's solve is its
+longest step: 5 hours 45 minutes on the Mac, so 12.7 to 22.4 hours on Modal.
+A solve can't be saved halfway: one that the time limit stops starts again
+from its beginning at the next launch. If Modal is more than 4.1 times slower
+than the Mac, the solve can't end within a launch's 23.5 hours at all. Check
+twice, from the run's record in the telemetry collector, whose forwarded
+`calibration_epoch` events give the epoch the solve has reached (`epoch`) of
+its total (`epochs`), with each event's time:
+
+1. When the solve starts (its first `calibration_epoch` event), divide the
+   dense spine's hours on Modal by its 2.23 hours on the Mac. If 5.75 hours
+   times that is more than the hours left in this launch, stop then.
+2. About half an hour later, if at the solve's pace it would end after this
+   launch's 23.5 hours, stop then.
+
+To stop, stop the app (`modal app stop <app ID>`) and launch again with
+`--retry-local-build`, and with this launch's `--checks` and
+`--gate-review-date`. The next launch starts the first build again at once,
+reusing the steps it finished, so its solve has nearly all of that launch's
+23.5 hours. Modal saves the volume every few seconds while the build runs,
+and again when the container shuts down (Modal's guide to volumes), so the
+stop keeps those steps. No run of this build has shown it yet.
+
+**When a launch reaches its time limit.** The container prints the launch that
+goes on, as for the national build. It keeps this launch's `--checks` and
+`--gate-review-date`, and has the option the unfinished step needs:
+`--retry-spine` for the dense spine, `--retry-local-build` for either build.
+The assembly writes into a temporary folder and renames it at the end, so a
+stop there needs nothing moved.
+
+**The review in the middle.** When the first build fails only checks a person
+may sign ([Sign gate-only failures between
+builds](uk-dense-release-assembly-runbook-762.md#sign-gate-only-failures-between-builds-microcosm1301)),
+the build stops with exit 6. The container prints what to do next in its own
+log and saves the volume, and the launch prints the same text and ends with
+exit 6. The
+review stays on a person's machine: drafting it needs their GitHub login, the
+date and their reasons, and its pull request is the review. Only someone who
+may read the UK survey files copies them back: the first build's folder holds
+data built from them. The printed commands, with `<run>` for the run folder
+`<label>-<first build's sha9>`:
+
+```bash
+mkdir -p ~/microcosm-uk-review/<run>
+modal volume get microcosm-uk-cuts cuts/<run>/local-build-1 ~/microcosm-uk-review/<run>
+uv run --no-sync python tools/draft_uk_dense_signoff.py --run-dir ~/microcosm-uk-review/<run>/local-build-1 \
+  --approved-by <login> --approved-on <YYYY-MM-DD> --gate-clock <review date> --out ~/microcosm-uk-review/<run>/local-signoff
+modal volume put microcosm-uk-cuts ~/microcosm-uk-review/<run>/local-signoff cuts/<run>/local-signoff
+MICROCOSM_UK_CUT_MODAL_RUN=1 modal run --detach tools/modal_uk_cut.py --build local --commit <sha> --label <label> --run --gate-review-date <YYYY-MM-DD>
+```
+
+Here `<sha>` is the sign-off's head commit (step 3). The build's own message,
+earlier in the container's log (`modal app logs <app ID>`), names the checks
+that failed and those the sign-off PR signs by hand. After a later launch that
+stops again with exit 6, its `not yet:` sentences say why, such as a draft
+missing from the volume or one drafted from another first build. Until its
+second build starts, the waiting run takes over every later local-area launch
+of its label at a descendant of its first build's commit. To give it up
+instead, launch the next build with another `--label`. That message's own
+drafter command names the container's folders (`/work/cuts/...`): use the
+printed one above.
+
+1. Copy the first build to a folder outside every git checkout: the drafter
+   refuses to write into one, and nothing built from the survey files may be
+   committed. After a later stop, skip this step if you copied this first
+   build before and it hasn't run again since. If it has, delete your copy
+   first: `modal volume get` refuses to write over files already there.
+2. Draft the review in a checkout of the first build's commit, which the
+   printed text names: the drafter refuses a checkout whose `uk/checks.json`
+   differs from the first build's. Commit its patch on a branch from that
+   commit and open its pull request, as
+   [The sign-off PR](uk-dense-release-assembly-runbook-762.md#sign-gate-only-failures-between-builds-microcosm1301)
+   describes. If the volume already holds a `local-signoff` folder from an
+   earlier review, delete it first
+   (`modal volume rm -r microcosm-uk-cuts cuts/<run>/local-signoff`), then
+   put the new one there.
+3. Merge the pull request with a merge commit, which keeps its head commit in
+   `main`'s history. Launch at that head commit, the sign-off's head, not at
+   the merge commit: the second build reuses the first build's solve, which
+   other changes merged since could invalidate. Give the review date you gave
+   the drafter or another in the range the draft printed, not later than
+   today in UTC, which the build and the launch refuse, and the first
+   launch's `--checks`: the printed launch keeps them. The build goes on in
+   the first build's run folder: of the label's folders, the one whose name
+   ends in its first build's commit, whose first build stopped for the
+   review and is at an ancestor of the launch's commit, and whose second
+   build hasn't started or runs at the launch's commit.
+
+**At the end.** The volume keeps the inputs, the run folder and its dense
+spine until someone deletes them. Before deleting anything, copy back the
+release folder, `releases/`, and the final build's folder, `local-build-2/`,
+or `local-build-1/` when the first build needed no review, with the run's
+`state.json`. Then compare the SHA-256 of each file the release folder's
+manifest lists (`shasum -a 256`) with the one it records. Only then delete the
+run folder:
+
+```bash
+run=cuts/<label>-<first build's sha9>
+final=local-build-2   # local-build-1 when the first build needed no review
+mkdir -p ~/microcosm-uk-work/$run
+for item in releases $final state.json; do
+  modal volume get microcosm-uk-cuts $run/$item ~/microcosm-uk-work/$run
+done
+# once the copies match the manifest:
+modal volume rm -r microcosm-uk-cuts $run
+```
 
 ### When the national build moves to a newer policyengine-uk first
 

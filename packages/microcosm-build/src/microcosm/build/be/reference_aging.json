@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
   "feed_identity": {
-    "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-    "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-    "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+    "source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+    "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+    "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73",
     "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
     "consumer_fact_schema_versions": [
       "chronicle.consumer_fact.v5"
     ],
     "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-    "fact_row_count": 87112
+    "fact_row_count": 92245
   },
   "factors": [
     {
@@ -20,15 +20,15 @@
         "operation_version": 1,
         "purpose": "diagnostic",
         "feed_identity": {
-          "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-          "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-          "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+          "source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+          "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+          "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 87112
+          "fact_row_count": 92245
         },
         "source_period": 2023,
         "target_period": 2025,
@@ -146,17 +146,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "rsz_ordinary_remuneration_cy2023_to_cy2025_observed",
-        "declaration_sha256": "5d91b3bcbdf6c3fec92b6bbc37e3a50dbbc315a95b404334f2dcd5386adc4f5e",
+        "declaration_sha256": "6fc595773044ac08a65a5d34771f03d74d12ba1af8099859afb1b9c4c2eea9ed",
         "feed_identity": {
-          "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-          "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-          "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+          "source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+          "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+          "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 87112
+          "fact_row_count": 92245
         },
         "source_period": 2023,
         "target_period": 2025,
@@ -382,7 +382,7 @@
           "BE-MC0 (method adopted by Max under d1902): targets rolled to the policy year, 2025 (d4540), by FPB June 2026 ratio pairs",
           "G8-r2 factor resolver: projected_period_average_ratio@1"
         ],
-        "receipt_sha256": "84e5b21c8bc55d42935f31d1743813775c6fecb924f71f47e5a2dc580f779354"
+        "receipt_sha256": "f36b7b76f0ad7dfee96453a26980f0c9e7584421a3538b908360d1fd86c97ff4"
       }
     },
     {
@@ -393,15 +393,15 @@
         "operation_version": 1,
         "purpose": "diagnostic",
         "feed_identity": {
-          "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-          "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-          "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+          "source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+          "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+          "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 87112
+          "fact_row_count": 92245
         },
         "source_period": 2024,
         "target_period": 2025,
@@ -519,17 +519,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "rsz_ordinary_remuneration_cy2024_to_cy2025_observed",
-        "declaration_sha256": "a1ed30cbcc916e3b1dd672a9e0a118778fc3169c3f032d60c623cc3e545c9f0f",
+        "declaration_sha256": "b03695058c7a0e88dc876dad3e8dbc39aea5732429a82e3b726abd08970883a8",
         "feed_identity": {
-          "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-          "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-          "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+          "source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+          "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+          "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 87112
+          "fact_row_count": 92245
         },
         "source_period": 2024,
         "target_period": 2025,
@@ -755,7 +755,7 @@
           "BE-MC0 (method adopted by Max under d1902): targets rolled to the policy year, 2025 (d4540), by FPB June 2026 ratio pairs",
           "G8-r2 factor resolver: projected_period_average_ratio@1"
         ],
-        "receipt_sha256": "7a4c26bd1d1692d412178fa85ff3781d1006583f1ad8d2b16a55f4197513ff3d"
+        "receipt_sha256": "2406f6b90700a5fd26bd16bf80562f6873bf1318725057cb609e0c3edf5d4932"
       }
     },
     {
@@ -766,15 +766,15 @@
         "operation_version": 1,
         "purpose": "money_normalization_input",
         "feed_identity": {
-          "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-          "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-          "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+          "source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+          "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+          "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 87112
+          "fact_row_count": 92245
         },
         "source_period": 2024,
         "target_period": 2025,
@@ -882,17 +882,17 @@
         "operation": "projected_period_average_ratio",
         "operation_version": 1,
         "factor_id": "fpb_t11_gross_wages_and_salaries_cy2024_to_cy2025_observed",
-        "declaration_sha256": "4abd9b485f7599352ff9841b249d52b4ce16921aaf3494dd7f8b6028ce5748da",
+        "declaration_sha256": "e7569bb1fdfcadaeffeda4519bee40d0f7a3455c149914754fe32c89690975a6",
         "feed_identity": {
-          "source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-          "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-          "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3",
+          "source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+          "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+          "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73",
           "artifact_schema_version": "policyengine_ledger.consumer_artifact.v2",
           "consumer_fact_schema_versions": [
             "chronicle.consumer_fact.v5"
           ],
           "consumer_fact_schema_sha256": "acd33a091cd8d192be5d264e3e94c13e00afb6fd1972e57d4576ac55a54f6970",
-          "fact_row_count": 87112
+          "fact_row_count": 92245
         },
         "source_period": 2024,
         "target_period": 2025,
@@ -1108,7 +1108,7 @@
           "Session decisions, 22 December 2026: choices-ruled.md items 10, 13 and 20, and M4, M6, M7, M10 and M14",
           "G8-r2 factor resolver: projected_period_average_ratio@1"
         ],
-        "receipt_sha256": "ca882a1f1e6f881e55efb1b3077977c0080e0039683c674934e89d860a780b57"
+        "receipt_sha256": "2e4821c491a695ffe00929e228c34b6a4087043295f4d34609be1851380fd6bc"
       }
     }
   ]

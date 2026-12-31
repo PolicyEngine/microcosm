@@ -390,10 +390,10 @@ US_FISCAL_TARGET_PARTIAL_YEAR_RECORD_SETS: dict[str, str] = us_fiscal_target_reg
 class SimpleTaxExpenditureReform:
     """A JCT target row backed by one simple neutralization reform.
 
-    The builder implementation should construct a PolicyEngine reform that
-    calls ``neutralize_variable(neutralized_variable)``, calculate
-    ``income_tax`` under both baseline and reform, and calibrate to the
-    household-level delta ``reform - baseline``.
+    The release builder calculates ``income_tax`` under current law and with
+    ``neutralized_variable`` set to zero, in a branch of each household
+    batch's current-law simulation, and calibrates to the household-level
+    delta ``reform - baseline``.
     """
 
     target_name: str

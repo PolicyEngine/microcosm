@@ -43,8 +43,9 @@ same two-axis decomposition through unmodified canonical calls:
   materialized and scored through the canonical calls before it is freed;
 * registry specs are scored in contiguous chunks of at most 8,192 specs; a
   chunk ends early so it holds the targets of at most one JCT tax-expenditure
-  reform, whose reformed tax-benefit system (about 0.45 GB) the chunk builds
-  for each slice. A chunk's estimates
+  reform, which the chunk scores in a branch of each slice's simulation (a
+  limit set when each reform built a reformed tax-benefit system of about
+  0.45 GB for each slice, before microcosm#2429). A chunk's estimates
   are additive matrix products, so slice estimates are accumulated in fixed
   household order; targets, scales, names, and scored-column contracts must
   be identical on every slice. No chunk-wide dense household-by-measure table
@@ -1432,13 +1433,13 @@ def _spec_chunk_ranges(specs: Sequence) -> tuple[tuple[int, int], ...]:
     """Each registry chunk's ``[start, stop)`` range of ``specs``, in order.
 
     A chunk holds at most :data:`MATERIALIZE_SCORE_CHUNK_SPECS` specs, and the
-    specs of at most one JCT tax-expenditure reform: materializing a chunk
-    builds one reformed tax-benefit system for each reform among its specs
-    (``release._materialize_target_frame_and_rows``), about 0.45 GB each that the
-    engine keeps registered until the slice is scored, so a chunk holding all
-    of them would not fit the memory cap US certification gives each
-    post-export worker (microcosm#1889). A chunk ends before a spec of a
-    second reform. No specs give one empty chunk.
+    specs of at most one JCT tax-expenditure reform. The second limit dates
+    from microcosm#1889, when materializing a chunk built one reformed
+    tax-benefit system for each reform among its specs, about 0.45 GB each
+    that the engine kept registered until the slice was scored; since
+    microcosm#2429, ``release._materialize_target_frame_and_rows`` scores each
+    reform in a branch of the slice's simulation and builds none. A chunk ends
+    before a spec of a second reform. No specs give one empty chunk.
     """
 
     reform_measures = {
@@ -2284,8 +2285,9 @@ def score_loaded_artifact(
     )
     if parallel_chunks is not None:
         # The workers read the slices from their files, so this process
-        # keeps no frame of the build while they score: US certification's
-        # plan counts the certifying process and the workers, not this one.
+        # keeps no frame of the build while they score. US certification's
+        # plan counts this process and the certifying process together
+        # beside the workers (microcosm#2355).
         del artifact, base_frame
     try:
         for chunk_index, (start, stop) in enumerate(chunk_ranges):

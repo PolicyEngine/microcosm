@@ -3,88 +3,88 @@
   "kind": "be_statbel_nuts1_age_sex_population_fixture",
   "use": "test_be_create_inputs.py checks these 18 facts against the pinned artifact. be_statbel_commune_population_2025.jsonl.gz holds the same 18 lines, and test_be_family_benefits_run.py compiles the demographic calibration cells from that copy.",
   "source": {
-    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json), b4b-rebuild-20261116/artifact/consumer-artifact",
+    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json), facts-be-20261230/consumer-artifact",
     "path": "consumer_facts.jsonl",
-    "chronicle_source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-    "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-    "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
+    "chronicle_source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+    "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+    "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73"
   },
   "record_set": "statbel.population_structure.cy2025.people.by_nuts1_age_sex",
-  "selection": "Copy consumer_facts.jsonl lines 83122 through 83139 byte for byte in artifact order and gzip the extract.",
+  "selection": "Copy consumer_facts.jsonl lines 87909 through 87926 byte for byte in artifact order and gzip the extract.",
   "lines": [
     {
-      "artifact_line": 83122,
-      "sha256": "051a2cb8faf7670ab339cb3ef60821566c70029828750fd6016ae8a163934c15"
+      "artifact_line": 88075,
+      "sha256": "96501239471e135cb4bae5050de6e5689f58b40762527689bb9e07a77b391635"
     },
     {
-      "artifact_line": 83123,
-      "sha256": "539257ee64d5e94f1a91b05b8797bc46e756a3b1c70a4c5e3d7b36f32c142dc8"
+      "artifact_line": 88076,
+      "sha256": "65010f3199b2efe69e04979b7efe53a751a43dd67a55e97e2180865b710c251c"
     },
     {
-      "artifact_line": 83124,
-      "sha256": "a75be97de7686a512dfd23d64df7bc2fc474e6c60d96fe44ecfcea0ba222373d"
+      "artifact_line": 88077,
+      "sha256": "560d353f2ce81edb28be5ae216a8136bba4890e55e21fd7cc09495aea2e9317f"
     },
     {
-      "artifact_line": 83125,
-      "sha256": "5ab75820c1e4cab905175b84d2b09575af1d64384b11a760a4ae51bb928e65a2"
+      "artifact_line": 88078,
+      "sha256": "7bc6e60f5253cac0af4d0aec486bd08231f2da4f0e36fa32f1f6915fc0f06cae"
     },
     {
-      "artifact_line": 83126,
-      "sha256": "66d2c7e439c5423b15644dc1e0e37a5dd96335ea71af0fbc5e81774eff4b34c6"
+      "artifact_line": 88079,
+      "sha256": "56b521e41cf96e723416f9ba5936950adb05526fa8f0ece2d3f1d647287d8927"
     },
     {
-      "artifact_line": 83127,
-      "sha256": "2217852e9c3aff202c904b9290f7d4433b11d2f7cb755161369f03dce9b87b37"
+      "artifact_line": 88080,
+      "sha256": "fdb39b62d5e99cc50575070440ca842685afdfd34eac3cd6bb70bddb1fbbe43d"
     },
     {
-      "artifact_line": 83128,
-      "sha256": "c83b8c20b411b977b921b5cd88d80c17e07d8d5640f91babd84311a39316fda7"
+      "artifact_line": 88081,
+      "sha256": "e238994c9e8309670a34ab075a03b5d04504c27188f0d20b5720450ff9f15edf"
     },
     {
-      "artifact_line": 83129,
-      "sha256": "1f857f5723a07be60d55b02cda2db1505153c3c6dca248164130fcc02047df2e"
+      "artifact_line": 88082,
+      "sha256": "70612166929c2cd141ddab248bad1a5dc3e0f307a663b1664711d6e81fbc342b"
     },
     {
-      "artifact_line": 83130,
-      "sha256": "4a72fe227228c5b185a190c84522dbe4d6fc3146fc1c8ee257f6397d509811d0"
+      "artifact_line": 88083,
+      "sha256": "e4fb830e82df14c3585c80bb144549fe181514fa37e3aa9d677b1e51ee99e93f"
     },
     {
-      "artifact_line": 83131,
-      "sha256": "fc3abe072b6fe08ca196b61cefc15e635aee696fdff47dc7b40f340a49eb063c"
+      "artifact_line": 88084,
+      "sha256": "ac34c167f4979fa00ae7e7c7f9ec48a5035cce6de8d7bad5f4d5af16eda2a6e7"
     },
     {
-      "artifact_line": 83132,
-      "sha256": "421290879cee5a89c1e8adc50c245557ee74041f9b19e090847f2ff510c0929d"
+      "artifact_line": 88085,
+      "sha256": "b39d92d452c54dbea92ad7f9e3d6bfac6ebfbfa6f70bed8f1b4c3860ae69c787"
     },
     {
-      "artifact_line": 83133,
-      "sha256": "d56fb17d2a05a65cf67b485e9b2831a69c5924aa15b189acf5b79aff433b5f23"
+      "artifact_line": 88086,
+      "sha256": "3d1b8112382ebc2837945f1d28aa4d99ae3ea4c0e3001680eb00e09d0983e4c0"
     },
     {
-      "artifact_line": 83134,
-      "sha256": "18df89b4dfcc9346e129a199a2251f37f92c47907f51a3fd89e4425bb4341595"
+      "artifact_line": 88087,
+      "sha256": "6b5a68809946925b47cbdfe384a63b346a6180d3415547f2b2883bacb06c3546"
     },
     {
-      "artifact_line": 83135,
-      "sha256": "ecf875d2554201504afe9c6d4b8d39ed1f3b2a67cb7d1a05792d076d643b22d0"
+      "artifact_line": 88088,
+      "sha256": "352d6402ea67027458250c643774e3a3d02ac76a9bc0c7bc894d61121fc4803e"
     },
     {
-      "artifact_line": 83136,
-      "sha256": "0ba577341050c0792c4e032f3b94ce53d7fb3329000fc9e7671a39ef2056ce0f"
+      "artifact_line": 88089,
+      "sha256": "57f638a75a1ffa8105015b34fd49d921eb99691c93ccde1fd4cd31438115f718"
     },
     {
-      "artifact_line": 83137,
-      "sha256": "7d838daca5706187b343a495baf5296fbab7ac28485bf1128e4bdaca2d0a70c2"
+      "artifact_line": 88090,
+      "sha256": "c32b88b0089f89ef27a3daa95a305f9fccb60929943943cdb48694b2a5963275"
     },
     {
-      "artifact_line": 83138,
-      "sha256": "343d212f59af4d4ec67c67e2a0711fc49bda6e47a2190feb5331aa550743e60c"
+      "artifact_line": 88091,
+      "sha256": "4831e8c38c0513292b1531262df591a57fe084e374005d7a883aa1d71baa805e"
     },
     {
-      "artifact_line": 83139,
-      "sha256": "8d5ba2cfab74686fd5154bf723a2303d59ab148731ace65eb19bac711f431769"
+      "artifact_line": 88092,
+      "sha256": "7ad068804749a5ad133fce99636efb67bbdf30726280af595c4428dbf29c0103"
     }
   ],
-  "output_sha256": "19511990f213c2aa11bec66427c6219aa4e34c6798ffd72abb58ae6caa40e2f4",
+  "output_sha256": "22bd06940518e10aee6572692e91b3ed399091531db5b16ad13dd9ddc536b4dc",
   "refresh": "Re-extract when be/chronicle_feed.json's pin moves. Run test_be_create_inputs.py with BE_CHRONICLE_ARTIFACT to audit the fixture against the artifact."
 }

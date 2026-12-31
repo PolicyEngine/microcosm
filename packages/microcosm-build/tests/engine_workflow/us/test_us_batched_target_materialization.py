@@ -15,7 +15,7 @@ def _base_simulation_rows(
     """The target rows the base simulation adds for ``targets``, and its receipt."""
 
     assembler = TargetRowAssembler(frame.table("household")["household_id"].to_numpy())
-    _, receipt = builder._materialize_base_simulation_rows(
+    _, receipt, _ = builder._materialize_base_simulation_rows(
         frame, targets, target_rows=assembler, **kwargs
     )
     return assembler.finish(), receipt
@@ -523,7 +523,7 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     stop there (``through_year=PERIOD``).
 
     Values must match policyengine-us's own projection to later years: the
-    target frame with one JCT reform family (a reform system on the
+    target frame with one JCT reform (a branch of the batch simulation on the
     dataset that holds PERIOD alone), the ACA source inputs, Medicaid and
     SNAP eligibility, and December SSI amounts.
     """
@@ -534,8 +534,8 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     )
 
     builder = _load_builder_module()
-    # One real family stands for the others: each neutralizes one deduction
-    # on the same reform path.
+    # One real reform stands for the others: each sets one variable to zero
+    # in a branch of the batch simulation the same way.
     (salt,) = (
         reform
         for reform in builder.US_JCT_TAX_EXPENDITURE_REFORMS
@@ -608,9 +608,10 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
 
     monkeypatch.setattr(builder, "_dataset_from_frame", recording)
     with_period_alone = run()
-    # Every site run here asked for PERIOD alone: the target frame, the JCT
-    # reform, the ACA source inputs, Medicaid, SNAP and December SSI.
-    assert len(asked) >= 6 and set(asked) == {builder.PERIOD}, asked
+    # Every site run here asked for PERIOD alone: the target frame, whose
+    # batch simulation's branch scores the JCT reform, the ACA source inputs,
+    # Medicaid, SNAP and December SSI.
+    assert len(asked) >= 5 and set(asked) == {builder.PERIOD}, asked
     monkeypatch.setattr(builder, "_dataset_from_frame", projecting)
     with_projection = run()
 

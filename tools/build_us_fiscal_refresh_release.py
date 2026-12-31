@@ -90,7 +90,7 @@ from functools import cache, partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -157,10 +157,8 @@ from microcosm.build.stage_cost_model import (
 from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.staging_storage import confirm_and_report_final_commit
 from microcosm.build.staging_v2 import (
-    EMITTER_MAX_FILE_BYTES,
     MAX_MESSAGE_CHARACTERS,
     EventStatus,
-    StagingContentPolicy,
     StagingRunBundleWriterV2,
     disabled_staging_delivery,
 )
@@ -643,8 +641,11 @@ from microcosm.build.us_runtime.ssi_take_up import (
     US_SSI_TAKE_UP_OUTPUT_COLUMNS,
     SSITakeUpPriorBasis,
 )
+from microcosm.build.us_runtime.staging_result_files import (
+    US_STAGING_CONTENT_POLICY,
+    US_STAGING_RESULT_FILES,
+)
 from microcosm.build.us_runtime.target_compilation_pool import (
-    REFORM_UNIT_BATCHES,
     TargetCompilationUnit,
     TargetCompilationUnitResult,
     WorkerFailure,
@@ -922,7 +923,12 @@ class PoolReleaseIdentityMismatchError(ValueError):
 # Bumped 2 -> 3 for #557: absolute reform vectors now bind to the target-frame
 # materializer identity. Pre-#557 vectors can reflect release-refitted retirement
 # leaves and must not mix with a preserved-surface baseline.
-TARGET_MATERIALIZATION_CACHE_SCHEMA_VERSION = 3
+# Bumped 3 -> 4 for #2429: reform vectors now come from a branch of each batch's
+# current-law simulation with the reform's variable set to zero, not from a
+# simulation on a reform tax-benefit system. The key omits build_commit
+# (REFORM_VECTOR_CACHE_CONTEXT_KEYS), so the version keeps a v3 vector, written
+# by the replaced code, from being read as one of these.
+TARGET_MATERIALIZATION_CACHE_SCHEMA_VERSION = 4
 # The subset of the materialization cache context that determines per-household JCT
 # reform income-tax vectors (#217). The raw build commit and calibration settings
 # stay excluded. The materializer-identity digest transitively binds staged-frame
@@ -6987,8 +6993,6 @@ def _assert_no_formula_owned_columns(frame: Frame) -> None:
 def _dataset_from_frame(
     frame: Frame,
     *,
-    zero_variables: Iterable[str] = (),
-    system=None,
     assert_no_formula_owned_columns: bool = True,
     through_year: int,
 ):
@@ -7016,12 +7020,6 @@ def _dataset_from_frame(
     from policyengine_us.data import USSingleYearDataset
 
     tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for variable_name in zero_variables:
-        if system is None:
-            raise ValueError("system is required when zero_variables are provided.")
-        entity = _variable_entity(system, variable_name)
-        if entity is not None and variable_name in tables[entity]:
-            tables[entity][variable_name] = 0
     tables["household"]["household_weight"] = frame.weights_for("household").values
     # policyengine-us takes the four Social Security amounts as their
     # ``_reported`` inputs.
@@ -7187,9 +7185,11 @@ TARGET_POPULATION_AGGREGATE_REMEDY = (
 #: ``get_behavioral_response_measurements``, which measures a reform against
 #: ``get_branch("baseline")`` and would measure it against itself here. A reform
 #: pass refuses an engine that computed any of them, whatever its batch count;
-#: so does each JCT reform batch of target compilation, whose engines also get
-#: the reform's system alone (``_refuse_batch_baseline_branch_readers``).
-#: Pinned in ``test_us_post_export_scoring.py``.
+#: so does each JCT reform branch of target compilation, a branch of a
+#: current-law simulation, which has no ``baseline`` either, for those it
+#: calculated itself (``_refuse_batch_baseline_branch_readers``). One the batch
+#: simulation calculated before the branch is current law's, as a ``baseline``
+#: would give it. Pinned in ``test_us_post_export_scoring.py``.
 POST_EXPORT_BASELINE_BRANCH_READERS = (
     "income_elasticity_lsr",
     "medicaid_slcsp_relative_cost_index",
@@ -7203,10 +7203,11 @@ POST_EXPORT_BASELINE_BRANCH_READERS = (
 #: The other formulas that read ``simulation.baseline``, and the parameter
 #: subtree each response is computed from. Without a baseline branch each
 #: returns 0; with one it returns 0 at baseline parameter values (zero
-#: elasticities / zero employee share). Every reform pass, and each JCT reform
-#: of target compilation (``_refuse_reform_moving_behavioral_responses``),
-#: requires these parameters to remain at their baseline values before it
-#: builds a batch engine.
+#: elasticities / zero employee share). Every reform pass of post-export
+#: scoring requires these parameters to remain at their baseline values
+#: before it builds a batch engine. Target compilation's JCT reform branches
+#: share their batch simulation's current-law system, so these parameters are
+#: at baseline there.
 POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS = {
     "capital_gains_behavioral_response": "gov.simulation.capital_gains_responses",
     "employer_payroll_tax_fixed_employer_cost_change": (
@@ -9206,9 +9207,15 @@ def _post_export_worker_plan_from_environment(
     pooled stage's, or a peak of 0 bytes), or a machine too small for this
     process and one worker under ``auto`` stops the command, which
     certification and the export probe do when they start, before they load
-    the H5. ``total_memory_bytes``,
-    ``usable_cores`` and ``cost_model`` replace the machine's readings and
-    the packaged model, for tests.
+    the H5. The plan counts certification's comparison with the national
+    release, which runs later on these pool settings
+    (:func:`_comparison_worker_options`) beside the certifying process and
+    the scoring tool's own: the planner holds the count to the workers that
+    fit beside those two processes, and at least one, and each worker's cap
+    to the room beside them (microcosm#2355), and the
+    export probe, which runs no comparison, plans the same count.
+    ``total_memory_bytes``, ``usable_cores`` and ``cost_model`` replace the
+    machine's readings and the packaged model, for tests.
     """
     try:
         plans = plan_pooled_stages_from_environment(
@@ -10098,169 +10105,6 @@ class _PooledPostExportReform:
         self._results = {}
 
 
-def _reform_household_income_tax(
-    *,
-    base_frame: Frame,
-    reform_spec,
-    system,
-    microsimulation_cls,
-    n_households: int,
-    batch_size: int | None,
-    refuse_population_aggregates: bool | None = None,
-) -> np.ndarray:
-    _assert_no_formula_owned_columns(base_frame)
-    reform_income_tax = np.zeros(n_households, dtype=np.float64)
-    reform_system = _jct_reform_system(
-        system=system,
-        microsimulation_cls=microsimulation_cls,
-        measure=reform_spec.measure,
-        neutralized_variable=reform_spec.neutralized_variable,
-    )
-    batches = tuple(household_position_batches(n_households, batch_size))
-    guard_armed = (
-        len(batches) > 1
-        if refuse_population_aggregates is None
-        else refuse_population_aggregates
-    )
-    if guard_armed:
-        assert_medicaid_claiming_tax_units_local(
-            base_frame, work=TARGET_MATERIALIZATION_PASS
-        )
-    if len(batches) > 1:
-        print(
-            "Materializing reform target "
-            f"{reform_spec.measure} in {len(batches)} batches "
-            f"of up to {batch_size:,} households.",
-            flush=True,
-        )
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                base_frame
-                if full_batch
-                else select_households_by_position(base_frame, household_positions)
-            )
-            batch_income_tax = _reform_batch_income_tax(
-                batch_frame,
-                measure=reform_spec.measure,
-                neutralized_variable=reform_spec.neutralized_variable,
-                reform_system=reform_system,
-                system=system,
-                microsimulation_cls=microsimulation_cls,
-                batch=batch,
-                batches=len(batches),
-                refuse_population_aggregates=guard_armed,
-            )
-            reform_income_tax[household_positions] = batch_income_tax
-            del batch_income_tax, batch_frame
-        collect_batch_garbage()
-        _advance_work(pass_name=reform_spec.measure, batch=batch, batches=len(batches))
-    del reform_system
-    collect_pass_garbage()
-    return reform_income_tax
-
-
-def _jct_reform_system(
-    *, system, microsimulation_cls, measure: str, neutralized_variable: str
-):
-    """A JCT reform's tax-benefit system, which sets ``neutralized_variable``
-    to zero, checked before any batch engine is built.
-
-    The serial reform pass and a pool worker both build it this way.
-    """
-    reform = _make_zero_variable_reform(system, neutralized_variable)
-    # microcosm#456: a reform simulation cannot reuse the engine's shared
-    # class-level system instance, so letting each batch construct its own
-    # ``Microsimulation(reform=...)`` rebuilt the full tax-benefit system per
-    # batch — measured at ~0.45 GB and ~5,600 permanently-leaked sys.modules
-    # entries per build (policyengine-core registers every variable module
-    # under a unique per-system name and never evicts). Build the reform
-    # system once per target family instead — the same
-    # ``default_tax_benefit_system(reform=...)`` construction the engine ran
-    # per batch — and hand it to every batch simulation explicitly.
-    # Each batch engine gets this system alone, not ``reform=`` as well, as the
-    # post-export scorer's do (``_HouseholdBatchedPostExportScorer._construct``).
-    # Given both, policyengine-us 2.2.1 clones the supplied system on every
-    # construction (``SPMSimulationMixin._prepare_spm_system`` ->
-    # ``clone_spm_system``: the parameter tree rebuilt and every variable
-    # deep-copied, so each batch starts on cold parameter caches), core applies
-    # the reform again to the clone, and core adds a ``baseline`` branch whose
-    # holders copy every input array: one clone per reform per batch, 1,947 in
-    # a release's target compilation. Given the system alone, the engine shares
-    # the system's policy (``share_spm_policy``) and has no ``baseline``
-    # branch, so this pass refuses the two ways a missing one changes what an
-    # engine scores: a reform that moves the behavioral-response parameters
-    # (below), and an engine that computed a formula reading the branch
-    # (``_refuse_batch_baseline_branch_readers``).
-    reform_system = microsimulation_cls.default_tax_benefit_system(reform=reform)
-    _refuse_reform_moving_behavioral_responses(
-        reform_system,
-        microsimulation_cls.default_tax_benefit_system_instance,
-        measure=measure,
-    )
-    return reform_system
-
-
-def _reform_batch_income_tax(
-    batch_frame: Frame,
-    *,
-    measure: str,
-    neutralized_variable: str,
-    reform_system,
-    system,
-    microsimulation_cls,
-    batch: int,
-    batches: int,
-    refuse_population_aggregates: bool,
-) -> np.ndarray:
-    """One household batch's household ``income_tax`` under a JCT reform.
-
-    The serial reform pass and a pool worker both run this for each batch:
-    ``batch`` is the batch's number from 1 and ``batches`` the frame's count,
-    which the refusals name. The batch engine is released before this
-    returns, also when it raised.
-    """
-    batch_tax_unit_positions = _tax_unit_to_household_positions(batch_frame)
-    reformed_dataset = _dataset_from_frame(
-        batch_frame,
-        zero_variables=(neutralized_variable,),
-        system=system,
-        assert_no_formula_owned_columns=False,
-        through_year=PERIOD,
-    )
-    reformed = microsimulation_cls(
-        tax_benefit_system=reform_system,
-        dataset=reformed_dataset,
-    )
-    try:
-        # Branches are recorded at every batch count, because the
-        # baseline-branch refusal applies to a single batch too.
-        with record_engine_branches(reformed):
-            batch_income_tax = _collapse_tax_unit(
-                _calculate_array(reformed, "income_tax"),
-                batch_tax_unit_positions,
-                batch_frame.n("household"),
-            )
-            if refuse_population_aggregates:
-                refuse_batch_population_aggregates(
-                    reformed,
-                    batch=batch,
-                    batches=batches,
-                    work=TARGET_MATERIALIZATION_PASS,
-                    remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
-                )
-            _refuse_batch_baseline_branch_readers(
-                reformed,
-                measure=measure,
-                batch=batch,
-                batches=batches,
-            )
-    finally:
-        release_engine_simulation(reformed)
-    return batch_income_tax
-
-
 def _variable_entity(system, name: str) -> str | None:
     variable = system.variables.get(name)
     if variable is None:
@@ -10634,34 +10478,6 @@ def _soi_tax_unit_values(*, frame: Frame, simulation, system, variable: str):
     if entity == "person":
         return _person_variable_to_tax_unit(frame=frame, values=raw)
     raise ValueError(f"SOI variable {variable!r} has unsupported entity {entity!r}.")
-
-
-def _make_zero_variable_reform(system, variable_name: str):
-    from policyengine_us.model_api import Reform, Variable
-
-    original = system.variables[variable_name]
-
-    class NeutralizedVariable(Variable):
-        value_type = original.value_type
-        entity = original.entity
-        label = f"Neutralized {variable_name}"
-        definition_period = original.definition_period
-        unit = getattr(original, "unit", None)
-        adds = None
-        subtracts = None
-        uprating = None
-
-        def formula(self, period, parameters):  # pragma: no cover - exercised in PE
-            return 0
-
-    NeutralizedVariable.__name__ = variable_name
-
-    class NeutralizeVariableReform(Reform):
-        def apply(self):
-            self.replace_variable(NeutralizedVariable)
-
-    NeutralizeVariableReform.__name__ = f"neutralize_{variable_name}"
-    return NeutralizeVariableReform
 
 
 def _compile_materialized_target_registry(
@@ -11224,65 +11040,245 @@ def _base_simulation_household_columns(
 _engine_known_periods = us_engine_variables.engine_known_periods
 
 
-def _refuse_reform_moving_behavioral_responses(
-    reform_system, baseline_system, *, measure: str
-) -> None:
-    """Refuse a JCT reform system that moves a behavioral-response parameter.
+class JctBranchReform(NamedTuple):
+    """The two fields of a JCT reform's spec (``SimpleTaxExpenditureReform``)
+    that scoring it in a branch reads: the target row's ``measure`` and the
+    ``neutralized_variable`` the branch sets to zero. A pool unit carries
+    these two strings of each reform; the pool workers and the serial loop
+    both pass this record to :func:`_batch_target_columns`. A named tuple,
+    not a dataclass: the release tool is loaded without a ``sys.modules``
+    entry, which ``dataclasses`` reads."""
 
-    A JCT batch engine gets the reform's system alone, so it has no
-    ``baseline`` branch, and policyengine-us scores its labor-supply and
-    capital-gains responses as 0. An engine given ``reform=`` as well has one
-    and scores them from these parameters, as 0 while they are at the engine's
-    zero default elasticities. Called once per reform, before its first batch
-    engine.
-    """
+    measure: str
+    neutralized_variable: str
 
-    moved = _moved_behavioral_response_parameters(
-        reform_system, baseline_system, PERIOD
-    )
-    if not moved:
-        return
-    raise ValueError(
-        f"Target materialization refuses JCT reform {measure}: its tax-benefit "
-        f"system sets behavioral-response parameters off baseline at {PERIOD}: "
-        f"{', '.join(moved)}. JCT reform batch engines carry no baseline "
-        "branch, so policyengine-us would score these responses as zero."
-    )
+    @classmethod
+    def of(cls, reform_spec) -> JctBranchReform:
+        return cls(
+            measure=reform_spec.measure,
+            neutralized_variable=reform_spec.neutralized_variable,
+        )
 
 
 def _refuse_batch_baseline_branch_readers(
     simulation,
     *,
+    inherited: Collection[tuple[str, str]],
     measure: str,
     batch: int,
     batches: int,
 ) -> None:
-    """Refuse a JCT batch engine that computed a formula reading ``baseline``.
+    """Refuse a JCT reform branch that calculated a formula reading ``baseline``.
 
-    The engine has no ``baseline`` branch (see ``_reform_household_income_tax``),
-    so these formulas compute from the reform where an engine given
-    ``reform=`` reads the baseline: the Medicaid cost index (the state
-    denominator, and from policyengine-us 2.180.7 the relative cost index) from
-    the reform's own enrollment, and the behavioral-response measurements against
-    the reform itself. ``record_engine_branches`` must be active, so that
-    branches a formula created and then deleted are read too. The base frame
-    holds no formula-owned column (``_assert_no_formula_owned_columns``), so
-    any known period was computed, not loaded.
+    The branch is one of the batch's current-law simulation, which has no
+    ``baseline``, so these formulas calculate from the reform where a
+    simulation given ``reform=`` reads current law: the Medicaid cost index
+    (the state denominator, and from policyengine-us 2.180.7 the relative cost
+    index) from the reform's own enrollment, and the behavioral-response
+    measurements against the reform itself. ``inherited`` holds the values the
+    branch kept from the batch simulation once the reform's variable was set:
+    each was calculated without that variable, under current law, as a
+    ``baseline`` gives it, and is not refused. ``record_engine_branches`` must
+    be active on the branch, so that branches a formula created and then
+    deleted are read too. The base frame holds no formula-owned column
+    (``_assert_no_formula_owned_columns``), so any known period was
+    calculated, not loaded.
     """
 
     computed = sorted(
-        _engine_known_periods(simulation, POST_EXPORT_BASELINE_BRANCH_READERS)
+        set(_engine_known_periods(simulation, POST_EXPORT_BASELINE_BRANCH_READERS))
+        - set(inherited)
     )
     if not computed:
         return
     raise ValueError(
-        f"Target materialization of JCT reform {measure}: the engine for "
+        f"Target materialization of JCT reform {measure}: the branch of "
         f"household batch {batch}/{batches} computed "
         f"{', '.join(f'{variable}@{period}' for variable, period in computed)}. "
-        "These policyengine-us formulas read the engine's baseline branch, which "
-        "a JCT reform batch engine does not carry: it is given the reform's "
-        "tax-benefit system alone, without reform=."
+        "These policyengine-us formulas read the simulation's baseline branch, "
+        "which a branch of the batch's current-law simulation does not carry."
     )
+
+
+def _refuse_jct_reform_variable_the_system_lacks(
+    system, reform_spec: JctBranchReform
+) -> str:
+    """The entity of the variable ``reform_spec`` sets to zero; refuse a
+    variable ``system`` lacks, naming the reform."""
+
+    entity = _variable_entity(system, reform_spec.neutralized_variable)
+    if entity is None:
+        raise ValueError(
+            f"Target materialization of JCT reform {reform_spec.measure}: "
+            f"policyengine-us has no variable {reform_spec.neutralized_variable}."
+        )
+    return entity
+
+
+def _refuse_reforms_the_batch_has_not_calculated(
+    simulation,
+    reforms: Sequence[JctBranchReform],
+    *,
+    batch: int,
+    batches: int,
+) -> None:
+    """Refuse a JCT reform whose variable the batch simulation has not
+    calculated, or loaded, at ``PERIOD``, before any branch is made.
+
+    :func:`_batch_target_columns` has refused a variable the system lacks,
+    with the release's message, before the simulation was built
+    (policyengine-core 3.43.0's ``get_holder`` raises its own lookup error).
+
+    A formula that tests whether a value is stored can tell the zeros a
+    branch sets from a formula's. policyengine-us 2.180.7's IRA formulas
+    count a value set on a branch as supplied: they agree with the reform
+    only when the simulation calculated ``traditional_ira_contributions``,
+    and with it the values that test it, before the branch. The base columns
+    calculate household ``income_tax``, which calculates every reform's
+    variable, so this does not refuse a build's batch; it states the
+    condition the branches' values rest on. Only the simulation's own holder
+    is read: the branches its formulas made may have been released.
+    """
+
+    for reform_spec in reforms:
+        variable = reform_spec.neutralized_variable
+        periods = {
+            str(period)
+            for period in simulation.get_holder(variable).get_known_periods()
+        }
+        if str(PERIOD) in periods:
+            continue
+        raise ValueError(
+            f"Target materialization of JCT reform {reform_spec.measure}: the "
+            f"simulation of household batch {batch}/{batches} has not "
+            f"calculated {variable} at {PERIOD}, so it is not branched for the "
+            "reform. policyengine-us's IRA formulas count a value set on a "
+            "branch as supplied, so a branch made before the simulation "
+            "calculated the variable can score the reform differently from a "
+            "new simulation."
+        )
+
+
+def _jct_branch_income_tax(
+    simulation,
+    batch_frame: Frame,
+    *,
+    reform_spec: JctBranchReform,
+    system,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> np.ndarray:
+    """One household batch's household ``income_tax`` under a JCT reform:
+    from a temporary branch of the batch's current-law ``simulation``, with
+    the reform's variable set to zero.
+
+    ``simulation`` has calculated the batch's base target columns, the
+    reform's variable among them (:func:`_batch_target_columns` refuses one
+    that has not). The branch keeps the values the simulation stored before
+    it first stored the variable, or first read its default, and calculates
+    the others again, so its income tax is the one a new simulation of the
+    batch computes when given a reform that replaces the variable's formula
+    with zero:
+
+    - policyengine-core 3.43.0's ``set_input`` on a branch drops every value,
+      other than an input, stored at or after the variable's first store or
+      first default, and a value is stored after every value it was
+      calculated from; so each value kept was calculated without the
+      variable. It drops by store order, so it also drops values stored later
+      that do not depend on the variable. policyengine-us 2.180.7
+      also drops its long-term-care Medicaid values on any ``set_input``, and
+      calculates them again from the same inputs.
+    - No formula draws random numbers (policyengine-core raises from
+      ``random()``), and both simulations hold ``PERIOD`` alone
+      (``through_year=PERIOD``), so a kept value is the one a new simulation
+      calculates. A frame input of the variable (of the shipped reforms, only
+      ``health_savings_account_ald``) is replaced by the zeros set here, as
+      the replaced construction set the dataset's column to 0.
+    - Neither has a ``baseline``. The formulas that read one are refused when
+      the branch calculates them (:func:`_refuse_batch_baseline_branch_readers`),
+      and the branch shares the simulation's system, so the
+      behavioral-response parameters are current law's.
+    - A formula that tests whether a value is stored can tell the branch's
+      zeros from a formula's. policyengine-us 2.180.7's IRA formulas count a
+      value set on a branch as supplied (see
+      :func:`_refuse_reforms_the_batch_has_not_calculated`). Idaho's
+      ``id_health_insurance_premiums_medical_deduction`` tests
+      ``medical_expense_deduction`` and gives 0 in both, and no federal income
+      tax formula reads it.
+    - No formula of policyengine-us 2.180.7 reads a shipped reform's variable
+      for another year, or writes into an array it read in place of returning
+      a new one.
+
+    ``batch`` is the batch's number from 1 and ``batches`` the frame's count,
+    which the refusals name. The branch is released and removed from
+    ``simulation`` before this returns, also when it raised.
+    """
+
+    variable = reform_spec.neutralized_variable
+    entity = _refuse_jct_reform_variable_the_system_lacks(system, reform_spec)
+    batch_tax_unit_positions = _tax_unit_to_household_positions(batch_frame)
+    with simulation.temporary_branch(f"jct_{reform_spec.measure}") as branch:
+        # Branches are recorded whether or not population aggregates are
+        # refused, because the baseline-branch refusal applies to a single
+        # batch too.
+        with record_engine_branches(branch):
+            try:
+                branch.set_input(
+                    variable,
+                    PERIOD,
+                    np.zeros(batch_frame.n(entity), dtype=np.float64),
+                )
+                inherited = _engine_known_periods(
+                    branch, POST_EXPORT_BASELINE_BRANCH_READERS
+                )
+                batch_income_tax = _collapse_tax_unit(
+                    _calculate_array(branch, "income_tax"),
+                    batch_tax_unit_positions,
+                    batch_frame.n("household"),
+                )
+                if refuse_population_aggregates:
+                    refuse_batch_population_aggregates(
+                        branch,
+                        batch=batch,
+                        batches=batches,
+                        work=TARGET_MATERIALIZATION_PASS,
+                        remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
+                    )
+                _refuse_batch_baseline_branch_readers(
+                    branch,
+                    inherited=inherited,
+                    measure=reform_spec.measure,
+                    batch=batch,
+                    batches=batches,
+                )
+            finally:
+                release_engine_simulation(branch)
+    return batch_income_tax
+
+
+def _place_reform_batch_income_tax(
+    reform_income_tax: Mapping[str, np.ndarray],
+    batch_reform_income_tax: Mapping[str, np.ndarray],
+    household_positions: np.ndarray,
+) -> None:
+    """Write one batch's household income tax of each JCT reform at its
+    households' pool positions in ``reform_income_tax``. The serial loop and
+    the pool's build process both place each batch with this."""
+    if tuple(batch_reform_income_tax) != tuple(reform_income_tax):
+        raise RuntimeError(
+            "A target-materialization batch returned the JCT reforms "
+            f"{list(batch_reform_income_tax)}; the compilation asked for "
+            f"{list(reform_income_tax)}."
+        )
+    for measure, values in batch_reform_income_tax.items():
+        values = np.asarray(values, dtype=np.float64)
+        if values.shape != (len(household_positions),):
+            raise RuntimeError(
+                f"JCT reform {measure!r} income tax has shape {values.shape} "
+                f"for a batch of {len(household_positions)} households."
+            )
+        reform_income_tax[measure][household_positions] = values
 
 
 #: The base simulation's household column that the JCT reform loop subtracts
@@ -11302,11 +11298,13 @@ def _materialize_base_simulation_rows(
     target_rows: TargetRowAssembler,
     refuse_population_aggregates: bool | None = None,
     whole_columns: Collection[str] = (),
-) -> tuple[dict[str, np.ndarray], dict[str, object]]:
-    """Run the target materializer's base simulation over household batches.
+    reforms: Sequence[SimpleTaxExpenditureReform | JctBranchReform] = (),
+) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, np.ndarray]]:
+    """Run the target materializer's base simulation over household batches,
+    and score ``reforms`` in branches of each batch's simulation.
 
-    Each engine uses the JCT loop's household partition and is released
-    before the next is built. Columns are invariant to batch size only when
+    Each batch's simulation is released before the next is built
+    (:func:`_batch_target_columns`). Columns are invariant to batch size only when
     their engine values are computed within households. A multi-batch pass
     refuses known periods of ``US_POPULATION_AGGREGATE_VARIABLES`` in each
     engine and its recorded branches, including detached branches and aggregates
@@ -11322,7 +11320,10 @@ def _materialize_base_simulation_rows(
     ``whole_columns`` are also kept for every household, as the batches write
     them (:func:`_place_base_batch_columns`).
 
-    Returns those whole columns, plus a receipt for the compilation record.
+    Returns those whole columns, a receipt for the compilation record, and
+    each of ``reforms``' household ``income_tax``, at pool positions. The work
+    counter advances once for the base pass and once for each reform, batch
+    by batch.
     """
 
     n_households = base_frame.n("household")
@@ -11332,6 +11333,7 @@ def _materialize_base_simulation_rows(
     )
     if not batches:
         raise ValueError("Target materialization requires at least one household.")
+    reforms = tuple(JctBranchReform.of(reform_spec) for reform_spec in reforms)
     batched = len(batches) > 1
     guard_armed = (
         batched
@@ -11354,6 +11356,10 @@ def _materialize_base_simulation_rows(
 
     column_order: tuple[str, ...] | None = None
     kept_columns: dict[str, np.ndarray] = {}
+    reform_income_tax = {
+        reform_spec.measure: np.zeros(n_households, dtype=np.float64)
+        for reform_spec in reforms
+    }
     for batch, household_positions in enumerate(batches, start=1):
         with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
@@ -11365,7 +11371,7 @@ def _materialize_base_simulation_rows(
             _refuse_batch_out_of_pool_order(
                 batch_frame, household_ids[household_positions]
             )
-            batch_columns = _base_batch_household_columns(
+            batch_columns, batch_reform_income_tax = _batch_target_columns(
                 batch_frame,
                 target_specs,
                 soi_population=soi_population,
@@ -11374,6 +11380,7 @@ def _materialize_base_simulation_rows(
                 batch=batch,
                 batches=len(batches),
                 refuse_population_aggregates=guard_armed,
+                reforms=reforms,
             )
             column_order = _place_base_batch_columns(
                 kept_columns,
@@ -11384,14 +11391,21 @@ def _materialize_base_simulation_rows(
                 target_rows=target_rows,
                 whole_columns=whole_columns,
             )
-            del batch_columns, batch_frame
+            _place_reform_batch_income_tax(
+                reform_income_tax, batch_reform_income_tax, household_positions
+            )
+            del batch_columns, batch_reform_income_tax, batch_frame
         collect_batch_garbage()
         _advance_work(pass_name="base", batch=batch, batches=len(batches))
+        for reform_spec in reforms:
+            _advance_work(
+                pass_name=reform_spec.measure, batch=batch, batches=len(batches)
+            )
     collect_pass_garbage()
 
     assert column_order is not None
     _refuse_missing_whole_columns(whole_columns, column_order)
-    return kept_columns, _base_batching_receipt(
+    receipt = _base_batching_receipt(
         batches,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
         n_households=n_households,
@@ -11399,6 +11413,7 @@ def _materialize_base_simulation_rows(
         group_nesting_verified=batched or guard_armed,
         guard_armed=guard_armed,
     )
+    return kept_columns, receipt, reform_income_tax
 
 
 def _base_batching_receipt(
@@ -11448,7 +11463,7 @@ def _refuse_batch_out_of_pool_order(
         )
 
 
-def _base_batch_household_columns(
+def _batch_target_columns(
     batch_frame: Frame,
     target_specs: tuple[TargetSpec, ...],
     *,
@@ -11458,13 +11473,26 @@ def _base_batch_household_columns(
     batch: int,
     batches: int,
     refuse_population_aggregates: bool,
-) -> dict[str, np.ndarray]:
-    """One household batch's base target columns, in write order.
+    reforms: Sequence[JctBranchReform],
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """One household batch's base target columns, in write order, and the
+    household ``income_tax`` of each of ``reforms``, in their order.
 
-    The serial base pass and a pool worker both run this for each batch:
-    ``batch`` is the batch's number from 1 and ``batches`` the frame's count,
-    which the refusals name.
+    The serial loop and a pool worker both run this for each batch: ``batch``
+    is the batch's number from 1 and ``batches`` the frame's count, which the
+    refusals name. The batch's one simulation calculates the base columns;
+    then each reform is scored in a temporary branch of it
+    (:func:`_jct_branch_income_tax`), one after another. The branches are made
+    after the base columns' recording of branches has ended, because
+    ``record_engine_branches`` keeps every branch made in its block until the
+    block ends, which would hold every reform's branch at once. A reform whose
+    variable ``system`` lacks is refused before the simulation is built, and
+    one whose variable the simulation has not calculated before any branch
+    (:func:`_refuse_reforms_the_batch_has_not_calculated`). The simulation is
+    released before this returns, also when it raised.
     """
+    for reform_spec in reforms:
+        _refuse_jct_reform_variable_the_system_lacks(system, reform_spec)
     batch_simulation = microsimulation_cls(
         dataset=_dataset_from_frame(
             batch_frame,
@@ -11494,12 +11522,27 @@ def _base_batch_household_columns(
                     work=TARGET_MATERIALIZATION_PASS,
                     remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
                 )
+        _refuse_reforms_the_batch_has_not_calculated(
+            batch_simulation, reforms, batch=batch, batches=batches
+        )
+        reform_income_tax = {
+            reform_spec.measure: _jct_branch_income_tax(
+                batch_simulation,
+                batch_frame,
+                reform_spec=reform_spec,
+                system=system,
+                batch=batch,
+                batches=batches,
+                refuse_population_aggregates=refuse_population_aggregates,
+            )
+            for reform_spec in reforms
+        }
     finally:
         # microcosm#456: an engine's system keeps a ``simulation`` backref,
         # so a finished engine can outlive its ``del``. Release each batch
         # engine before the next one is built, also when this batch raised.
         release_engine_simulation(batch_simulation)
-    return batch_columns
+    return batch_columns, reform_income_tax
 
 
 def _place_base_batch_columns(
@@ -11719,12 +11762,10 @@ class _TargetCompilationWorker:
     The pool's initializer (``start_release_tool_worker``) builds one in each
     worker from the batch files the build process wrote and the target specs;
     each unit is then one :meth:`run`, which runs the serial loop's own
-    per-batch code (:func:`_base_batch_household_columns`,
-    :func:`_reform_batch_income_tax`) on each of its batches. The worker
-    builds policyengine-us's baseline system once, and keeps the rules of the
-    last JCT reform it built, with the variable modules their build
-    registered, until a unit of another reform arrives. (A plain class, for
-    the reason :class:`_ReleaseDryRun` gives.)
+    per-batch code (:func:`_batch_target_columns`) on the unit's batch, with
+    the unit's JCT reforms. The worker builds policyengine-us's current-law
+    system once; each reform's branch shares the batch simulation's. (A plain
+    class, for the reason :class:`_ReleaseDryRun` gives.)
     """
 
     def __init__(
@@ -11742,12 +11783,9 @@ class _TargetCompilationWorker:
         self._target_specs = tuple(target_specs)
         self._system = CountryTaxBenefitSystem()
         self._microsimulation_cls = Microsimulation
-        self._reform: tuple[str, str] | None = None
-        self._reform_system = None
-        self._reform_modules: EngineVariableModuleScope | None = None
 
     def run(self, unit: TargetCompilationUnit) -> TargetCompilationUnitResult:
-        """The unit's values, one per batch, or the failure that stopped it.
+        """The unit's values, or the failure that stopped it.
 
         A :exc:`MemoryError` is raised, so the pool runs the unit again in a
         new worker; any other exception is returned as data, which the build
@@ -11759,12 +11797,7 @@ class _TargetCompilationWorker:
                 f"this worker has {len(self._batches)}."
             )
         try:
-            reform_system = (
-                None if unit.measure is None else self._reform_system_for(unit)
-            )
-            values = tuple(
-                self._run_batch(unit, batch, reform_system) for batch in unit.batches
-            )
+            values = self._run_batch(unit)
         except MemoryError:
             raise
         except Exception as error:
@@ -11780,66 +11813,28 @@ class _TargetCompilationWorker:
         )
 
     def _run_batch(
-        self, unit: TargetCompilationUnit, batch: int, reform_system
-    ) -> dict[str, np.ndarray] | np.ndarray:
+        self, unit: TargetCompilationUnit
+    ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
         with automatic_gc_suspended():
-            batch_frame = self._batches[batch]
-            if unit.measure is None:
-                values = _base_batch_household_columns(
-                    batch_frame,
-                    self._target_specs,
-                    system=self._system,
-                    microsimulation_cls=self._microsimulation_cls,
-                    batch=batch + 1,
-                    batches=unit.n_batches,
-                    refuse_population_aggregates=unit.refuse_population_aggregates,
-                )
-            else:
-                values = _reform_batch_income_tax(
-                    batch_frame,
-                    measure=unit.measure,
-                    neutralized_variable=unit.neutralized_variable,
-                    reform_system=reform_system,
-                    system=self._system,
-                    microsimulation_cls=self._microsimulation_cls,
-                    batch=batch + 1,
-                    batches=unit.n_batches,
-                    refuse_population_aggregates=unit.refuse_population_aggregates,
-                )
+            batch_frame = self._batches[unit.batch]
+            values = _batch_target_columns(
+                batch_frame,
+                self._target_specs,
+                system=self._system,
+                microsimulation_cls=self._microsimulation_cls,
+                batch=unit.batch + 1,
+                batches=unit.n_batches,
+                refuse_population_aggregates=unit.refuse_population_aggregates,
+                reforms=tuple(
+                    JctBranchReform(
+                        measure=measure, neutralized_variable=neutralized_variable
+                    )
+                    for measure, neutralized_variable in unit.reforms
+                ),
+            )
             del batch_frame
         collect_batch_garbage()
         return values
-
-    def _reform_system_for(self, unit: TargetCompilationUnit):
-        """The unit's reform rules: the last ones built, if they are this
-        reform's, or new ones, built where the serial pass builds them, before
-        any batch engine."""
-        reform = (unit.measure, unit.neutralized_variable)
-        if self._reform != reform:
-            self._drop_reform_rules()
-            modules = EngineVariableModuleScope().open()
-            try:
-                reform_system = _jct_reform_system(
-                    system=self._system,
-                    microsimulation_cls=self._microsimulation_cls,
-                    measure=unit.measure,
-                    neutralized_variable=unit.neutralized_variable,
-                )
-            except BaseException:
-                modules.close()
-                raise
-            self._reform = reform
-            self._reform_system = reform_system
-            self._reform_modules = modules
-        return self._reform_system
-
-    def _drop_reform_rules(self) -> None:
-        self._reform = None
-        self._reform_system = None
-        if self._reform_modules is not None:
-            modules, self._reform_modules = self._reform_modules, None
-            collect_pass_garbage()
-            modules.close()
 
 
 def _describe_target_compilation_unit(index: int, unit: TargetCompilationUnit) -> str:
@@ -11910,20 +11905,21 @@ def _compile_targets_in_pool(
     target_rows: TargetRowAssembler,
     whole_columns: Collection[str] = (),
 ) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, object]]:
-    """Run the base pass and the passes of ``reforms`` in the shared pool.
+    """Run the base pass and ``reforms`` in the shared pool.
 
     Each household batch is written once to its own file; the units
-    (:func:`target_compilation_units`) are each base batch, then each run of
-    ``REFORM_UNIT_BATCHES`` consecutive batches of each reform, in the serial
-    loop's order. Results are placed in unit order: a base batch's columns
-    are added to ``target_rows`` as sparse rows, and those named in
-    ``whole_columns`` written at their households' pool positions, as the
-    serial loop places them (:func:`_place_base_batch_columns`); a reform
-    batch's ``income_tax`` is written at its households' positions, and
-    ``reform_compiled(reform_spec, values)`` is called as each reform's last
-    unit is placed. The first failure in unit order is raised as the serial
-    loop would raise it (:func:`_raise_pool_unit_failure`). The batch files
-    are removed when this returns or raises.
+    (:func:`target_compilation_units`) are the batches, in the serial loop's
+    order, each with every one of ``reforms``. Results are placed in unit
+    order, as the serial loop places them: a batch's base columns are added
+    to ``target_rows`` as sparse rows, and those named in ``whole_columns``
+    written at their households' pool positions
+    (:func:`_place_base_batch_columns`), and each reform's ``income_tax`` is
+    written at its households' positions
+    (:func:`_place_reform_batch_income_tax`). Once every unit is placed,
+    ``reform_compiled(reform_spec, values)`` is called for each reform, in
+    the order of ``reforms``. The first failure in unit order is raised as
+    the serial loop would raise it (:func:`_raise_pool_unit_failure`). The
+    batch files are removed when this returns or raises.
 
     Returns the whole base columns, the base pass's receipt (the serial
     loop's) and the record's ``units`` and ``pool``.
@@ -11948,13 +11944,12 @@ def _compile_targets_in_pool(
         assert_medicaid_claiming_tax_units_local(
             base_frame, work=TARGET_MATERIALIZATION_PASS
         )
+    reforms = tuple(reforms)
     units = target_compilation_units(
         len(batches),
         tuple((spec.measure, spec.neutralized_variable) for spec in reforms),
         refuse_population_aggregates=guard_armed,
-        reform_unit_batches=REFORM_UNIT_BATCHES,
     )
-    reform_by_measure = {spec.measure: spec for spec in reforms}
     directory, made_parent = new_household_batch_directory(
         pooling.batch_parent, prefix=_TARGET_COMPILATION_BATCH_DIRECTORY_PREFIX
     )
@@ -11971,14 +11966,16 @@ def _compile_targets_in_pool(
         settings = _release_pool_settings(plan.pool_settings(), units=len(units))
         print(
             f"Materializing base target columns and {len(reforms)} JCT reform "
-            f"target(s) in {len(units)} pool units over {len(batches)} household "
-            f"batch(es) of up to {max(len(positions) for positions in batches):,} "
+            f"target(s) in {len(units)} pool unit(s), one per household batch "
+            f"of up to {max(len(positions) for positions in batches):,} "
             f"households, on up to {settings.workers} pool worker(s).",
             flush=True,
         )
         kept_columns: dict[str, np.ndarray] = {}
         column_order: tuple[str, ...] | None = None
-        reform_values: dict[str, np.ndarray] = {}
+        reform_values = {
+            spec.measure: np.zeros(n_households, dtype=np.float64) for spec in reforms
+        }
         with WorkerPool(
             settings,
             unit_function=run_release_tool_unit,
@@ -12005,48 +12002,37 @@ def _compile_targets_in_pool(
                 result = next(results)
                 if result.failure is not None:
                     _raise_pool_unit_failure(result.failure)
-                if unit.measure is None:
-                    (batch_columns,) = result.values
-                    del result
-                    column_order = _place_base_batch_columns(
-                        kept_columns,
-                        batch_columns,
-                        batches[unit.batch_start],
-                        n_households=n_households,
-                        column_order=column_order,
-                        target_rows=target_rows,
-                        whole_columns=whole_columns,
-                    )
-                    del batch_columns
+                batch_columns, batch_reform_income_tax = result.values
+                del result
+                column_order = _place_base_batch_columns(
+                    kept_columns,
+                    batch_columns,
+                    batches[unit.batch],
+                    n_households=n_households,
+                    column_order=column_order,
+                    target_rows=target_rows,
+                    whole_columns=whole_columns,
+                )
+                _place_reform_batch_income_tax(
+                    reform_values, batch_reform_income_tax, batches[unit.batch]
+                )
+                del batch_columns, batch_reform_income_tax
+                _advance_work(
+                    pass_name="base", batch=unit.batch + 1, batches=len(batches)
+                )
+                for spec in reforms:
                     _advance_work(
-                        pass_name="base", batch=unit.batch_stop, batches=len(batches)
-                    )
-                else:
-                    values = reform_values.get(unit.measure)
-                    if values is None:
-                        values = np.zeros(n_households, dtype=np.float64)
-                        reform_values[unit.measure] = values
-                    for batch, batch_income_tax in zip(
-                        unit.batches, result.values, strict=True
-                    ):
-                        values[batches[batch]] = batch_income_tax
-                    del result, values, batch_income_tax
-                    _advance_work(
-                        len(unit.batches),
-                        pass_name=unit.measure,
-                        batch=unit.batch_stop,
+                        pass_name=spec.measure,
+                        batch=unit.batch + 1,
                         batches=len(batches),
                     )
-                    if unit.batch_stop == len(batches):
-                        reform_compiled(
-                            reform_by_measure[unit.measure],
-                            reform_values.pop(unit.measure),
-                        )
                 collect_batch_garbage()
             del results
         report = pool.report()
     finally:
         remove_batch_files()
+    for spec in reforms:
+        reform_compiled(spec, reform_values.pop(spec.measure))
     collect_pass_garbage()
     assert column_order is not None
     _refuse_missing_whole_columns(whole_columns, column_order)
@@ -12059,11 +12045,7 @@ def _compile_targets_in_pool(
         guard_armed=guard_armed,
     )
     record = {
-        "units": {
-            "base": sum(unit.measure is None for unit in units),
-            "reform": sum(unit.measure is not None for unit in units),
-            "reform_unit_batches": REFORM_UNIT_BATCHES,
-        },
+        "units": {"batches": len(units)},
         "pool": pool_report_record(report),
     }
     return kept_columns, receipt, record
@@ -12279,7 +12261,7 @@ def _materialize_target_frame_and_rows(
         )
         pool_record: dict[str, object] = {"units": None, "pool": None}
     else:
-        # Reform values the cache holds run no unit.
+        # Reform values the cache holds make no branch.
         reform_values: dict[str, np.ndarray] = {}
         to_compile = []
         for reform_spec in requested_reforms:
@@ -12293,11 +12275,9 @@ def _materialize_target_frame_and_rows(
         def reform_compiled(
             reform_spec: SimpleTaxExpenditureReform, values: np.ndarray
         ) -> None:
-            # Kept as each reform's last unit is placed, so a failure that a
-            # later unit returns loses none. A unit that fails on every
-            # attempt stops the pool at once (WorkerPoolUnitError), so a
-            # reform whose last units finished but were not yet placed is
-            # not kept, where the serial loop would have kept it.
+            # Kept once every unit is placed, as the serial loop keeps each
+            # reform once its last batch is done. A compilation stopped
+            # before then keeps no reform.
             cache.write(reform_spec, values)
             reform_values[reform_spec.measure] = values
 
@@ -12385,59 +12365,57 @@ def _compile_targets_here(
     batch_count: int,
     target_rows: TargetRowAssembler,
 ) -> tuple[dict[str, object], int]:
-    """The serial loop: the base pass, then each requested reform's pass the
-    cache does not hold, in this process. Every household column computed is
-    added to ``target_rows`` as a sparse row, in write order; only the base
-    income tax is kept whole, for the reform loop. Returns the base pass's
-    receipt and the reform passes run."""
+    """The serial loop, in this process: each requested reform's values the
+    cache holds, then the base pass over every batch, with each other
+    requested reform scored in a branch of each batch's simulation. Every
+    household column computed is added to ``target_rows`` as a sparse row, in
+    write order, then one row per requested reform, in request order; only
+    the base income tax is kept whole, for those rows. Each reform computed
+    is written to the cache once every batch is done. Returns the base pass's
+    receipt and the number of reforms computed."""
     from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
     system = CountryTaxBenefitSystem()
-    n_households = base_frame.n("household")
-    # The base simulation uses the JCT reform loop's household partition.
-    whole_columns, base_simulation_batching = _materialize_base_simulation_rows(
-        base_frame,
-        target_specs,
-        soi_population=soi_population,
-        system=system,
-        microsimulation_cls=Microsimulation,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_rows=target_rows,
-        refuse_population_aggregates=refuse_population_aggregates,
-        whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
+    reform_income_tax: dict[str, np.ndarray] = {}
+    to_compute = []
+    for reform_spec in requested_reforms:
+        cached = cache.read(reform_spec)
+        if cached is None:
+            to_compute.append(reform_spec)
+            continue
+        reform_income_tax[reform_spec.measure] = cached
+        _advance_work(batch_count, pass_name=reform_spec.measure, cached=True)
+    whole_columns, base_simulation_batching, computed = (
+        _materialize_base_simulation_rows(
+            base_frame,
+            target_specs,
+            soi_population=soi_population,
+            system=system,
+            microsimulation_cls=Microsimulation,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            target_rows=target_rows,
+            refuse_population_aggregates=refuse_population_aggregates,
+            whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
+            reforms=tuple(to_compute),
+        )
     )
     base_income_tax_household = np.asarray(
         whole_columns.pop(_JCT_BASELINE_INCOME_TAX_COLUMN), dtype=np.float64
     )
     del whole_columns
-    jct_reform_families_simulated = 0
+    for reform_spec in to_compute:
+        values = computed.pop(reform_spec.measure)
+        cache.write(reform_spec, values)
+        reform_income_tax[reform_spec.measure] = values
+    del computed
     for reform_spec in requested_reforms:
-        reform_income_tax = cache.read(reform_spec)
-        if reform_income_tax is not None:
-            _advance_work(
-                batch_count,
-                pass_name=reform_spec.measure,
-                cached=True,
-            )
-        else:
-            reform_income_tax = _reform_household_income_tax(
-                base_frame=base_frame,
-                reform_spec=reform_spec,
-                system=system,
-                microsimulation_cls=Microsimulation,
-                n_households=n_households,
-                batch_size=maximum_microsim_batch_size,
-                refuse_population_aggregates=refuse_population_aggregates,
-            )
-            jct_reform_families_simulated += 1
-            cache.write(reform_spec, reform_income_tax)
         target_rows.add_row(
-            reform_spec.measure, reform_income_tax - base_income_tax_household
+            reform_spec.measure,
+            reform_income_tax.pop(reform_spec.measure) - base_income_tax_household,
         )
-        del reform_income_tax
         collect_batch_garbage()
     del base_income_tax_household
-    return base_simulation_batching, jct_reform_families_simulated
+    return base_simulation_batching, len(to_compute)
 
 
 def _target_spec_is_materialized(spec, household_measures: frozenset[str]) -> bool:
@@ -17621,109 +17599,6 @@ _STAGING_EVENT_STATUSES: Mapping[str, EventStatus] = {
     "running": "started",
     "failed": "failed",
 }
-#: The size limit of a US result file reviewed to hold rows of aggregates
-#: (lists of objects, one per state, age band, program, reform or target),
-#: as version 2 allows a file of no rows.
-_US_AGGREGATE_ROWS_BYTES = 5 * 1024 * 1024
-
-
-class _StagedResultFile:
-    """How a US staging run carries one result file: its version 2 fields.
-
-    ``aggregate_rows_bytes`` is set for a file reviewed to hold rows of
-    aggregates, and is then its size limit; a file without it may hold no
-    lists of objects and keeps version 2's 5 MiB limit. (A plain class, for
-    the reason :class:`_RecordedCalibrationResult` gives.)
-    """
-
-    __slots__ = ("aggregate_rows_bytes", "artifact_kind", "classification")
-
-    def __init__(
-        self,
-        artifact_kind: str,
-        classification: str = "aggregate",
-        aggregate_rows_bytes: int | None = None,
-    ) -> None:
-        self.artifact_kind = artifact_kind
-        self.classification = classification
-        self.aggregate_rows_bytes = aggregate_rows_bytes
-
-
-_AGGREGATE_ROWS = _US_AGGREGATE_ROWS_BYTES
-#: The result files a US staging run carries, by logical name (microcosm#1135).
-#: Each was checked against version 2's content rules on real US runs: none
-#: holds a sensitive or row-level field, an individual record or a row
-#: collection, and those that hold rows hold aggregates. A file attached under
-#: any other name stays out of the run, with a warning, as does one the
-#: content checks refuse.
-US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
-    "build_manifest": _StagedResultFile(
-        "build_metadata", "non_row_level", _AGGREGATE_ROWS
-    ),
-    "build_record": _StagedResultFile(
-        "build_metadata", "non_row_level", _AGGREGATE_ROWS
-    ),
-    # Per-target rows, which the dashboard's calibration view reads: 33.4 MB
-    # for the national build in October 2026, up to the emitter's own limit.
-    "calibration_diagnostics": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=EMITTER_MAX_FILE_BYTES
-    ),
-    "demographics": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "esi_premiums": _StagedResultFile("validation_summary"),
-    "input_coverage": _StagedResultFile("validation_summary"),
-    "input_mass_parity": _StagedResultFile("validation_summary"),
-    "qrf_tail_concentration": _StagedResultFile("validation_summary"),
-    "reform_coverage_smoke": _StagedResultFile(
-        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "reform_validation": _StagedResultFile(
-        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "release_manifest": _StagedResultFile(
-        "build_metadata", "non_row_level", _AGGREGATE_ROWS
-    ),
-    US_STORED_INPUTS_EVIDENCE_KEY: _StagedResultFile("validation_summary"),
-    "us_aca_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_medicaid_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_medicare_irmaa_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_population_structure_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_snap_caseload_composition_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_snap_state_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_source_coverage": _StagedResultFile(
-        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_ssi_social_security_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_ssi_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_take_up_participation": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-}
-#: Version 2's content checks with the US files reviewed to hold rows.
-US_STAGING_CONTENT_POLICY = StagingContentPolicy(
-    aggregate_tables={
-        name: result_file.aggregate_rows_bytes
-        for name, result_file in US_STAGING_RESULT_FILES.items()
-        if result_file.aggregate_rows_bytes is not None
-    }
-)
 
 
 def _close_run(error: BaseException, bundle: StagingRunBundleWriterV2) -> None:
@@ -19724,6 +19599,23 @@ def _certify_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--checks",
+        choices=("enforce", "report"),
+        default="enforce",
+        help=(
+            "enforce (the default) refuses a build its checks fail. report "
+            "certifies it into the national release with its failures "
+            "recorded, so its verification report fails and it is staged "
+            "and not uploaded: the national_release part runs in report "
+            "mode, a build made with --checks report, with recorded release "
+            "gate failures or with the #568 weight evidence is certified, "
+            "and a release-contract refusal of a build whose checks failed "
+            f"is recorded in {US_CERTIFICATION_FAILURES_FILENAME} while "
+            "certification finishes. A build made with --checks skip is "
+            "never certified."
+        ),
+    )
+    parser.add_argument(
         "--no-staging",
         action="store_true",
         help=(
@@ -20024,8 +19916,9 @@ class _Certification:
     (``--reference-build``, else the release's current build).
     ``comparison`` is the comparison's record once it is scored: the build
     compared with and the scorecard, which the certification record names
-    in its ``comparison``. (A plain class, for the reason
-    :class:`_RecordedCalibrationResult` gives.)
+    in its ``comparison``. ``checks`` is certification's mode
+    (``--checks``), which is not the build's own ``--checks``. (A plain
+    class, for the reason :class:`_RecordedCalibrationResult` gives.)
     """
 
     def __init__(
@@ -20043,8 +19936,13 @@ class _Certification:
         reference_build: str | None = None,
         allow_incomplete_reform_validation: bool = False,
         allow_missing_staging: bool = False,
+        checks: str = "enforce",
     ) -> None:
         self.evidence_release = bool(evidence_release)
+        #: ``enforce`` or ``report`` (``--checks``): with ``report`` a build
+        #: whose checks failed is certified into the national release with
+        #: its failures recorded.
+        self.checks = checks
         self.owner_patterns = tuple(owner_patterns)
         self.owners_file = owners_file
         self.owners_file_sha256 = owners_file_sha256
@@ -20256,7 +20154,10 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
     certification never runs (:func:`_certifying_commit`), from a clean
     worktree (the build directory aside), with the packages the build was
     built with, so the checks and the manifests are the build's own code and
-    score the H5 on the versions its manifests name. A build certified at
+    score the H5 on the versions its manifests name. ``--checks report``
+    certifies a build at the certified tier that it would refuse for its
+    checks, into the national release, with every failure recorded, so its
+    verification report fails (tracker task 3.1 · 6). A build certified at
     either tier is refused: a certified build is never changed. Before the
     manifests, certification scores the build against a build of the
     national release (its current build, or ``--reference-build``) on the
@@ -20333,11 +20234,13 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
             )
         owner_patterns = (*per_run, *US_EVIDENCE_FAILURE_OWNERS)
         _refuse_an_unowned_evidence_certification(failures, owner_patterns)
-    else:
+    elif args.checks == "enforce":
         # A build made with --checks report may stand on a base built with
         # --checks report, which carries no mark of its failed checks, so a
         # build that recorded no failure of its own is no proof its checks
-        # passed (review of #2293).
+        # passed (review of #2293). Certification in report mode certifies
+        # such a build with its failures recorded, so its verification
+        # report fails (tracker task 3.1 · 6).
         checks = record.settings["checks"]
         if checks != "enforce":
             raise SystemExit(
@@ -20432,6 +20335,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         reference_build=args.reference_build,
         allow_incomplete_reform_validation=args.allow_incomplete_reform_validation,
         allow_missing_staging=args.allow_missing_staging,
+        checks=args.checks,
     )
     _place_build_for_certification(record, certification.release_dir)
     run_id = args.staging_run_id or (
@@ -25272,6 +25176,7 @@ def _decide_national_release_checks(
     build_id: str,
     release_dir: Path,
     evidence_release: bool,
+    report: bool = False,
     reform_coverage_smoke_gate: GateResult,
     source_coverage_gate: Mapping[str, object],
     take_up_participation: Mapping[str, object],
@@ -25281,7 +25186,8 @@ def _decide_national_release_checks(
     directory (``national_release.check_results.json``).
 
     Both tiers publish the build, so the run is a release candidate. The
-    certified tier's run enforces; the evidence tier's records in report
+    certified tier's run enforces, unless certification runs in report mode
+    (``report``, ``--checks report``); the evidence tier's records in report
     mode, since that tier publishes failed builds. Either way this returns
     the stage's result once the file is written, and certification refuses
     or owner-checks each blocking entry's lines where it did before
@@ -25301,7 +25207,7 @@ def _decide_national_release_checks(
         / f"{US_NATIONAL_RELEASE_PART}.{CHECK_RESULTS_FILENAME}",
         tool=globals(),
         release_candidate=True,
-        mode="report" if evidence_release else "enforce",
+        mode="report" if evidence_release or report else "enforce",
     ) as run:
         try:
             checked = run.run_stage(
@@ -25536,7 +25442,11 @@ def _comparison_worker_options(
     post_export_pooling: _PostExportPooling,
 ) -> dict[str, int | None]:
     """The scoring tool's worker options under certification's pool settings:
-    its worker count, each worker's memory cap and replacement interval."""
+    its worker count, each worker's memory cap and replacement interval. The
+    post-export plan (:func:`_post_export_worker_plan_from_environment`)
+    holds these workers to those that fit beside the comparison's two large
+    processes, the certifying process and the scoring tool's own, and at
+    least one (microcosm#2355)."""
 
     settings = post_export_pooling.settings
     return {
@@ -25783,6 +25693,9 @@ def _certify_us_build(
         )
     release_id = certification.build
     release_dir = certification.release_dir
+    # Certification in report mode records each failure and certifies the
+    # build into the national release (tracker task 3.1 · 6).
+    report_mode = certification.checks == "report" and not args.evidence_release
     artifact_root = record.artifact_root
     dataset_key = record.dataset_key
     dataset_filename = record.dataset_filename
@@ -26114,6 +26027,7 @@ def _certify_us_build(
         build_id=release_id,
         release_dir=release_dir,
         evidence_release=args.evidence_release,
+        report=report_mode,
         reform_coverage_smoke_gate=reform_coverage_smoke_gate,
         source_coverage_gate=coverage.get("gate") or {},
         take_up_participation=record.take_up["participation"],
@@ -26131,14 +26045,15 @@ def _certify_us_build(
                 force_upload=True,
             )
         _record_certification_failures(record, certification, coverage_gate_failures)
-        if not args.evidence_release:
+        if not args.evidence_release and not report_mode:
             raise RuntimeError(
                 "Release gates failed: " + "; ".join(coverage_gate_failures)
             )
         terminal_gate_failures.extend(coverage_gate_failures)
-        _evidence_known_failures(
-            terminal_gate_failures, evidence_failure_owner_patterns
-        )
+        if args.evidence_release:
+            _evidence_known_failures(
+                terminal_gate_failures, evidence_failure_owner_patterns
+            )
     if telemetry is not None:
         telemetry.stage(
             "take_up_participation",
@@ -26174,16 +26089,17 @@ def _certify_us_build(
         _record_certification_failures(
             record, certification, stale_count_calibrated_failures
         )
-        if not args.evidence_release:
+        if not args.evidence_release and not report_mode:
             raise RuntimeError(
                 "Release gates failed: " + "; ".join(stale_count_calibrated_failures)
             )
-        # Evidence tier: recorded like every other terminal verdict, with
-        # the same immediate owner check.
+        # Evidence tier and report mode: recorded like every other terminal
+        # verdict; the evidence tier makes the same immediate owner check.
         terminal_gate_failures.extend(stale_count_calibrated_failures)
-        _evidence_known_failures(
-            terminal_gate_failures, evidence_failure_owner_patterns
-        )
+        if args.evidence_release:
+            _evidence_known_failures(
+                terminal_gate_failures, evidence_failure_owner_patterns
+            )
     if telemetry is not None:
         telemetry.attach_artifact(
             "us_take_up_participation",
@@ -26370,22 +26286,38 @@ def _certify_us_build(
         if not isinstance(stopped, ReleaseContractError):
             raise
         refused = stopped
-        raise SystemExit(
-            f"Build {release_id}: its checks refused it once it was scored. "
-            f"{refused} Both manifests stay, without the record that its "
-            "checks ran (build_checks in build_manifest.json), so the build "
-            "needs no new certification or scoring: "
-            "microcosm-publish-release-build runs these checks again when it "
-            "publishes the build, once the file or the release contract at "
-            f"fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
-            f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
-            "staging refusals; it records the checks in the build manifest, "
-            "with those overrides and the ones given here: "
-            f"{publication['publish_command']}. To certify "
-            "the build again instead, at the same tier (the other tier "
-            "refuses it), remove both manifests deliberately; that scores it "
-            "again."
-        ) from refused
+        # In report mode a build whose own checks failed is certified with
+        # its failures, and the contract's refusal is one of them, recorded
+        # above: verification's report fails, so the build is staged and not
+        # uploaded. A refusal no check part records would leave a passing
+        # report, so it stops certification as in enforce mode.
+        build_checks_failed = bool(terminal_gate_failures or release_checks.blocking)
+        if not (report_mode and build_checks_failed):
+            raise SystemExit(
+                f"Build {release_id}: its checks refused it once it was scored. "
+                f"{refused} Both manifests stay, without the record that its "
+                "checks ran (build_checks in build_manifest.json), so the build "
+                "needs no new certification or scoring: "
+                "microcosm-publish-release-build runs these checks again when "
+                "it publishes the build, once the file or the release contract "
+                f"at fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
+                f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
+                "staging refusals; it records the checks in the build manifest, "
+                "with those overrides and the ones given here: "
+                f"{publication['publish_command']}. To certify "
+                "the build again instead, at the same tier (the other tier "
+                "refuses it), remove both manifests deliberately; that scores "
+                "it again."
+            ) from refused
+        print(
+            f"Build {release_id}: certified with --checks report into "
+            f"{release_dir} with its failed checks. Its verification report "
+            "fails, so the build is staged with its report and not uploaded. "
+            "The release contract refused it, as recorded in "
+            f"{US_CERTIFICATION_FAILURES_FILENAME}:\n{refused}",
+            file=sys.stderr,
+        )
+        contract_warnings = []
     for contract_warning in contract_warnings:
         print(f"warning: release contract: {contract_warning}", file=sys.stderr)
     if telemetry is not None:

@@ -25,6 +25,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -81,6 +82,59 @@ def app(monkeypatch):
     """``tools/modal_us_stage.py`` imported against a stub ``modal`` module."""
 
     return load_app(monkeypatch)
+
+
+def test_a_release_plan_passes_the_donor_files(app, monkeypatch) -> None:
+    """Materialize measures the donor's limitations from its files (tracker
+    task 3.1 · 8), which a Modal run has only as inputs: staging recorded its
+    own container's paths. Each of the four donor inputs reaches the program
+    as its flag, which the program's parser accepts (review round 3)."""
+
+    tool = plan_lib.US_ACS_LOCAL_RELEASE
+    flags = {
+        "donor_h5": "--donor-h5",
+        "donor_release_manifest": "--donor-release-manifest",
+        "donor_build_manifest": "--donor-build-manifest",
+        "donor_calibration_diagnostics": "--donor-calibration-diagnostics",
+    }
+    assert set(flags) <= set(tool.inputs)
+    # Only the inputs name the files: an option could name others.
+    assert set(flags.values()) <= tool.owned_flags
+
+    plan = plan_lib.parse_plan(
+        registered_plan_data(
+            tool.name,
+            "materialize",
+            optional_inputs=("county_facts", *flags),
+            digests=_facts_pins(),
+            options=_COUNTY_OPTIONS,
+        )
+    )
+    argv = plan_lib.planned_argv(plan)
+    for input_name, flag in flags.items():
+        given = argv.index(flag)
+        assert argv[given + 1] == f"/work/inputs/{input_name}/{input_name}"
+
+    monkeypatch.setattr(app.plan_lib, "IMAGE_REPO_ROOT", str(ROOT))
+    result = app._parse_check(
+        plan,
+        [sys.executable, *argv[1:]],
+        dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+    )
+    assert result["returncode"] == 0, result
+
+    without = plan_lib.planned_argv(
+        plan_lib.parse_plan(
+            registered_plan_data(
+                tool.name,
+                "materialize",
+                optional_inputs=("county_facts",),
+                digests=_facts_pins(),
+                options=_COUNTY_OPTIONS,
+            )
+        )
+    )
+    assert not set(flags.values()) & set(without)
 
 
 # --------------------------------------------------------------------------- #
@@ -447,6 +501,23 @@ def test_package_argv_adds_release_root_and_bool_flags() -> None:
     assert "--allow-partial-geography" in argv
     assert "--resume" not in argv
     assert "--allow-dirty" not in argv
+    # The container has no Hugging Face credential, so the package step
+    # stages nothing on Modal (tracker task 3.1 · 9).
+    assert "--no-staging" in argv
+
+
+def test_all_argv_does_not_stage() -> None:
+    """``all`` ends in the package step, which stages its run's files unless
+    told not to; a Modal container has no Hugging Face credential, so the
+    runner passes ``--no-staging``, and no plan may name it. The stages
+    before package stage nothing and get no such flag (tracker task 3.1 · 9)."""
+    argv = plan_lib.planned_argv(plan_lib.parse_plan(_plan_data("all")))
+    assert "--no-staging" in argv
+    assert "--no-staging" in plan_lib.US_ACS_LOCAL_RELEASE.owned_flags
+    for stage in ("materialize", "calibrate", "qa", "finalize"):
+        assert "--no-staging" not in plan_lib.planned_argv(
+            plan_lib.parse_plan(_plan_data(stage))
+        )
 
 
 @pytest.mark.parametrize("stage", ["finalize", "package"])
@@ -2099,11 +2170,35 @@ def test_charging_counts_every_attempt_that_did_not_finish() -> None:
     )
     own = _attempt("a5", seen=10.0)
     charged = plan_lib.unfinished_attempts(
-        [preempted, errored, refused, stopped, own], plan, sha, exclude="a5"
+        [preempted, errored, refused, stopped, own], plan, sha, before="a5"
     )
     assert [item["attempt_id"] for item in charged] == ["a1", "a2"]
     # A budget stop wrote a FAILED receipt, so the same plan starts afresh.
     assert plan_lib.remaining_wall_seconds(plan, charged) == 20_000 - 3_500
+
+
+def test_charging_leaves_out_attempts_that_started_later() -> None:
+    # A later launch's record stays unfinished through its branch check and
+    # its wait at the lock, so the attempt it waits for is not charged for
+    # it. A later attempt that died is charged by the next launch after it.
+    data = _plan_data(max_wall_seconds=20_000)
+    plan, sha = plan_lib.parse_plan(data), plan_lib.plan_digest(data)
+    earlier = _attempt("a1", seen=3_000.0)
+    own = _attempt("a5", seen=10.0)
+    later_running = _attempt("a6", seen=400.0)
+    later_errored = _attempt("a7", seen=200.0, outcome=plan_lib.OUTCOME_ERROR)
+    records = [earlier, own, later_running, later_errored]
+    charged = plan_lib.unfinished_attempts(records, plan, sha, before="a5")
+    assert [item["attempt_id"] for item in charged] == ["a1"]
+    assert plan_lib.remaining_wall_seconds(plan, charged) == 20_000 - 3_000
+    # The check has no attempt of its own and reads every unfinished one.
+    every_unfinished = plan_lib.unfinished_attempts(records, plan, sha)
+    assert [item["attempt_id"] for item in every_unfinished] == [
+        "a1",
+        "a5",
+        "a6",
+        "a7",
+    ]
 
 
 def test_recent_unfinished_attempts_are_the_run_s_possible_lock_holders() -> None:
@@ -2260,6 +2355,32 @@ def test_app_run_stage_ends_the_attempt_with_its_outcome(
     record = json.loads(path.read_text())
     assert (record["outcome"], record["finished"]) == (outcome, finished)
     assert str(error) in record["note"]
+
+
+def test_a_git_command_failing_in_the_clone_check_leaves_a_charged_record(
+    app, tmp_path: Path, monkeypatch
+) -> None:
+    # The record comes before the clone check, so a git command that exits
+    # nonzero in the image's clone ends like any exception after the record:
+    # outcome "error", unfinished, and charged to the plan's budget.
+    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path))
+    failure = subprocess.CalledProcessError(128, ["git", "status", "--porcelain"])
+
+    def git_state_that_fails(_plan):
+        raise failure
+
+    monkeypatch.setattr(app, "_git_state", git_state_that_fails)
+    monkeypatch.setattr(
+        app,
+        "_attempt_stage",
+        lambda *_args, **_kwargs: pytest.fail("the attempt went past its clone check"),
+    )
+    with pytest.raises(subprocess.CalledProcessError):
+        app._run_stage(_plan_data(max_wall_seconds=600))
+    (path,) = (tmp_path / "runs" / "acs-local-20260923" / "attempts").glob("*.json")
+    record = json.loads(path.read_text())
+    assert (record["outcome"], record["finished"]) == ("error", False)
+    assert record["note"].startswith("CalledProcessError:")
 
 
 # --------------------------------------------------------------------------- #
@@ -2909,6 +3030,105 @@ def test_a_stage_runs_resumes_and_refuses_tampered_state_end_to_end(
         app._run_stage(_fake_plan(max_wall_seconds=600))
     outcomes = [(item["outcome"], item["finished"]) for item in _records(tmp_path)]
     assert outcomes == [("receipt", True), ("receipt", True), ("error", False)]
+
+
+def test_a_second_launch_while_the_first_fetches_its_branch_is_refused(
+    fake_runner, tmp_path: Path, monkeypatch
+) -> None:
+    # Issue #2363: two launches of one run, seconds apart. The first is held
+    # in its branch check; the second must find the first's record at its
+    # lock, see it move while it waits, and refuse.
+    app = fake_runner(_fake_tool())
+    # Records round last_seen_epoch to 0.1 s, so the first's record moves
+    # several times during the second's wait.
+    monkeypatch.setattr(plan_lib, "ATTEMPT_HEARTBEAT_SECONDS", 0.05)
+    monkeypatch.setattr(plan_lib, "ATTEMPT_RECHECK_SECONDS", 0.5)
+    passing_git_state = app._git_state
+    first_is_fetching = threading.Event()
+    second_has_ended = threading.Event()
+
+    def git_state_held_on_the_first_call(plan):
+        if not first_is_fetching.is_set():
+            first_is_fetching.set()
+            second_has_ended.wait(timeout=30)
+        return passing_git_state(plan)
+
+    monkeypatch.setattr(app, "_git_state", git_state_held_on_the_first_call)
+    first_outcome: dict[str, object] = {}
+
+    def launch_first() -> None:
+        try:
+            first_outcome["receipt"] = app._run_stage(_fake_plan(max_wall_seconds=600))
+        except BaseException as error:  # noqa: BLE001 - checked below
+            first_outcome["error"] = error
+
+    first_launch = threading.Thread(target=launch_first, daemon=True)
+    first_launch.start()
+    second_outcome: dict[str, object] = {}
+    try:
+        assert first_is_fetching.wait(timeout=30)
+        try:
+            second_outcome["receipt"] = app._run_stage(_fake_plan(max_wall_seconds=600))
+        except plan_lib.PlanError as error:
+            second_outcome["error"] = error
+    finally:
+        # The first goes on at once, and ends before monkeypatch puts the
+        # real functions back.
+        second_has_ended.set()
+        first_launch.join(timeout=60)
+
+    assert not first_launch.is_alive()
+    assert "receipt" not in second_outcome
+    assert "has a running attempt" in str(second_outcome["error"])
+    assert "error" not in first_outcome
+    receipt = first_outcome["receipt"]
+    assert receipt["status"] == "COMPLETED"
+    assert receipt["prior_unfinished_attempts"] == []
+    receipts = tmp_path / "runs" / "runs" / "fake-run" / "receipts"
+    assert len(list(receipts.glob("*.json"))) == 1
+    first_record, second_record = _records(tmp_path)
+    assert first_record["attempt_id"] == receipt["attempt_id"]
+    assert (first_record["outcome"], first_record["finished"]) == ("receipt", True)
+    assert (second_record["outcome"], second_record["finished"]) == ("refused", True)
+    assert "has a running attempt" in second_record["note"]
+
+
+def test_an_attempt_is_not_charged_for_a_later_one(
+    fake_runner, tmp_path: Path, monkeypatch
+) -> None:
+    # An unfinished record of the same plan that sorts after any attempt the
+    # runner makes (its IDs are the container's start time): a later launch
+    # in its branch check or its wait at the lock.
+    app = fake_runner(_fake_tool())
+    # Costs are rounded to cents; at the list price the stand-in's 2 cores
+    # and 8 GiB cost under a cent for 100 s, so a core-second costs a dollar
+    # here, and the later record's 100 s would add $200.
+    monkeypatch.setattr(plan_lib, "CPU_USD_PER_CORE_SECOND", 1.0)
+    data = _fake_plan(max_wall_seconds=600)
+    later_attempt_id = "29991231T000000000000Z"
+    now = time.time()
+    later = plan_lib.attempt_record(
+        plan_lib.parse_plan(data),
+        plan_lib.plan_digest(data),
+        attempt_id=later_attempt_id,
+        started_epoch=now - 100,
+        last_seen_epoch=now,
+    )
+    assert (later["elapsed_seconds"], later["outcome"]) == (100.0, None)
+    attempts = tmp_path / "runs" / "runs" / "fake-run" / "attempts"
+    attempts.mkdir(parents=True)
+    (attempts / f"run-{later_attempt_id}.json").write_text(json.dumps(later))
+
+    receipt = app._run_stage(data)
+    assert receipt["status"] == "COMPLETED"
+    assert receipt["prior_unfinished_attempts"] == []
+    assert receipt["budget_seconds_this_attempt"] == 600
+    budget = receipt["runner"]["tool_budget"]
+    assert (budget["plan_remaining_seconds"], budget["seconds"]) == (600, 600)
+    assert (
+        receipt["estimated_usd_all_attempts_at_list_price"]
+        == receipt["estimated_usd_container_at_list_price"]
+    )
 
 
 def test_the_container_deadline_stops_a_tool_before_the_class_timeout(
