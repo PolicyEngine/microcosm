@@ -28,6 +28,7 @@ from microcosm.diagnostics.check_constants import (
     CheckStageStatus,
     SizeDependenceClassification,
     least_strict_check_group_mode,
+    release_candidacy_part,
     report_release_candidate,
 )
 from microcosm.diagnostics.check_results import (
@@ -264,6 +265,7 @@ __all__ = [
     "render_calibration_diagnostics_v9_json_schema",
     "render_check_results_v1_json_schema",
     "render_verification_report_v1_json_schema",
+    "release_candidacy_part",
     "report_release_candidate",
     "verification_report_v1_json_schema",
     "write_calibration_diagnostics",

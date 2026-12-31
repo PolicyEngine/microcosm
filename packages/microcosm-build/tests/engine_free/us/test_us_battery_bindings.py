@@ -63,9 +63,14 @@ WIRED_PARTS = (
     "national_release",
     "local",
 )
+#: The part both source-enrichment tools run (3.1 · 10): its checks call
+#: the release contract's check functions, so its bindings take no tool.
+ENRICHMENT_PARTS = ("source_enrichment",)
 #: The parts decided when a build is promoted: their check compares stored
 #: builds and calls no tool (2.1 · 5).
 PROMOTION_PARTS = ("national_promotion", "local_promotion")
+#: The parts whose checks call no tool's globals.
+TOOLLESS_PARTS = (*ENRICHMENT_PARTS, *PROMOTION_PARTS)
 
 #: Each part's pinned digests. They move only when the part's entries,
 #: parameters, stages or the manifest's policy line do. The policy line's
@@ -76,6 +81,19 @@ PROMOTION_PARTS = ("national_promotion", "local_promotion")
 #: immigration check and the national and local parts' humanitarian bands
 #: moved those three parts (#779).
 PART_PINS: dict[str, dict[str, str]] = {
+    "source_enrichment": {
+        # The release contract's checks of a source-enrichment candidate,
+        # one entry each (3.1 · 10).
+        "gates_manifest_sha256": (
+            "cf16bb15dd77b66b0be1818c6fad4662eca32c258aec0c2b7900989acb8260d9"
+        ),
+        "policy_sha256": (
+            "22f6218f84682ca7e4a03ae01d07b384e16638746d76ce5cc3d56f6b9c9b5f2a"
+        ),
+        "spec_fingerprint": (
+            "1b5aadfb9e8136c172cbc281adb69da6ea3f9fc01665825c4b885a7e4e071355"
+        ),
+    },
     "base": {
         # Moved by the child-support channel floor (0.002 to 0.001, #1676),
         # by the relationship gate's unmarried-partner share band (#38), and
@@ -238,14 +256,16 @@ PART_PINS: dict[str, dict[str, str]] = {
         # not switched, once every US tool decides its part (2.1 · 3).
         # Moved by 2.1 · 5: finalize's calibration and consumer-readiness
         # entries, and the district ESS entry's notes.
+        # Moved by 3.1 · 8: the five diagnostic entries and stages of the
+        # donor's inherited limitations.
         "gates_manifest_sha256": (
-            "da39da1d28e338ed07498e826750168c5be7404fce7e06ff77934cbac7db36d7"
+            "179cdfbc174c9939cc9e33ddec36b4bc63ca672bc14bb8b985abd4ad74938c66"
         ),
         "policy_sha256": (
-            "87db385a1bd316ecf8965a79d02c8c41856d82fbe5ef13ed8f1c4577422d0c22"
+            "e9060cfd0c0ab182e31b1c9de8d8a3097f3dfb61710317fd6c13087574fc6af5"
         ),
         "spec_fingerprint": (
-            "24108842fb6a3a56061af9b71609863b51c52b807593328525c9e2b930cc5816"
+            "aea57dedd5e546c2c005833d1cef486f570a2c1f154e50b51033c73286ee549d"
         ),
     },
 }
@@ -277,6 +297,10 @@ CHECK_FILE_ONLY_THRESHOLDS: dict[str, frozenset[str]] = {
         }
     ),
     "us_local_snap_take_up_signal": frozenset({"residual_relative_tolerance"}),
+    # The donor-limitation thresholds (3.1 · 8).
+    "us_donor_miscellaneous_loss_returns": frozenset({"loss_return_ratio_ceiling"}),
+    "us_donor_tip_return_count": frozenset({"relative_shortfall_tolerance"}),
+    "us_donor_social_security_erasure": frozenset({"aged_receipt_share_floor"}),
 }
 
 #: The arguments each tool's parser needs to report its defaults.
@@ -311,7 +335,7 @@ def _registry(part: str):
     return check_bindings(
         "us",
         checks={entry.gate for entry in _entries(part)},
-        tool=None if part in PROMOTION_PARTS else vars(load_us_gate_tool(part)),
+        tool=None if part in TOOLLESS_PARTS else vars(load_us_gate_tool(part)),
     )
 
 
@@ -334,7 +358,7 @@ def _same(left: object, right: object) -> bool:
 
 def test_the_parts_partition_the_spec() -> None:
     gates = load_gates_manifest("us")
-    assert gates.parts == (*WIRED_PARTS, *PROMOTION_PARTS)
+    assert gates.parts == (*WIRED_PARTS, *ENRICHMENT_PARTS, *PROMOTION_PARTS)
     owned = [entry.id for part in gates.parts for entry in us_part_manifest(part).gates]
     assert sorted(owned) == sorted(entry.id for entry in gates.gates)
     assert len(owned) == len(set(owned))
@@ -345,13 +369,13 @@ def test_an_undeclared_part_is_refused() -> None:
         us_part_manifest("elsewhere")
 
 
-@pytest.mark.parametrize("part", (*WIRED_PARTS, *PROMOTION_PARTS))
+@pytest.mark.parametrize("part", (*WIRED_PARTS, *TOOLLESS_PARTS))
 def test_each_part_has_its_own_pinned_digests(part) -> None:
     digests = us_part_digests(part, _registry(part))
     assert digests == PART_PINS[part]
     others = {
         other: us_part_digests(other, _registry(other))
-        for other in (*WIRED_PARTS, *PROMOTION_PARTS)
+        for other in (*WIRED_PARTS, *TOOLLESS_PARTS)
         if other != part
     }
     assert all(
@@ -506,7 +530,7 @@ def test_declared_thresholds_are_what_the_battery_routes(part) -> None:
         us_declared_thresholds(f"us_{part}_no_such_entry")
 
 
-@pytest.mark.parametrize("part", WIRED_PARTS)
+@pytest.mark.parametrize("part", (*WIRED_PARTS, *ENRICHMENT_PARTS))
 def test_entries_declare_exactly_their_gates_thresholds(part) -> None:
     registry = _registry(part)
     for entry in _check_entries(part):
@@ -546,7 +570,7 @@ def test_one_check_name_has_one_spec(monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("part", WIRED_PARTS)
+@pytest.mark.parametrize("part", (*WIRED_PARTS, *ENRICHMENT_PARTS))
 def test_every_entry_runs_at_a_place_of_its_tool(part) -> None:
     declared = {entry.id for entry in _entries(part)}
     sites = {entry_id for entry_id, _ in entry_sites(part)}

@@ -5000,31 +5000,63 @@ _NEW_CHECK_FILE_KEYS = MappingProxyType(
         _VERIFICATION_REPORT_FILE: "verification_report",
     }
 )
+#: A source enrichment's ``release_type``, as
+#: ``microcosm.data.source_enrichment.SOURCE_ENRICHMENT_RELEASE_TYPE`` names it
+#: (that module imports this one).
+_SOURCE_ENRICHMENT_RELEASE_TYPE = "source_enrichment"
 #: The parts whose policy digest each release's build manifest records in
 #: ``code.check_parts``: the parts the release's own build, certification and
-#: assembler run, in their check file's order. A part of ``check_results.json``
+#: assembler run, in their check file's order. Keyed by the release and the
+#: release manifest's ``release_type``; a key whose ``release_type`` is
+#: ``None`` holds for every ``release_type`` the release has no key of its own
+#: for (:func:`_build_manifest_check_parts`). A source enrichment of either
+#: kind runs one part, ``source_enrichment``. A part of ``check_results.json``
 #: in neither this list nor :data:`_PROMOTION_CHECK_PARTS` ran in another run
 #: (the US ``base``, ``pool`` and ``release_check_preflight``, the UK
 #: ``spine``), and its digest is compared with nothing.
-_BUILD_MANIFEST_CHECK_PARTS: Mapping[str, tuple[str, ...]] = MappingProxyType(
-    {
-        US_NATIONAL_RELEASE_ID: ("national", "national_release"),
-        US_LOCAL_RELEASE_ID: ("local",),
-        _UK_NATIONAL_RELEASE_ID: (
-            "calibration",
-            "national_feed",
-            "national",
-            "national_release",
-        ),
-        _UK_DENSE_RELEASE_ID: (
-            "calibration",
-            "national",
-            "local",
-            "local_diagnostic",
-            "local_release",
-        ),
-    }
+_BUILD_MANIFEST_CHECK_PARTS: Mapping[tuple[str, str | None], tuple[str, ...]] = (
+    MappingProxyType(
+        {
+            (US_NATIONAL_RELEASE_ID, None): ("national", "national_release"),
+            (US_NATIONAL_RELEASE_ID, _SOURCE_ENRICHMENT_RELEASE_TYPE): (
+                "source_enrichment",
+            ),
+            (US_RECEIPT_DONOR_RELEASE_ID, _SOURCE_ENRICHMENT_RELEASE_TYPE): (
+                "source_enrichment",
+            ),
+            (US_LOCAL_RELEASE_ID, None): ("local",),
+            (_UK_NATIONAL_RELEASE_ID, None): (
+                "calibration",
+                "national_feed",
+                "national",
+                "national_release",
+            ),
+            (_UK_DENSE_RELEASE_ID, None): (
+                "calibration",
+                "national",
+                "local",
+                "local_diagnostic",
+                "local_release",
+            ),
+        }
+    )
 )
+
+
+def _build_manifest_check_parts(
+    release_id: str, release_type: str | None = None
+) -> tuple[str, ...] | None:
+    """The parts ``code.check_parts`` names for a build of ``release_id``
+    whose release manifest declares ``release_type``: the pair's own key in
+    :data:`_BUILD_MANIFEST_CHECK_PARTS`, else the release's key for every
+    ``release_type``; ``None`` when the contract names none."""
+
+    parts = _BUILD_MANIFEST_CHECK_PARTS.get((release_id, release_type))
+    if parts is None:
+        parts = _BUILD_MANIFEST_CHECK_PARTS.get((release_id, None))
+    return parts
+
+
 #: The parts that decide whether a build may be promoted: they run when it is
 #: promoted, so the report's build group leaves them out.
 _PROMOTION_CHECK_PARTS = frozenset({"national_promotion", "local_promotion"})
@@ -5142,9 +5174,14 @@ def _check_check_results_and_report(
     release_manifest: Mapping,
     failures: list[str],
     commit_checked: bool = False,
+    release_type: str | None = None,
 ) -> None:
     """Check ``check_results.json`` and ``verification_report.json`` against
     the build they ship with.
+
+    ``release_type`` is the release manifest's, which selects the release's
+    parts in :data:`_BUILD_MANIFEST_CHECK_PARTS`
+    (:func:`_build_manifest_check_parts`); a source enrichment passes it.
 
     ``commit_checked`` says the caller has already required the build
     manifest's full ``code.git_commit`` (the national contract's
@@ -5185,7 +5222,8 @@ def _check_check_results_and_report(
             failures=failures,
         )
         return
-    if release_id not in _BUILD_MANIFEST_CHECK_PARTS:
+    expected_parts = _build_manifest_check_parts(release_id, release_type)
+    if expected_parts is None:
         failures.append(
             f"{_CHECK_RESULTS_FILE} and {_VERIFICATION_REPORT_FILE} ship only in a "
             "release whose build manifest records its check parts; the contract "
@@ -5266,7 +5304,7 @@ def _check_check_results_and_report(
                 f"file ({checks_file_path!r})."
             )
     _check_build_manifest_check_parts(
-        release_id, build_manifest, check_results.parts, failures
+        release_id, expected_parts, build_manifest, check_results.parts, failures
     )
     if loaded_report is None:
         return
@@ -5426,14 +5464,14 @@ def _check_annual_build_s_base_report(
 
 def _check_build_manifest_check_parts(
     release_id: str,
+    expected: tuple[str, ...],
     build_manifest: Mapping | None,
     parts: Sequence[PartResultV1],
     failures: list[str],
 ) -> None:
-    """``code.check_parts`` names exactly the release's parts, each with the
-    policy digest its part records in ``check_results.json``."""
+    """``code.check_parts`` names exactly the release's parts (``expected``),
+    each with the policy digest its part records in ``check_results.json``."""
 
-    expected = _BUILD_MANIFEST_CHECK_PARTS[release_id]
     code = build_manifest.get("code") if isinstance(build_manifest, Mapping) else None
     recorded = code.get("check_parts") if isinstance(code, Mapping) else None
     if not isinstance(recorded, Mapping) or set(recorded) != set(expected):
@@ -5462,6 +5500,40 @@ def _check_build_manifest_check_parts(
                 f"{name!r}: the part's results come from another check policy "
                 "than the build recorded."
             )
+
+
+def _check_source_enrichment_check_results(
+    release_dir: Path, release_id: str, release_manifest: Mapping
+) -> None:
+    """A source enrichment that ships ``check_results.json`` and
+    ``verification_report.json``, as the enrichment tools' verification
+    writes them, is checked against them as every other build is
+    (:func:`_check_check_results_and_report`): its one part is
+    ``source_enrichment`` and its build group passed. An enrichment that
+    ships neither, published before its tools verified it, is unchanged.
+
+    Raises:
+        ReleaseContractError: Naming every disagreement found.
+    """
+
+    failures: list[str] = []
+    if _ships_check_results_and_report(release_manifest, failures):
+        build_manifest_path = release_dir / "build_manifest.json"
+        build_manifest = (
+            _load_json(build_manifest_path, failures)
+            if build_manifest_path.is_file()
+            else None
+        )
+        _check_check_results_and_report(
+            release_dir,
+            release_id=release_id,
+            build_manifest=build_manifest,
+            release_manifest=release_manifest,
+            failures=failures,
+            release_type=_SOURCE_ENRICHMENT_RELEASE_TYPE,
+        )
+    if failures:
+        raise ReleaseContractError(release_dir, failures)
 
 
 def _check_report_data_files(
@@ -9123,6 +9195,9 @@ def validate_release_dir(
                     artifact_root=artifact_root,
                     require_compatibility=True,
                     compatibility_wheels=compatibility_wheels,
+                )
+                _check_source_enrichment_check_results(
+                    release_dir, release_id, manifest_probe
                 )
                 return []
             from microcosm.data.compatibility_recertification import (

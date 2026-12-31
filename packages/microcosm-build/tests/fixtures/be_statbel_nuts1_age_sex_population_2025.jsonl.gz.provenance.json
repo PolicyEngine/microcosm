@@ -3,85 +3,85 @@
   "kind": "be_statbel_nuts1_age_sex_population_fixture",
   "use": "test_be_create_inputs.py checks these 18 facts against the pinned artifact. be_statbel_commune_population_2025.jsonl.gz holds the same 18 lines, and test_be_family_benefits_run.py compiles the demographic calibration cells from that copy.",
   "source": {
-    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json), facts-be-20261225/consumer-artifact",
+    "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json), facts-be-20261230/consumer-artifact",
     "path": "consumer_facts.jsonl",
-    "chronicle_source_commit": "49ebaf3377e2f35eae2c44c661949a1bf022c2af",
-    "facts_sha256": "0112ade95951bbb56351dae974a17b80b625087fd7d6a7bd974ede2055d17aa8",
-    "manifest_sha256": "dfb8a9c4b3e0c0e3189a2ce2aa0d0e9d7cd00be49bfe98ec422291689c243876"
+    "chronicle_source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+    "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+    "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73"
   },
   "record_set": "statbel.population_structure.cy2025.people.by_nuts1_age_sex",
   "selection": "Copy consumer_facts.jsonl lines 87909 through 87926 byte for byte in artifact order and gzip the extract.",
   "lines": [
     {
-      "artifact_line": 87909,
+      "artifact_line": 88075,
       "sha256": "96501239471e135cb4bae5050de6e5689f58b40762527689bb9e07a77b391635"
     },
     {
-      "artifact_line": 87910,
+      "artifact_line": 88076,
       "sha256": "65010f3199b2efe69e04979b7efe53a751a43dd67a55e97e2180865b710c251c"
     },
     {
-      "artifact_line": 87911,
+      "artifact_line": 88077,
       "sha256": "560d353f2ce81edb28be5ae216a8136bba4890e55e21fd7cc09495aea2e9317f"
     },
     {
-      "artifact_line": 87912,
+      "artifact_line": 88078,
       "sha256": "7bc6e60f5253cac0af4d0aec486bd08231f2da4f0e36fa32f1f6915fc0f06cae"
     },
     {
-      "artifact_line": 87913,
+      "artifact_line": 88079,
       "sha256": "56b521e41cf96e723416f9ba5936950adb05526fa8f0ece2d3f1d647287d8927"
     },
     {
-      "artifact_line": 87914,
+      "artifact_line": 88080,
       "sha256": "fdb39b62d5e99cc50575070440ca842685afdfd34eac3cd6bb70bddb1fbbe43d"
     },
     {
-      "artifact_line": 87915,
+      "artifact_line": 88081,
       "sha256": "e238994c9e8309670a34ab075a03b5d04504c27188f0d20b5720450ff9f15edf"
     },
     {
-      "artifact_line": 87916,
+      "artifact_line": 88082,
       "sha256": "70612166929c2cd141ddab248bad1a5dc3e0f307a663b1664711d6e81fbc342b"
     },
     {
-      "artifact_line": 87917,
+      "artifact_line": 88083,
       "sha256": "e4fb830e82df14c3585c80bb144549fe181514fa37e3aa9d677b1e51ee99e93f"
     },
     {
-      "artifact_line": 87918,
+      "artifact_line": 88084,
       "sha256": "ac34c167f4979fa00ae7e7c7f9ec48a5035cce6de8d7bad5f4d5af16eda2a6e7"
     },
     {
-      "artifact_line": 87919,
+      "artifact_line": 88085,
       "sha256": "b39d92d452c54dbea92ad7f9e3d6bfac6ebfbfa6f70bed8f1b4c3860ae69c787"
     },
     {
-      "artifact_line": 87920,
+      "artifact_line": 88086,
       "sha256": "3d1b8112382ebc2837945f1d28aa4d99ae3ea4c0e3001680eb00e09d0983e4c0"
     },
     {
-      "artifact_line": 87921,
+      "artifact_line": 88087,
       "sha256": "6b5a68809946925b47cbdfe384a63b346a6180d3415547f2b2883bacb06c3546"
     },
     {
-      "artifact_line": 87922,
+      "artifact_line": 88088,
       "sha256": "352d6402ea67027458250c643774e3a3d02ac76a9bc0c7bc894d61121fc4803e"
     },
     {
-      "artifact_line": 87923,
+      "artifact_line": 88089,
       "sha256": "57f638a75a1ffa8105015b34fd49d921eb99691c93ccde1fd4cd31438115f718"
     },
     {
-      "artifact_line": 87924,
+      "artifact_line": 88090,
       "sha256": "c32b88b0089f89ef27a3daa95a305f9fccb60929943943cdb48694b2a5963275"
     },
     {
-      "artifact_line": 87925,
+      "artifact_line": 88091,
       "sha256": "4831e8c38c0513292b1531262df591a57fe084e374005d7a883aa1d71baa805e"
     },
     {
-      "artifact_line": 87926,
+      "artifact_line": 88092,
       "sha256": "7ad068804749a5ad133fce99636efb67bbdf30726280af595c4428dbf29c0103"
     }
   ],

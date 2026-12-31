@@ -49,13 +49,13 @@ from .store import (
     StoreUnavailable,
     _canonical_json,
     _fsync_directory,
+    _hashed_meta,
     _is_regular_file,
     _load_json_file,
     _object_metadata,
     _payload_file,
     _payload_relative,
     _sha256_file,
-    _verified_meta,
 )
 
 __all__ = ["ConversionSummary", "convert_store", "convert_store_back", "main"]
@@ -355,7 +355,7 @@ def convert_store(root: Path | str) -> ConversionSummary:
     objects = files = moved_bytes = unchanged = 0
     for folder, store_format in formats.items():
         if store_format == _STORE_FORMAT:
-            _verified_meta(folder)
+            _hashed_meta(folder)
             unchanged += 1
             continue
         object_files, object_bytes = _convert_object(root, folder)

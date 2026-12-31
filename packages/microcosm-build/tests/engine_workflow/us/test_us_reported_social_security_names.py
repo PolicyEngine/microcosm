@@ -178,9 +178,9 @@ def _handed_by_build_microsimulation(tmp_path, monkeypatch):
 def _handed_by_dataset_from_frame(tmp_path, monkeypatch):
     builder = _load_tool("build_us_fiscal_refresh_release")
     dataset = builder._dataset_from_frame(
-        _frame(), assert_no_formula_owned_columns=False
+        _frame(), assert_no_formula_owned_columns=False, through_year=builder.PERIOD
     )
-    return dataset.person
+    return dataset.get_year(builder.PERIOD).person
 
 
 def _handed_by_source_enrichment(tmp_path, monkeypatch):

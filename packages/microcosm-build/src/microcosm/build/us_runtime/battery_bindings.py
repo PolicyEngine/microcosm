@@ -1562,7 +1562,50 @@ _LOCAL_TAKE_UP_TOLERANCES = frozenset(
 
 def _us_local_specs() -> tuple[USGateSpec, ...]:
     refuses = (SystemExit,)
+    donor = f"{_US}.donor_limitations"
     return (
+        # The donor's five inherited limitations, measured at materialize
+        # (tracker task 3.1 · 8). Report-only: each entry is diagnostic, and
+        # finalize keeps a limitation in the register unless its check passed.
+        USGateSpec(
+            check="us_donor_aged_ssi_band",
+            legacy_name="us_donor_aged_ssi_band",
+            gate=f"{donor}:donor_aged_ssi_check",
+            positional=("donor_aged_ssi_band",),
+            # The SSI take-up delivery tolerance the national build grades
+            # the band by.
+            pinned=_pins(
+                "ssi_take_up", "US_SSI_TAKE_UP_BAND_DELIVERY_RELATIVE_TOLERANCE"
+            ),
+        ),
+        USGateSpec(
+            check="us_donor_miscellaneous_loss_returns",
+            legacy_name="us_donor_miscellaneous_loss_returns",
+            gate=f"{donor}:donor_miscellaneous_loss_check",
+            positional=("donor_miscellaneous_loss",),
+            # The lane's own threshold: the check file is its only source.
+            parameters=frozenset({"loss_return_ratio_ceiling"}),
+        ),
+        USGateSpec(
+            check="us_donor_tip_return_count",
+            legacy_name="us_donor_tip_return_count",
+            gate=f"{donor}:donor_tip_returns_check",
+            positional=("donor_tip_returns",),
+            parameters=frozenset({"relative_shortfall_tolerance"}),
+        ),
+        USGateSpec(
+            check="us_donor_dense_selection",
+            legacy_name="us_donor_dense_selection",
+            gate=f"{donor}:donor_dense_selection_check",
+            positional=("donor_dataset_selection",),
+        ),
+        USGateSpec(
+            check="us_donor_social_security_erasure",
+            legacy_name="us_donor_social_security_erasure",
+            gate=f"{donor}:donor_social_security_check",
+            positional=("donor_social_security",),
+            parameters=frozenset({"aged_receipt_share_floor"}),
+        ),
         # Staging-frame checks at materialize and calibrate: the tool's own
         # refusal helpers, whose SystemExit is the failure.
         USGateSpec(
@@ -1821,6 +1864,52 @@ def _us_local_specs() -> tuple[USGateSpec, ...]:
     )
 
 
+#: The release contract's checks of a source-enrichment candidate.
+_SOURCE_ENRICHMENT = "microcosm.data.source_enrichment"
+
+
+def _source_enrichment_spec(check: str, function: str) -> USGateSpec:
+    """A source-enrichment check: one of the contract's check functions,
+    given the folder it reads (``SourceEnrichmentContext``) and returning
+    its failures."""
+
+    return USGateSpec(
+        check=check,
+        legacy_name=check,
+        gate=f"{_SOURCE_ENRICHMENT}:{function}",
+        positional=("source_enrichment",),
+        returns="failures",
+    )
+
+
+def _us_source_enrichment_specs() -> tuple[USGateSpec, ...]:
+    """The checks the source-enrichment tools run (tracker task 3.1 · 10):
+    the release contract's checks of an enrichment, one entry each.
+
+    ``tools/build_us_spm_role_enrichment.py`` and
+    ``tools/build_us_receipt_enrichment_release.py`` run the first six on
+    the pending candidate, and the compatibility and producer checks on the
+    certified folder, which requires both.
+    """
+
+    return tuple(
+        _source_enrichment_spec(check, function)
+        for check, function in (
+            ("us_source_enrichment_release_layout", "check_release_layout"),
+            ("us_source_enrichment_parent_pins", "check_parent_pins"),
+            ("us_source_enrichment_added_columns", "check_added_columns"),
+            ("us_source_enrichment_preservation", "check_preservation"),
+            (
+                "us_source_enrichment_receipt_qualification",
+                "check_receipt_qualification",
+            ),
+            ("us_source_enrichment_spm_role_evidence", "check_spm_role_evidence"),
+            ("us_source_enrichment_compatibility", "check_compatibility_status"),
+            ("us_source_enrichment_producer_identity", "check_producer_identity"),
+        )
+    )
+
+
 def _us_promotion_specs() -> tuple[USGateSpec, ...]:
     """The promotion parts' checks: where the build came from, and the build
     against its release's current build.
@@ -1882,6 +1971,7 @@ def _check_specs() -> Mapping[str, USGateSpec]:
         *_us_national_specs(),
         *_us_national_release_specs(),
         *_us_local_specs(),
+        *_us_source_enrichment_specs(),
         *_us_promotion_specs(),
     ):
         if spec.check in specs and specs[spec.check] != spec:
@@ -1933,7 +2023,8 @@ def us_declared_thresholds(entry_id: str) -> dict[str, object]:
 @cache
 def us_part_manifest(part: str) -> GatesManifest:
     """One part of ``us/checks.json`` (``base``, ``pool``,
-    ``release_check_preflight``, ``national`` or ``local``): its stages and
+    ``release_check_preflight``, ``national``, ``national_release``,
+    ``local``, ``source_enrichment`` or a promotion part): its stages and
     entries
     (:func:`~microcosm.build.gate_battery.part_manifest`).
 

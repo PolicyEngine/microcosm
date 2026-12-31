@@ -27,6 +27,15 @@ its commit is in ``origin/main``'s history, and a national build's
 certification compared it with the release's current build), then compares
 it with the release's current build (``<part>.current_build``), whose files
 it downloads from the Hub by their paths in that build's folder.
+
+A source-enrichment build (``release_type`` ``source_enrichment``) of the US
+national release or of the reported-receipt donor release is verified too
+(3.1 · 10): its one part is ``source_enrichment``, which its tool runs. It
+runs no promotion part, so it is verified only with ``--checks
+promotion=skip``, and its report's promotion group is skipped; the report
+fails, and its build group decides whether its tool uploads it. Its upload
+never makes it current: it is promoted with ``microcosm-promote-release-build
+--forced-reason``, as before.
 """
 
 from __future__ import annotations
@@ -68,6 +77,7 @@ from microcosm.diagnostics import (
     PartResultV1,
     VerificationReportV1,
     least_strict_check_group_mode,
+    release_candidacy_part,
     report_release_candidate,
 )
 
@@ -86,6 +96,7 @@ __all__ = [
     "main",
     "parse_check_group_modes",
     "release_is_verified",
+    "source_enrichment_is_verified",
     "verification_record",
     "verification_record_change",
     "verify_release_build",
@@ -189,29 +200,63 @@ class VerificationRefusedError(ValueError):
 # ---------------------------------------------------------------------------
 
 
-def release_is_verified(release_dir: Path | str) -> bool:
-    """Whether a build folder is one this command verifies.
-
-    True for a build of a release that ``report_release_candidate`` has a
-    deciding part for (``RELEASE_CANDIDACY_PARTS``: the two national and the
-    two local-area releases), except a source-enrichment build
-    (``release_type`` ``source_enrichment``), which is published and promoted
-    as before. False for every other release, and for a folder whose release
-    manifest can't be read.
-    """
-
+def _release_manifest_or_none(release_dir: Path | str) -> Mapping | None:
     try:
         manifest = json.loads((Path(release_dir) / _RELEASE_MANIFEST).read_text())
     except (OSError, ValueError):
-        return False
-    if not isinstance(manifest, Mapping):
+        return None
+    return manifest if isinstance(manifest, Mapping) else None
+
+
+def release_is_verified(release_dir: Path | str) -> bool:
+    """Whether a build folder is one whose upload and promotion are decided
+    by its verification report.
+
+    True for a build of a release that ``report_release_candidate`` has a
+    deciding part for whatever its ``release_type``
+    (``release_candidacy_part``: the two national and the two local-area
+    releases), except a source-enrichment build (``release_type``
+    ``source_enrichment``), which is uploaded and promoted as before, though
+    this command verifies it (:func:`source_enrichment_is_verified`). False
+    for every other release, and for a folder whose release manifest can't
+    be read.
+    """
+
+    manifest = _release_manifest_or_none(release_dir)
+    if manifest is None:
         return False
     release = manifest.get("release")
     return (
         isinstance(release, str)
-        and release in RELEASE_CANDIDACY_PARTS
+        and release_candidacy_part(release) is not None
         and release in PROMOTION_PARTS
         and manifest.get("release_type") != SOURCE_ENRICHMENT_RELEASE_TYPE
+    )
+
+
+def _source_enrichment_releases() -> list[str]:
+    return sorted(
+        release
+        for release, release_type in RELEASE_CANDIDACY_PARTS
+        if release_type == SOURCE_ENRICHMENT_RELEASE_TYPE
+    )
+
+
+def source_enrichment_is_verified(release_dir: Path | str) -> bool:
+    """Whether a build folder is a source-enrichment build this command
+    verifies: ``release_type`` ``source_enrichment``, of a release whose
+    source enrichments have a deciding part of their own in
+    ``RELEASE_CANDIDACY_PARTS`` (the US national release and the
+    reported-receipt donor release)."""
+
+    manifest = _release_manifest_or_none(release_dir)
+    if manifest is None:
+        return False
+    release = manifest.get("release")
+    return (
+        isinstance(release, str)
+        and manifest.get("release_type") == SOURCE_ENRICHMENT_RELEASE_TYPE
+        and (release, SOURCE_ENRICHMENT_RELEASE_TYPE) in RELEASE_CANDIDACY_PARTS
     )
 
 
@@ -889,17 +934,26 @@ def verify_release_build(
         modes = parse_check_group_modes(list(checks or ()))
     except ValueError as error:
         raise VerificationRefusedError(str(error)) from error
-    if not release_is_verified(release_dir):
+    enrichment = source_enrichment_is_verified(release_dir)
+    if not enrichment and not release_is_verified(release_dir):
         raise VerificationRefusedError(
             f"{release_dir} is not a build folder of a release this command "
-            f"verifies ({sorted(PROMOTION_PARTS)}, source-enrichment builds "
-            "excepted)."
+            f"verifies ({sorted(PROMOTION_PARTS)}, and source-enrichment builds "
+            f"of {_source_enrichment_releases()})."
+        )
+    if enrichment and modes.promotion != "skip":
+        raise VerificationRefusedError(
+            f"{release_dir} is a source-enrichment build, which runs no promotion "
+            "part: verify it with --checks promotion=skip, and promote it with "
+            "microcosm-promote-release-build --forced-reason."
         )
     try:
         repository, release, build = build_folder_identity(release_dir)
     except (OSError, ValueError) as error:
         raise VerificationRefusedError(str(error)) from error
-    country = spec_for_release(release).country
+    # Both source-enrichment releases are US releases; the reported-receipt
+    # donor release has no registry entry.
+    country = "us" if enrichment else spec_for_release(release).country
     commit, listed = _build_code(release_dir)
     gates = load_gates_manifest(country)
     promotion_parts = frozenset(
@@ -928,75 +982,43 @@ def verify_release_build(
     )
     data_files = _data_files(release_dir, manifest, root)
 
-    promotion_part = PROMOTION_PARTS[release]
-    promotion_manifest = part_manifest(gates, promotion_part)
-    conditions = _run_conditions(promotion_manifest.gates, ordered)
     models = [part.model for part in ordered]
-    release_candidate = report_release_candidate(release, models)
+    release_type = manifest.get("release_type")
+    release_candidate = report_release_candidate(
+        release,
+        models,
+        release_type=release_type if isinstance(release_type, str) else None,
+    )
     build_check_results = {
         "schema_version": 1,
         "kind": "microcosm_check_results",
         "country": country,
         "parts": [dict(part.recorded) for part in ordered],
     }
-
-    with tempfile.TemporaryDirectory(prefix="microcosm-verify-") as scratch:
-        scratch_dir = Path(scratch)
-        current_folder: Path | None = None
-        absent_reason: str | None = None
-        if modes.promotion != "skip":
-            try:
-                current_folder = current_build_folder(
-                    release, into=scratch_dir / "current", hub_download=hub_download
-                )
-            except EvidenceAbsent as absent:
-                absent_reason = absent.reason
-            else:
-                if current_folder is None:
-                    absent_reason = (
-                        f"{RELEASES_RECORD_PATH} names no current build of {release}"
-                    )
-        evidence = {
-            "build_commit_evidence": {
-                "build_commit": commit,
-                "checkout": str(checkout_dir),
-            },
-            "candidate_build_folder": str(release_dir),
-            "current_build_folder": (
-                None if current_folder is None else str(current_folder)
-            ),
-            "current_build_absent_reason": absent_reason,
-            "build_check_results": build_check_results,
-        }
-        results_path = scratch_dir / f"{promotion_part}.check_results.json"
-        try:
-            run = open_check_run(
-                promotion_manifest,
-                promotion_part,
-                release_id=build,
-                results_path=results_path,
-                release_candidate=release_candidate,
-                conditions=conditions,
+    promotion_records = (
+        []
+        if enrichment
+        else [
+            _run_promotion_part(
+                release,
+                build,
+                gates=gates,
+                ordered=ordered,
                 mode=modes.promotion,
+                release_candidate=release_candidate,
+                build_commit_evidence={
+                    "build_commit": commit,
+                    "checkout": str(checkout_dir),
+                },
+                release_dir=release_dir,
+                build_check_results=build_check_results,
+                hub_download=hub_download,
             )
-        except ValueError as error:
-            raise VerificationRefusedError(
-                f"the {promotion_part} run could not open: {error}"
-            ) from error
-        with run:
-            try:
-                for stage in promotion_manifest.phases:
-                    run.run_stage(stage, None, artifacts=evidence)
-                run.finish()
-            except StageBlockedError:
-                # An enforcing run wrote its finished file before it stopped.
-                pass
-        promotion_document = _read_json_object(results_path, "the promotion results")
-
-    (promotion_recorded,) = promotion_document["parts"]
+        ]
+    )
     check_results = {
         **build_check_results,
-        "parts": [*build_check_results["parts"], promotion_recorded],
+        "parts": [*build_check_results["parts"], *promotion_records],
     }
     CheckResultsV1.model_validate(check_results)
     check_results_bytes = _serialized(check_results)
@@ -1008,7 +1030,7 @@ def verify_release_build(
     }
     groups = {
         "build": _group((part.recorded for part in ordered), build_mode),
-        "promotion": _group([promotion_recorded], modes.promotion),
+        "promotion": _group(promotion_records, modes.promotion),
     }
     verdict: Literal["passed", "failed"] = (
         "passed"
@@ -1082,6 +1104,78 @@ def verify_release_build(
         report_path=release_dir / VERIFICATION_REPORT_FILE,
         report=report,
     )
+
+
+def _run_promotion_part(
+    release: str,
+    build: str,
+    *,
+    gates: Any,
+    ordered: Sequence[_GivenPart],
+    mode: CheckGroupMode,
+    release_candidate: bool,
+    build_commit_evidence: Mapping[str, str],
+    release_dir: Path,
+    build_check_results: Mapping[str, Any],
+    hub_download: HubDownload | None,
+) -> dict[str, Any]:
+    """Run the release's promotion part on the build and return the part as
+    its run recorded it."""
+
+    promotion_part = PROMOTION_PARTS[release]
+    promotion_manifest = part_manifest(gates, promotion_part)
+    conditions = _run_conditions(promotion_manifest.gates, ordered)
+    with tempfile.TemporaryDirectory(prefix="microcosm-verify-") as scratch:
+        scratch_dir = Path(scratch)
+        current_folder: Path | None = None
+        absent_reason: str | None = None
+        if mode != "skip":
+            try:
+                current_folder = current_build_folder(
+                    release, into=scratch_dir / "current", hub_download=hub_download
+                )
+            except EvidenceAbsent as absent:
+                absent_reason = absent.reason
+            else:
+                if current_folder is None:
+                    absent_reason = (
+                        f"{RELEASES_RECORD_PATH} names no current build of {release}"
+                    )
+        evidence = {
+            "build_commit_evidence": build_commit_evidence,
+            "candidate_build_folder": str(release_dir),
+            "current_build_folder": (
+                None if current_folder is None else str(current_folder)
+            ),
+            "current_build_absent_reason": absent_reason,
+            "build_check_results": build_check_results,
+        }
+        results_path = scratch_dir / f"{promotion_part}.check_results.json"
+        try:
+            run = open_check_run(
+                promotion_manifest,
+                promotion_part,
+                release_id=build,
+                results_path=results_path,
+                release_candidate=release_candidate,
+                conditions=conditions,
+                mode=mode,
+            )
+        except ValueError as error:
+            raise VerificationRefusedError(
+                f"the {promotion_part} run could not open: {error}"
+            ) from error
+        with run:
+            try:
+                for stage in promotion_manifest.phases:
+                    run.run_stage(stage, None, artifacts=evidence)
+                run.finish()
+            except StageBlockedError:
+                # An enforcing run wrote its finished file before it stopped.
+                pass
+        promotion_document = _read_json_object(results_path, "the promotion results")
+    (promotion_recorded,) = promotion_document["parts"]
+    return promotion_recorded
 
 
 def _parser() -> argparse.ArgumentParser:

@@ -454,7 +454,9 @@ def _child_engine_facts(conn, h5: str, household_ids) -> None:
         tool = _tool_module()
         t0 = time.time()
         original, measured, dropped = load_measurement_frame(Path(h5), household_ids)
-        sim = Microsimulation(dataset=tool._dataset_from_frame(measured))
+        sim = Microsimulation(
+            dataset=tool._dataset_from_frame(measured, through_year=PERIOD)
+        )
         deltas = []
         for entity, columns in sorted(dropped.items()):
             weights = _entity_weights(original, entity)
@@ -499,7 +501,11 @@ def _child_engine_facts(conn, h5: str, household_ids) -> None:
         del sim
         # The file as shipped (stored columns kept), as PolicyBench's runtime saw it.
         sim = Microsimulation(
-            dataset=tool._dataset_from_frame(original, assert_no_formula_owned_columns=False)
+            dataset=tool._dataset_from_frame(
+                original,
+                assert_no_formula_owned_columns=False,
+                through_year=PERIOD,
+            )
         )
         fs_original = tool._filing_status_names(np.asarray(sim.calculate("filing_status", PERIOD)))
         release_engine_simulation(sim)

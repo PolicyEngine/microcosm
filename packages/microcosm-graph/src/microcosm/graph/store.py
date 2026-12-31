@@ -5,20 +5,23 @@ object's canonical ``meta.json``.  Its payload table names each of the
 object's files and records the file's SHA-256 and length.  The bytes of a
 payload are stored once per store, at ``payloads/<sha256[:2]>/<sha256>``, so
 objects with an identical payload, such as a column and the frame it belongs
-to, share one file.  Loaders validate the complete table before decoding any
-payload, so a damaged object is never mistaken for a cache miss.
+to, share one file.
+
+The writer takes each payload's SHA-256 from the bytes in memory, so it reads
+nothing back.  It publishes each payload file before the ``meta.json`` that
+names it, so a published object never names a file that is not on disk.  It
+trusts an existing payload file only when the same :class:`ContentStore`
+instance wrote or checked that SHA-256 earlier; otherwise it writes the file
+again over it, so a run that replaces an object also replaces damaged bytes.
+Loaders check the table's names and sizes against the files before reading
+any, then read each file once and check its SHA-256 before decoding it, so a
+damaged object is never mistaken for a cache miss.
 
 A store of the earlier layout, ``microcosm-graph-content-store-v1``, kept each
 object's payload files inside its folder.  Its objects are refused with
 :class:`StoreUnavailable`, never computed again; ``python -m
 microcosm.graph.store_convert ROOT`` converts such a store in place, and
 ``--to-v1`` converts it back.
-
-A write publishes each payload file before the ``meta.json`` that names it,
-so a published object never names a file that is not on disk.  It trusts an
-existing payload file only when the same :class:`ContentStore` instance wrote
-or checked that SHA-256 earlier; otherwise it writes the file again over it,
-so a run that replaces an object also replaces damaged bytes.
 
 Persisted NumPy arrays never use pickle.  Native numeric columns use their
 exact NumPy buffer; nullable booleans and integers use a canonical value
@@ -29,17 +32,20 @@ distinguishes an empty string from a missing value without an object array.
 
 from __future__ import annotations
 
+import ast
 import errno
 import hashlib
+import io
 import json
 import math
 import os
 import re
 import shlex
 import shutil
+import stat
 import struct
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Buffer, Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -106,6 +112,19 @@ _DECLARED_DTYPES = frozenset(
     {"bool", "boolean", "int32", "int64", "Int64", "float32", "float64", "string"}
 )
 
+# A payload is read and hashed in pieces of this size.
+_READ_PIECE_BYTES = 8 * 1024 * 1024
+_NPY_MAGIC = b"\x93NUMPY"
+# For each .npy format version: the header-length field and the header's text
+# encoding.
+_NPY_VERSIONS = {
+    (1, 0): ("<H", "latin1"),
+    (2, 0): ("<I", "latin1"),
+    (3, 0): ("<I", "utf8"),
+}
+# ``np.load``'s default limit on a header's length.
+_NPY_MAX_HEADER_BYTES = 10_000
+
 
 # Pre-amendment aliases remain importable for callers that adopted the shard
 # before the shared Error-suffixed exception contract landed.
@@ -130,23 +149,34 @@ def _canonical_json(value: object) -> bytes:
         ) from error
 
 
-def _write_bytes(path: Path, value: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("wb") as stream:
-        stream.write(value)
+def _pieces_digest(pieces: Sequence[Buffer]) -> tuple[str, int]:
+    """The SHA-256 and size of the bytes ``pieces`` hold, in order."""
+
+    digest = hashlib.sha256()
+    size = 0
+    for piece in pieces:
+        digest.update(piece)
+        size += memoryview(piece).nbytes
+    return digest.hexdigest(), size
+
+
+def _write_new_file(path: Path, pieces: Sequence[Buffer]) -> None:
+    """Write ``pieces`` to a new file and force it to disk.
+
+    The file is opened once, to write it, and never read back.
+    """
+
+    with path.open("xb") as stream:
+        for piece in pieces:
+            stream.write(piece)
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def _write_json(path: Path, value: object) -> None:
-    _write_bytes(path, _canonical_json(value))
+    """Write an object's ``meta.json``, forced to disk."""
 
-
-def _write_array(path: Path, values: np.ndarray) -> None:
-    array = np.asarray(values)
-    if array.dtype.hasobject:
-        raise TypeError("ContentStore never persists object NumPy arrays.")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("wb") as stream:
-        np.save(stream, array, allow_pickle=False)
+    _write_new_file(path, (_canonical_json(value),))
 
 
 def _sha256_file(path: Path) -> str:
@@ -155,43 +185,6 @@ def _sha256_file(path: Path) -> str:
         while chunk := stream.read(1024 * 1024):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def _payload_file(root: Path, digest: str) -> Path:
-    """The file under store ``root`` that holds the payload with ``digest``."""
-    return root / "payloads" / digest[:2] / digest
-
-
-def _payload_relative(digest: str) -> str:
-    """The payload file's path under the store root, for messages."""
-    return f"payloads/{digest[:2]}/{digest}"
-
-
-def _is_regular_file(path: Path) -> bool:
-    return not path.is_symlink() and path.is_file()
-
-
-def _fsync_file(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-
-
-def _payload_table(root: Path) -> dict[str, dict[str, object]]:
-    payloads: dict[str, dict[str, object]] = {}
-    for path in sorted(root.rglob("*")):
-        if path.is_symlink():
-            raise StoreCorrupt(f"Staged store payload cannot be a symlink: {path}.")
-        if not path.is_file() or path.name == "meta.json":
-            continue
-        relative = path.relative_to(root).as_posix()
-        payloads[relative] = {
-            "sha256": _sha256_file(path),
-            "size": path.stat().st_size,
-        }
-    return payloads
 
 
 def _fsync_directory(path: Path) -> None:
@@ -203,19 +196,246 @@ def _fsync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
-def _fsync_tree(root: Path) -> None:
-    directories: list[Path] = []
-    for directory, _children, files in os.walk(root):
-        path = Path(directory)
-        directories.append(path)
-        for filename in files:
-            descriptor = os.open(path / filename, os.O_RDONLY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
-    for directory in reversed(directories):
-        _fsync_directory(directory)
+def _payload_file(root: Path, digest: str) -> Path:
+    """The file under store ``root`` that holds the payload with ``digest``."""
+
+    return root / "payloads" / digest[:2] / digest
+
+
+def _payload_relative(digest: str) -> str:
+    """The payload file's path under the store root, for messages."""
+
+    return f"payloads/{digest[:2]}/{digest}"
+
+
+def _is_regular_file(path: Path) -> bool:
+    try:
+        return stat.S_ISREG(path.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def _make_folders_durable(folder: Path) -> None:
+    """Create ``folder`` and any missing parents, each forced into its parent."""
+
+    missing: list[Path] = []
+    candidate = folder
+    while not candidate.is_dir():
+        missing.append(candidate)
+        candidate = candidate.parent
+    for created in reversed(missing):
+        created.mkdir(exist_ok=True)
+        _fsync_directory(created.parent)
+
+
+def _name_order(name: str) -> list[str]:
+    """Sort key giving payload names the order of their sorted ``Path``\\s."""
+
+    return name.split("/")
+
+
+def _staged_payload_name(name: object) -> str:
+    """``name`` if it names a file inside an object's folder, else ValueError."""
+
+    candidate = PurePosixPath(name) if isinstance(name, str) else None
+    if (
+        candidate is None
+        or candidate.is_absolute()
+        or name != candidate.as_posix()
+        or not candidate.parts
+        or any(part in {".", ".."} for part in candidate.parts)
+        or name == "meta.json"
+    ):
+        raise ValueError(
+            f"Store payload name {name!r} does not name a file inside the "
+            "object's folder."
+        )
+    return name
+
+
+def _npy_header(array: np.ndarray) -> bytes:
+    """The ``.npy`` header ``np.save`` writes for ``array``.
+
+    ``np.save`` writes format 1.0 unless the header needs a longer length
+    field or UTF-8 field names. No array the store writes needs either, nor
+    Fortran order, so those are refused rather than written another way.
+    """
+
+    fields = np.lib.format.header_data_from_array_1_0(array)
+    if fields["fortran_order"]:
+        raise TypeError("ContentStore writes no Fortran-ordered arrays.")
+    header = io.BytesIO()
+    try:
+        np.lib.format.write_array_header_1_0(header, fields)
+    except ValueError as error:  # UnicodeEncodeError included
+        raise TypeError(
+            f"ContentStore cannot write a format 1.0 .npy header for an array "
+            f"of dtype {array.dtype!s} and shape {array.shape}."
+        ) from error
+    return header.getvalue()
+
+
+def _npy_layout(content: bytearray) -> tuple[np.dtype, tuple[int, ...], int]:
+    """The dtype, shape and data offset of a ``.npy`` file held in memory.
+
+    Reads format versions 1.0 to 3.0 as ``np.load`` does, and refuses with
+    ValueError a Fortran-ordered array, a header over ``np.load``'s length
+    limit, a ``descr`` numpy cannot read, and data whose length is not
+    exactly the header's.
+    """
+
+    if len(content) < len(_NPY_MAGIC) + 2 or content[: len(_NPY_MAGIC)] != _NPY_MAGIC:
+        raise ValueError("The payload is not a .npy file.")
+    version = (content[len(_NPY_MAGIC)], content[len(_NPY_MAGIC) + 1])
+    if version not in _NPY_VERSIONS:
+        raise ValueError(f"Unsupported .npy format version {version}.")
+    length_format, encoding = _NPY_VERSIONS[version]
+    length_offset = len(_NPY_MAGIC) + 2
+    start = length_offset + struct.calcsize(length_format)
+    if len(content) < start:
+        raise ValueError("The .npy header is truncated.")
+    (header_length,) = struct.unpack_from(length_format, content, length_offset)
+    if header_length > _NPY_MAX_HEADER_BYTES:
+        raise ValueError("The .npy header is longer than np.load accepts.")
+    end = start + header_length
+    if len(content) < end:
+        raise ValueError("The .npy header is truncated.")
+    header = ast.literal_eval(bytes(content[start:end]).decode(encoding))
+    if not isinstance(header, dict) or set(header) != {
+        "descr",
+        "fortran_order",
+        "shape",
+    }:
+        raise ValueError("The .npy header does not have exactly its three fields.")
+    shape = header["shape"]
+    if not isinstance(shape, tuple) or not all(
+        type(length) is int and length >= 0 for length in shape
+    ):
+        raise ValueError(f"The .npy header has an invalid shape {shape!r}.")
+    if header["fortran_order"] is not False:
+        raise ValueError("The .npy array is Fortran-ordered.")
+    try:
+        dtype = np.lib.format.descr_to_dtype(header["descr"])
+    except (IndexError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(
+            f"The .npy header has an invalid descr {header['descr']!r}."
+        ) from error
+    if end + math.prod(shape) * dtype.itemsize != len(content):
+        raise ValueError("The .npy data is not the length its header gives.")
+    return dtype, shape, end
+
+
+class _StagedPayloads:
+    """Writes one object's payload files into the store's ``payloads/``.
+
+    Each payload's SHA-256 and size are taken from its bytes in memory, and
+    ``table`` returns them in the form of ``meta.json``'s payload table, so no
+    file is read back. A payload whose file ``payloads/<sha256[:2]>/<sha256>``
+    exists as a regular file is not written again when ``checked_digests``,
+    the store instance's set, holds its SHA-256: that instance wrote or
+    checked the file earlier. Any other payload is written once, as a new
+    file in the staging folder, forced to disk through the descriptor that
+    wrote it, and moved over whatever file holds its name with
+    ``os.replace``; its folder is then forced to disk and its SHA-256 added
+    to the set. Every payload is published before the object's ``meta.json``
+    is written, and the staging folder is left holding nothing.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        store_root: Path,
+        checked_digests: set[str],
+    ) -> None:
+        self.root = root
+        self._store_root = store_root
+        self._checked_digests = checked_digests
+        self._records: dict[str, dict[str, object]] = {}
+        self._kept_prefixes: list[str] = []
+        self._kept: dict[str, tuple[Buffer, ...]] = {}
+
+    def write_array(self, name: str, values: np.ndarray) -> None:
+        """Write ``values`` as ``np.save(..., allow_pickle=False)`` would."""
+
+        array = np.asarray(values)
+        if array.dtype.hasobject:
+            raise TypeError("ContentStore never persists object NumPy arrays.")
+        header = _npy_header(array)
+        data = np.ascontiguousarray(array).reshape(-1).view(np.uint8)
+        self._write(name, (header, data))
+
+    def write_bytes(self, name: str, data: bytes) -> None:
+        self._write(name, (data,))
+
+    def write_json(self, name: str, value: object) -> None:
+        self._write(name, (_canonical_json(value),))
+
+    def keep_contents(self, prefix: str) -> None:
+        """Keep what is written from now on under ``prefix``, for ``contents``."""
+
+        self._kept_prefixes.append(prefix)
+
+    def contents(self, prefix: str) -> list[tuple[str, tuple[Buffer, ...]]]:
+        """The kept files under ``prefix``: each name less the prefix, and its
+        bytes in the pieces written, in sorted order."""
+
+        return sorted(
+            (
+                (name.removeprefix(prefix), pieces)
+                for name, pieces in self._kept.items()
+                if name.startswith(prefix)
+            ),
+            key=lambda item: _name_order(item[0]),
+        )
+
+    def table(self) -> dict[str, dict[str, object]]:
+        """The payload table of every file written, as ``meta.json`` holds it."""
+
+        return {
+            name: dict(record)
+            for name, record in sorted(
+                self._records.items(), key=lambda item: _name_order(item[0])
+            )
+        }
+
+    def check_staging_empty(self) -> None:
+        """Check nothing but this writer wrote into the staging folder.
+
+        Every payload this writer wrote has left the folder, so anything in
+        it was written by someone else and is refused.
+        """
+
+        left = sorted(entry.name for entry in self.root.iterdir())
+        if left:
+            raise StoreCorrupt(
+                f"Staged store object {self.root.name} holds files the store's "
+                f"writer did not write: {left}."
+            )
+
+    def _write(self, name: str, pieces: tuple[Buffer, ...]) -> None:
+        name = _staged_payload_name(name)
+        if name in self._records:
+            raise ValueError(f"Store payload {name!r} is already written.")
+        sha256, size = _pieces_digest(pieces)
+        self._publish(sha256, pieces)
+        self._records[name] = {"sha256": sha256, "size": size}
+        if any(name.startswith(prefix) for prefix in self._kept_prefixes):
+            self._kept[name] = pieces
+
+    def _publish(self, sha256: str, pieces: tuple[Buffer, ...]) -> None:
+        target = _payload_file(self._store_root, sha256)
+        if sha256 in self._checked_digests and _is_regular_file(target):
+            return
+        staged = self.root / f"{uuid.uuid4().hex}.payload"
+        try:
+            _write_new_file(staged, pieces)
+            _make_folders_durable(target.parent)
+            os.replace(staged, target)
+        finally:
+            staged.unlink(missing_ok=True)
+        _fsync_directory(target.parent)
+        self._checked_digests.add(sha256)
 
 
 def _safe_payload_name(value: object) -> str:
@@ -250,7 +470,7 @@ def _finite_json_number(token: str) -> float:
     return value
 
 
-def _load_json_file(path: Path | _PayloadName, *, label: str) -> Any:
+def _json_from_bytes(content: bytes | bytearray, *, label: str) -> Any:
     # ``_canonical_json`` writes every store JSON with ``allow_nan=False``, so
     # no valid payload can carry a non-finite value and the decode boundary is
     # the right place to refuse one.  Without these hooks a corrupt frame
@@ -258,12 +478,20 @@ def _load_json_file(path: Path | _PayloadName, *, label: str) -> Any:
     # re-encode, which escapes as TypeError instead of StoreCorrupt.
     try:
         return json.loads(
-            path.read_text(encoding="utf-8"),
+            content.decode("utf-8"),
             parse_constant=_reject_non_finite_constant,
             parse_float=_finite_json_number,
         )
-    except (OSError, UnicodeDecodeError, ValueError) as error:
+    except (UnicodeDecodeError, ValueError) as error:
         raise StoreCorrupt(f"Stored {label} is not readable canonical JSON.") from error
+
+
+def _load_json_file(path: Path, *, label: str) -> Any:
+    try:
+        content = path.read_bytes()
+    except OSError as error:
+        raise StoreCorrupt(f"Stored {label} is not readable canonical JSON.") from error
+    return _json_from_bytes(content, label=label)
 
 
 def _object_metadata(
@@ -278,6 +506,7 @@ def _object_metadata(
     the command that converts its store; ``store_convert`` alone passes
     ``store_format`` to read such an object.
     """
+
     if not path.exists():
         raise StoreMiss(f"No stored object at {path}.")
     if path.is_symlink() or not path.is_dir():
@@ -331,13 +560,16 @@ def _verified_meta(
     expected_kind: str | None = None,
     checked_digests: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Check an object's ``meta.json``, its folder and every payload file.
+    """An object's metadata, checked without reading any payload.
 
-    The folder must hold only ``meta.json``. Each payload's file under the
-    store's ``payloads/`` must be a regular file with the recorded size and
-    SHA-256. Each digest that passes is added to ``checked_digests``, and one
-    that fails is taken out of it.
+    The object's folder holds only ``meta.json``, whose format, key, kind and
+    payload table are right, and each payload's file under the store's
+    ``payloads/`` is a regular file of its recorded size. A file of another
+    size has its SHA-256 taken out of ``checked_digests``. The payloads'
+    contents are checked by whoever reads them: ``_hashed_meta`` or
+    ``_RecordedPayloads``.
     """
+
     metadata = _object_metadata(path, expected_kind=expected_kind)
     metadata_path = path / "meta.json"
     root = path.parents[2]
@@ -352,99 +584,248 @@ def _verified_meta(
             )
     for name, record in metadata["payloads"].items():
         digest = record["sha256"]
-        relative = _payload_relative(digest)
-        payload_path = _payload_file(root, digest)
-        if not _is_regular_file(payload_path):
-            raise StoreCorrupt(
-                f"Stored object {path.name} is missing payload {name!r} ({relative})."
-            )
         try:
-            actual_size = payload_path.stat().st_size
-            actual_hash = _sha256_file(payload_path)
-        except OSError as error:
-            if checked_digests is not None:
-                checked_digests.discard(digest)
+            status = _payload_file(root, digest).lstat()
+        except OSError:
+            status = None
+        if status is None or not stat.S_ISREG(status.st_mode):
             raise StoreCorrupt(
-                f"Stored object {path.name}: payload {name!r} cannot be read "
-                f"({relative})."
-            ) from error
-        if actual_size != record["size"] or actual_hash != digest:
-            if checked_digests is not None:
-                checked_digests.discard(digest)
-            raise StoreCorrupt(
-                f"Stored object {path.name}: payload {name!r} failed its "
-                f"size/SHA-256 check ({relative})."
+                f"Stored object {path.name} is missing payload {name!r} "
+                f"({_payload_relative(digest)})."
             )
-        if checked_digests is not None:
-            checked_digests.add(digest)
+        if status.st_size != record["size"]:
+            if checked_digests is not None:
+                checked_digests.discard(digest)
+            raise _failed_payload_check(path.name, name, digest)
     return metadata
 
 
-class _PayloadName:
-    """A payload name of one stored object, resolved to its file by digest.
+def _failed_payload_check(key: str, name: str, digest: str) -> StoreCorrupt:
+    return StoreCorrupt(
+        f"Stored object {key}: payload {name!r} failed its size/SHA-256 check "
+        f"({_payload_relative(digest)})."
+    )
 
-    The decoders below address an object's payloads by name, with ``/``, as
-    paths inside the object's folder: ``values.npy``, ``ids/values.npy``,
-    ``tables/t00000/columns/c00001/mask.npy``. This stands in for such a
-    path. It reads the file the payload table names under ``payloads/``, and
-    lists the names below a folder from the table rather than from disk.
+
+def _unreadable_payload(key: str, name: str, digest: str) -> StoreCorrupt:
+    return StoreCorrupt(
+        f"Stored object {key}: payload {name!r} cannot be read "
+        f"({_payload_relative(digest)})."
+    )
+
+
+def _check_payload_digest(
+    root: Path,
+    key: str,
+    name: str,
+    record: Mapping[str, Any],
+    checked_digests: set[str] | None,
+) -> None:
+    """Read one payload file in pieces and compare its SHA-256 with its record's.
+
+    The SHA-256 is added to ``checked_digests`` when it matches, and taken
+    out of it when the file differs or cannot be read.
     """
 
-    __slots__ = ("_files", "_name")
-
-    def __init__(self, files: Mapping[str, Path], name: str = "") -> None:
-        self._files = files
-        self._name = name
-
-    def __truediv__(self, part: str) -> _PayloadName:
-        return _PayloadName(self._files, f"{self._name}/{part}" if self._name else part)
-
-    def __lt__(self, other: _PayloadName) -> bool:
-        return PurePosixPath(self._name) < PurePosixPath(other._name)
-
-    def _file(self) -> Path:
-        try:
-            return self._files[self._name]
-        except KeyError:
-            raise FileNotFoundError(f"No stored payload {self._name!r}.") from None
-
-    def open(self, mode: str = "rb") -> Any:
-        if mode != "rb":
-            raise ValueError("Stored payloads are opened only for reading bytes.")
-        return self._file().open("rb")
-
-    def read_bytes(self) -> bytes:
-        return self._file().read_bytes()
-
-    def read_text(self, encoding: str = "utf-8") -> str:
-        return self._file().read_text(encoding=encoding)
-
-    def is_file(self) -> bool:
-        return self._name in self._files
-
-    def rglob(self, pattern: str) -> list[_PayloadName]:
-        if pattern != "*":
-            raise ValueError("Only every name below a payload folder is listed.")
-        prefix = f"{self._name}/" if self._name else ""
-        return [
-            _PayloadName(self._files, name)
-            for name in self._files
-            if name.startswith(prefix)
-        ]
-
-    def relative_to(self, other: _PayloadName) -> PurePosixPath:
-        return PurePosixPath(self._name).relative_to(other._name)
-
-
-def _load_array(path: _PayloadName, *, label: str) -> np.ndarray:
+    digest = record["sha256"]
     try:
-        with path.open("rb") as stream:
-            values = np.load(stream, allow_pickle=False)
-    except (OSError, ValueError, EOFError) as error:
-        raise StoreCorrupt(f"Stored array {label!r} cannot be decoded.") from error
-    if not isinstance(values, np.ndarray) or values.dtype.hasobject:
-        raise StoreCorrupt(f"Stored array {label!r} is not a pickle-free ndarray.")
-    return values
+        actual_hash = _sha256_file(_payload_file(root, digest))
+    except OSError as error:
+        if checked_digests is not None:
+            checked_digests.discard(digest)
+        raise _unreadable_payload(key, name, digest) from error
+    if actual_hash != digest:
+        if checked_digests is not None:
+            checked_digests.discard(digest)
+        raise _failed_payload_check(key, name, digest)
+    if checked_digests is not None:
+        checked_digests.add(digest)
+
+
+def _hashed_meta(
+    path: Path,
+    *,
+    expected_kind: str | None = None,
+    checked_digests: set[str] | None = None,
+) -> dict[str, Any]:
+    """``_verified_meta``, and then one read of each payload to check its SHA-256."""
+
+    metadata = _verified_meta(
+        path, expected_kind=expected_kind, checked_digests=checked_digests
+    )
+    root = path.parents[2]
+    for name, record in metadata["payloads"].items():
+        _check_payload_digest(root, path.name, name, record, checked_digests)
+    return metadata
+
+
+class _RecordedPayloads:
+    """Reads one stored object's payload files, each once per name, checking each.
+
+    It is built from the metadata ``_verified_meta`` returned for the object
+    folder ``path``, so every name in its table is a regular file of the
+    recorded size under the store's ``payloads/``. Each read hashes the bytes
+    as it reads them and refuses a file whose SHA-256 or length is not its
+    record's, before anything decodes them. A SHA-256 that passes is added to
+    ``checked_digests``, the store instance's set, and one that fails is
+    taken out of it.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        metadata: Mapping[str, Any],
+        *,
+        keep_prefix: str | None = None,
+        checked_digests: set[str] | None = None,
+    ) -> None:
+        self.path = path
+        self._root = path.parents[2]
+        self._payloads: Mapping[str, Mapping[str, Any]] = metadata["payloads"]
+        self._keep_prefix = keep_prefix
+        self._checked_digests = checked_digests
+        self._kept: dict[str, bytearray] = {}
+        self._read: set[str] = set()
+
+    def _record(self, name: str) -> Mapping[str, Any]:
+        record = self._payloads.get(name)
+        if not isinstance(record, Mapping):
+            raise StoreCorrupt(
+                f"Stored object {self.path.name} has no payload {name!r}."
+            )
+        return record
+
+    def _passed(self, name: str, digest: str) -> None:
+        self._read.add(name)
+        if self._checked_digests is not None:
+            self._checked_digests.add(digest)
+
+    def _failed(self, digest: str, error: StoreCorrupt) -> StoreCorrupt:
+        if self._checked_digests is not None:
+            self._checked_digests.discard(digest)
+        return error
+
+    def read(self, name: str) -> bytearray:
+        """One payload's bytes, read once into memory and checked as read.
+
+        A payload under ``keep_prefix`` is kept, and a second read of it
+        returns the bytes already read.
+        """
+
+        if name in self._kept:
+            return self._kept[name]
+        record = self._record(name)
+        digest = record["sha256"]
+        size = record["size"]
+        content = bytearray(size)
+        hasher = hashlib.sha256()
+        filled = 0
+        try:
+            with (
+                _payload_file(self._root, digest).open("rb", buffering=0) as stream,
+                memoryview(content) as view,
+            ):
+                while filled < size:
+                    piece = view[filled : filled + _READ_PIECE_BYTES]
+                    count = stream.readinto(piece)
+                    if not count:
+                        break
+                    hasher.update(piece[:count])
+                    filled += count
+                surplus = stream.read(1)
+        except OSError as error:
+            raise self._failed(
+                digest, _unreadable_payload(self.path.name, name, digest)
+            ) from error
+        if filled != size or surplus or hasher.hexdigest() != digest:
+            raise self._failed(
+                digest, _failed_payload_check(self.path.name, name, digest)
+            )
+        self._passed(name, digest)
+        if self._keep_prefix is not None and name.startswith(self._keep_prefix):
+            self._kept[name] = content
+        return content
+
+    def read_bytes(self, name: str) -> bytes:
+        """One payload as ``bytes``, read once and checked."""
+
+        record = self._record(name)
+        digest = record["sha256"]
+        try:
+            with _payload_file(self._root, digest).open("rb", buffering=0) as stream:
+                content = stream.readall()
+        except OSError as error:
+            raise self._failed(
+                digest, _unreadable_payload(self.path.name, name, digest)
+            ) from error
+        if (
+            len(content) != record["size"]
+            or hashlib.sha256(content).hexdigest() != digest
+        ):
+            raise self._failed(
+                digest, _failed_payload_check(self.path.name, name, digest)
+            )
+        self._passed(name, digest)
+        return content
+
+    def array(self, name: str, *, label: str) -> np.ndarray:
+        """One ``.npy`` payload as a writable array over the bytes read."""
+
+        content = self.read(name)
+        try:
+            dtype, shape, offset = _npy_layout(content)
+        except (
+            ValueError,
+            TypeError,
+            SyntaxError,
+            MemoryError,
+            RecursionError,
+        ) as error:
+            raise StoreCorrupt(f"Stored array {label!r} cannot be decoded.") from error
+        if dtype.hasobject:
+            raise StoreCorrupt(f"Stored array {label!r} is not a pickle-free ndarray.")
+        count = math.prod(shape)
+        try:
+            if count == 0 or dtype.itemsize == 0:
+                return np.empty(shape, dtype=dtype)
+            return np.frombuffer(
+                content, dtype=dtype, count=count, offset=offset
+            ).reshape(shape)
+        except ValueError as error:  # a shape numpy cannot hold
+            raise StoreCorrupt(f"Stored array {label!r} cannot be decoded.") from error
+
+    def json(self, name: str, *, label: str) -> Any:
+        return _json_from_bytes(self.read(name), label=label)
+
+    def contents(self, prefix: str) -> list[tuple[str, tuple[bytearray]]]:
+        """Every payload under ``prefix``: its name less the prefix and its
+        bytes, in sorted order. Read with ``keep_prefix`` equal to ``prefix``,
+        so a payload already read is not read again."""
+
+        names = sorted(
+            (name for name in self._payloads if name.startswith(prefix)),
+            key=_name_order,
+        )
+        return [(name.removeprefix(prefix), (self.read(name),)) for name in names]
+
+    def check_unread(self) -> None:
+        """Check the SHA-256 of every payload the load had no use for.
+
+        An object as the store writes it has none, so this reads nothing; an
+        object with a payload no decoder reads is still refused if that
+        payload is damaged.
+        """
+
+        for name, record in self._payloads.items():
+            if name not in self._read:
+                _check_payload_digest(
+                    self._root,
+                    self.path.name,
+                    name,
+                    record,
+                    self._checked_digests,
+                )
+                self._read.add(name)
 
 
 def _dtype_matches_declared(dtype: object, token: str) -> bool:
@@ -575,7 +956,11 @@ def _validate_offsets(
         raise StoreCorrupt(f"Stored offsets for {label!r} are malformed.")
 
 
-def _write_series(root: Path, series: pd.Series) -> dict[str, object]:
+def _write_series(
+    writer: _StagedPayloads, prefix: str, series: pd.Series
+) -> dict[str, object]:
+    """Write ``series``'s files under ``prefix`` and return its specification."""
+
     if not isinstance(series, pd.Series):
         raise TypeError(f"Expected pandas Series, got {type(series).__name__}.")
     dtype = series.dtype
@@ -585,8 +970,8 @@ def _write_series(root: Path, series: pd.Series) -> dict[str, object]:
     }
     if isinstance(dtype, pd.BooleanDtype):
         values, mask = nullable_boolean_values_and_mask(series)
-        _write_array(root / "values.npy", values)
-        _write_array(root / "mask.npy", mask)
+        writer.write_array(f"{prefix}values.npy", values)
+        writer.write_array(f"{prefix}mask.npy", mask)
         return {**spec, "encoding": _ENCODING_NULLABLE_BOOLEAN}
     if (
         isinstance(dtype, pd.api.extensions.ExtensionDtype)
@@ -599,8 +984,8 @@ def _write_series(root: Path, series: pd.Series) -> dict[str, object]:
         mask = series.isna().to_numpy(dtype=np.bool_, copy=False)
         values = series.to_numpy(dtype=numpy_dtype, na_value=0, copy=True)
         values[mask] = 0
-        _write_array(root / "values.npy", values)
-        _write_array(root / "mask.npy", mask)
+        writer.write_array(f"{prefix}values.npy", values)
+        writer.write_array(f"{prefix}mask.npy", mask)
         return {**spec, "encoding": _ENCODING_NULLABLE_INTEGER}
     if isinstance(dtype, pd.StringDtype):
         mask = series.isna().to_numpy(dtype=np.bool_, copy=False)
@@ -613,9 +998,9 @@ def _write_series(root: Path, series: pd.Series) -> dict[str, object]:
             else:  # pragma: no cover - pandas StringDtype guarantees strings
                 raise TypeError("StringDtype yielded a non-string value.")
         offsets, payload = _encode_offsets(chunks)
-        _write_array(root / "values.npy", payload)
-        _write_array(root / "offsets.npy", offsets)
-        _write_array(root / "mask.npy", mask)
+        writer.write_array(f"{prefix}values.npy", payload)
+        writer.write_array(f"{prefix}offsets.npy", offsets)
+        writer.write_array(f"{prefix}mask.npy", mask)
         return {
             **spec,
             "encoding": _ENCODING_UTF8,
@@ -625,8 +1010,8 @@ def _write_series(root: Path, series: pd.Series) -> dict[str, object]:
     if pd.api.types.is_object_dtype(dtype):
         chunks = [_encode_object_scalar(value) for value in series.to_numpy(object)]
         offsets, payload = _encode_offsets(chunks)
-        _write_array(root / "values.npy", payload)
-        _write_array(root / "offsets.npy", offsets)
+        writer.write_array(f"{prefix}values.npy", payload)
+        writer.write_array(f"{prefix}offsets.npy", offsets)
         return {**spec, "encoding": _ENCODING_OBJECT}
     if isinstance(dtype, pd.CategoricalDtype) or isinstance(dtype, pd.DatetimeTZDtype):
         raise TypeError(f"ContentStore does not support dtype {dtype!s}.")
@@ -635,13 +1020,15 @@ def _write_series(root: Path, series: pd.Series) -> dict[str, object]:
     values = series.to_numpy(copy=False)
     if values.dtype.hasobject:
         raise TypeError(f"ContentStore cannot persist dtype {dtype!s} without pickle.")
-    _write_array(root / "values.npy", values)
+    writer.write_array(f"{prefix}values.npy", values)
     return {**spec, "encoding": _ENCODING_NUMPY}
 
 
 def _read_series(
-    root: _PayloadName, spec: Mapping[str, Any], *, label: str
+    reader: _RecordedPayloads, prefix: str, spec: Mapping[str, Any], *, label: str
 ) -> pd.Series:
+    """Restore the series whose files are under ``prefix``."""
+
     length = spec.get("length")
     pandas_dtype = spec.get("pandas_dtype")
     encoding = spec.get("encoding")
@@ -649,13 +1036,13 @@ def _read_series(
         raise StoreCorrupt(f"Stored series specification for {label!r} is malformed.")
     try:
         if encoding == _ENCODING_NUMPY:
-            values = _load_array(root / "values.npy", label=f"{label}.values")
+            values = reader.array(f"{prefix}values.npy", label=f"{label}.values")
             if values.ndim != 1:
                 raise StoreCorrupt(f"Stored series {label!r} is not one-dimensional.")
             series = pd.Series(values, copy=False)
         elif encoding == _ENCODING_NULLABLE_BOOLEAN:
-            values = _load_array(root / "values.npy", label=f"{label}.values")
-            mask = _load_mask(root / "mask.npy", length=length, label=label)
+            values = reader.array(f"{prefix}values.npy", label=f"{label}.values")
+            mask = _load_mask(reader, f"{prefix}mask.npy", length=length, label=label)
             if values.ndim != 1 or values.dtype != np.dtype(np.bool_):
                 raise StoreCorrupt(f"Stored nullable boolean {label!r} has bad values.")
             if len(values) != length or values[mask].any():
@@ -664,8 +1051,8 @@ def _read_series(
                 )
             series = pd.Series(pd.arrays.BooleanArray(values, mask, copy=False))
         elif encoding == _ENCODING_NULLABLE_INTEGER:
-            values = _load_array(root / "values.npy", label=f"{label}.values")
-            mask = _load_mask(root / "mask.npy", length=length, label=label)
+            values = reader.array(f"{prefix}values.npy", label=f"{label}.values")
+            mask = _load_mask(reader, f"{prefix}mask.npy", length=length, label=label)
             if values.ndim != 1 or not np.issubdtype(values.dtype, np.integer):
                 raise StoreCorrupt(f"Stored nullable integer {label!r} has bad values.")
             if len(values) != length or (values[mask] != 0).any():
@@ -676,9 +1063,9 @@ def _read_series(
             array[mask] = pd.NA
             series = pd.Series(array)
         elif encoding == _ENCODING_UTF8:
-            payload = _load_array(root / "values.npy", label=f"{label}.values")
-            offsets = _load_array(root / "offsets.npy", label=f"{label}.offsets")
-            mask = _load_mask(root / "mask.npy", length=length, label=label)
+            payload = reader.array(f"{prefix}values.npy", label=f"{label}.values")
+            offsets = reader.array(f"{prefix}offsets.npy", label=f"{label}.offsets")
+            mask = _load_mask(reader, f"{prefix}mask.npy", length=length, label=label)
             if payload.ndim != 1 or payload.dtype != np.dtype(np.uint8):
                 raise StoreCorrupt(f"Stored UTF-8 payload {label!r} is not bytes.")
             _validate_offsets(offsets, len(payload), label=label)
@@ -704,8 +1091,8 @@ def _read_series(
                         ) from error
             series = pd.Series(objects, dtype=_string_dtype(spec))
         elif encoding == _ENCODING_OBJECT:
-            payload = _load_array(root / "values.npy", label=f"{label}.values")
-            offsets = _load_array(root / "offsets.npy", label=f"{label}.offsets")
+            payload = reader.array(f"{prefix}values.npy", label=f"{label}.values")
+            offsets = reader.array(f"{prefix}offsets.npy", label=f"{label}.offsets")
             if payload.ndim != 1 or payload.dtype != np.dtype(np.uint8):
                 raise StoreCorrupt(f"Stored object payload {label!r} is not bytes.")
             objects = _decode_object_chunks(offsets, payload, label=label)
@@ -732,8 +1119,10 @@ def _read_series(
     return series
 
 
-def _load_mask(path: _PayloadName, *, length: int, label: str) -> np.ndarray:
-    mask = _load_array(path, label=f"{label}.mask")
+def _load_mask(
+    reader: _RecordedPayloads, name: str, *, length: int, label: str
+) -> np.ndarray:
+    mask = reader.array(name, label=f"{label}.mask")
     if mask.ndim != 1 or mask.dtype != np.dtype(np.bool_) or len(mask) != length:
         raise StoreCorrupt(f"Stored null mask for {label!r} is malformed.")
     return mask
@@ -761,7 +1150,9 @@ def _axis_name_from_payload(value: object) -> object:
     raise StoreCorrupt("Stored axis name is malformed.")
 
 
-def _write_index(root: Path, index: pd.Index) -> dict[str, object]:
+def _write_index(
+    writer: _StagedPayloads, prefix: str, index: pd.Index
+) -> dict[str, object]:
     if isinstance(index, pd.MultiIndex):
         raise TypeError("ContentStore does not support MultiIndex.")
     base: dict[str, object] = {
@@ -779,11 +1170,13 @@ def _write_index(root: Path, index: pd.Index) -> dict[str, object]:
     return {
         **base,
         "kind": "values",
-        "series": _write_series(root, pd.Series(index.array, copy=False)),
+        "series": _write_series(writer, prefix, pd.Series(index.array, copy=False)),
     }
 
 
-def _read_index(root: _PayloadName, spec: Mapping[str, Any], *, label: str) -> pd.Index:
+def _read_index(
+    reader: _RecordedPayloads, prefix: str, spec: Mapping[str, Any], *, label: str
+) -> pd.Index:
     name = _axis_name_from_payload(spec.get("name"))
     dtype = spec.get("dtype")
     if not isinstance(dtype, str):
@@ -799,7 +1192,7 @@ def _read_index(root: _PayloadName, spec: Mapping[str, Any], *, label: str) -> p
         series_spec = spec.get("series")
         if not isinstance(series_spec, dict):
             raise StoreCorrupt(f"Stored index {label!r} has no series spec.")
-        series = _read_series(root, series_spec, label=label)
+        series = _read_series(reader, prefix, series_spec, label=label)
         try:
             result = pd.Index(series.array, dtype=series.dtype, name=name)
         except (TypeError, ValueError) as error:
@@ -814,21 +1207,27 @@ def _read_index(root: _PayloadName, spec: Mapping[str, Any], *, label: str) -> p
 
 
 def _serialized_series_hash(
-    root: Path | _PayloadName, spec: Mapping[str, object]
+    spec: Mapping[str, object], files: Iterable[tuple[str, Sequence[Buffer]]]
 ) -> str:
+    """SHA-256 of a series' specification and its files' names and bytes.
+
+    ``files`` holds each file's name relative to the series' folder and its
+    bytes, whole or in pieces. They are hashed in the order of their sorted
+    paths, as when they were read back from the folder.
+    """
+
     digest = hashlib.sha256(b"microcosm-graph/serialized-series/1\0")
     encoded_spec = _canonical_json(dict(spec))
     digest.update(len(encoded_spec).to_bytes(8, "little"))
     digest.update(encoded_spec)
-    for path in sorted(
-        candidate for candidate in root.rglob("*") if candidate.is_file()
-    ):
-        relative = path.relative_to(root).as_posix().encode("utf-8")
-        content = path.read_bytes()
+    for name, pieces in sorted(files, key=lambda item: _name_order(item[0])):
+        relative = name.encode("utf-8")
         digest.update(len(relative).to_bytes(8, "little"))
         digest.update(relative)
-        digest.update(len(content).to_bytes(8, "little"))
-        digest.update(content)
+        length = sum(memoryview(piece).nbytes for piece in pieces)
+        digest.update(length.to_bytes(8, "little"))
+        for piece in pieces:
+            digest.update(piece)
     return digest.hexdigest()
 
 
@@ -885,12 +1284,25 @@ class ContentStore:
             checked_digests=self._checked_digests,
         )
 
-    def _payload_names(self, metadata: Mapping[str, Any]) -> _PayloadName:
-        return _PayloadName(
-            {
-                name: _payload_file(self.root, record["sha256"])
-                for name, record in metadata["payloads"].items()
-            }
+    def _hashed(self, key: str, kind: str | None) -> dict[str, Any]:
+        return _hashed_meta(
+            self.object_path(key),
+            expected_kind=kind,
+            checked_digests=self._checked_digests,
+        )
+
+    def _reader(
+        self,
+        key: str,
+        metadata: Mapping[str, Any],
+        *,
+        keep_prefix: str | None = None,
+    ) -> _RecordedPayloads:
+        return _RecordedPayloads(
+            self.object_path(key),
+            metadata,
+            keep_prefix=keep_prefix,
+            checked_digests=self._checked_digests,
         )
 
     def has(self, key: str) -> bool:
@@ -975,44 +1387,29 @@ class ContentStore:
         return True
 
     def metadata(self, key: str, *, kind: str | None = None) -> Mapping[str, Any]:
-        """Return validated object metadata, every payload file hashed."""
+        """Return validated object metadata.
 
-        return self._verified(key, kind)
-
-    def _publish_payloads(
-        self, staging: Path, payloads: Mapping[str, Mapping[str, object]]
-    ) -> None:
-        """Move each staged payload file to ``payloads/``, then empty ``staging``.
-
-        A file whose digest this instance has written or checked, and which
-        is a regular file, is kept and its staged copy dropped. Any other is
-        forced to disk and moved over whatever file holds that name.
+        Every payload is read once to check its SHA-256, so the metadata
+        describes the files on disk byte for byte.
         """
 
-        for name, record in payloads.items():
-            digest = str(record["sha256"])
-            target = _payload_file(self.root, digest)
-            if digest in self._checked_digests and _is_regular_file(target):
-                continue
-            source = staging / name
-            _fsync_file(source)
-            if not target.parent.is_dir():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                _fsync_directory(target.parent.parent)
-            os.replace(source, target)
-            _fsync_directory(target.parent)
-            self._checked_digests.add(digest)
-        for child in staging.iterdir():
-            if child.is_dir() and not child.is_symlink():
-                shutil.rmtree(child)
-            else:
-                child.unlink()
+        return self._hashed(key, kind)
+
+    def check_metadata(self, key: str, *, kind: str) -> Mapping[str, Any]:
+        """Return object metadata after checking its form, names and sizes.
+
+        It reads no payload: each payload is a regular file of its recorded
+        size, and the files on disk are the table's, but their contents are
+        checked only when a loader or :meth:`metadata` reads them.
+        """
+
+        return self._verified(key, kind)
 
     def _put(
         self,
         key: str,
         kind: str,
-        build: Callable[[Path], Mapping[str, object]],
+        build: Callable[[_StagedPayloads], Mapping[str, object]],
         *,
         verify_existing: bool = True,
         validate_existing: Callable[[Mapping[str, Any]], None] | None = None,
@@ -1020,7 +1417,7 @@ class ContentStore:
         key = _require_key(key)
         destination = self.object_path(key)
         if verify_existing and destination.exists():
-            existing = self._verified(key, kind)
+            existing = self._hashed(key, kind)
             if validate_existing is not None:
                 validate_existing(existing)
             return destination
@@ -1028,22 +1425,27 @@ class ContentStore:
         staging = self.tmp / uuid.uuid4().hex
         staging.mkdir(parents=False, exist_ok=False)
         try:
-            details = dict(build(staging))
+            writer = _StagedPayloads(
+                staging,
+                store_root=self.root,
+                checked_digests=self._checked_digests,
+            )
+            # Each payload is published under payloads/ as it is written, so
+            # the files are on disk before the meta.json that names them.
+            details = dict(build(writer))
             reserved = {"format", "key", "kind", "payloads"}.intersection(details)
             if reserved:
                 raise ValueError(f"Store object details use reserved keys: {reserved}.")
-            payloads = _payload_table(staging)
-            # The payload files are on disk before the meta.json naming them.
-            self._publish_payloads(staging, payloads)
+            writer.check_staging_empty()
             metadata = {
                 "format": _STORE_FORMAT,
                 "key": key,
                 "kind": kind,
                 **details,
-                "payloads": payloads,
+                "payloads": writer.table(),
             }
             _write_json(staging / "meta.json", metadata)
-            _fsync_tree(staging)
+            _fsync_directory(staging)
             destination.parent.mkdir(parents=True, exist_ok=True)
             _fsync_directory(destination.parent)
             try:
@@ -1054,7 +1456,7 @@ class ContentStore:
                 if verify_existing:
                     if not destination.exists():
                         raise
-                    existing = self._verified(key, kind)
+                    existing = self._hashed(key, kind)
                     if validate_existing is not None:
                         validate_existing(existing)
                     # The object standing here is the incumbent's, not ours.
@@ -1139,12 +1541,14 @@ class ContentStore:
             raise ValueError("entity_ids must have one value per stored column row.")
         bound_node_key = node_key
 
-        def build(root: Path) -> Mapping[str, object]:
-            value_spec = _write_series(root, series.reset_index(drop=True))
-            ids_spec = _write_index(root / "ids", ids)
+        def build(writer: _StagedPayloads) -> Mapping[str, object]:
+            value_spec = _write_series(writer, "", series.reset_index(drop=True))
+            # The ids hash is taken from the bytes written, not read back.
+            writer.keep_contents("ids/")
+            ids_spec = _write_index(writer, "ids/", ids)
             entity_hash = _serialized_series_hash(
-                root / "ids",
                 ids_spec["series"] if ids_spec["kind"] == "values" else ids_spec,
+                writer.contents("ids/"),
             )
             return {
                 "declared_dtype": declared_dtype,
@@ -1171,7 +1575,6 @@ class ContentStore:
         """Load and validate an id-indexed stored column."""
 
         metadata = self._verified(key, "column")
-        path = self._payload_names(metadata)
         stored_dtype = metadata.get("declared_dtype")
         if stored_dtype not in _DECLARED_DTYPES:
             raise StoreCorrupt(f"Stored column {key} has an invalid dtype token.")
@@ -1185,12 +1588,14 @@ class ContentStore:
         ids_spec = metadata.get("ids")
         if not isinstance(value_spec, dict) or not isinstance(ids_spec, dict):
             raise StoreCorrupt(f"Stored column {key} lacks series metadata.")
-        values = _read_series(path, value_spec, label=f"column {key}")
-        ids = _read_index(path / "ids", ids_spec, label=f"column {key} ids")
+        # The ids' files are kept as read, so their hash reads nothing again.
+        reader = self._reader(key, metadata, keep_prefix="ids/")
+        values = _read_series(reader, "", value_spec, label=f"column {key}")
+        ids = _read_index(reader, "ids/", ids_spec, label=f"column {key} ids")
         expected_hash = metadata.get("entity_id_hash")
         actual_hash = _serialized_series_hash(
-            path / "ids",
             ids_spec["series"] if ids_spec.get("kind") == "values" else ids_spec,
+            reader.contents("ids/"),
         )
         if expected_hash != actual_hash:
             raise StoreCorrupt(f"Stored column {key} entity-id hash is invalid.")
@@ -1207,6 +1612,7 @@ class ContentStore:
                 expected_ids = pd.Index(entity_ids)
             if not ids.identical(expected_ids):
                 raise StoreCorrupt(f"Stored column {key} has different entity ids.")
+        reader.check_unread()
         values.index = ids
         return values
 
@@ -1240,8 +1646,8 @@ class ContentStore:
                     "The same frame key cannot carry different metadata."
                 )
 
-        def build(root: Path) -> Mapping[str, object]:
-            _write_frame(root, frame)
+        def build(writer: _StagedPayloads) -> Mapping[str, object]:
+            _write_frame(writer, frame)
             return {
                 "frame_format": _FRAME_FORMAT,
                 "node_key": bound_node_key,
@@ -1264,7 +1670,7 @@ class ContentStore:
         metadata = self._verified(key, "frame")
         if node_key is not None and metadata.get("node_key") != node_key:
             raise StoreCorrupt(f"Stored frame {key} belongs to a different node.")
-        return _read_frame(self._payload_names(metadata), metadata)
+        return _read_frame(self._reader(key, metadata), metadata)
 
     read_frame = load_frame
 
@@ -1310,8 +1716,8 @@ class ContentStore:
         if not isinstance(payload, bytes):
             raise TypeError("Opaque store payloads must be bytes.")
 
-        def build(root: Path) -> Mapping[str, object]:
-            _write_bytes(root / "payload.bin", payload)
+        def build(writer: _StagedPayloads) -> Mapping[str, object]:
+            writer.write_bytes("payload.bin", payload)
             return {"node_key": key if node_key is None else node_key}
 
         return self._put(key, "bytes", build, verify_existing=verify_existing)
@@ -1319,11 +1725,10 @@ class ContentStore:
     def load_bytes(self, key: str) -> bytes:
         """Load one opaque byte artifact."""
 
-        metadata = self._verified(key, "bytes")
-        try:
-            return (self._payload_names(metadata) / "payload.bin").read_bytes()
-        except OSError as error:  # verified above; protects a concurrent removal
-            raise StoreCorrupt(f"Stored byte payload {key} disappeared.") from error
+        reader = self._reader(key, self._verified(key, "bytes"))
+        payload = reader.read_bytes("payload.bin")
+        reader.check_unread()
+        return payload
 
     def put_json(
         self,
@@ -1340,8 +1745,8 @@ class ContentStore:
             raise TypeError("JSON store payloads must be mappings.")
         normalized = json.loads(_canonical_json(dict(payload)))
 
-        def build(root: Path) -> Mapping[str, object]:
-            _write_json(root / "payload.json", normalized)
+        def build(writer: _StagedPayloads) -> Mapping[str, object]:
+            writer.write_json("payload.json", normalized)
             return {"node_key": key if node_key is None else node_key}
 
         return self._put(key, kind, build, verify_existing=verify_existing)
@@ -1349,13 +1754,11 @@ class ContentStore:
     def load_json(self, key: str, *, kind: str = "json") -> dict[str, object]:
         """Load a canonical JSON object."""
 
-        metadata = self._verified(key, kind)
-        payload = _load_json_file(
-            self._payload_names(metadata) / "payload.json",
-            label=f"JSON payload {key}",
-        )
+        reader = self._reader(key, self._verified(key, kind))
+        payload = reader.json("payload.json", label=f"JSON payload {key}")
         if not isinstance(payload, dict):
             raise StoreCorrupt(f"Stored JSON payload {key} is not an object.")
+        reader.check_unread()
         return payload
 
 
@@ -1435,8 +1838,8 @@ def _decode_frame_metadata(encoded: object) -> object:
         raise StoreCorrupt("Stored Frame metadata is malformed.") from error
 
 
-def _write_frame(root: Path, frame: Frame) -> None:
-    _write_json(root / "schema.json", _schema_payload(frame.schema))
+def _write_frame(writer: _StagedPayloads, frame: Frame) -> None:
+    writer.write_json("schema.json", _schema_payload(frame.schema))
     table_specs: list[dict[str, object]] = []
     table_rows = [
         *(("entity", entity, frame.table(entity)) for entity in frame.entities),
@@ -1445,18 +1848,18 @@ def _write_frame(root: Path, frame: Frame) -> None:
     for table_index, (role, name, table) in enumerate(table_rows):
         if any(not isinstance(column, str) for column in table.columns):
             raise TypeError(f"Frame table {name!r} must use string column names.")
-        table_root = root / "tables" / f"t{table_index:05d}"
+        table_root = f"tables/t{table_index:05d}/"
         columns: list[dict[str, object]] = []
         for column_index, column in enumerate(table.columns):
             series_spec = _write_series(
-                table_root / "columns" / f"c{column_index:05d}", table[column]
+                writer, f"{table_root}columns/c{column_index:05d}/", table[column]
             )
             columns.append({"name": column, "series": series_spec})
         table_specs.append(
             {
                 "name": name,
                 "role": role,
-                "index": _write_index(table_root / "index", table.index),
+                "index": _write_index(writer, f"{table_root}index/", table.index),
                 "columns_name": _axis_name_payload(table.columns.name),
                 "columns": columns,
             }
@@ -1466,11 +1869,11 @@ def _write_frame(root: Path, frame: Frame) -> None:
     for weight_index, entity in enumerate(frame.weighted_entities):
         weights = frame.weights_for(entity)
         filename = f"weights/w{weight_index:05d}.npy"
-        _write_array(root / filename, weights.values)
+        writer.write_array(filename, weights.values)
         weight_specs.append(
             {"entity": entity, "kind": weights.kind.value, "file": filename}
         )
-    strata_spec = _write_series(root / "strata", frame.strata)
+    strata_spec = _write_series(writer, "strata/", frame.strata)
     mass_log = [
         {
             "entity": record.entity,
@@ -1481,8 +1884,8 @@ def _write_frame(root: Path, frame: Frame) -> None:
         }
         for record in frame.mass_log
     ]
-    _write_json(
-        root / "frame.json",
+    writer.write_json(
+        "frame.json",
         {
             "format": _FRAME_FORMAT,
             "tables": table_specs,
@@ -1494,8 +1897,8 @@ def _write_frame(root: Path, frame: Frame) -> None:
     )
 
 
-def _read_schema(path: _PayloadName) -> EntitySchema:
-    payload = _load_json_file(path / "schema.json", label="frame schema")
+def _read_schema(reader: _RecordedPayloads) -> EntitySchema:
+    payload = reader.json("schema.json", label="frame schema")
     if not isinstance(payload, dict):
         raise StoreCorrupt("Stored frame schema is not an object.")
     groups = payload.get("group_entities")
@@ -1523,13 +1926,13 @@ def _read_schema(path: _PayloadName) -> EntitySchema:
         raise StoreCorrupt("Stored frame schema is invalid.") from error
 
 
-def _read_frame(path: _PayloadName, metadata: Mapping[str, Any]) -> Frame:
+def _read_frame(reader: _RecordedPayloads, metadata: Mapping[str, Any]) -> Frame:
     if metadata.get("frame_format") != _FRAME_FORMAT:
         raise StoreUnavailable(
             f"Stored frame requires unavailable codec {metadata.get('frame_format')!r}."
         )
-    schema = _read_schema(path)
-    manifest = _load_json_file(path / "frame.json", label="frame manifest")
+    schema = _read_schema(reader)
+    manifest = reader.json("frame.json", label="frame manifest")
     if not isinstance(manifest, dict) or manifest.get("format") != _FRAME_FORMAT:
         raise StoreCorrupt("Stored frame manifest is invalid.")
     raw_tables = manifest.get("tables")
@@ -1571,8 +1974,10 @@ def _read_frame(path: _PayloadName, metadata: Mapping[str, Any]) -> Frame:
             or name in tables
         ):
             raise StoreCorrupt("Stored frame table metadata is malformed.")
-        table_root = path / "tables" / f"t{table_index:05d}"
-        index = _read_index(table_root / "index", index_spec, label=f"{name}.index")
+        table_root = f"tables/t{table_index:05d}/"
+        index = _read_index(
+            reader, f"{table_root}index/", index_spec, label=f"{name}.index"
+        )
         columns: dict[str, pd.Series] = {}
         for column_index, raw_column in enumerate(raw_columns):
             if not isinstance(raw_column, dict):
@@ -1586,7 +1991,8 @@ def _read_frame(path: _PayloadName, metadata: Mapping[str, Any]) -> Frame:
             ):
                 raise StoreCorrupt("Stored frame column metadata is malformed.")
             series = _read_series(
-                table_root / "columns" / f"c{column_index:05d}",
+                reader,
+                f"{table_root}columns/c{column_index:05d}/",
                 series_spec,
                 label=f"{name}.{column}",
             )
@@ -1629,9 +2035,7 @@ def _read_frame(path: _PayloadName, metadata: Mapping[str, Any]) -> Frame:
             raise StoreCorrupt(
                 f"Stored frame has unknown weight kind {kind_value!r}."
             ) from error
-        values = _load_array(
-            path / _safe_payload_name(filename), label=f"{entity} weights"
-        )
+        values = reader.array(_safe_payload_name(filename), label=f"{entity} weights")
         if values.ndim != 1 or values.dtype != np.dtype(np.float64):
             raise StoreCorrupt(
                 f"Stored weights for {entity!r} are not float64 vectors."
@@ -1641,7 +2045,7 @@ def _read_frame(path: _PayloadName, metadata: Mapping[str, Any]) -> Frame:
         except (TypeError, ValueError) as error:
             raise StoreCorrupt(f"Stored weights for {entity!r} are invalid.") from error
 
-    strata = _read_series(path / "strata", strata_spec, label="strata")
+    strata = _read_series(reader, "strata/", strata_spec, label="strata")
     person_index = tables[schema.person_entity].index
     if len(strata) != len(person_index):
         raise StoreCorrupt("Stored frame strata do not align to persons.")
@@ -1676,6 +2080,7 @@ def _read_frame(path: _PayloadName, metadata: Mapping[str, Any]) -> Frame:
             )
         except (KeyError, TypeError, ValueError) as error:
             raise StoreCorrupt("Stored frame mass record is malformed.") from error
+    reader.check_unread()
     try:
         return Frame(
             tables,

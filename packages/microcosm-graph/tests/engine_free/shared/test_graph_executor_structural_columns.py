@@ -7,8 +7,9 @@ first one, so a write held a second frame and one id array per column. It now
 copies each column only when it writes it, copies each entity's ids once, and
 lets each copy go before the next. A cache hit on a structural node used to
 load every stored column and hold them all while it loaded the frame, though
-it returns only the frame. It now checks each column and lets it go. These
-tests pin that nothing written or returned moves:
+it returns only the frame. It now checks each column object's files by
+their SHA-256, without decoding the column. These tests pin that nothing
+written or returned moves:
 
 - every store object, key and bytes, and every node's artifacts, in order,
   equal those written from ``_reference_version_series`` below, the old
@@ -23,9 +24,9 @@ tests pin that nothing written or returned moves:
 - each column copy is gone before the next is made, each entity's columns
   share one id index, and the write's traced peak is a small part of the
   reference's;
-- a structural hit still loads every column, in the record's order, and
-  refuses a damaged or repeated one, but it holds none of them, so its traced
-  peak is its frame load's.
+- a structural hit still checks every column, in the record's order, and
+  refuses a damaged or repeated one, but it decodes none of them, so its
+  traced peak is its frame load's.
 
 Synthetic frames only: no data file, no country package, no engine.
 """
@@ -743,50 +744,49 @@ def test_a_structural_write_holds_one_column_at_a_time_not_a_second_frame(
 # --------------------------------------------------------------------------
 
 
-def test_a_structural_hit_loads_every_column_in_order_and_keeps_none(
+def test_a_structural_hit_checks_every_column_in_order_and_decodes_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Weak references to every column a structural hit loads.
+    """The hit checks each column object, and decodes none of them.
 
-    The hit loads each column its record lists, in the record's order, and
-    then the frame. It holds no column once it loads the next one, or the
-    frame, and it returns only the frame and the record's artifacts.
+    It checks each column its record lists, in the record's order, with
+    ``store.metadata``, which reads each of the object's files once to compare
+    its SHA-256, and then loads the frame. It never calls ``load_column``, so
+    it holds no column beside the frame, and it returns only the frame and
+    the record's artifacts.
     """
 
     frame = _every_dtype_frame()
     store = ContentStore(tmp_path / "store")
     artifacts, record = _write(store, frame)
-    loads: list[str] = []
-    loaded: list[weakref.ref[pd.Series]] = []
-    alive: list[int] = []
-    load_column = store.load_column
+    calls: list[tuple[str, str, str | None]] = []
+    metadata = store.metadata
     load_frame = store.load_frame
 
-    def watched_column(key: str) -> pd.Series:
-        alive.append(sum(earlier() is not None for earlier in loaded))
-        loads.append(key)
-        series = load_column(key)
-        loaded.append(weakref.ref(series))
-        return series
+    def watched_metadata(key: str, *, kind: str | None = None) -> Mapping[str, object]:
+        calls.append(("metadata", key, kind))
+        return metadata(key, kind=kind)
+
+    def refused_column(key: str, **_options: object) -> pd.Series:
+        raise AssertionError(f"a structural hit decoded column {key}")
 
     def watched_frame(key: str) -> Frame:
-        alive.append(sum(earlier() is not None for earlier in loaded))
-        loads.append(key)
+        calls.append(("load_frame", key, None))
         return load_frame(key)
 
-    monkeypatch.setattr(store, "load_column", watched_column)
+    monkeypatch.setattr(store, "metadata", watched_metadata)
+    monkeypatch.setattr(store, "load_column", refused_column)
     monkeypatch.setattr(store, "load_frame", watched_frame)
-    with _without_collection():
-        result, hit_artifacts = graph_executor._load_cached_result(
-            store, _create_node(frame), None, record
-        )
-        dead = [earlier() is None for earlier in loaded]
+    result, hit_artifacts = graph_executor._load_cached_result(
+        store, _create_node(frame), None, record
+    )
 
     entries = _column_entries(record)
-    assert loads == [*(entry["key"] for entry in entries), record["frame_key"]]
-    assert len(loaded) == len(_all_coordinates(frame))
-    assert alive == [0] * len(loads)
-    assert all(dead)
+    assert calls == [
+        *(("metadata", entry["key"], "column") for entry in entries),
+        ("load_frame", record["frame_key"], None),
+    ]
+    assert len(entries) == len(_all_coordinates(frame))
     assert dict(result.columns) == {}
     assert list(hit_artifacts.items()) == list(artifacts.items())
     assert result.frame is not None

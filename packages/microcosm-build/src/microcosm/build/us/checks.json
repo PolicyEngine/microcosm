@@ -376,6 +376,21 @@
       "name": "national_release.final"
     },
     {
+      "name": "local.donor_aged_ssi"
+    },
+    {
+      "name": "local.donor_miscellaneous_loss"
+    },
+    {
+      "name": "local.donor_tip_returns"
+    },
+    {
+      "name": "local.donor_sparse_selection"
+    },
+    {
+      "name": "local.donor_social_security"
+    },
+    {
       "name": "local.hours_materialize"
     },
     {
@@ -467,6 +482,12 @@
     },
     {
       "name": "local.reviewed_fill_consumers_package"
+    },
+    {
+      "name": "source_enrichment.candidate"
+    },
+    {
+      "name": "source_enrichment.certified"
     },
     {
       "name": "national_promotion.provenance",
@@ -3003,6 +3024,54 @@
       "notes": "US national certification (tools/build_us_fiscal_refresh_release.py, _certify_us_build): no count-calibrated take-up column ships at the engine default on the export frame. The certified tier refuses a failure; the evidence tier records it among the build's failures, each with an owner."
     },
     {
+      "id": "us_local_donor_aged_ssi",
+      "check": "us_donor_aged_ssi_band",
+      "stage": "local.donor_aged_ssi",
+      "criticality": "diagnostic",
+      "parameters": {
+        "us_ssi_take_up_band_delivery_relative_tolerance": 0.05
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the donor's weighted SSI recipients aged 65 and over, from its manifests' ssi_take_up_delivery gate, against SSA's count, at materialize. Measures ssi_aged_band_collapse_inherited (microcosm#507): the register keeps it unless the check passes. The SSI take-up delivery tolerance reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both dropped it. Report-only: materialize never stops on it."
+    },
+    {
+      "id": "us_local_donor_miscellaneous_loss",
+      "check": "us_donor_miscellaneous_loss_returns",
+      "stage": "local.donor_miscellaneous_loss",
+      "criticality": "diagnostic",
+      "parameters": {
+        "loss_return_ratio_ceiling": 1.25
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the donor's weighted tax units whose miscellaneous_income nets a loss against SOI's Table 1.4 loss returns in the feed, at materialize. Measures miscellaneous_income_loss_side_donor_defect (microcosm#393): the register keeps it unless the check passes. The ceiling reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both kept it (5.0 and 4.5 times). Report-only: materialize never stops on it."
+    },
+    {
+      "id": "us_local_donor_tip_returns",
+      "check": "us_donor_tip_return_count",
+      "stage": "local.donor_tip_returns",
+      "criticality": "diagnostic",
+      "parameters": {
+        "relative_shortfall_tolerance": 0.25
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): the donor's weighted tax units with tip_income against SOI's Form W-2 Box 7 returns in the feed, at materialize. Measures tips_return_count_carrier_deficit_inherited: the register keeps it unless the check passes. The tolerance reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both kept it (-77.2% and -72.1%). Report-only: materialize never stops on it."
+    },
+    {
+      "id": "us_local_donor_sparse_selection",
+      "check": "us_donor_dense_selection",
+      "stage": "local.donor_sparse_selection",
+      "criticality": "diagnostic",
+      "parameters": {},
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): whether the donor's manifests record a sparse default dataset, at materialize. Measures donor_sparse_selection_training_set: the register keeps it unless the donor is dense. Reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both dropped it for a dense donor. Report-only: materialize never stops on it."
+    },
+    {
+      "id": "us_local_donor_social_security",
+      "check": "us_donor_social_security_erasure",
+      "stage": "local.donor_social_security",
+      "criticality": "diagnostic",
+      "parameters": {
+        "aged_receipt_share_floor": 0.779
+      },
+      "notes": "US ACS local release (tools/build_us_acs_local_release.py): whether the donor keeps its CPS reporters' Social Security, at materialize: the per-record check of tools/check_us_donor_social_security.py (microcosm#2111) where the H5 marks its PUF-support rows; otherwise the weighted share of people aged 65 and over receiving it must reach the floor, the CPS-reported share on the erasing default's PUF-support records, and no CPS reporter may have lost every component (microcosm#2420's review). Measures social_security_cps_reporters_erased_inherited (microcosm#1178): the register keeps it unless the check passes. Reproduces the reviews of the nationals built at 12693b9db (30 Nov 2026) and 36d85b031 (17 Dec 2026, microcosm#2164), which both dropped it: both H5s mark their PUF-support rows and pass the per-record check (12693b9db's published files, read on 29 Dec 2026: none of 148,109 CPS reporters erased). Report-only: materialize never stops on it."
+    },
+    {
       "id": "us_local_hours_materialize",
       "check": "us_local_hours_staging",
       "stage": "local.hours_materialize",
@@ -3378,6 +3447,78 @@
       "criticality": "release_blocking",
       "parameters": {},
       "notes": "US ACS local release (tools/build_us_acs_local_release.py): the reviewed fills against the packaged register. Package re-grades the bytes it packages and raises at once."
+    },
+    {
+      "id": "us_source_enrichment_release_layout",
+      "check": "us_source_enrichment_release_layout",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools (tools/build_us_spm_role_enrichment.py and tools/build_us_receipt_enrichment_release.py), on the pending candidate: the release and build manifests and source_enrichment.json read, declare release_type source_enrichment and schema 1, name a new US 2024 build, declare the operation's dataset file outside the release folder, and list every inherited and added artifact with its repository, role and bytes; the national default is the one native H5 (microcosm.data.source_enrichment.check_release_layout)."
+    },
+    {
+      "id": "us_source_enrichment_parent_pins",
+      "check": "us_source_enrichment_parent_pins",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the pending candidate: the parent reference and every inherited file's bytes match the lineage's pinned parent, and the inherited calibration diagnostics keep schema 5 (check_parent_pins)."
+    },
+    {
+      "id": "us_source_enrichment_added_columns",
+      "check": "us_source_enrichment_added_columns",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the pending candidate: source_enrichment.json declares exactly the columns its operation adds, the three reported-receipt bool inputs or the native SPM role (check_added_columns)."
+    },
+    {
+      "id": "us_source_enrichment_preservation",
+      "check": "us_source_enrichment_preservation",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the pending candidate: the parent H5 is the pinned parent, the candidate H5 is a new file with the report's SHA-256, an exhaustive comparison of the two equals the report's preservation record, and the build manifest names the new H5 and inherits the parent's calibration (check_preservation)."
+    },
+    {
+      "id": "us_source_enrichment_receipt_qualification",
+      "check": "us_source_enrichment_receipt_qualification",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "receipt_operation",
+        "otherwise": "a native SPM role enrichment has no qualification receipt"
+      },
+      "notes": "tools/build_us_receipt_enrichment_release.py, on the pending candidate: the qualification receipt binds this release, its parent and its H5, and its per-column totals are recounted from the candidate (check_receipt_qualification)."
+    },
+    {
+      "id": "us_source_enrichment_spm_role_evidence",
+      "check": "us_source_enrichment_spm_role_evidence",
+      "stage": "source_enrichment.candidate",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "applies_when": {
+        "condition": "spm_role_operation",
+        "otherwise": "a reported-receipt enrichment has no SPM role source evidence"
+      },
+      "notes": "tools/build_us_spm_role_enrichment.py, on the pending candidate: the report binds the reviewed Census-derived person table and its provenance, which reconcile with each other and with the candidate H5's persons (check_spm_role_evidence)."
+    },
+    {
+      "id": "us_source_enrichment_compatibility",
+      "check": "us_source_enrichment_compatibility",
+      "stage": "source_enrichment.certified",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the certified folder: compatibility passed, the compatibility receipt is delivered, and the native loader qualification run again with the candidate wheels agrees with it (check_compatibility_status)."
+    },
+    {
+      "id": "us_source_enrichment_producer_identity",
+      "check": "us_source_enrichment_producer_identity",
+      "stage": "source_enrichment.certified",
+      "criticality": "release_blocking",
+      "parameters": {},
+      "notes": "Source-enrichment tools, on the certified folder: the build's producer commit and source files (and, for a reported-receipt enrichment, the qualification receipt's) are authenticated against this checkout (check_producer_identity)."
     },
     {
       "id": "us_national_build_commit_on_main",

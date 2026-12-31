@@ -157,8 +157,9 @@ A US national build and its certification are two steps (microcosm#1585 item
     worker count, per-worker memory cap and replacement interval. A worker
     holds one household slice at a time, read from a file in the post-export
     batch directory, never the whole build, and scores the targets of at most
-    one JCT tax-expenditure reform at a time, so it builds at most one
-    reformed tax-benefit system, as a post-export reform unit does. Workers
+    one JCT tax-expenditure reform at a time, in a branch of the slice's
+    simulation (before microcosm#2429 each reform built a reformed
+    tax-benefit system, so this kept a worker to one). Workers
     are handed certification's policyengine-us lock check, and certification
     releases each build's frame once its slice files are written. A unit
     over the cap runs once more in a new worker, then stops certification.
@@ -753,15 +754,17 @@ six-role receipt and does not change until a real build re-cuts it.
 
 ## Target compilation in the worker pool
 
-The release build compiles its targets with one base pass of policyengine-us
-over the staged frame's household batches, which computes one household
-column per target, and one pass per JCT tax-expenditure reform the reform
-cache does not hold, which computes household `income_tax` with the reform's
-variable set to zero (11 reforms, so 12 passes). The build, and its export
-audit (`--audit-export-targets`), run these passes in the shared worker pool
-(`microcosm.build.worker_pool`, tracker task 2.3 · 1) when the machine has
-room; every other caller of `_materialize_target_frame_and_rows` runs them
-in its own process, as before.
+The release build compiles its targets with one policyengine-us simulation
+per household batch of the staged frame (`_batch_target_columns`). The
+simulation computes one household column per target; then, for each JCT
+tax-expenditure reform the reform cache does not hold (11 in a national
+build), a temporary branch of it with the reform's variable set to zero
+computes household `income_tax` (`_jct_branch_income_tax`, microcosm#2429).
+The build, and its export audit (`--audit-export-targets`), run the batches
+in the shared worker pool (`microcosm.build.worker_pool`, tracker task
+2.3 · 1) when the machine has room; every other caller of
+`_materialize_target_frame_and_rows` runs them in its own process, as
+before.
 
 - The build process writes each household batch once to its own file, with
   the SHA-256 of its bytes (`microcosm.build.us_runtime.household_batch_files`,
@@ -770,27 +773,24 @@ in its own process, as before.
   directory when compilation ends or raises, or when the interpreter exits.
   The next compilation in the same `--out` removes a directory that an
   attempt that was killed left there, and nothing else.
-- The units are each base batch, then each run of 8 consecutive batches of
-  one reform (`target_compilation_units` in
-  `microcosm.build.us_runtime.target_compilation_pool`). A worker reads each
+- A unit is one batch, with every reform the cache does not hold
+  (`target_compilation_units` in
+  `microcosm.build.us_runtime.target_compilation_pool`). A worker reads the
   batch from its file and runs the serial loop's own per-batch code on it.
-  It builds policyengine-us's baseline system once, and keeps the rules of
-  the last reform it built until it gets a unit of another reform. It checks
-  a reform's behavioral-response parameters where it builds the reform's
-  rules, as the serial pass does.
+  It builds policyengine-us's current-law system once, and no reform system:
+  each reform's branch shares the batch simulation's.
 - The build process takes each unit's values in unit order, as the serial
-  loop does: it adds a base unit's household columns to the target rows,
+  loop does: it adds the unit's household columns to the target rows,
   keeping only the base `income_tax` for every household (tracker task
-  2.4 · 4), and places a reform unit's `income_tax` at its households'
-  positions. It writes a reform's values to the reform cache when the
-  reform's last unit is placed. Reform values the
-  cache holds run no unit. A unit that fails on every attempt stops the pool
-  at once, so a reform whose last units finished but were not yet placed is
-  not written to the cache, where the serial loop would have written every
-  reform before the failing one; the next attempt compiles it again. The
-  target frame, the target rows, the registry and the
+  2.4 · 4), and places each reform's `income_tax` at the batch's households'
+  positions. Once every unit is placed it writes each reform's values to the
+  reform cache, as the serial loop does once its last batch is done, so a
+  compilation stopped before then writes no reform to the cache, and the
+  next attempt compiles every one again. Reform values the cache holds make
+  no branch. The target frame, the target rows, the registry and the
   compilation record are byte-identical to the serial loop's, apart from the
-  record's `target_compilation_workers` block.
+  record's `target_compilation_workers` block, whose `units` is
+  `{"batches": n}`.
 - An exception in a unit is returned to the build process with the unit's
   result. The build process raises the first one in unit order with the
   serial loop's exception class and message, chained to the worker's
@@ -827,14 +827,15 @@ in its own process, as before.
     32 GiB machine runs 1 worker: compilation starts with about 11.9 GiB
     taken by the build process and the columns and rows above, which leaves
     12.1 GiB of the 24 GiB budget.
-    A base unit's result is targets × the batch's households × 8 bytes,
-    about 98 MB for 6,102 targets at 2,000 households, so at most 10 units
-    run or wait with a result at once at that batch size (4 at 5,000), and
-    no more workers start than that. The build process frees each unit's
-    result before it asks the pool for the next, so the results it holds
-    are only those waiting. A batch whose one result is over 1 GiB (above
-    about 22,000 households at 6,102 targets) still runs one unit at a time,
-    and that result is held beyond the 1 GiB. With no room for one worker,
+    A unit's result is (targets + requested JCT reforms) × the batch's
+    households × 8 bytes, about 98 MB for 6,102 targets and 11 reforms at
+    2,000 households, so at most 10 units run or wait with a result at once
+    at that batch size (4 at 5,000), and no more workers start than that.
+    The build process frees each unit's result before it asks the pool for
+    the next, so the results it holds are only those waiting. A batch whose
+    one result is over 1 GiB (above about 22,000 households at 6,102 targets
+    and 11 reforms) still runs one unit at a time, and that result is held
+    beyond the 1 GiB. With no room for one worker,
     or a footprint that cannot be read, compilation runs in the build
     process, as before, and the build prints why.
   - A positive whole number: up to that many workers, whatever the planner
@@ -1343,14 +1344,27 @@ stops certification.
     workers than fit, never more; Anthony kept that figure on 8 December
     2026, and the printed plan and a refusal say what it covers. Reporting
     the process's peak while the workers run is microcosm#1968.
-- Each batch engine keeps policyengine-us's projection of the release year to
-  its last CPI-U year (2035), because the plans request keys in later years
-  (reform validation reaches past 2025). The build's own simulations hold
-  `PERIOD` alone instead: the six in-build sites (target frame, JCT reforms,
-  ACA source inputs, Medicaid, SNAP and December SSI) ask
-  `_dataset_from_frame(..., period_only=True)`. By default it keeps the
-  projection, so a new caller that reads a later year gets the engine's own
-  projected inputs.
+- Each batch engine's dataset holds the release year through the last year
+  its pass's keys read (`_score_post_export_batches` passes it as
+  `through_year`), at most 2027 in today's plans. Reform validation and the
+  reform-coverage check read up to 2027. The holdouts and demographics read
+  2024 alone, but the merged baseline pass scores their keys with the other
+  consumers', so its datasets run through 2027; their own baseline passes
+  (after the merged pass fails, or for a consumer opened again) hold 2024
+  alone.
+  policyengine-us builds each later year from the year before, so while a
+  pass's last year is no later than policyengine-us's last CPI-U year (2036
+  in policyengine-us 2.180.7), each year kept holds the same inputs as that
+  year of the projection to the last CPI-U year. The scored values are the
+  same as long as no formula a pass computes reads a year after its last key
+  year: `test_forward_reads_match_the_reviewed_engine_sources` lists the
+  policyengine-us formulas that read a later period, and the engine test
+  compares the scored bytes with the projection's. The
+  build's own simulations hold `PERIOD` alone: the five in-build sites
+  (target frame, whose batch simulations' branches score the JCT reforms, ACA
+  source inputs, Medicaid, SNAP and December SSI) ask
+  `_dataset_from_frame(..., through_year=PERIOD)`. `through_year` has no
+  default, so every caller names the last year it reads.
 - Each reform builds one tax-benefit system and scores its measures batch by
   batch: one pass per measure, or one pass for the measures a stage asks for
   together (`prefetch`). Reform validation asks the pre-OBBBA state (every
@@ -1381,12 +1395,31 @@ known violations at run time:
   those responses score 0. A whole-file engine also scores 0 at the engine's
   zero default elasticities.
 
-Target compilation's JCT tax-expenditure reform batches
-(`_reform_household_income_tax`) also give each batch engine the reform's
-system alone, built once per reform; unlike the scorer's, they pass no `spm=`
-selection. They refuse the same two things: a reform system that moves the
-behavioral-response parameters, before its first batch engine, and a batch
-engine that computed a baseline-branch reader, at every batch count.
+Target compilation's JCT tax-expenditure reforms (`_jct_branch_income_tax`,
+microcosm#2429) build no reform system: each is a temporary branch of the
+batch's current-law simulation, made after the batch's base target columns,
+with `set_input` of zeros for the reform's variable. The branch keeps the
+values the simulation stored before it first stored that variable, or first
+read its default, and calculates the others again, so it scores what a new
+simulation given a reform that replaces the variable's formula with zero
+scores; the function's
+docstring gives the reasons, read from policyengine-core 3.43.0 and
+policyengine-us 2.180.7. The branch shares current law's
+behavioral-response parameters, and has no `baseline`. It refuses, at every
+batch count, a baseline-branch reader it calculated itself; one the batch
+simulation calculated before the branch, and the branch kept, is current
+law's, as a `baseline` gives it. In the engine tests the branch keeps none:
+calculating the Medicaid relative cost index stores `salt_deduction` first,
+so a branch for the SALT reform drops the index the batch simulation held,
+and is refused when it calculates the index again. The batch refuses to branch for a reform
+whose variable the simulation has not calculated, because policyengine-us
+2.180.7's IRA formulas count a value set on a branch as supplied: they agree
+with the reform only when the simulation calculated
+`traditional_ira_contributions` first. The base columns calculate household
+`income_tax`, which calculates every reform's variable, so a build never
+meets that refusal; the engine tests compare each shipped reform with a
+simulation given the zero-formula reform, byte for byte, on a fixture with a
+dependent's IRA deduction.
 
 Tests pin the watched lists against the installed engine's formula sources,
 exercise each guard on a real engine, and compare the shipped baseline plans
