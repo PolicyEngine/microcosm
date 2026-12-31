@@ -79,6 +79,33 @@ def _object_bytes(path: Path) -> dict[str, bytes]:
     }
 
 
+def test_a_column_whose_ids_are_strings_of_object_dtype_loads_with_string_inference(
+    tmp_path: Path,
+) -> None:
+    """A column whose ids are strings of dtype ``object`` loads as it was put.
+
+    String inference is on, as it is by default in pandas 3, where a Series
+    built from an object index's strings takes the ``str`` dtype unless it is
+    given the index's own. The store records the index's dtype as ``object``,
+    so it must write the ids as an object column, or ``load_column`` refuses
+    the column it stored.
+    """
+
+    store = ContentStore(tmp_path / "store")
+    ids = pd.Index(["p0", "p1", "é中😀"], dtype=object, name="person_id")
+    series = pd.Series([1.5, 2.5, 3.5], index=ids)
+    with pd.option_context("future.infer_string", True):
+        store.put_column(_key("b"), series, declared_dtype="float64")
+        stored_ids = store.metadata(_key("b"))["ids"]
+        assert stored_ids["dtype"] == "object"
+        assert stored_ids["series"]["encoding"] == "object-scalars-v1"
+
+        loaded = store.load_column(_key("b"), declared_dtype="float64", entity_ids=ids)
+
+    assert loaded.index.identical(ids)
+    pd.testing.assert_series_equal(loaded, series, check_exact=True)
+
+
 def test_column_round_trip_preserves_exact_dtype_masks_and_signed_zero(
     tmp_path: Path,
 ) -> None:
