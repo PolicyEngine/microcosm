@@ -27,6 +27,7 @@ from microcosm.build.us_runtime.source_enrichment_publication import (
 )
 from microcosm.data import source_enrichment
 from test_support.microcosm_build.emitter import FakeEmitterClient
+from test_support.microcosm_build.multi_repository_hub import MultiRepositoryHub
 from test_support.microcosm_build.us_receipt_enrichment_release import (
     _WHEELS,
     _build,
@@ -219,6 +220,7 @@ def test_the_run_conditions_come_from_the_operation(operation, conditions) -> No
 @pytest.mark.report_rules
 def test_a_certified_enrichment_passes_the_real_verification_and_upload_contract(
     lineage,  # noqa: F811
+    tmp_path,
     monkeypatch,
 ) -> None:
     """``finish_enrichment`` records its part's digest in the build manifest
@@ -227,7 +229,7 @@ def test_a_certified_enrichment_passes_the_real_verification_and_upload_contract
 
     Only the calls that leave the machine are faked: the native loader's
     probe and producer check (which need wheels and a published checkout),
-    the repository's file list, and the emitter that takes the build.
+    the repository's files, and the emitter that takes the build.
     """
 
     from microcosm.build import release_publication
@@ -256,6 +258,8 @@ def test_a_certified_enrichment_passes_the_real_verification_and_upload_contract
     for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
         monkeypatch.delenv(name, raising=False)
     emitter = FakeEmitterClient()
+    hub = MultiRepositoryHub(tmp_path / "hub")
+    monkeypatch.setattr(release_publication, "_hub_api", lambda: hub)
     monkeypatch.setattr(release_publication, "_repository_files", lambda _repo: [])
     monkeypatch.setattr(release_publication, "_start_release_emitter", lambda: emitter)
     _build(lineage)

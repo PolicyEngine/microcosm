@@ -51,7 +51,7 @@ from test_support.microcosm_build.verification_folders import (
     verifying_checkout,
     write_build_folder,
 )
-from test_support.microcosm_data.hub_errors import hub_unreachable
+from test_support.microcosm_data.hub_errors import hub_unreachable, repository_missing
 from test_support.microcosm_data.release_certification import (
     write_us_release_certification,
 )
@@ -1263,9 +1263,10 @@ def test_a_be_current_build_from_the_earlier_builder_is_evidence_absent(
 @pytest.mark.parametrize(
     ("problem", "expected"),
     [
-        ("no_repository_record", "names no current build"),
+        ("no_repository_record", "holds no releases.json"),
         ("no_current_build", "names no current build"),
-        ("record_unreadable", "releases.json"),
+        ("record_unreadable", "releases.json of microcosm-be-2026-national could not"),
+        ("no_repository", "releases.json of microcosm-be-2026-national could not"),
         ("missing_file", "calibration_diagnostics.json"),
     ],
 )
@@ -1281,6 +1282,10 @@ def test_a_be_build_with_no_readable_current_build_is_evidence_absent(
             (repository, "releases.json")
         ]
         folder.hub.fail["releases.json"] = hub_unreachable(repository, "releases.json")
+    elif problem == "no_repository":
+        folder.hub.fail["releases.json"] = repository_missing(
+            repository, "releases.json"
+        )
     elif problem == "missing_file":
         folder.hub.remove(
             repository,

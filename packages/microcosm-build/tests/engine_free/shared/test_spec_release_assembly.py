@@ -611,7 +611,10 @@ def test_the_build_part_holds_what_the_check_node_stored(tmp_path: Path) -> None
         ("not in the index", EVIDENCE_INDEX),
         ("changed after the build", "SHA-256"),
         ("a failed blocking entry", "calibration_per_family_fit"),
-        ("another run's settings", "build.end"),
+        (
+            "another run's settings",
+            "can't be used: the build.end step.*another run release_candidate",
+        ),
     ],
 )
 def test_assembly_refuses_a_build_whose_stored_checks_it_cannot_take(
