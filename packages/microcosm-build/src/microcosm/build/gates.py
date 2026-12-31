@@ -1094,7 +1094,8 @@ def exported_nonzero_gate(
     )
 
 
-def _observed_column_values(values: Iterable[object]) -> np.ndarray:
+def unobserved_mask(values: Iterable[object]) -> np.ndarray:
+    """Mark nulls and non-finite floats, including those in object columns."""
     arr = np.asarray(values)
     if isinstance(values, pd.Series):
         missing = values.isna().to_numpy(dtype=bool)
@@ -1109,15 +1110,19 @@ def _observed_column_values(values: Iterable[object]) -> np.ndarray:
         arr = arr.reshape(-1)
         missing = missing.reshape(-1)
     if arr.dtype.kind == "f":
-        return arr[~missing & np.isfinite(arr)]
+        return missing | ~np.isfinite(arr)
     if arr.dtype.kind in {"b", "i", "u", "S", "U"}:
-        return arr[~missing]
-    observed = []
-    for value in arr[~missing].astype(object):
+        return missing
+    for index, value in enumerate(arr):
         if isinstance(value, (float, np.floating)) and not np.isfinite(float(value)):
-            continue
-        observed.append(value)
-    return np.asarray(observed, dtype=object)
+            missing[index] = True
+    return missing
+
+
+def _observed_column_values(values: Iterable[object]) -> np.ndarray:
+    arr = np.asarray(values).reshape(-1)
+    observed = arr[~unobserved_mask(values)]
+    return observed if arr.dtype.kind in "fbiuSU" else observed.astype(object)
 
 
 def _json_scalar(value: object) -> object:

@@ -27650,8 +27650,10 @@ def test_blank_scaling_repairs(small_frame, capsys):
     builder = _load_builder_module()
     roles = builder.US_SOCIAL_SECURITY_COMPONENT_TARGET_ROLES
     gains = "non_sch_d_capital_gains"
-    for column in [*roles.values(), gains]:
-        small_frame.table("person")[column] = [1.0, 0.0, np.nan, 0.0]
+    small_frame = small_frame.with_columns(
+        "person",
+        **{column: [1.0, 0.0, np.nan, 0.0] for column in [*roles.values(), gains]},
+    )
     specs = [
         SimpleNamespace(value=2000, metadata={"target_role": role}) for role in roles
     ]

@@ -2449,3 +2449,25 @@ def test_clearing_the_installed_parameter_cache_frees_the_cached_system(
     finally:
         # No stand-in system stays cached for a later test.
         cached.cache_clear()
+
+
+@pytest.mark.parametrize("last", [np.nan, 1.0])
+def test_blank_required_without_default(small_frame, last):
+    person = small_frame.table("person")
+    person["stock_assets"] = [np.nan, np.nan, np.nan, last]
+    person["employment_income"] = [1.0, 0.0, 0.0, np.nan]
+    gate = coverage_module.us_release_input_coverage_gate(
+        small_frame.replace_tables(person=person),
+        _StubEngine({"employment_income": 0.0}),
+        manifest=_CONTRACT,
+    )
+    assert gate.passed == bool(np.isfinite(last))
+    blanks = gate.details["required_blanks"]
+    assert blanks["employment_income"]["blank_weight_share"] == 2000 / 6000
+    assert blanks["stock_assets"] == {
+        "column": "stock_assets",
+        "table": "person",
+        "blank_records": 4 if np.isnan(last) else 3,
+        "blank_weight": 6000 if np.isnan(last) else 4000,
+        "blank_weight_share": 1 if np.isnan(last) else 4000 / 6000,
+    }

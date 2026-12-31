@@ -3,3 +3,4 @@
 - US return counts reject non-finite amounts before classifying tax returns.
 - US Social Security and capital gain distribution repairs report blanks before scaling.
 - Input comparisons show blank counts and weights for each frame alongside unchanged totals.
+- US coverage reports weighted blank shares and rejects wholly blank required columns even without a model default.

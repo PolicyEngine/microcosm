@@ -687,9 +687,9 @@ def test_blank_mass_on_both_sides(small_frame):
 
     person = small_frame.table("person")
     person["income"] = [1.0, float("nan"), 0.0, 0.0]
-    reference = input_mass_totals(small_frame)
+    reference = input_mass_totals(small_frame.replace_tables(person=person))
     person["income"] = [1.0, 0.0, float("nan"), 0.0]
-    candidate = input_mass_totals(small_frame)
+    candidate = input_mass_totals(small_frame.replace_tables(person=person))
     assert candidate == reference == {"income": 1000.0000}
     for gate in (
         input_mass_parity_gate(candidate, reference),

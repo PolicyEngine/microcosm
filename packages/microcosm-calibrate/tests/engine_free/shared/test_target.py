@@ -104,7 +104,7 @@ def test_period_defaults_and_is_carried(landmine_frame) -> None:
 
 def test_blank_filter_membership(feasible_frame):
     frame, _ = feasible_frame(n=3)
-    frame.table("household")["is_renter"] = [np.nan, 0, np.nan]
+    frame = frame.with_columns("household", is_renter=[np.nan, 0, np.nan])
     target = Target(
         name="renters",
         entity="household",

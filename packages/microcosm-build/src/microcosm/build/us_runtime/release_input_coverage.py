@@ -61,14 +61,19 @@ import functools
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from importlib.resources import files
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from microcosm.build.gates import GateResult, input_column_coverage_gate
+from microcosm.build.gates import (
+    GateResult,
+    input_column_coverage_gate,
+    unobserved_mask,
+)
+from microcosm.build.input_mass import blank_summary
 from microcosm.build.us_runtime.capital_gain_details import (
     US_CAPITAL_GAIN_DETAILS_OUTPUT_COLUMNS,
 )
@@ -1272,7 +1277,23 @@ def us_release_input_coverage_gate(
     reviewed = manifest.reviewed_exclusions
     present_values = _coverage_present_values(frame, required | set(reviewed))
     degenerate, no_observed = _degenerate_columns(present_values, engine)
-    return input_column_coverage_gate(
+    tables = {}
+    for entity in frame.entities:
+        for column in frame.table(entity).columns:
+            tables.setdefault(column, entity)
+    tables["household_weight"] = "household"
+    weights = {}
+    blanks = {}
+    for column in sorted(required & present_values.keys()):
+        entity = tables[column]
+        if entity not in weights:
+            weights[entity] = frame.resolve_weights(entity).values
+        missing = unobserved_mask(present_values[column])
+        blanks[column] = blank_summary(entity, column, missing, weights[entity])
+        if missing.all():
+            degenerate.add(column)
+            no_observed.add(column)
+    gate = input_column_coverage_gate(
         present_values.keys(),
         required_columns=required,
         degenerate_columns=degenerate,
@@ -1280,6 +1301,7 @@ def us_release_input_coverage_gate(
         reviewed_exclusions=reviewed,
         name="us_release_input_coverage",
     )
+    return replace(gate, details={**gate.details, "required_blanks": blanks})
 
 
 def _coverage_engine() -> Any | None:
