@@ -3751,3 +3751,52 @@ def test_family_links_staging_flag_and_summary() -> None:
         frame=result.frame, provenance={"loader": {"family_links": counts}}
     )
     assert builder._family_links_summary(enabled, linked) == {"enabled": True, **counts}
+
+
+@pytest.mark.parametrize("student", [False, True])
+@pytest.mark.parametrize("children", [False, True])
+@pytest.mark.parametrize("links", [False, True])
+def test_main_forwards_family_switches(tmp_path, monkeypatch, student, children, links):
+    from unittest.mock import Mock
+
+    builder = _load_builder_module()
+    for name in (
+        "_engine_versions",
+        "_sha256",
+        "_require_immigration_donor",
+        "_require_income_donor",
+        "_require_snap_asset_donor",
+        "_require_ssi_disability_donor",
+        "_require_donor_work_experience",
+        "_require_dense_donor_coverage_by_call",
+        "_qualify_esi_premium_donor",
+        "load_us_puma_ladder",
+        "_drop_acs_group_quarters_children",
+    ):
+        monkeypatch.setattr(builder, name, Mock(return_value=None))
+    monkeypatch.setattr(builder, "_load_base_frame", Mock(return_value=_frame()))
+    for name in ("_load_ssi_disability_donor", "_load_voluntary_filing_donor"):
+        monkeypatch.setattr(builder, name, Mock(return_value=(None, {})))
+    monkeypatch.setattr(builder, "_load_obbba_input_donors", Mock(return_value={}))
+    monkeypatch.setattr(builder.acs_sources, "fetch_acs_pums_sources", Mock())
+
+    class ReachedBuilder(Exception):
+        pass
+
+    build = Mock(side_effect=ReachedBuilder)
+    monkeypatch.setattr(builder, "build_optional_acs_multispine", build)
+    argv = ["--base-h5", "dense.h5", "--out-h5", str(tmp_path / "combined.h5")]
+    switches = {
+        "student_rule": ("--acs-student-rule", student),
+        "own_children_from_relationship": ("--acs-own-children", children),
+        "family_links": ("--acs-family-links", links),
+    }
+    argv.extend(flag for flag, enabled in switches.values() if enabled)
+    with pytest.raises(ReachedBuilder):
+        builder.main(argv)
+    build.assert_called_once()
+    for key, (_, enabled) in switches.items():
+        if enabled:
+            assert build.call_args.kwargs[key] is True
+        else:
+            assert key not in build.call_args.kwargs
