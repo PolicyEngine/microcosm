@@ -493,6 +493,10 @@ counts go from 34,737 and 6,457 to 34,824 and 6,544; no local count moves,
 and no value of an earlier target moves. Every version moves again, because
 the aging model goes from 1.3.0 to 1.4.0, which every aged row records.
 
+New builds record 1.5.0 on projected rows. This version excludes premium
+credits from income growth and rejects invalid projection inputs. The
+version change alone changes target set hashes even when amounts agree.
+
 The 487 population rows are the compile's: 51 state totals, each the sum of
 the state's age rows of the newest Census estimate in the compile (in a
 local run, the Vintage 2025 age groups), and 436 district rows, each the

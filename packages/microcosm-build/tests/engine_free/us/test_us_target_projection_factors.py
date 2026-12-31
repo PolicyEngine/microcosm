@@ -72,7 +72,7 @@ def _soi_spec(measure: str) -> TargetSpec:
 
 
 def test_one_concept_takes_one_series():
-    assert AGING_MODEL_VERSION == "1.4.0"
+    assert AGING_MODEL_VERSION == "1.5.0"  # Program totals and strict series inputs.
     for measure in _BUSINESS_MEASURES:
         assert soi_measure_income_source(measure) == "net_business_income"
     assert soi_measure_income_source("taxable_interest_amount") == (

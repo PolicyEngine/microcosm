@@ -95,7 +95,7 @@ __all__ = [
 # Bump the version whenever the factor policy changes; no Ledger fact and no
 # consumer-artifact hash changes when it does — only Microcosm build outputs.
 AGING_MODEL_ID = "cbo_growth_factor_aging"
-AGING_MODEL_VERSION = "1.4.0"
+AGING_MODEL_VERSION = "1.5.0"
 
 FIXED_LOSS_LIMIT_ALIGNMENT = "fixed_capital_loss_limit_per_return"
 
