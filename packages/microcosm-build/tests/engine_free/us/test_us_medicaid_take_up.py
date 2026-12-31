@@ -1630,6 +1630,20 @@ class TestWorkersBuyIn:
         gate = us_medicaid_take_up_gate(diagnostics)
         assert gate.passed, gate.failures
 
+    def test_sign_ups_the_step_keeps_may_exceed_the_cms_count(
+        self, monkeypatch
+    ) -> None:
+        # The 14 reporters and six more buy-in people sign up, and the step
+        # removes none of them. A CMS count of 15 is then out of reach.
+        _, flags, row, diagnostics = self._run(
+            monkeypatch, reporters=4, target=15 * UNIT_WEIGHT, count=1_000.0
+        )
+        assert flags.sum() == 20
+        assert row["anchored_eligible_weight"] == 14 * UNIT_WEIGHT
+        assert row["kept_eligible_weight"] == 20 * UNIT_WEIGHT
+        gate = us_medicaid_take_up_gate(diagnostics)
+        assert gate.passed, gate.failures
+
     def test_people_outside_modeled_eligibility_keep_their_flags(
         self, monkeypatch
     ) -> None:
@@ -1672,6 +1686,31 @@ class TestWorkersBuyIn:
         targets = pd.DataFrame({"state_fips": ["01"], "target": [90 * UNIT_WEIGHT]})
         gate = us_medicaid_take_up_gate(us_medicaid_take_up_diagnostics(table, targets))
         assert any("landmine" in failure for failure in gate.failures)
+
+    def test_the_gate_catches_buy_in_sign_ups_nothing_supports(self) -> None:
+        # Four of the 60 buy-in people report Medicaid and the count is 1,000.
+        # All 60 sign up in a state that enrolls everyone, so no other check
+        # looks at them.
+        table = pd.DataFrame(
+            {
+                US_MEDICAID_TAKE_UP_VARIABLE: True,
+                US_MEDICAID_ELIGIBILITY_COLUMN: True,
+                US_MEDICAID_TAKE_UP_ANCHOR: np.arange(self.N) < 4,
+                "medicaid_buy_in_only": self.BUY_IN,
+                "person_weight": UNIT_WEIGHT,
+                "state_fips": "01",
+            }
+        )
+        targets = pd.DataFrame({"state_fips": ["01"], "target": [self.N * UNIT_WEIGHT]})
+        gate = us_medicaid_take_up_gate(
+            us_medicaid_take_up_diagnostics(
+                table, targets, buy_in_counts={"01": 1_000.0}
+            )
+        )
+        assert gate.failures == (
+            "state 01: 6000 workers' buy-in people signed up, above both the "
+            "buy-in count 1000 and the 400 who reported Medicaid.",
+        )
 
     def test_people_who_qualify_only_in_a_later_year_share_the_count(
         self, monkeypatch

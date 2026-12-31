@@ -584,7 +584,9 @@ def us_medicaid_take_up_diagnostics(
     weight, so full enrollment is the calibrated answer, not a landmine).
 
     ``reachable_weight`` is the eligible weight without the workers' buy-in
-    people a published count leaves out, whom the stage never draws. The
+    people a published count leaves out, whom the stage never draws, and
+    ``kept_eligible_weight`` the part it cannot remove: the reporters, and the
+    buy-in people signed up against a published count. The
     ``buy_in_*`` fields give the state's people whose only way into Medicaid
     is a workers' buy-in: all of them, those eligible in the build year (the
     rest qualify only in a later year), those who reported Medicaid, those
@@ -615,6 +617,9 @@ def us_medicaid_take_up_diagnostics(
     )
     counted = assigned["state_fips"].isin(list(buy_in_counts))
     reachable = eligible & ~(buy_in & counted & ~takes_up)
+    # The stage can remove neither the reporters nor the buy-in people signed
+    # up against a published count.
+    kept = anchored | (buy_in & counted & takes_up)
     # The anchor is unmasked by design, so EVERY anchored reporter must carry
     # the flag — a person-level invariant the gate checks even in saturated
     # states, where aggregate comparisons cannot see a dropped anchor.
@@ -666,6 +671,9 @@ def us_medicaid_take_up_diagnostics(
             "eligible_weight": eligible_weight,
             "reachable_weight": reachable_weight,
             "anchored_eligible_weight": anchored_eligible_weight,
+            "kept_eligible_weight": float(
+                weights[index][(kept & eligible)[index]].sum()
+            ),
             "enrolled_weight": enrolled_weight,
             "enrollment_to_eligibility_ratio": (
                 enrolled_weight / eligible_weight if eligible_weight > 0 else None
@@ -771,11 +779,13 @@ def us_medicaid_take_up_gate(
     - any anchored reporter lost the flag — a person-level invariant checked
       in EVERY state, saturated or not (aggregate comparisons cannot see a
       dropped anchor once calibration back-fills to the count);
+    - a state with a published buy-in count signs up more of its buy-in people
+      than both that count and their own reports allow, saturated or not;
     - an unsaturated state enrolls everyone it can reach (its eligibles, less
       the workers' buy-in people a published count leaves out) when the
-      floor (CMS count or anchor mass, whichever is higher) sits meaningfully
+      floor (CMS count or kept weight, whichever is higher) sits meaningfully
       below that — the #170 landmine. Full enrollment explained by
-      anchor mass or by a floor within granularity of that weight is a
+      kept weight or by a floor within granularity of that weight is a
       legitimate calibrated outcome, not a landmine;
     - an unsaturated state misses its floor by more than the granularity
       allowance (``tolerance`` relative, widened to one person weight where
@@ -809,6 +819,18 @@ def us_medicaid_take_up_gate(
                 f"state {state}: {violations} anchored reporter(s) lost the "
                 "flag; the reported-coverage anchor was not preserved."
             )
+        buy_in_count = row.get("buy_in_count")
+        if buy_in_count is not None:
+            signed_up = float(row["buy_in_signed_up_weight"])
+            reported = float(row["buy_in_reported_weight"])
+            allowed = max(float(buy_in_count), reported)
+            if signed_up > allowed and not math.isclose(signed_up, allowed):
+                failures.append(
+                    f"state {state}: {signed_up:.0f} workers' buy-in people "
+                    f"signed up, above both the buy-in count "
+                    f"{buy_in_count:.0f} and the {reported:.0f} who reported "
+                    "Medicaid."
+                )
         if target is not None and target > 0 and float(row["eligible_weight"]) <= 0:
             failures.append(
                 f"state {state}: CMS count {target:.0f} with zero "
@@ -821,12 +843,13 @@ def us_medicaid_take_up_gate(
             continue
         reachable_weight = float(row["reachable_weight"])
         enrolled_weight = float(row["enrolled_weight"])
-        anchored_weight = float(row["anchored_eligible_weight"])
+        kept_weight = float(row["kept_eligible_weight"])
         max_person_weight = float(row.get("max_person_weight", 0.0))
-        # An unsaturated state's floor is its anchor mass: when reported
-        # coverage already exceeds the CMS count, calibration cannot remove
-        # anchored persons (by design) and the count is unreachable downward.
-        floor = max(float(target), anchored_weight)
+        # An unsaturated state's floor is the weight the stage keeps: when
+        # reported coverage and buy-in sign-ups already exceed the CMS count,
+        # calibration cannot remove those persons (by design) and the count is
+        # unreachable downward.
+        floor = max(float(target), kept_weight)
         granularity = max(tolerance * reachable_weight, max_person_weight)
         if (
             reachable_weight > 0

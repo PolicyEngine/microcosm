@@ -608,8 +608,9 @@ def _medicaid_assignment(
     preserved anchor.
 
     ACS persons whose only way in is a workers' buy-in are set first, against
-    the published buy-in counts less the donor rows' buy-in sign-ups. The
-    stage takes those signed up as anchors and leaves the others out.
+    the published buy-in counts less the donor rows' buy-in sign-ups. Those
+    signed up are anchors, and count as stored weight in the probability
+    above. The others are left out of the stage.
     """
 
     from microcosm.build.us_runtime import (  # local: package init owns the manifest

@@ -498,7 +498,7 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # counts, in medicaid_take_up, moves it again through the seed
             # protocol, the source manifest and the take-up contract; no draw
             # changes.
-            "spec_sha256": "02a02dcccc55beb703ac26dbe86d7a506b2142af08681fc11a3c27f6d1e65a55",
+            "spec_sha256": "bda63b053614844c12d947e46c0e5d3664af308365e1b9d383eb4ef50a7ecd06",
         },
     }
 

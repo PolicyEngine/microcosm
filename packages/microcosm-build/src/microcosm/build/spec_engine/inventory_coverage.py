@@ -575,8 +575,8 @@ EXPECTED_HASHES = {
     # its own published counts, in medicaid_take_up, an attested module, moves
     # both again, and the Medicaid stage's new source and the contract's notes
     # move the source manifest and take-up digests. No seed or draw changes.
-    "seed_map": "c6f35b7fd4beff92ef43e3685bc3b0c6a3003b2ee103a1eb7f3f3bec92de164a",
-    "seed_protocol": "3007f4fa7fe9a72480b0529f65fc38c185090c48ee5e391d0928934938fd35aa",
+    "seed_map": "649271215f3ab6a071629749188d209aa4a83ce6bf5ab5583b08e45f065b3d89",
+    "seed_protocol": "4e94d28a43f93cdb552e05a7fe20bc52532fc6b53624abcb6506fc62f1e3a2dd",
     "source_manifest": "abd1e15b72b199c1166567f175f90f17c121bac771d4dc967c4c286844b7f375",
     "take_up": "2abc642565d30b5181cc83e0ec1060519efefedb379b7a029b52872c51371002",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
