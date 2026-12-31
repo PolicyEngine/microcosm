@@ -586,6 +586,29 @@ def test_failing_source_coverage_is_refused_and_recorded(tmp_path: Path) -> None
     } == {"be_national_source_coverage": "passed"}
 
 
+def test_a_refused_assembly_leaves_no_earlier_runs_part_files(tmp_path: Path) -> None:
+    """A build made again in the same folder and refused on its own checks
+    doesn't keep the release part of the build before it."""
+    omitted = demography_references("be")[0]["name"]
+    build = write_transport_build_folder(tmp_path / "out", omit_targets=[omitted])
+    with pytest.raises(SpecReleaseAssemblyError, match="source coverage"):
+        assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
+    assert (build.path / PART_FILES[1]).exists()
+
+    write_stored_check_stage(
+        build.path, stored_check_stage(failing=["calibration_per_family_fit"])
+    )
+    with pytest.raises(SpecReleaseAssemblyError, match="calibration_per_family_fit"):
+        assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
+    assert (build.path / PART_FILES[0]).exists()
+    assert not (build.path / PART_FILES[1]).exists()
+
+    (build.path / STORED_CHECK_RESULTS).unlink()
+    with pytest.raises(SpecReleaseAssemblyError, match=STORED_CHECK_RESULTS):
+        assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
+    assert not (build.path / PART_FILES[0]).exists()
+
+
 def test_the_build_part_holds_what_the_check_node_stored(tmp_path: Path) -> None:
     build = write_transport_build_folder(tmp_path / "out")
     stored = _part(build.path / STORED_CHECK_RESULTS)
