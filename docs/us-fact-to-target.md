@@ -328,6 +328,15 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
   The denominator includes lower classes and returns without income, and
   excludes published subtotals. Counts stay fixed and AGI ages with its
   parent. The itemized measures above use their own US bands.
+
+  Run `python tools/report_us_national_agi_classes.py FILE.h5 --facts FACTS
+  --out report.json` to compare a finished release with the aged targets
+  at its stored weights. Use `--batch-size` to limit households per batch.
+  The signed miss is 100 times (estimate minus target) divided by target.
+  Only positive-weight filing units count toward the 100-record threshold.
+  The report pools the five national classes starting at $1 million for
+  comparison with the open-ended state class. These comparisons use
+  published targets only and list any missing states in place of a partial sum.
 - **The value.** `control x band / partition`. The partition is the sum of
   the state's published bands of the same vintage, measure and record set
   over the whole AGI line, negative AGI under $1 included; HT2 publishes

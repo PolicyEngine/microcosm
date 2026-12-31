@@ -2483,6 +2483,8 @@ def test_target_registry_is_identical_across_artifact_record_counts() -> None:
         # microcosm#1731: likewise, the ACS S0101 district age bands.
         "district_age_band_targets",
         "student_loan_targets",
+        # The Table 1.1 option is independent of the artifact's record count.
+        "national_agi_class_targets",
         "attainment_targets",
         "county_facts",
         "population_ladder",
