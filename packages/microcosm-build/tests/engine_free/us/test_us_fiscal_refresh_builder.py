@@ -27608,3 +27608,29 @@ def test_solver_record_distinguishes_exact_k_selection_from_full_pool():
     args.exact_k_pi_hi = 0.85
     assert config(False) != sparse
     assert config(True) == full
+
+
+@pytest.mark.parametrize("observed, expected", [(np.nan, 1), (1, np.inf)])
+def test_blank_export_comparison(monkeypatch, tmp_path, observed, expected):
+    from tools import us_export_audit_shadow
+
+    builder = _load_builder_module()
+    monkeypatch.setattr(builder, "_load_frame", lambda path: None)
+    monkeypatch.setattr(
+        builder,
+        "_materialize_target_frame_and_rows",
+        _one_household_export(builder, [observed]),
+    )
+
+    def broken_log(*args):
+        raise OSError("offline")
+
+    monkeypatch.setattr(us_export_audit_shadow, "log_export_audit", broken_log)
+    diagnostic = SimpleNamespace(
+        name=f"nation/cbo/individual_income_tax@{builder.PERIOD}",
+        final_estimate=expected,
+    )
+    with pytest.raises(RuntimeError, match="individual_income_tax.*non-finite"):
+        builder._assert_export_matches_calibration(
+            tmp_path / "candidate.h5", SimpleNamespace(diagnostics=[diagnostic]), ()
+        )

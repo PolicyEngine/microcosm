@@ -15836,6 +15836,12 @@ def _assert_export_matches_calibration(
             failures.append(f"{target.row_name} missing from calibration diagnostics")
             continue
         expected = float(diagnostic.final_estimate)
+        if not (math.isfinite(observed) and math.isfinite(expected)):
+            failures.append(
+                f"{target.row_name} non-finite comparison: exported value "
+                f"{observed}, calibration final estimate {expected}"
+            )
+            continue
         tolerance = max(
             abs(expected) * POST_EXPORT_RELATIVE_TOLERANCE,
             POST_EXPORT_ABSOLUTE_TOLERANCE,

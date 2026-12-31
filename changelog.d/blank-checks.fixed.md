@@ -1,0 +1,1 @@
+- US exports fail verification if an exported target or its calibration estimate is non-finite.
