@@ -1,0 +1,4 @@
+packages/microcosm-build/tests/engine_workflow/us/test_report_us_dependent_returns.py
+packages/microcosm-build/tests/engine_workflow/us/test_us_dependent_return_targets.py
+packages/microcosm-build/tests/engine_workflow/us/test_us_local_dependent_returns.py
+packages/microcosm-build/tests/engine_workflow/us/test_us_release_head_to_head_scorer.py
