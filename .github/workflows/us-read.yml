@@ -1,0 +1,23 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [repro, years]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+      - uses: astral-sh/setup-uv@v6
+      - run: uv venv --quiet --python 3.13 "$RUNNER_TEMP/v" && VIRTUAL_ENV="$RUNNER_TEMP/v" uv pip install --quiet "policyengine[us]==6.31.6" plotly
+      # The examples hold several whole US files; the machine has 16 GB.
+      - run: df -h / /mnt; sudo swapoff -a; sudo fallocate -l 36G /swap2 && sudo chmod 600 /swap2 && sudo mkswap /swap2 >/dev/null && sudo swapon /swap2; free -g; df -h /
+      - run: '"$RUNNER_TEMP/v/bin/python" -W ignore -B .github/us-read/run_pop.py ${{ matrix.panel }}'
