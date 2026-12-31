@@ -487,7 +487,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # the sparse transpose with SciPy, in microcosm.calibrate.solve
             # (microcosm#2431) moves it again through its attested bytes; no
             # draw or solve changes.
-            "spec_sha256": "5e9462b78c71f95aae5368af8301f5a05e743b069232adb0558805d926647217",
+            # Querying quantile-forest with the QRF's recipient rows sorted by
+            # their feature values, in microcosm.fit.qrf (microcosm#2453), moves
+            # it again: the seed protocol hashes that module's source. No
+            # imputed value changes.
+            "spec_sha256": "4bee239d85bc5fd2b8e46181ac11fc6503aceeb98815f03374f951b2af7501ac",
         },
     }
 

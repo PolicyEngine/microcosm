@@ -211,14 +211,35 @@ def _reference_parts(series: pd.Series) -> tuple[bytes, bytes]:
 # ----------------------------------------------------------------------
 
 
+def _write(folder: Path, series: pd.Series) -> dict:
+    """Write ``series``'s files into ``folder`` as the store does; its spec."""
+
+    return graph_store._write_series(graph_store._StagedPayloads(folder), "", series)
+
+
 def _stored_files(series: pd.Series, folder: Path) -> tuple[dict[str, bytes], dict]:
     folder.mkdir(parents=True)
-    spec = graph_store._write_series(folder, series)
+    spec = _write(folder, series)
     return {path.name: path.read_bytes() for path in sorted(folder.iterdir())}, spec
 
 
 def _read(folder: Path, spec: dict) -> pd.Series:
-    return graph_store._read_series(folder, spec, label="column")
+    """Read the column in ``folder`` as the store does, each file once.
+
+    The payload table records the SHA-256 and size of every file in
+    ``folder``, so files a test wrote itself are read as well.
+    """
+
+    table = {
+        path.name: {
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "size": path.stat().st_size,
+        }
+        for path in sorted(folder.iterdir())
+        if path.is_file()
+    }
+    reader = graph_store._RecordedPayloads(folder, {"payloads": table})
+    return graph_store._read_series(reader, "", spec, label="column")
 
 
 def _assert_same_column(restored: pd.Series, expected: pd.Series) -> None:
@@ -285,7 +306,7 @@ def test_the_store_reads_a_string_column_the_per_value_writer_wrote(
     tmp_path: Path, case: str, dtype_name: str
 ) -> None:
     series = _string_column(case, dtype_name)
-    spec = graph_store._write_series(tmp_path / "spec", series)
+    spec = _write(tmp_path / "spec", series)
     _write_reference_files(series, tmp_path / "column")
 
     _assert_same_column(_read(tmp_path / "column", spec), series)
@@ -296,7 +317,7 @@ def test_the_store_reads_an_object_column_the_per_value_writer_wrote(
     tmp_path: Path, case: str
 ) -> None:
     series = _object_column(case)
-    spec = graph_store._write_series(tmp_path / "spec", series)
+    spec = _write(tmp_path / "spec", series)
     _write_reference_files(series, tmp_path / "column")
 
     _assert_same_column(_read(tmp_path / "column", spec), series)
@@ -486,7 +507,7 @@ def test_the_store_refuses_invalid_utf8(tmp_path: Path) -> None:
 
 
 def test_the_store_names_an_object_value_that_is_not_utf8(tmp_path: Path) -> None:
-    """The per-value loop reads the files again and names the value."""
+    """The per-value loop names the value, from the arrays as they were read."""
 
     np.save(tmp_path / "offsets.npy", np.asarray([0, 2, 5], dtype=np.int64))
     np.save(
@@ -496,6 +517,32 @@ def test_the_store_names_an_object_value_that_is_not_utf8(tmp_path: Path) -> Non
 
     with pytest.raises(StoreCorrupt, match=r"Stored object scalar column\[1\]"):
         _read(tmp_path, spec)
+
+
+def test_a_column_whose_ids_are_strings_of_object_dtype_loads(
+    tmp_path: Path,
+) -> None:
+    """``load_column`` hashes the id files' bytes as it read them, after
+    decoding the ids from those bytes, so decoding must leave them as read.
+
+    pandas' string inference is off, as in pandas 2, so the store writes the
+    ids as an object column; with it on, ``_write_index`` writes them as a
+    ``str`` column, which ``load_column`` refuses on ``main`` as well.
+    """
+
+    store = graph_store.ContentStore(tmp_path / "store")
+    ids = pd.Index(["p0", "p1", "é中😀"], dtype=object, name="person_id")
+    series = pd.Series([1.5, 2.5, 3.5], index=ids)
+    key = hashlib.sha256(b"object ids").hexdigest()
+    with pd.option_context("future.infer_string", False):
+        store.put_column(key, series, declared_dtype="float64")
+        encoding = store.metadata(key)["ids"]["series"]["encoding"]
+        assert encoding == "object-scalars-v1"
+
+        loaded = store.load_column(key, declared_dtype="float64", entity_ids=ids)
+
+    assert loaded.index.identical(ids)
+    assert loaded.equals(series)
 
 
 @pytest.mark.parametrize("dtype_name", list(STRING_DTYPES))
@@ -742,7 +789,7 @@ def test_text_is_stored_loaded_compared_and_hashed_without_the_per_value_loops(
     series = _COLUMNS_WITHOUT_LOOPS[column](1_000)
     _refuse_per_value_loops(monkeypatch)
 
-    spec = graph_store._write_series(tmp_path, series)
+    spec = _write(tmp_path, series)
     restored = _read(tmp_path, spec)
     assert storage_equal(series, restored)
     graph_executor._update_series(hashlib.sha256(), series)
@@ -786,11 +833,11 @@ def test_the_function_calls_do_not_grow_with_the_values(
     other = series.copy(deep=True)
     folder = tmp_path / "column"
     folder.mkdir()
-    spec = graph_store._write_series(folder, series)
+    spec = _write(folder, series)
     limit = _VALUES_FOR_CALL_COUNTS // 4
 
     steps = {
-        "store": lambda: graph_store._write_series(tmp_path / "again", series),
+        "store": lambda: _write(tmp_path / "again", series),
         "load": lambda: _read(folder, spec),
         "compare": lambda: storage_equal(series, other),
         "hash": lambda: graph_executor._update_series(hashlib.sha256(), series),

@@ -614,7 +614,7 @@ def _scorer(
         path,
         maximum_microsim_batch_size=batch_size,
         microsimulation_cls=_fake_engine(log, variables_dir=variables_dir),
-        dataset_from_frame=lambda batch_frame: batch_frame,
+        dataset_from_frame=lambda batch_frame, *, through_year: batch_frame,
         load_frame=load_frame,
         **registered,
     )

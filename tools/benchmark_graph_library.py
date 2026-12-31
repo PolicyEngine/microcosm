@@ -17,13 +17,24 @@ Cases:
   (1,000,000 people, its 14 input columns, the two structural ones and the
   strata) and prints the median time of ``_context_digest``, the hash the
   executor compares before and after each step's ``run``.
+- ``store`` stores the CREATE step's result with ``_write_node``, as a
+  step that changes rows is stored (a column object for each column, then
+  the frame), and loads it back as its cache hit does, with
+  ``_load_cached_result``. It does both ``--repeats`` times into a new store
+  and prints the median time of each, the store's bytes on disk against the
+  population's bytes in memory, and the SHA-256 over every stored object's key
+  and payload table.
 - ``text`` times two text columns of ``--persons`` values each: a column of
   the graph's ``string`` dtype token (python storage, ``pd.NA``) holding
   40,000 distinct labels, 5% of them missing, and the frame's strata, an
   object column of ``str`` values. For each it prints the median time of
   storing it with the content store's ``_write_series`` and loading it with
   ``_read_series``, for the string column also of ``storage_equal`` on two
-  equal copies, and a SHA-256 over the stored files' names and bytes.
+  equal copies, and a SHA-256 over the stored files' names and bytes. Since
+  microcosm#2456 those two functions write each file through a writer that
+  hashes it and forces it to disk, and read it through a reader that hashes
+  it, so the times include that work; on a ``main`` from before then they
+  write and read a folder's files without it.
 
 To compare a branch with ``main``, run this same file under each checkout's
 environment, one after the other on a quiet machine:
@@ -286,6 +297,65 @@ def context_case(persons: int, repeats: int) -> None:
     )
 
 
+def store_case(persons: int, repeats: int) -> None:
+    frame = build_frame(persons)
+    node = create_node()
+    population = Population.from_frame(frame, node.id)
+    frame_bytes = sum(
+        int(frame.table(entity).memory_usage(deep=True).sum())
+        for entity in frame.entities
+    )
+    columns = sum(len(frame.table(entity).columns) for entity in frame.entities)
+    print(
+        f"store: the create step's result, {persons:,} people, {columns} columns, "
+        f"{frame_bytes / 2**30:.3f} GiB in memory"
+    )
+    key = hashlib.sha256(b"benchmark_graph_library store").hexdigest()
+    implementation = hashlib.sha256(CreatePopulation.ref.encode()).hexdigest()
+    store_timings: list[float] = []
+    load_timings: list[float] = []
+    with tempfile.TemporaryDirectory(prefix="benchmark-graph-library-") as folder:
+        store_root = Path(folder) / "store"
+        for _ in range(repeats):
+            started = time.perf_counter()
+            _artifacts, record = graph_executor._write_node(
+                ContentStore(store_root),
+                node,
+                key=key,
+                kernel_impl_hash=implementation,
+                capabilities=CreatePopulation.capabilities,
+                result=KernelResult(frame=frame),
+                population=population,
+                receipt={"rows": persons},
+                opaque_artifacts={},
+                verify_existing=True,
+            )
+            store_timings.append(time.perf_counter() - started)
+            started = time.perf_counter()
+            graph_executor._load_cached_result(
+                ContentStore(store_root), node, None, record
+            )
+            load_timings.append(time.perf_counter() - started)
+            stored_bytes = sum(
+                path.stat().st_size for path in store_root.rglob("*") if path.is_file()
+            )
+            tables_sha256 = payload_tables_sha256(store_root)
+            shutil.rmtree(store_root)
+    for label, timings in (
+        ("storing", store_timings),
+        ("loading as a cache hit", load_timings),
+    ):
+        print(
+            f"store: {label} median {statistics.median(timings):.3f} s over "
+            f"{repeats} runs (each: {', '.join(f'{t:.3f}' for t in timings)})"
+        )
+    print(
+        f"store: {stored_bytes / 2**30:.3f} GiB on disk, "
+        f"{stored_bytes / frame_bytes:.2f} times the population in memory"
+    )
+    print(f"store: payload tables sha256 {tables_sha256}")
+
+
 def text_columns(persons: int) -> dict[str, pd.Series]:
     """The ``text`` case's two columns, with ``persons`` values each.
 
@@ -339,6 +409,32 @@ def stored_files_sha256(root: Path) -> str:
     return digest.hexdigest()
 
 
+def write_text_column(folder: Path, series: pd.Series) -> tuple[dict, object]:
+    """Write ``series``'s files into ``folder`` with the store's column writer.
+
+    Returns the series' specification and what ``read_text_column`` needs to
+    read the files back: the payload table of the files' SHA-256 and sizes,
+    or ``None`` from a store that takes a folder (before microcosm#2456).
+    """
+
+    if not hasattr(graph_store, "_StagedPayloads"):
+        return graph_store._write_series(folder, series), None
+    writer = graph_store._StagedPayloads(folder)
+    spec = graph_store._write_series(writer, "", series)
+    return spec, writer.table()
+
+
+def read_text_column(
+    folder: Path, spec: dict, table: object, *, label: str
+) -> pd.Series:
+    """Read the series ``write_text_column`` wrote into ``folder``."""
+
+    if table is None:
+        return graph_store._read_series(folder, spec, label=label)
+    reader = graph_store._RecordedPayloads(folder, {"payloads": table})
+    return graph_store._read_series(reader, "", spec, label=label)
+
+
 def text_case(persons: int, repeats: int) -> None:
     with tempfile.TemporaryDirectory(prefix="benchmark-graph-library-") as folder:
         root = Path(folder)
@@ -346,15 +442,20 @@ def text_case(persons: int, repeats: int) -> None:
             store_timings = []
             for run in range(repeats):
                 target = root / f"{name}-{run}"
+                target.mkdir()
                 started = time.perf_counter()
-                graph_store._write_series(target, series)
+                write_text_column(target, series)
                 store_timings.append(time.perf_counter() - started)
                 shutil.rmtree(target)
             stored = root / name
-            spec = graph_store._write_series(stored, series)
+            stored.mkdir()
+            spec, table = write_text_column(stored, series)
+            loaded = read_text_column(stored, spec, table, label=name)
+            if not storage_equal(loaded, series):
+                raise AssertionError(f"The stored {name} column read back differs.")
             load = median_seconds(
-                lambda stored=stored, spec=spec, name=name: graph_store._read_series(
-                    stored, spec, label=name
+                lambda stored=stored, spec=spec, table=table, name=name: (
+                    read_text_column(stored, spec, table, label=name)
                 ),
                 repeats,
             )
@@ -378,6 +479,7 @@ def text_case(persons: int, repeats: int) -> None:
 CASES: dict[str, Callable[[int, int], None]] = {
     "steps": steps_case,
     "context": context_case,
+    "store": store_case,
     "text": text_case,
 }
 

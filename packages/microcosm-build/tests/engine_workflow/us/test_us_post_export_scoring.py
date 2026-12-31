@@ -161,6 +161,7 @@ def test_batched_scoring_matches_whole_pool_policyengine_us(builder, tmp_path) -
         dataset=builder._dataset_from_frame(
             first_batch,
             assert_no_formula_owned_columns=False,
+            through_year=2027,
         ),
         spm=dict(US_RELEASE_SPM_SELECTION),
     )
@@ -227,6 +228,151 @@ def test_shipped_baseline_plans_match_whole_file_policyengine_us(
         assert passes == ["merged baseline plan"]
     finally:
         scorer.close()
+
+
+@pytest.mark.slow
+def test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projection_does(
+    builder, monkeypatch, tmp_path
+) -> None:
+    """Each pass's batch datasets hold the release year through the last year
+    its keys read (6.2 · 2), and score the same bytes as datasets that
+    policyengine-us projects itself to its last CPI-U year (2036 in
+    policyengine-us 2.180.7), as every pass got them before, on a two-batch
+    fixture. The passes are those of the build's own post-export plan (with a
+    calibration fit of every in-sample reform, as a release has): the merged
+    baseline pass, with every key of the six consumers' baseline plans, and,
+    for the reform-coverage check and reform validation each, one pass for
+    each year in which that consumer's passes read their last key, the one
+    with the most keys (reform validation's shared pre-OBBBA pass for its
+    year): 7 of the 100 recorded reform passes.
+
+    A local run compares every recorded reform pass instead when
+    ``MICROCOSM_COMPARE_EVERY_REFORM_PASS`` is set: ``1`` for all of them, or
+    ``k/n`` for the k-th of n shares (the merged baseline pass in the first),
+    so n processes can share the run; any other value is refused. CI doesn't
+    set it; tracker task 6.2 · 2's pull request records its run."""
+    import os
+
+    from policyengine_us import Microsimulation
+    from policyengine_us.data import USSingleYearDataset, extend_single_year_dataset
+
+    from microcosm.build.us_runtime.post_export_requests import (
+        build_post_export_reform,
+    )
+
+    plan = builder._record_post_export_scoring_plan(
+        _plan_args(),
+        n_households=len(_GUARD_HOUSEHOLDS),
+        result=_full_in_sample_fit(builder.PERIOD),
+        release_id="fixture-release",
+    )
+    assert plan.error is None and len(plan.baseline_plans) == 6
+    baseline = builder._ascending_period_plan(
+        key for keys in plan.baseline_plans.values() for key in keys
+    )
+    latest = max(key[1] for key in baseline)
+    assert latest > builder.PERIOD
+
+    recorded: list[tuple[str, int, tuple, object]] = []
+    reform_passes: dict[tuple[str, int], tuple[int, tuple, object]] = {}
+    for consumer in ("reform_coverage_smoke", "reform_validation"):
+        requests = plan.consumer_requests[consumer]
+        for simulation, keys in requests.reform_passes:
+            recorded.append((consumer, simulation, keys, requests.reforms[simulation]))
+            pass_year = (consumer, max(key[1] for key in keys))
+            if pass_year not in reform_passes or len(keys) > len(
+                reform_passes[pass_year][1]
+            ):
+                reform_passes[pass_year] = (
+                    simulation,
+                    keys,
+                    requests.reforms[simulation],
+                )
+    assert ("reform_coverage_smoke", builder.PERIOD) in reform_passes
+    assert ("reform_validation", latest) in reform_passes
+    assert max(len(keys) for _, keys, _ in reform_passes.values()) > 1
+    passes = [("merged baseline plan", baseline, None)] + [
+        (f"{consumer} reform {simulation} through {year}", keys, reform)
+        for (consumer, year), (simulation, keys, reform) in sorted(
+            reform_passes.items()
+        )
+    ]
+    every = os.environ.get("MICROCOSM_COMPARE_EVERY_REFORM_PASS")
+    if every:
+        shares_asked = re.fullmatch(r"1|([1-9][0-9]*)/([1-9][0-9]*)", every)
+        assert shares_asked is not None, every
+        share, shares = (
+            (int(shares_asked[1]), int(shares_asked[2])) if shares_asked[1] else (1, 1)
+        )
+        assert share <= shares <= len(recorded), every
+        passes = passes[:1] if share == 1 else []
+        passes += [
+            (f"{consumer} reform {simulation}", keys, reform)
+            for consumer, simulation, keys, reform in recorded[share - 1 :: shares]
+        ]
+
+    held: list[tuple[int, list[int]]] = []
+    through = builder.us_dataset_through
+
+    def recording_through(dataset, end_year):
+        extended = through(dataset, end_year)
+        held.append((int(end_year), [int(year) for year in extended.years]))
+        return extended
+
+    single_years: list[object] = []
+
+    def engine_projection(dataset, end_year):
+        # The dataset's year alone: Microsimulation projects it to its last
+        # CPI-U year, as every pass's batch dataset was before.
+        assert isinstance(dataset, USSingleYearDataset)
+        single_years.append(dataset)
+        return dataset
+
+    path = _write_engine_h5(builder, tmp_path, _GUARD_HOUSEHOLDS)
+    scorer = builder._HouseholdBatchedPostExportScorer(
+        path, maximum_microsim_batch_size=-(-len(_GUARD_HOUSEHOLDS) // 2)
+    )
+    assert scorer.n_batches == 2
+    # Each reform's system is built as the scorer builds it. One scope holds
+    # the rule modules every build registers, and removes them all when the
+    # test ends.
+    rule_modules = builder.EngineVariableModuleScope().open()
+    compared = 0
+    try:
+        for label, keys, reform in passes:
+            system = (
+                None
+                if reform is None
+                else Microsimulation.default_tax_benefit_system(
+                    reform=build_post_export_reform(reform)
+                )
+            )
+            held.clear()
+            monkeypatch.setattr(builder, "us_dataset_through", recording_through)
+            through_pass_year = scorer._score(keys, label=label, reform_system=system)
+            last_year = max(builder.PERIOD, *(key[1] for key in keys))
+            years = list(range(builder.PERIOD, last_year + 1))
+            assert held == [(last_year, years)] * scorer.n_batches, label
+
+            single_years.clear()
+            monkeypatch.setattr(builder, "us_dataset_through", engine_projection)
+            projected = scorer._score(keys, label=label, reform_system=system)
+            assert len(single_years) == scorer.n_batches, label
+            assert extend_single_year_dataset(single_years[0]).years[-1] > latest
+
+            assert set(through_pass_year) == set(projected) == set(keys), label
+            for key in keys:
+                assert _same_bytes(through_pass_year[key], projected[key]), (
+                    label,
+                    key,
+                )
+                compared += 1
+            del system, through_pass_year, projected
+    finally:
+        scorer.close()
+        rule_modules.close()
+
+    assert compared == sum(len(keys) for _, keys, _ in passes)
 
 
 def test_batches_read_from_their_files_equal_the_written_h5s_batches(

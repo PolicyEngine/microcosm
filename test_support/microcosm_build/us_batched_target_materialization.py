@@ -387,7 +387,7 @@ def _install_fake_engine(
         frame_arg,
         *,
         assert_no_formula_owned_columns=True,
-        period_only=False,
+        through_year,
     ):
         return {"frame": frame_arg}
 

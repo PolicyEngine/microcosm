@@ -2052,18 +2052,25 @@ def _require_tolerance_writer_receipt(
 
 
 def _preflight_record(store: ContentStore, record: Mapping[str, object]) -> None:
+    """Check that every object a cached record names is there and well formed.
+
+    It reads no payload: under ``resume="require"`` every step is a hit, and
+    each step's hit reads and checks its objects' contents once, before any
+    kernel could run.
+    """
+
     for entry in _record_entries(record, "columns"):
-        store.load_column(str(entry.get("key")))
+        store.check_metadata(str(entry.get("key")), kind="column")
     frame_artifact = record["frame_key"]
     if frame_artifact is not None:
-        store.load_frame(str(frame_artifact))
+        store.check_metadata(str(frame_artifact), kind="frame")
     weight = record["weight"]
     if weight is not None:
         if not isinstance(weight, dict) or "key" not in weight:
             raise StoreCorrupt("Cached node weight entry is malformed.")
-        store.load_column(str(weight["key"]))
+        store.check_metadata(str(weight["key"]), kind="column")
     for entry in _record_entries(record, "opaque"):
-        store.load_bytes(str(entry.get("key")))
+        store.check_metadata(str(entry.get("key")), kind="bytes")
 
 
 def _load_cached_result(
@@ -2088,8 +2095,9 @@ def _load_cached_result(
             stored_columns[coordinate] = store.load_column(output_key)
         else:
             # A structural version comes back whole from its frame below, so
-            # each of its columns is only checked here and none is kept.
-            store.load_column(output_key)
+            # each of its column objects is only checked here: one read of
+            # each file to compare its SHA-256, and nothing decoded or kept.
+            store.metadata(output_key, kind="column")
         manifest_artifacts[coordinate] = output_key
 
     result_columns: dict[tuple[str, str], pd.Series] = {}
