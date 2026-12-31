@@ -76,6 +76,15 @@ from test_support.microcosm_build.be_comparisons import (
     permitted_comparisons,
     switched_on_spec,
 )
+from test_support.microcosm_build.be_pensions_on import REGIONAL
+from test_support.microcosm_build.be_self_employment_facts import (
+    reviewed_weight,
+    self_facts,
+)
+from test_support.microcosm_build.be_self_employment_on import (
+    add_rows,
+    generated_rows,
+)
 from test_support.microcosm_build.be_unemployment_on import (
     unemployment_facts,
     unemployment_on_documents,
@@ -171,6 +180,7 @@ GENERATED = (
     "money_normalization.json",
     "money_normalization_hold_fixed.json",
     generator.EARNINGS_RESOURCE,
+    generator.SELF_BANDS_RESOURCE,
 )
 BELGIAN_LEVELS = {"country": {"BE"}, "nuts1": {"BE1", "BE2", "BE3"}}
 # ONEM prints Wallonia without the German-speaking Community, and that Community apart.
@@ -525,9 +535,30 @@ def _miscounted(row, entry):
     if not rosters:
         return False
     count = math.prod(len(roster) for roster in rosters)
+    if row["metadata"]["contract_target_id"] == generator.PENSIONERS_CONTRACT:
+        # PensionStat prints no cell without people, so a row may name more cells
+        # than there are. The printed ones were counted by hand.
+        printed = _printed_members()[row["name"]]
+        if printed > count:
+            return True
+        count = printed
     return _declared_members(row) != count or (
         entry is not None and len(set(_keys(entry["base_facts"]))) != count
     )
+
+
+@functools.cache
+def _printed_members():
+    """How many cells PensionStat prints for each row, from the hand transcription."""
+    return {
+        "__".join(
+            part
+            for part in (generator.PENSIONERS_CONTRACT, region, sex, band, group)
+            if part
+        ): members
+        for (sex, band, group), counts in REGIONAL.items()
+        for region, (_, _, members) in zip(("be1", "be2", "be3"), counts, strict=True)
+    }
 
 
 def _pin_violations(documents, factors, listed):
@@ -583,7 +614,11 @@ def _pin_violations(documents, factors, listed):
 
 
 def _weight_violations(documents):
-    """Linear combinations whose measures or weights aren't the reviewed ones."""
+    """Linear combinations whose measures or weights aren't the reviewed ones.
+
+    The self-employment step's weights are reviewed to six places, and one of them may
+    be the product of two. check_self_rows holds them to the last digit.
+    """
 
     violations = []
     for document in documents.values():
@@ -591,6 +626,9 @@ def _weight_violations(documents):
             reviewed = COMBINATIONS.get(row["name"])
             if row["name"] in RATE_WEIGHTS:
                 reviewed = {"people": RATE_WEIGHTS[row["name"]]}
+            rounded = reviewed_weight(row["name"])
+            if rounded is not None:
+                reviewed = dict([rounded])
             if not _combined(row):
                 if reviewed is not None:
                     violations.append(("weight", row["name"]))
@@ -601,6 +639,11 @@ def _weight_violations(documents):
                     row["value_operands"], _selectors(row), strict=True
                 )
             }
+            if rounded is not None:
+                weights = {
+                    (measure, rounded[1] if abs(weight - rounded[1]) < 2e-6 else weight)
+                    for measure, weight in weights
+                }
             if weights != set((reviewed or {}).items()):
                 violations.append(("weight", row["name"]))
     return violations
@@ -796,10 +839,21 @@ def _label(name):
         return "adopted_d4552"
     if name in set().union(*COMPARED.values()):
         return COMPARED_LABEL
-    if name.startswith(f"{generator.PENSION_CONTRACT}__"):
+    if name.startswith(
+        tuple(
+            f"{contract}__"
+            for contract in (
+                generator.PENSION_CONTRACT,
+                generator.PENSIONERS_CONTRACT,
+                generator.PENSION_RESIDENTS_CONTRACT,
+            )
+        )
+    ):
         return "pending_d4553"
     if name == "fpb_grapa_expenditure":
         return "pending_d4553"
+    if name.startswith(f"{generator.SELF_INCOME_CONTRACT}__"):
+        return "decided_d4718_not_built"
     return "pending_session_decision"
 
 
@@ -998,9 +1052,8 @@ def test_documents_are_value_free_uniquely_named_and_registered():
 
 
 def test_undecided_rows_say_who_decides_them():
-    # Max decided legal pensions, and GRAPA with them (d4553), but that step isn't
-    # built. The rest is the Belgium session's to settle: 360 rows of the job step and
-    # 21 of the unemployment step among them.
+    # Legal pensions and GRAPA remain off. The other pending rows include
+    # 360 for jobs and 21 for unemployment.
     labels = collections.Counter(
         row["metadata"]["method_card_status"]
         for reference_set in SETS
@@ -1008,8 +1061,9 @@ def test_undecided_rows_say_who_decides_them():
         if row["metadata"]["activation_status"] != "active"
     )
     assert labels == {
-        "pending_d4553": 26 + 1,
-        "pending_session_decision": 45 + 360 + 21,
+        "pending_d4553": 26 + 1 + 138,
+        "decided_d4718_not_built": 14,
+        "pending_session_decision": 45 + 360 + 21 + 531,
     }
     assert generator.SESSION_REVIEWED == COMPARED_LABEL
     for name in (WAGE_DIAGNOSTIC, *COMBINATIONS):
@@ -1043,7 +1097,7 @@ def test_counts_by_family_and_reference_set():
     inventory = _document("reference_inventory.json")["reference_counts"]
     assert {name: counts["total"] for name, counts in inventory.items()} == {
         "target_references.json": 58,
-        "precal_references.json": 565 + 5 + 26 + 360 + 21,
+        "precal_references.json": 565 + 5 + 26 + 360 + 21 + 531 + 14 + 138,
         "holdout_references.json": 8,
         "diagnostic_references.json": 3,
     }
@@ -1053,6 +1107,10 @@ def test_counts_by_family_and_reference_set():
         "pension_distribution": 26,
         "employee_rates": 360,
         "unemployment_receipt": 21,
+        "women_employee_rates": 375,
+        "main_work_rates": 156,
+        "self_employment_distribution": 14,
+        "pension_receipt_rates": 138,
     }
     assert inventory["target_references.json"]["by_family"] == {
         "demography": 18,
@@ -1275,7 +1333,12 @@ def test_combined_diagnostics_read_their_reviewed_facts():
     # step's rows of residents, each with its reviewed weight.
     assert {name: rows.keys() for name, rows in combined.items()} == {
         "diagnostic": COMBINATIONS.keys(),
-        "precal": RATE_WEIGHTS.keys(),
+        "precal": RATE_WEIGHTS.keys()
+        | {
+            row["name"]
+            for row in generated_rows()
+            if reviewed_weight(row["name"]) is not None
+        },
     }
     assert sum(len(rows) for rows in combined.values()) == sum(
         _combined(row) for reference_set in SETS for row in _rows(reference_set)
@@ -1529,6 +1592,74 @@ def test_a_changed_rate_weight_is_caught(name, weight):
     row["value_operands"][0]["weight"] = RATE_WEIGHTS[name]
     row["value_operation"] = "identity"
     assert _weight_violations(documents) == [("weight", name)]
+
+
+@functools.cache
+def _self_employment_parked(split):
+    documents = add_rows(unemployment_on_documents(), generated_rows())
+    return json.dumps(documents)
+
+
+def _with_self_employment():
+    """The four reference files with the self-employment step's rows, and their reads.
+
+    The rows are parked, as the package will hold them once the facts are pinned.
+    """
+
+    changed = json.loads(_self_employment_parked(generator.SPLIT_MOTHERS))
+    documents = {
+        reference_set: changed.get(name.removesuffix(".json")) or _document(name)
+        for reference_set, name in SETS.items()
+    }
+    return documents, changed["reference_inventory"]["resolved_reads"]
+
+
+@pytest.mark.parametrize(
+    ("split", "count", "weighted"), [(False, 320, 204), (True, 545, 384)]
+)
+def test_the_self_employment_rows_pass_every_check(monkeypatch, split, count, weighted):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", split)
+    documents, reads = _with_self_employment()
+    rows = documents["precal"]["target_references"][-count:]
+    contracts = {row["metadata"]["contract_target_id"] for row in rows}
+    assert contracts == set(generator.SELF_LABELS)
+    assert sum(reviewed_weight(row["name"]) is not None for row in rows) == weighted
+    factors = _document("reference_aging.json")
+    assert _separation_violations(documents) == []
+    assert _weight_violations(documents) == []
+    assert _fitted_diagnostic_columns(documents) == []
+    assert _read_violations(documents, factors, reads) == []
+    assert not [row["name"] for row in rows if _unpinned(row)]
+    listed = {entry["name"]: entry for entry in reads}
+    assert not [row["name"] for row in rows if _miscounted(row, listed[row["name"]])]
+    assert _vintage_violations(rows, json.loads(_typed_layers())) == []
+    assert all(_belgian_selector(item) for row in rows for item in _selectors(row))
+    for row in rows:
+        metadata = row["metadata"]
+        assert metadata["activation_status"] == "requires_self_employment_step"
+        assert metadata["method_card_status"] == _label(row["name"]), row["name"]
+        assert metadata["parking_reason"] == row["notes"], row["name"]
+
+
+@pytest.mark.parametrize(
+    ("ending", "weight"),
+    [
+        ("employees_by_residence_region_women_group_age__be2__lone_mothers", 1),
+        ("main_work_by_region_group_age__be1__men__25_29", 1.134384),
+        ("main_work_by_region_group_age__be3__lone_mothers__25_49", 0.822429),
+        ("by_income_class__side__band_3", 0.767577),
+    ],
+)
+def test_a_changed_self_employment_weight_is_caught(monkeypatch, ending, weight):
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
+    documents, _ = _with_self_employment()
+    row = next(
+        row
+        for row in documents["precal"]["target_references"]
+        if ending in row["name"] and _combined(row)
+    )
+    row["value_operands"][0]["weight"] = weight
+    assert _weight_violations(documents) == [("weight", row["name"])]
 
 
 def test_a_combination_without_a_review_is_caught():
@@ -2117,6 +2248,32 @@ def _named(documents, name):
 
 def _entry(reads, name):
     return next(entry for entry in reads if entry["name"] == name)
+
+
+def test_a_pension_row_counts_the_cells_that_are_printed():
+    """PensionStat prints no empty cell, so these rosters name more than there are."""
+
+    documents, reads = copy.deepcopy(_documents()), copy.deepcopy(_reads())
+    rows = [
+        row
+        for row in documents["precal"]["target_references"]
+        if row["metadata"]["contract_target_id"] == generator.PENSIONERS_CONTRACT
+    ]
+    assert len(rows) == 69
+    for row in rows:
+        entry = _entry(reads, row["name"])
+        keys = entry["base_facts"]
+        assert not _miscounted(row, entry)
+        assert _miscounted(row, {**entry, "base_facts": keys[1:]})
+        added = {"aggregate_fact_key": "ledger.aggregate_fact.v2:x"}
+        assert _miscounted(row, {**entry, "base_facts": [*keys, added]})
+        for wrong in (0, len(keys) - 1, 505):
+            assert _miscounted({**row, "expected_member_count": wrong}, entry)
+        # Losing a fact and lowering the declared number with it doesn't hide the loss.
+        assert _miscounted(
+            {**row, "expected_member_count": len(keys) - 1},
+            {**entry, "base_facts": keys[1:]},
+        )
 
 
 @pytest.mark.parametrize(
@@ -3981,7 +4138,7 @@ def test_reference_selection_exempts_all_parked_rows():
     selection = selection_resources(_document("reference_selection.json"))
     assert {name: len(resource["exempt"]) for name, resource in selection.items()} == {
         "target_references": 40,
-        "precal_references": 26 + 360 + 21,
+        "precal_references": 26 + 360 + 21 + 531 + 14 + 138,
         "holdout_references": 6,
         "diagnostic_references": 0,
     }
@@ -4057,6 +4214,7 @@ def test_quantile_surfaces_stay_outside_the_graph():
     assert readers == {
         "country_package.json",
         generator.EARNINGS_RESOURCE,
+        generator.SELF_BANDS_RESOURCE,
         "precal_references.json",
         "reference_inventory.json",
     }
@@ -4128,6 +4286,18 @@ def test_a1_band_counts_and_b4_types_share_one_ageing_pair():
     identity = _document("reference_inventory.json")["b4_identity"]
     assert identity["closes_exactly"] is True
     assert identity["joint"] + identity["individual"] == identity["a1_declarations"]
+
+
+def test_b4_overcount_uses_positive_declarations_as_the_denominator():
+    inventory = _document("reference_inventory.json")
+    zero = inventory["standin_gaps"]["zero_income_declarations_outside_a1"]
+    counts = inventory["b4_identity"]
+    increase = zero / (counts["individual"] + counts["joint"])
+    rows = {row["name"]: row for row in _rows()}
+    for kind in ("individual", "joint"):
+        reason = rows[f"statbel_b4_declarations__{kind}"]["metadata"]["parking_reason"]
+        assert f"{zero:,.0f}" in reason
+        assert f"{increase:.2%}" in reason
 
 
 def test_jrc_is_deferred_and_august_gaps_are_named():
@@ -4231,6 +4401,98 @@ def test_check_mode_passes_and_refuses_a_stale_copy(artifact, tmp_path, monkeypa
     assert str([str(tmp_path / "holdout_references.json")]) in str(error.value)
 
 
+@pytest.fixture
+def pin_run(monkeypatch, tmp_path):
+    """--pin-feed into a folder with an older pin, on an artifact without a file."""
+
+    (tmp_path / "chronicle_feed.json").write_text("the old pin")
+    (tmp_path / "precal_references.json").write_text("the old rows")
+    artifact = SimpleNamespace(
+        facts=(),
+        manifest={},
+        schema_version="made_up.v1",
+        fact_schema_versions=("made_up.v1",),
+        fact_row_count=0,
+        facts_sha256="0" * 64,
+        manifest_sha256="1" * 64,
+    )
+    monkeypatch.setattr(
+        generator, "load_ledger_consumer_artifact", lambda *args, **kwargs: artifact
+    )
+    monkeypatch.setattr(generator, "pay_scenarios_document", lambda inventory: {})
+    arguments = ["--artifact", "unused", "--pin-feed", "f" * 40, "--out", str(tmp_path)]
+    monkeypatch.setattr("sys.argv", ["generate", *arguments])
+    return artifact, tmp_path
+
+
+def _a_part_of_the_new_packages(artifact):
+    """The real refusal, on the made-up feed without one of its packages."""
+    artifact.facts = tuple(
+        fact
+        for fact in self_facts()
+        if "income_classes" not in fact["layout"]["record_set_id"]
+    )
+
+    def build(artifact, **given):
+        generator.self_employment_references(generator.Inventory(artifact.facts))
+
+    return {"build_reference_documents": build}
+
+
+def _no_pay_runs(artifact):
+    def refuse(inventory):
+        raise ValueError("no pay runs")
+
+    return {
+        "build_reference_documents": lambda *args, **given: {"new.json": {}},
+        "pay_scenarios_document": refuse,
+    }
+
+
+def _a_document_that_is_no_json(artifact):
+    documents = {"new.json": {}, "precal_references.json": object()}
+    return {"build_reference_documents": lambda *args, **given: documents}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (_a_part_of_the_new_packages, "a part of the self-employment packages"),
+        (_no_pay_runs, "no pay runs"),
+        (_a_document_that_is_no_json, "not JSON serializable"),
+    ],
+)
+def test_a_refused_feed_changes_no_file(monkeypatch, pin_run, change, message):
+    """Not even the pin, which used to be written first."""
+    monkeypatch.setattr(generator, "SPLIT_MOTHERS", False)
+    artifact, folder = pin_run
+    for name, stand_in in change(artifact).items():
+        monkeypatch.setattr(generator, name, stand_in)
+    with pytest.raises((ValueError, TypeError), match=message):
+        generator.main()
+    assert {file.name: file.read_text() for file in folder.iterdir()} == {
+        "chronicle_feed.json": "the old pin",
+        "precal_references.json": "the old rows",
+    }
+
+
+def test_a_new_pin_is_written_with_its_documents(monkeypatch, pin_run):
+    artifact, folder = pin_run
+    pin = generator.pin_feed(artifact, "f" * 40)
+
+    def build(artifact, *, package_dir, feed_pin):
+        assert (folder / "chronicle_feed.json").read_text() == "the old pin"
+        return {"precal_references.json": {"feed": feed_pin}}
+
+    monkeypatch.setattr(generator, "build_reference_documents", build)
+    generator.main()
+    assert {file.name: json.loads(file.read_text()) for file in folder.iterdir()} == {
+        "chronicle_feed.json": pin,
+        "precal_references.json": {"feed": pin},
+        generator.PAY_SCENARIOS.name: {},
+    }
+
+
 def test_every_selector_resolves_to_one_fact_or_its_declared_set(
     artifact, by_record_set
 ):
@@ -4241,16 +4503,24 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
                 if name == SETS["diagnostic"]:
                     continue  # The next test compiles these.
                 cells = [_matched(item, by_record_set) for item in _selectors(row)]
-                assert {len(cell) for cell in cells} == {1}, row["name"]
+                # An operand reads one fact, or the roster that it counts.
+                counts = [
+                    operand.get("expected_member_count", 1)
+                    for operand in row["value_operands"]
+                ]
+                assert [len(cell) for cell in cells] == counts, row["name"]
                 (reference,) = _parsed([_executable(row)], document["hierarchy"])
                 (spec,) = compile_ledger_target_references(
-                    [fact for (fact,) in cells], [reference], country="be"
+                    [fact for cell in cells for fact in cell],
+                    [reference],
+                    country="be",
                 ).specs
                 weights = [operand["weight"] for operand in row["value_operands"]]
                 assert spec.value == pytest.approx(
                     math.fsum(
                         weight * float(fact["value"])
-                        for weight, (fact,) in zip(weights, cells, strict=True)
+                        for weight, cell in zip(weights, cells, strict=True)
+                        for fact in cell
                     ),
                     rel=1e-12,
                 )
@@ -4259,6 +4529,10 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
             pins = row["ledger_selector"].get("dimension_values", {})
             rosters = [value for value in pins.values() if isinstance(value, list)]
             expected = math.prod(len(roster) for roster in rosters)
+            if row["metadata"]["contract_target_id"] == generator.PENSIONERS_CONTRACT:
+                # PensionStat prints no empty cell.
+                assert 0 < len(base) <= expected, row["name"]
+                expected = row["expected_member_count"]
             assert len(base) == expected, row["name"]
             assert len({fact["aggregate_fact_key"] for fact in base}) == expected
             assert _declared_members(row) in {None, expected}, row["name"]
@@ -4308,7 +4582,7 @@ def test_every_selector_resolves_to_one_fact_or_its_declared_set(
 
 
 def test_the_pension_steps_labels_are_the_feeds(artifact):
-    """The package holds none of the step's rows, so no other test reads these."""
+    """Audit PensionStat even before the marital breakdown reaches the feed."""
 
     inventory = generator.Inventory(artifact.facts)
     facts = inventory.cells(
@@ -4334,8 +4608,49 @@ def test_the_pension_steps_labels_are_the_feeds(artifact):
     }
     schemes = printed[generator.PENSIONER_SCHEME]
     assert generator.CIVIL_SERVICE in schemes
-    # The rate rows check each label's region, and Statbel's residents from 60.
-    assert len(generator.pension_rate_references(inventory)) == 72
+    cells = generator._pensioners(inventory)
+    assert len(cells) == 144
+    assert sum(map(len, cells.values())) == 3_878
+    for (region, sex, band, status), members in cells.items():
+        code = generator.PENSION_STATUSES[status].code
+        expected, _ = generator.PENSION_COUNTS[region, sex, band][code - 1]
+        assert sum(map(generator._value, members)) == expected
+    # Until the new facts arrive, still audit every old resident count.
+    for region, sex, (band, *_) in itertools.product(
+        generator.REGIONS, generator.PENSIONER_SEXES, generator.PENSION_AGES
+    ):
+        total = inventory.one(
+            "statbel.population_structure.cy2025.people.by_nuts1_age_sex_60_plus",
+            geography=region,
+            period=2025,
+            measure="people",
+            dimensions={"person.age_band": band, "person.sex": sex},
+        )
+        assert generator._observed_people(total, "calendar_year")
+        counts = generator.PENSION_COUNTS[region, sex, band]
+        assert generator._value(total) == sum(people for _, people in counts)
+    breakdown = inventory.cells(
+        "statbel.population_structure.cy2025.people.by_nuts1_age_sex_marital_status_60_plus"
+    )
+    assert len(breakdown) in (0, 144)
+    # A breakdown under another name would leave the step without rows, unseen.
+    assert not [
+        fact["aggregate_fact_key"]
+        for fact in artifact.facts
+        if fact["layout"]["record_set_id"].endswith("marital_status_60_plus")
+        and fact not in breakdown
+    ]
+    # The rows' own selectors, also while the residents are missing.
+    for region, sex, (band, classes, *_), group in generator.pension_row_pairs():
+        members = [
+            fact for key in group.statuses for fact in cells[region, sex, band, key]
+        ]
+        generator._pensioner_selector(
+            inventory, members, sex, generator.PENSIONER_HOMES[region], classes, group
+        )
+    assert len(generator.pension_rate_references(inventory)) == (
+        138 if breakdown else 0
+    )
 
     bands = [
         fact["dimensions"]
@@ -4647,6 +4962,12 @@ def test_changed_feed_identity_refuses_authoring(artifact, field, altered, tmp_p
     (tmp_path / "chronicle_feed.json").write_text(json.dumps(pin))
     with pytest.raises(ChronicleFeedPinMismatchError):
         generator.build_reference_documents(artifact, package_dir=tmp_path)
+    # A new pin is held to the artifact in the same way, and no file is read for it.
+    (tmp_path / "chronicle_feed.json").unlink()
+    with pytest.raises(ChronicleFeedPinMismatchError, match=field):
+        generator.build_reference_documents(
+            artifact, package_dir=tmp_path, feed_pin=pin
+        )
 
 
 @pytest.mark.parametrize(

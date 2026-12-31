@@ -130,7 +130,7 @@
         "belgium_self_employed_receives_retirement_or_survivor_pension": "The pension step's own flag, receives_legal_pension: a stand-in, not a finding. The mapping binds this input to public_pension_income, which transport drops. Two other runs say that everyone past pension age receives a pension, and that nobody does.",
         "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling": "The pension step gives some people under pension age a pension. It doesn't know their income ceiling, so nobody's pension counts as suspended.",
         "belgium_pit_article_289ter_low_activity_credit_conditions_met": "True for someone aged 18 or over and below pension age, without a state pension, whose self-employment is the main activity. Article 289ter leaves out a secondary activity. Pensions count in total net income, and the credit's income inputs leave them out, so nobody with one gets the credit. Self-employed people must be adults, and the donor puts profits on some children.",
-        "belgium_pit_article_289ter_total_net_income": "The tax module's belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income. It leaves state pensions out, and nobody with one gets the credit. The build has no other pensions, benefits or other income to add."
+        "belgium_pit_article_289ter_total_net_income": "The tax module's belgium_pit_self_employment_combined_worker_and_self_employment_taxable_income. It leaves state pensions out, and nobody with one gets the credit. The credit also omits private pensions, benefits and other income."
       }
     },
     "amounts": {

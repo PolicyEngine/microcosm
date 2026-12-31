@@ -50,6 +50,7 @@ from microcosm.graph.canonical import canonical_json
 from microcosm.graph.executor import _project_context
 from microcosm.graph.kernel import ArtifactValue, NumericScope
 from test_support.microcosm_build.be_pay_off import packaged_without_steps, serve
+from test_support.microcosm_build.be_self_employment_on import turn_self_employment_on
 from test_support.microcosm_build.be_unemployment_on import (
     activate,
     turn_unemployment_on,
@@ -540,7 +541,10 @@ def test_the_generator_adds_the_rows_at_the_end():
     assert 'precal, precal_labels, description["precal"], precal_operations = (' in (
         source
     )
-    assert source.count("precal_operations") == 2
+    # Once from this step, then into the self-employment step's parts and out again.
+    assert source.count("precal_operations") == 4
+    (later,) = _calls(build, "add_self_references")
+    assert call.lineno < later.lineno
     assert len(_calls(generator.calibration_references, "unemployment_target")) == 1
 
 
@@ -859,7 +863,7 @@ def test_the_pool_may_not_read_a_pension_that_nobody_writes(monkeypatch, switche
     monkeypatch.setattr(
         builder,
         "unemployment_nodes",
-        lambda released, pensions: nodes(released, pensions=True),
+        lambda released, **on: nodes(released, **{**on, "pensions": True}),
     )
     with pytest.raises(ValueError, match="differs in .'receives_legal_pension'"):
         builder.documents()
@@ -1441,3 +1445,127 @@ def test_the_step_needs_the_job_search_answers(monkeypatch, switched_on):
     with pytest.raises(ValueError, match="weeks_looking_not_asked: read_zero"):
         builder.documents()
     assert len(calls) == 2
+
+
+# ---------------------------------------------------------------------------
+# With the draw of main self-employment
+# ---------------------------------------------------------------------------
+
+MAIN_WORK = "self_employed_main_work"
+
+
+@pytest.fixture(scope="module")
+def made_with_main_work(tmp_path_factory):
+    """What the builder makes with that draw on too, and the documents it read."""
+    with pytest.MonkeyPatch.context() as patch:
+        changed = turn_self_employment_on(patch, tmp_path_factory.mktemp("main"))
+        return changed, builder.documents()
+
+
+@pytest.fixture(scope="module")
+def composed_with_main_work(made_with_main_work):
+    return _compose(*made_with_main_work)
+
+
+def test_the_draw_of_main_work_runs_before_the_pool(
+    graph, composed_with_main_work, made_with_main_work
+):
+    compiled = compile_graph(composed_with_main_work)
+    order = list(compiled.order)
+    names = ["be.jobs.choose_women", "be.jobs.order", "be.jobs.choose"]
+    names += ["be.self.pool", "be.self.choose", *NODES]
+    places = [order.index(name) for name in names]
+    assert places == sorted(places)
+    assert _ancestors(compiled).issuperset(names)
+    # Only the pool changes. Both draws and the union stay as they are.
+    other = json.loads(json.dumps(made_with_main_work[1]["transport_graph.json"]))
+    for name in NODES[1:]:
+        assert _node(graph, name) == _node(other, name)
+    assert other["pending_outputs"][-1].startswith(
+        "Who is self-employed as main work is a Belgian draw"
+    )
+
+
+def test_the_pool_bars_main_workers(composed_with_main_work):
+    pool = composed_with_main_work.node(POOL)
+    person = _people([row for row, _ in POOL_TABLE])
+    for main, expected in (
+        (False, [code for _, code in POOL_TABLE]),
+        (True, [4] * len(POOL_TABLE)),
+    ):
+        after, _ = _run(pool, person.assign(**{MAIN_WORK: main}), np.ones(len(person)))
+        assert after["unemployment_pool_group"].tolist() == expected
+
+
+def test_main_work_bars_both_draws(composed, composed_with_main_work, surface):
+    person = _country()
+    weights = np.full(len(person), 10.0)
+    before, _ = _choose(composed, surface, person, weights)
+    # Everybody whom either draw would pay now works for themselves.
+    main = before[FINAL].to_numpy()
+    assert before[SEEKER].sum() == 43 and before[OTHER].sum() == 3 and main.sum() == 46
+    after, receipts = _choose(
+        composed_with_main_work, surface, person.assign(**{MAIN_WORK: main}), weights
+    )
+    assert not (after[FINAL] & main).any()
+    # As many people are paid, because the numbers come from ONEM's rates.
+    assert (after[SEEKER].sum(), after[OTHER].sum()) == (43, 3)
+    # The seventh pool is what the six draws leave of the first pool.
+    pool, rest = after["unemployment_pool_group"], after["unemployment_rest_group"]
+    assert (pool[main] == 4).all()
+    assert (rest == pool.where(~after[SEEKER], 4)).all()
+    # Each of the seven draws ends within half of the heaviest person.
+    cells = [cell for name in (JOBSEEKERS, OTHERS) for cell in receipts[name]["cells"]]
+    assert len(cells) == 7
+    assert all(abs(cell["got"] - cell["wanted"]) <= 5 for cell in cells)
+
+
+def _bars_nobody(graph):
+    params = _node(graph, POOL)["params"]
+    flag = f'["column","{MAIN_WORK}"]'
+    before = params["declaration"]
+    params["declaration"] = before.replace(
+        f'["eq",{flag},false]', f'["eq",{flag},{flag}]'
+    )
+    assert params["declaration"] != before
+
+
+def _the_pool_without_the_draw(graph):
+    rows = graph["nodes"]
+    rows[rows.index(_node(graph, POOL))] = builder.unemployment_nodes(True)[0]
+
+
+def _the_draw_after_the_pool(graph):
+    rows = graph["nodes"]
+    draw = _node(graph, "be.self.choose")
+    rows.remove(draw)
+    rows.insert(rows.index(_node(graph, POOL)) + 1, draw)
+
+
+def _no_draw(graph):
+    graph["nodes"].remove(_node(graph, "be.self.choose"))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (_bars_nobody, "must match the step's declarations"),
+        (_the_pool_without_the_draw, "differs in .'self_employed_main_work'"),
+        (_the_draw_after_the_pool, "must run after the one draw of main self-emp"),
+        (_no_draw, r"must run after the one draw .* Found \[\]"),
+    ],
+)
+def test_a_pool_that_misses_main_work_is_refused(made_with_main_work, change, message):
+    graph = json.loads(json.dumps(made_with_main_work[1]["transport_graph.json"]))
+    builder.check_unemployment_nodes(graph, True, "who")
+    change(graph)
+    with pytest.raises(ValueError, match=message):
+        builder.check_unemployment_nodes(graph, True, "who")
+
+
+def test_the_pool_reads_main_work_only_with_that_step(graph, made_with_main_work):
+    with pytest.raises(ValueError, match="must run after the one draw"):
+        builder.check_unemployment_nodes(graph, True, "who")
+    other = made_with_main_work[1]["transport_graph.json"]
+    with pytest.raises(ValueError, match="differs in .'self_employed_main_work'"):
+        builder.check_unemployment_nodes(other, True)

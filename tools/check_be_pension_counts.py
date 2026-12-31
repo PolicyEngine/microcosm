@@ -6,8 +6,9 @@ which were fixed before any count, and the class sizes behind them. In each sex 
 band it takes the US share of people with a record and applies it to Belgium's
 residents. ``main`` reads the files named on its command line and writes one JSON file.
 
-Belgium's 72 counts come in ``rates``, by the names of the step's own rows. None of the
-72 is typed here. The totals in the marks are typed, each with its source.
+Belgium's counts come in ``rates``, by the names of the step's own rows.
+We add the marital groups before comparing sexes and ages. The totals in the marks
+are typed, each with its source.
 
 Figures for fewer than ``SMALLEST_GROUP`` surveyed people are withheld, unless
 ``--internal`` asks for everything. Every verdict is worked out on the full figures.
@@ -33,7 +34,11 @@ from scipy.sparse.csgraph import connected_components
 from microcosm.frame.transport import _PEMLR
 from tools.build_be_transport_graph import REGIONS
 from tools.generate_be_target_references import (
+    PENSION_AGES,
+    PENSION_RESIDENTS_CONTRACT,
+    PENSIONERS_CONTRACT,
     pension_residents_name,
+    pension_row_pairs,
     pensioners_name,
 )
 from tools.report_be_jobs import (
@@ -43,7 +48,7 @@ from tools.report_be_jobs import (
     WITHHELD,
     WITHHELD_NOTICE,
 )
-from tools.report_be_work_income import one_per_person
+from tools.report_be_work_income import one_per_person, within
 
 PASSED, FAILED, NO_LIMIT = "passed", "failed", "no limit yet"
 #: Below this, a number is zero but for rounding.
@@ -52,10 +57,7 @@ ROUNDING = 1e-7
 MOST_CHOICES = 20_000
 SEXES = ("female", "male")
 #: Name, first age, first age of the next band.
-BANDS = (
-    *((f"{age}_{age + 4}", age, age + 5) for age in range(60, 85, 5)),
-    ("85_plus", 85, None),
-)
+BANDS = tuple((name, first, upper) for name, _, first, upper in PENSION_AGES)
 PENSIONSTAT = "PensionStat (Federal Pensions Service and Sigedis), January 2025"
 STATBEL = "Statbel, residents on 1 January 2025"
 #: US records that stand for a Belgian pension.
@@ -207,12 +209,16 @@ def _verdict(rule, model, distance, published, limit):
         return NOT_MEASURED
     if rule == "no limit yet":
         return NO_LIMIT
+
+    def between():
+        return within(limit[0], model) and within(model, limit[1])
+
     good = {
-        "distance": lambda: distance <= limit,
-        "at most": lambda: model <= limit,
-        "at least": lambda: model >= limit,
-        "between": lambda: limit[0] <= model <= limit[1],
-        "outside": lambda: not limit[0] <= model <= limit[1],
+        "distance": lambda: within(distance, limit),
+        "at most": lambda: within(model, limit),
+        "at least": lambda: within(limit, model),
+        "between": between,
+        "outside": lambda: not between(),
         # The rates are stated to the thousandth of a percent.
         "same to 0.001": lambda: abs(round(model, 3) - published) < 1e-9,
     }[rule]()
@@ -425,26 +431,46 @@ def withhold(entries, count):
 # ---------------------------------------------------------------------------
 
 
+def published_groups(rates):
+    """Each regional pair, before pooling any regions or marital groups."""
+    groups = {}
+    names = set()
+    for region, sex, (band, *_), group in pension_row_pairs():
+        key = region, sex, band, group.name
+        above, below = pensioners_name(*key), pension_residents_name(*key)
+        if missing := [name for name in (above, below) if name not in rates]:
+            raise ValueError(f"The rates lack {missing}.")
+        names.update((above, below))
+        pair = float(rates[above]), float(rates[below])
+        for value, what in zip(pair, ("pensioners", "residents"), strict=True):
+            if not np.isfinite(value) or value <= 0:
+                raise ValueError(f"The rates of {what} must all be above zero.")
+        groups[key] = pair
+    prefixes = (PENSIONERS_CONTRACT + "__", PENSION_RESIDENTS_CONTRACT + "__")
+    if any(name.startswith(prefixes) and name not in names for name in rates):
+        raise ValueError("The rates include unexpected pension rows.")
+    return groups
+
+
 def published_counts(rates):
     """Pensioners and residents, each by region, sex and band."""
-    found = []
-    for what, name_of in (
-        ("pensioners", pensioners_name),
-        ("residents", pension_residents_name),
-    ):
-        names = [
-            name_of(region, sex, band)
+    return group_totals(published_groups(rates))
+
+
+def group_totals(groups):
+    """Keep the old regional totals for I and the sex and age totals for J."""
+    counts = defaultdict(lambda: np.zeros(2))
+    for (region, sex, band, _), pair in groups.items():
+        counts[region, sex, band] += pair
+    totals = np.array(
+        [
+            counts[region, sex, band]
             for region, sex, (band, *_) in product(REGIONS, SEXES, BANDS)
         ]
-        if missing := [name for name in names if name not in rates]:
-            raise ValueError(f"The rates lack {missing}.")
-        values = np.array([float(rates[name]) for name in names])
-        if not (np.isfinite(values) & (values > 0)).all():
-            raise ValueError(f"The rates of {what} must all be above zero.")
-        found.append(values.reshape(len(REGIONS), len(SEXES), len(BANDS)))
-    if (found[0] > found[1]).any():
+    )
+    if (totals[:, 0] > totals[:, 1]).any():
         raise ValueError("The rates give a cell more pensioners than residents.")
-    return found
+    return [values.reshape(len(REGIONS), len(SEXES), len(BANDS)) for values in totals.T]
 
 
 def age_band(age):
@@ -541,7 +567,7 @@ def pension_counts(person, household, *, rates, source, internal=False):
     """One dictionary: marks, class sizes and labels. Writes nothing.
 
     ``person`` and ``household`` are raw US tables. ``rates`` holds the name and value
-    of each of the step's 72 rows. ``source`` says which records these are. Figures for
+    of each of the step's rate rows. ``source`` says which records these are. Figures for
     small groups are withheld, unless the report is ``internal``.
     """
     if not {"version", "date"} <= set(source) or not all(source.values()):
@@ -748,7 +774,7 @@ def main(argv=None):
     for name, text in {
         "--person": f"Parquet: the raw US person table, with {', '.join(RAW)}",
         "--household": "Parquet: the raw US household table, with household_weight",
-        "--rates": "JSON: the name and value of each of the 72 pension rows",
+        "--rates": "JSON: the name and value of each pension rate row",
     }.items():
         parser.add_argument(name, type=Path, required=True, help=text)
     parser.add_argument("--source-version", required=True, help="Which US records")

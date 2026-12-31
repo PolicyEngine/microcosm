@@ -1,16 +1,12 @@
 """Belgium's pension step switched on, in memory only and on made-up facts.
 
-The generator doesn't write the step's rows into the package yet, although the pinned
-feed holds their facts. So the step is off. ``turn_pensions_on`` starts
-from the job step switched on (``be_jobs_on``). It lets the generator write the 72 rate
-rows, and with ``amounts`` the 98 band rows too, from the facts below, marks them active
-in copies, and serves the copies to the builder. With ``unemployment`` it starts from
-the unemployment step switched on (``be_unemployment_on``), so all three steps are on.
+The package waits for Statbel's marital breakdown. Here we add both sources,
+activate the rate rows in copies and serve them to the builder. With amounts we
+also add the 98 band rows. Jobs are on and unemployment can be switched on too.
 
-``CELLS`` is published: pensioners are PensionStat's (Federal Pensions Service and
-Sigedis, January 2025, CC0), summed from its published cells, and residents are
-Eurostat's ``demo_r_pjangrp3`` on 1 January 2025. How a count is spread over its cells
-is made up. So are all amount bands, the removed shares, the stretch and the tail.
+The counts are PensionStat's (Federal Pensions Service and Sigedis, January 2025,
+CC0) and Statbel's (1 January 2025, CC BY 4.0). The distribution across schemes,
+nationalities and types is made up, as are the amount bands and constants.
 """
 
 from __future__ import annotations
@@ -54,55 +50,55 @@ from tools import build_be_transport_graph as builder
 from tools import generate_be_target_references as generator
 
 BANDS = ("60_64", "65_69", "70_74", "75_79", "80_84", "85_plus")
-#: Published cells, pensioners and residents, by sex, region and age band.
-CELLS = {
-    ("female", "BE1"): (
-        (75, 3_901, 30_904),
-        (102, 19_841, 25_537),
-        (98, 16_985, 21_692),
-        (99, 14_688, 18_641),
-        (91, 10_342, 13_094),
-        (177, 14_750, 17_248),
+# Published facts per status in Statbel code order, for each of the six bands.
+FACT_COUNTS = {
+    ("BE1", "female"): (
+        (12, 15, 32, 16),
+        (17, 17, 44, 24),
+        (16, 16, 43, 23),
+        (18, 15, 42, 24),
+        (12, 15, 41, 23),
+        (25, 25, 86, 41),
     ),
-    ("female", "BE2"): (
-        (95, 73_250, 234_556),
-        (114, 186_282, 211_277),
-        (111, 151_453, 180_419),
-        (109, 126_981, 157_892),
-        (100, 89_511, 111_105),
-        (194, 130_718, 147_217),
+    ("BE1", "male"): (
+        (13, 14, 24, 12),
+        (18, 19, 26, 20),
+        (15, 18, 27, 25),
+        (15, 18, 31, 20),
+        (15, 16, 33, 17),
+        (21, 27, 51, 29),
     ),
-    ("female", "BE3"): (
-        (94, 32_976, 124_352),
-        (112, 100_630, 115_063),
-        (111, 85_596, 100_613),
-        (106, 73_537, 86_741),
-        (98, 44_368, 51_859),
-        (196, 61_566, 67_576),
+    ("BE2", "female"): (
+        (15, 19, 35, 26),
+        (21, 20, 47, 26),
+        (20, 22, 43, 26),
+        (19, 22, 42, 26),
+        (17, 18, 42, 23),
+        (26, 33, 88, 47),
     ),
-    ("male", "BE1"): (
-        (63, 2_893, 30_453),
-        (83, 19_391, 22_302),
-        (85, 15_299, 17_182),
-        (84, 11_625, 13_054),
-        (81, 7_515, 8_449),
-        (128, 7_209, 8_018),
+    ("BE2", "male"): (
+        (18, 19, 31, 22),
+        (19, 22, 38, 23),
+        (18, 20, 37, 22),
+        (16, 22, 39, 25),
+        (15, 18, 35, 23),
+        (25, 32, 68, 35),
     ),
-    ("male", "BE2"): (
-        (90, 85_982, 235_858),
-        (102, 199_543, 205_658),
-        (97, 164_994, 168_718),
-        (102, 135_381, 138_632),
-        (91, 84_810, 86_797),
-        (160, 82_798, 84_054),
+    ("BE3", "female"): (
+        (12, 20, 37, 25),
+        (19, 20, 46, 27),
+        (19, 20, 45, 27),
+        (17, 19, 43, 27),
+        (13, 21, 41, 23),
+        (26, 37, 87, 46),
     ),
-    ("male", "BE3"): (
-        (89, 34_505, 119_487),
-        (96, 100_101, 104_231),
-        (100, 83_393, 86_230),
-        (97, 66_459, 68_528),
-        (92, 34_284, 35_388),
-        (156, 31_764, 32_557),
+    ("BE3", "male"): (
+        (14, 20, 33, 22),
+        (18, 19, 36, 23),
+        (20, 19, 34, 27),
+        (17, 18, 36, 26),
+        (18, 18, 33, 23),
+        (28, 33, 60, 35),
     ),
 }
 # The labels, written by hand.
@@ -116,7 +112,7 @@ AGES = {
     "80_84": ("f) 80-84",),
     "85_plus": ("g) 85-89", "h) >=90"),
 }
-STATUSES = ("Gehuwd", "Gescheiden", "Ongehuwd", "Weduwnaar/Weduwe")
+STATUSES = ("Ongehuwd", "Gehuwd", "Weduwnaar/Weduwe", "Gescheiden")
 NATIONALITIES = ("BE", "EU", "N-EU")
 TYPES = ("RP", "OP", "RP_OP")
 SCHEMES = (
@@ -178,30 +174,29 @@ def pensioner_facts():
     """PensionStat's cells, and beside them people whom no row may read."""
 
     facts = []
-    for (sex, region), bands in CELLS.items():
-        for band, (cells, pensioners, _) in zip(BANDS, bands, strict=True):
-            places = list(
-                itertools.islice(
-                    itertools.product(
-                        SCHEMES, STATUSES, NATIONALITIES, TYPES, AGES[band]
-                    ),
-                    cells,
-                )
-            )
-            for index, (scheme, status, nationality, kind, age) in enumerate(places):
-                facts.append(
-                    _pensioner(
-                        HOMES[region],
-                        region,
-                        SEXES[sex],
-                        age,
-                        status,
-                        nationality,
-                        kind,
-                        scheme,
-                        pensioners // cells + (index < pensioners % cells),
+    for (region, sex), bands in FACT_COUNTS.items():
+        for band, sizes in zip(BANDS, bands, strict=True):
+            counts = generator.PENSION_COUNTS[region, sex, band]
+            for status, size, (pensioners, _) in zip(
+                STATUSES, sizes, counts, strict=True
+            ):
+                places = itertools.product(SCHEMES, NATIONALITIES, TYPES, AGES[band])
+                for index, (scheme, nationality, kind, age) in enumerate(
+                    itertools.islice(places, size)
+                ):
+                    facts.append(
+                        _pensioner(
+                            HOMES[region],
+                            region,
+                            SEXES[sex],
+                            age,
+                            status,
+                            nationality,
+                            kind,
+                            scheme,
+                            pensioners // size + (index < pensioners % size),
+                        )
                     )
-                )
     people = ("Gehuwd", "BE", "RP", "Werknemer")
     facts += [
         _pensioner("BUI", "BUI", sex, age, *people, 5_000_000)
@@ -226,26 +221,41 @@ def pensioner_facts():
 
 
 def resident_facts():
-    """Statbel's cells by region, sex and age from 60."""
-
-    spec = "statbel.population_structure.by_nuts1_age_sex_60_plus.v1"
-    return [
-        _fact(
-            (
-                "statbel_population_structure",
-                "people",
-                "statbel.population_structure.population",
-            ),
-            {"type": "calendar_year", "value": 2025},
-            {"level": "nuts1", "id": region, "vintage": "NUTS_2024", "name": region},
-            "statbel.population_structure.cy2025.people.by_nuts1_age_sex_60_plus",
-            spec,
-            {"person.age_band": band, "person.sex": sex},
-            residents,
-        )
-        for (sex, region), bands in CELLS.items()
-        for band, (_, _, residents) in zip(BANDS, bands, strict=True)
-    ]
+    """The original totals beside the breakdown by legal marital status."""
+    facts = []
+    for (region, sex, band), counts in generator.PENSION_COUNTS.items():
+        total = sum(residents for _, residents in counts)
+        for code, value in enumerate([total, *(people for _, people in counts)]):
+            suffix = "age_sex_marital_status_60_plus" if code else "age_sex_60_plus"
+            dimensions = {"person.age_band": band, "person.sex": sex}
+            if code:
+                dimensions["statbel.marital_status"] = code
+            facts.append(
+                _fact(
+                    (
+                        "statbel_population_structure",
+                        "people",
+                        "statbel.population_structure.population",
+                    ),
+                    {"type": "calendar_year", "value": 2025},
+                    {
+                        "level": "nuts1",
+                        "id": region,
+                        "vintage": "NUTS_2024",
+                        "name": region,
+                    },
+                    f"statbel.population_structure.cy2025.people.by_nuts1_{suffix}",
+                    f"statbel.population_structure.by_nuts1_{suffix}.v1",
+                    dict(sorted(dimensions.items())),
+                    value,
+                )
+            )
+            # JSON object keys are strings even when the dimension value is numeric.
+            if code:
+                facts[-1]["dimension_value_labels"]["statbel.marital_status"] = {
+                    str(code): STATUSES[code - 1]
+                }
+    return facts
 
 
 def _euros(cents):
@@ -549,3 +559,120 @@ def run_node(node, person, weights, surface=None):
         for (_, name), values in result.columns.items()
     }
     return person.assign(**written), result.receipt
+
+
+# Hand transcription. Each triple is pensioners, residents and PensionStat
+# members, in the order Brussels, Flanders, Wallonia.
+REGIONAL = {
+    ("female", "60_64", "widowed"): (
+        (1248, 2135, 32),
+        (11812, 14415, 35),
+        (8429, 10534, 37),
+    ),
+    ("female", "60_64", "all_others"): (
+        (2653, 28688, 43),
+        (61438, 220062, 60),
+        (24547, 113721, 57),
+    ),
+    ("female", "65_69", "married"): (
+        (7189, 10880, 17),
+        (111509, 132662, 20),
+        (47838, 59633, 20),
+    ),
+    ("female", "65_69", "never_married"): (
+        (3765, 5067, 17),
+        (12150, 14698, 21),
+        (8493, 10023, 19),
+    ),
+    ("female", "65_69", "widowed_or_divorced"): (
+        (8887, 9540, 68),
+        (62623, 63866, 73),
+        (44299, 45361, 73),
+    ),
+    ("female", "70_74", "married"): (
+        (5559, 8462, 16),
+        (83350, 109087, 22),
+        (36948, 49724, 20),
+    ),
+    ("female", "70_74", "never_married"): (
+        (2469, 3437, 16),
+        (7491, 9520, 20),
+        (5181, 6358, 19),
+    ),
+    ("female", "70_74", "widowed_or_divorced"): (
+        (8957, 9766, 66),
+        (60612, 61776, 69),
+        (43467, 44492, 72),
+    ),
+    ("female", "75_79", "married"): (
+        (4125, 6392, 15),
+        (58297, 86502, 22),
+        (26327, 37827, 19),
+    ),
+    ("female", "75_79", "never_married"): (
+        (1762, 2485, 18),
+        (4643, 6115, 19),
+        (3269, 3985, 17),
+    ),
+    ("female", "75_79", "widowed_or_divorced"): (
+        (8801, 9752, 66),
+        (64041, 65274, 68),
+        (43941, 44920, 70),
+    ),
+    ("female", "80_84", "married"): (
+        (2109, 3529, 15),
+        (27209, 46959, 18),
+        (10212, 16481, 21),
+    ),
+    ("female", "80_84", "never_married"): (
+        (1001, 1460, 12),
+        (3110, 3894, 17),
+        (1611, 2044, 13),
+    ),
+    ("female", "80_84", "widowed_or_divorced"): (
+        (7232, 8106, 64),
+        (59192, 60257, 65),
+        (32545, 33333, 64),
+    ),
+    ("female", "85_plus", "married"): (
+        (1202, 2228, 25),
+        (14645, 29197, 33),
+        (5104, 9583, 37),
+    ),
+    ("female", "85_plus", "never_married"): (
+        (1119, 1575, 25),
+        (5750, 6652, 26),
+        (2157, 2641, 26),
+    ),
+    ("female", "85_plus", "widowed_or_divorced"): (
+        (12429, 13443, 127),
+        (110323, 111375, 135),
+        (54305, 55356, 133),
+    ),
+    ("male", "60_64", ""): (
+        (2893, 30365, 63),
+        (85982, 235754, 90),
+        (34505, 119360, 89),
+    ),
+    ("male", "65_69", ""): (
+        (19391, 22253, 83),
+        (199543, 205630, 102),
+        (100101, 104171, 96),
+    ),
+    ("male", "70_74", ""): (
+        (15299, 17169, 85),
+        (164994, 168707, 97),
+        (83393, 86211, 100),
+    ),
+    ("male", "75_79", ""): (
+        (11625, 13042, 84),
+        (135381, 138628, 102),
+        (66459, 68521, 97),
+    ),
+    ("male", "80_84", ""): ((7515, 8447, 81), (84810, 86796, 91), (34284, 35391, 92)),
+    ("male", "85_plus", ""): (
+        (7209, 8018, 128),
+        (82798, 84056, 160),
+        (31764, 32558, 156),
+    ),
+}

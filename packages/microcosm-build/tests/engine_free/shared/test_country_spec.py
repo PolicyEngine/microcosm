@@ -578,6 +578,7 @@ class TestBelgianPackage:
             "earnings_bands.json",
             "reference_selection.json",
             "scenarios.json",
+            "self_employment_bands.json",
             "transport_graph.json",
         }
         assert set(spec.resource_hashes) == set(spec.resources) | {

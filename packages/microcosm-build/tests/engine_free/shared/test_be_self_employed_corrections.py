@@ -89,6 +89,25 @@ def documents():
     return {f"{name}.json": READ(name) for name in names}
 
 
+def test_starter_and_student_limits_before_and_after_contributions(documents):
+    entries = documents[f"{builder.CLOSURE}.json"]["entries"]
+    for path in (builder.SELF_EMPLOYED_PATH, builder.TAX_PATH):
+        rows = {row["input"]: row for row in entries if row["rulespec_path"] == path}
+        index = rows[income.INDEX]["value"]
+        minimum = income.LAW["main_minimum"] * index
+        rate = income.RATES["first"]
+        profit = minimum * (1 + rate)
+        for name in (income.STARTER, "belgium_self_employed_is_student"):
+            reason = rows[name]["reason"]
+            assert f"EUR {profit:,.2f} before contributions" in reason
+            assert f"EUR {minimum:,.2f} after contributions" in reason
+            assert f"{rate:.1%}" in reason
+        secondary = income.LAW["secondary_threshold"] * index
+        student = rows["belgium_self_employed_is_student"]["reason"]
+        assert f"EUR {secondary:,.2f} after contributions" in student
+        assert f"EUR {secondary * (1 + rate):,.2f} before contributions" in student
+
+
 def _run(documents, rows, *, communal=None, engines=None, receipt=None, starter=None):
     """People through the packaged nodes. rows: age, pay, profit."""
     tables = supply(
