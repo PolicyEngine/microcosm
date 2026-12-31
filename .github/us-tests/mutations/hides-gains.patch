@@ -1,0 +1,14 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py::test_huge_miscellaneous_draw_is_private_and_opt_in
+# rule: the report names every column
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -14091,7 +14091,8 @@
+         amounts = _qrf_numeric_values(export_frame.table(entity)[column])
+         if np.any(np.abs(amounts) > US_QRF_RECORD_LIMIT):
+             line = f"Oversized QRF record in {entity}.{column}"
+-            oversized_records.append(line)
++            if column not in US_QRF_LARGE_RECORD_COLUMNS:
++                oversized_records.append(line)
+             if column not in US_QRF_LARGE_RECORD_COLUMNS:
+                 unexpected_oversized_records.append(line)
+     if enforce_record_limit:

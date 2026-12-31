@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py::test_huge_miscellaneous_draw_is_private_and_opt_in
+# rule: an ordinary huge gain never stops a build
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -14095,7 +14095,7 @@
+             if column not in US_QRF_LARGE_RECORD_COLUMNS:
+                 unexpected_oversized_records.append(line)
+     if enforce_record_limit:
+-        terminal_gate_failures.extend(unexpected_oversized_records)
++        terminal_gate_failures.extend(oversized_records)
+     qrf_tail_path = release_dir / "qrf_tail_concentration.json"
+     qrf_tail_path.write_text(
+         json.dumps(

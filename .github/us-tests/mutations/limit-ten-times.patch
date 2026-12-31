@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py::test_huge_miscellaneous_draw_is_private_and_opt_in
+# rule: the limit is 100 million
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -13487,7 +13487,7 @@
+ US_QRF_TAIL_CONCENTRATION_MIN_NONZERO_RECORDS = 500
+ US_QRF_SPARSE_NONZERO_SHARE_MAX = 0.05
+ # A nine-figure draw merits review even in a dense column or at tiny weight.
+-US_QRF_RECORD_LIMIT = 100_000_000
++US_QRF_RECORD_LIMIT = 1_000_000_000
+ # Ordinary national files hold such records in these columns, from the copied
+ # largest gains and from the wealthiest households. The report names them too,
+ # but only an oversized record in another column can stop a build.

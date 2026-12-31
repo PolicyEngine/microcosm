@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py::test_huge_miscellaneous_draw_is_private_and_opt_in
+# rule: exactly 100 million is no finding
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -14089,7 +14089,7 @@
+         except ValueError:
+             continue  # This output is absent from the export.
+         amounts = _qrf_numeric_values(export_frame.table(entity)[column])
+-        if np.any(np.abs(amounts) > US_QRF_RECORD_LIMIT):
++        if np.any(np.abs(amounts) >= US_QRF_RECORD_LIMIT):
+             line = f"Oversized QRF record in {entity}.{column}"
+             oversized_records.append(line)
+             if column not in US_QRF_LARGE_RECORD_COLUMNS:

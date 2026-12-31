@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_puf_e19200_decomposition.py::test_exported_splitter_rejects_non_real_agi
+# rule: the exported splitter refuses what isn't a number
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/puf_interest_components.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/puf_interest_components.py
+@@ -291,7 +291,7 @@
+     """
+ 
+     total = np.asarray(total_interest_paid, dtype=np.float64)
+-    agi = validated_puf_agi(adjusted_gross_income)
++    agi = np.asarray(adjusted_gross_income, dtype=np.float64)
+     if total.ndim != 1:
+         raise ValueError("E19200 and adjusted_gross_income must be one-dimensional.")
+     if len(total) != len(agi):
