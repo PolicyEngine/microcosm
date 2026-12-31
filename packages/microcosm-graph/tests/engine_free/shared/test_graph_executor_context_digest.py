@@ -7,7 +7,9 @@ position agrees: a column's dtype enters through its ``repr``, which names a
 string column's storage and missing-value marker (a categorical dtype through
 its ordered flag, its categories' dtype and every category), and a NumPy or
 masked column's values enter as the bytes it stores, so NaN payloads, the sign
-of zero, values under a null and bool bytes other than 0 and 1 all count.
+of zero, values under a null and bool bytes other than 0 and 1 all count. A
+text column's values enter as the offsets and UTF-8 bytes the store writes for
+it, and a ``StringDtype`` column's null mask (microcosm#2454).
 Memory layout does not count: a strided column digests as its contiguous copy
 does.
 Invented columns only: no data file, no store and no engine.
@@ -16,6 +18,7 @@ Invented columns only: no data file, no store and no engine.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import tracemalloc
 from collections.abc import Callable
 
@@ -483,3 +486,97 @@ def test_object_strata_digest_their_labels_and_index() -> None:
     assert _digest(person, strata) == _digest(person, equal)
     assert _digest(person, strata) != _digest(person, changed)
     assert _digest(person, strata) != _digest(person, relabelled)
+
+
+# ----------------------------------------------------------------------
+# Text columns, as offsets and UTF-8 bytes (microcosm#2454)
+# ----------------------------------------------------------------------
+
+
+class _Recorder:
+    """A digest-shaped sink that keeps every byte it is given."""
+
+    def __init__(self) -> None:
+        self.parts: list[bytes] = []
+
+    def update(self, data: bytes | memoryview) -> None:
+        self.parts.append(bytes(data))
+
+
+def _written_by_update_series(series: pd.Series) -> bytes:
+    recorder = _Recorder()
+    graph_executor._update_series(recorder, series)
+    return b"".join(recorder.parts)
+
+
+def _expected_text_bytes(series: pd.Series) -> bytes:
+    """What ``_update_series`` adds for a text column, built one value at a time.
+
+    The dtype's ``repr`` after its length, the column's length, the marker
+    byte 1, the int64 end offsets from 0, every value's bytes and, for a
+    ``StringDtype`` column, one byte per value that is 1 where the value is
+    missing. A missing value has no bytes. An object column's values each
+    start with the string tag byte 7, as the store's ``object-scalars-v1``
+    files have them, and the column has no null mask.
+    """
+
+    dtype_text = repr(series.dtype).encode("utf-8")
+    written = [len(dtype_text).to_bytes(8, "little"), dtype_text]
+    written.append(len(series).to_bytes(8, "little"))
+    written.append(b"\x01")
+    values = series.to_numpy(dtype=object)
+    if isinstance(series.dtype, pd.StringDtype):
+        nulls = [bool(pd.isna(value)) for value in values]
+        chunks = [
+            b"" if missing else value.encode("utf-8")
+            for value, missing in zip(values, nulls, strict=True)
+        ]
+    else:
+        nulls = None
+        chunks = [b"\x07" + value.encode("utf-8") for value in values]
+    ends = itertools.accumulate(map(len, chunks), initial=0)
+    written.append(b"".join(end.to_bytes(8, "little") for end in ends))
+    written.append(b"".join(chunks))
+    if nulls is not None:
+        written.append(bytes(nulls))
+    return b"".join(written)
+
+
+TEXT_VALUES = ["alpha", "", None, "é中\U0001f600", "beta"]
+
+
+@pytest.mark.parametrize("dtype_name", [*STRING_DTYPES, "object"])
+def test_a_text_column_adds_its_offsets_bytes_and_nulls(dtype_name: str) -> None:
+    """The column can be read back from what it adds, whatever its form."""
+
+    if dtype_name == "object":
+        strings = [value for value in TEXT_VALUES if value is not None]
+        series = pd.Series(strings, dtype=object)
+        assert series.dtype == object
+    else:
+        series = pd.Series(TEXT_VALUES, dtype=STRING_DTYPES[dtype_name])
+
+    assert _written_by_update_series(series) == _expected_text_bytes(series)
+    assert _written_by_update_series(series.iloc[::2]) == _expected_text_bytes(
+        series.iloc[::2]
+    )
+    assert _written_by_update_series(series.iloc[:0]) == _expected_text_bytes(
+        series.iloc[:0]
+    )
+
+
+def test_an_object_column_holding_other_than_strings_adds_each_value() -> None:
+    """One value that is not a string sends the column to ``_update_scalar``."""
+
+    series = pd.Series(["alpha", 3, "beta"], dtype=object)
+    recorder = _Recorder()
+    graph_executor._update_array(recorder, series.to_numpy(dtype=object))
+    dtype_text = repr(series.dtype).encode("utf-8")
+    expected = (
+        len(dtype_text).to_bytes(8, "little")
+        + dtype_text
+        + len(series).to_bytes(8, "little")
+        + b"".join(recorder.parts)
+    )
+
+    assert _written_by_update_series(series) == expected

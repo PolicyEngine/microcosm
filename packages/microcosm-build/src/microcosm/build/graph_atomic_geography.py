@@ -41,9 +41,11 @@ class _GeographyKernel(KernelBase):
     def implementation_hash(self) -> str:
         from microcosm.frame import materialize as frame_materialize
         from microcosm.graph import store as graph_store
+        from microcosm.graph import text_buffers
 
         # load_source_bytes takes a content store, whose frame encoding writes
-        # through frame_materialize (microcosm#931).
+        # through frame_materialize (microcosm#931) and whose text columns go
+        # through text_buffers (microcosm#2454).
         return source_hash(
             type(self),
             geography,
@@ -51,6 +53,7 @@ class _GeographyKernel(KernelBase):
             keyed_uniform,
             load_source_bytes,
             graph_store,
+            text_buffers,
             frame_materialize,
             dependencies=_DEPENDENCIES,
         )
