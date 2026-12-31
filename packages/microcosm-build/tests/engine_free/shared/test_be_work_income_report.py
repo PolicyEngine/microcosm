@@ -1409,7 +1409,10 @@ def test_the_state_is_told_and_never_guessed(who_table, person):
         for call in calls(person.assign(**{name: 0}), "off"):
             with pytest.raises(ValueError, match=f"state is 'off'.*'{name}'"):
                 call()
-    for state in (None, "income", "Who"):
+    for call in calls(who_table, "income"):
+        with pytest.raises(ValueError, match="The state is 'income', but"):
+            call()
+    for state in (None, "Who"):
         for call in calls(person, state):
             with pytest.raises(ValueError, match="The state must be 'off' or 'who'"):
                 call()

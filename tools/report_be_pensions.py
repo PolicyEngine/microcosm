@@ -12,7 +12,7 @@ For other figures, ``--internal`` lifts that limit. Every verdict uses unrounded
 figures. A mark whose columns or files are missing is ``not measured``.
 
 The caller says whether the build says who is self-employed as main work (the state
-``who`` or ``off``), and the table is checked against it. With ``who`` that work counts
+``who``, ``income`` or ``off``), and the table is checked against it. With ``who`` that work counts
 as a job from 62 on, as in the step's own queue, and US profits count for nothing. A
 public report then holds verdicts only, and an internal one gives no figure of tax.
 
@@ -37,6 +37,8 @@ from tools.build_be_additional_tax_rates import regional_rate
 from tools.build_be_transport_graph import (
     COMMUNAL_RATE,
     FARM,
+    GROSS_INCOME,
+    HAS_PROFIT,
     JOB_FLAG,
     MAIN_WORK_FLAG,
     NONFARM,
@@ -44,6 +46,7 @@ from tools.build_be_transport_graph import (
     PENSION_AGE,
     PENSION_MAIN_WORK_AGE,
     REGIONS,
+    SELF_INCOME,
     SELF_OFF,
     SELF_WHO,
 )
@@ -319,12 +322,15 @@ def _state(person, credits_off, state):
     for name, table in tables.items():
         if table is None:
             continue
-        if self_employment_step(table, state, SELF_EMPLOYED_AMOUNTS, name):
+        self_employment_step(table, state, SELF_EMPLOYED_AMOUNTS, name)
+        if state == SELF_INCOME and TOTAL in table and HAS_PROFIT not in table:
+            raise ValueError(f"The {name} table lacks the Belgian profit flag.")
+        if state == SELF_WHO:
             check_no_self_employment(table, name)
-    return state == SELF_WHO
+    return state != SELF_OFF
 
 
-def _people(person, who):
+def _people(person, who, *, income=False):
     """What the marks read of the person table. Refuse a table that the step can't give."""
     count = len(person)
 
@@ -357,10 +363,13 @@ def _people(person, who):
         code != pension_class(age, record, status, counted),
         f"have a {STANDIN_CLASS} that the step's rule doesn't give",
     )
-    nonfarm, farm = numbers(NONFARM[1], signed=True), numbers(FARM[1], signed=True)
-    # With ``who`` the rules get no self-employment, whatever the US answers say.
-    profit = np.zeros(count) if who else nonfarm + farm
-    own = np.zeros(count, dtype=bool) if who else (nonfarm != 0) | (farm != 0)
+    if income:
+        profit = numbers(GROSS_INCOME)
+        own = _yes_or_no(person, HAS_PROFIT) if HAS_PROFIT in person else profit > 0
+    else:
+        nonfarm, farm = numbers(NONFARM[1], signed=True), numbers(FARM[1], signed=True)
+        profit = np.zeros(count) if who else nonfarm + farm
+        own = np.zeros(count, dtype=bool) if who else (nonfarm != 0) | (farm != 0)
     marital = person["legal_marital_status"].to_numpy(dtype=object, na_value=None)
     refuse(
         ~np.isin(marital, MARITAL_STATUS_DOMAIN), "have an unknown legal_marital_status"
@@ -1175,7 +1184,7 @@ def pensions_report(
     pension_credits_off, ``tax_rates`` is additional_tax_rates.json, and ``alternative``
     holds the arguments of ``civil_service_alternative``. What is None isn't measured.
     The marital aims and M6 give verdicts only. M5 has no figure from the model.
-    ``state`` says whether the build says who is self-employed: ``who`` or ``off``. With
+    ``state`` says whether the build says who is self-employed: ``who``, ``income`` or ``off``. With
     ``who`` the report holds no figure from the model, unless it is ``internal``, and
     none of tax in any case.
     """
@@ -1187,7 +1196,7 @@ def pensions_report(
     }
     regional_groups = published_groups(rates)
     pensioners, residents = group_totals(regional_groups)
-    people = _people(person, who)
+    people = _people(person, who, income=state == SELF_INCOME)
     book = Book(weights, "calibrated", "starting")
     first, lines, mix, more = _count_lines(book, people, pensioners, residents)
     lines["weights"] = _spread(book, person, household, weights)
@@ -1219,7 +1228,7 @@ def pensions_report(
         else VERDICTS_NOTICE
         if who
         else WITHHELD_NOTICE,
-        **({"state": SELF_WHO} if who else {}),
+        **({"state": state} if who else {}),
         "us_records_alone": first,
         "marks": marks,
         "age_mix": {
@@ -1288,6 +1297,11 @@ def pensions_report(
             NO_PAST_WORK,
         ],
     }
+    if state == SELF_INCOME:
+        report["notes"].append(
+            "The pension comparison uses positive Belgian gross income, including in the run without credits."
+        )
+        return public_copy(report, WHO_PUBLIC)
     if who:
         report["notes"].append(WHO_REASON)
         # So an internal report gives no tax either.
@@ -1317,10 +1331,9 @@ def main(argv=None):
         parser.add_argument(name, type=Path, help=f"{text}. Without it: not measured")
     parser.add_argument(
         "--state",
-        choices=(SELF_OFF, SELF_WHO),
+        choices=(SELF_OFF, SELF_WHO, SELF_INCOME),
         required=True,
-        help=f"{SELF_WHO} if the build says who is self-employed, else {SELF_OFF}. The "
-        "table is checked against it",
+        help="The self-employment state of the build. The table is checked against it",
     )
     add_common_arguments(parser)
     args = parser.parse_args(argv)

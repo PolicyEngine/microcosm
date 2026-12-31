@@ -50,9 +50,16 @@ def test_the_old_draws_keep_their_bytes_without_the_new_facts(monkeypatch):
     original = _graph()
     rows = work.generated_rows()
     assert len(rows) == 320
-    # All eight nodes and all rows, including their descriptions and order.
-    assert hashlib.sha256(json.dumps([original, rows]).encode()).hexdigest() == (
-        "9b26b009f06164415d290ec2f8efaad3d6eb8ca696fd408f046be5cce6e29f22"
+    # All eight nodes and the 306 rows that they read, including their descriptions and
+    # order. The 14 income rows have their own tests and reach no draw.
+    draws = [
+        row
+        for row in rows
+        if row["metadata"].get("contract_target_id") != generator.SELF_INCOME_CONTRACT
+    ]
+    assert len(draws) == 306
+    assert hashlib.sha256(json.dumps([original, draws]).encode()).hexdigest() == (
+        "76d6b0f6aa132eef8bd14418dc7090986cd1edcebdb2283555d4ed6092809c89"
     )
     declarations = [
         builder.first_job_assignment(),

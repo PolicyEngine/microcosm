@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -73,7 +74,7 @@ def work_rows():
 
 
 def income_rows():
-    """The 14 income rows, active. No state of the builder takes them yet."""
+    """The 14 income rows, active."""
     rows = [row for row in generated_rows() if not is_work_row(row)]
     return _activated(rows, generator.SELF_INCOME_NOTE)
 
@@ -137,6 +138,13 @@ def turn_self_employment_on(
     else:
         documents = turn_jobs_on(monkeypatch, tmp_path)
     return add_work_rows(documents)
+
+
+def turn_income_on(monkeypatch, tmp_path, **options):
+    """Serve both sets of active rows and the income bands in memory."""
+    documents = turn_self_employment_on(monkeypatch, tmp_path, **options)
+    documents[builder.SELF_BANDS_NAME] = generator.self_employment_bands_document()
+    return add_rows(documents, income_rows())
 
 
 #: What people in ``country`` said, over and over. Two in ten have a US profit.
@@ -338,3 +346,88 @@ def who_works(graph, made, rates=None, weights=None, stop=None):
         else:
             run_node(row, made, {})
     return receipts
+
+
+def assert_income_disclosure(document):
+    """Look for forbidden breakdowns in nested report keys and named lines.
+
+    Marks I, Y and L compare men with women. Each may give one verdict per run, with
+    no lines and no parts.
+    """
+
+    def one_verdict(mark):
+        assert mark is None or isinstance(mark, bool), "a part of Y or L"
+
+    def visit(item, path):
+        if isinstance(item, list):
+            for row in item:
+                visit(row, path)
+        elif isinstance(item, dict):
+            if isinstance(item.get("name"), str):
+                path = (*path, item["name"])
+            for key, value in item.items():
+                if key in ("Y", "L"):
+                    one_verdict(value)
+                if key == "I" and isinstance(value, dict) and "runs" in value:
+                    assert not any(run["lines"] for run in value["runs"].values())
+                here = (*path, str(key))
+                words = set(re.findall("[a-z]+", " ".join(here).lower()))
+                sex = words & {"sex", "gender", "men", "women", "male", "female"}
+                money = words & {
+                    "pay",
+                    "wage",
+                    "wages",
+                    "earnings",
+                    "income",
+                    "contribution",
+                    "contributions",
+                    "tax",
+                    "taxes",
+                }
+                family = words & {
+                    "family",
+                    "families",
+                    "couple",
+                    "couples",
+                    "partner",
+                    "spouse",
+                    "parents",
+                    "children",
+                }
+                order = words & {
+                    "order",
+                    "rank",
+                    "ranks",
+                    "ranking",
+                    "earnings",
+                    "earner",
+                    "earners",
+                }
+                income = words & {
+                    "income",
+                    "decile",
+                    "deciles",
+                    "quintile",
+                    "quintiles",
+                    "percentile",
+                    "percentiles",
+                }
+                changes = words & {
+                    "gain",
+                    "gains",
+                    "winners",
+                    "loss",
+                    "losses",
+                    "losers",
+                    "gainers",
+                    "loses",
+                }
+                assert not (sex and money), here
+                assert not (income and words & {"household", "households"}), here
+                assert not (income and changes), here
+                assert not (family and order), here
+                if key in ("model", "modelled"):
+                    assert value in (None, "withheld"), here
+                visit(value, here)
+
+    visit(document, ())

@@ -217,16 +217,14 @@ def test_every_row_states_its_status(served):
     assert row["name"] in str(error.value)
 
 
-def test_the_income_state_is_refused(served):
+def test_the_income_rows_switch_together_after_the_work_draw(served):
     rows = income_rows()
     assert len(rows) == 14
     add_rows(served, rows)
-    with pytest.raises(ValueError, match="the state 'income' isn't built"):
-        builder.documents()
-    # Without the draw of who is self-employed, too.
+    assert _state(served) == "income"
     work = _work(served)
     _drop(served, work)
-    with pytest.raises(ValueError, match="the state 'income' isn't built"):
+    with pytest.raises(ValueError, match="need the main work draw"):
         _state(served)
     served["precal_references"]["target_references"] += work
     park(served, rows)

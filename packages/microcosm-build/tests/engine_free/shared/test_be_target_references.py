@@ -853,7 +853,7 @@ def _label(name):
     if name == "fpb_grapa_expenditure":
         return "pending_d4553"
     if name.startswith(f"{generator.SELF_INCOME_CONTRACT}__"):
-        return "decided_d4718_not_built"
+        return "decided_d4718"
     return "pending_session_decision"
 
 
@@ -1062,7 +1062,7 @@ def test_undecided_rows_say_who_decides_them():
     )
     assert labels == {
         "pending_d4553": 26 + 1 + 138,
-        "decided_d4718_not_built": 14,
+        "decided_d4718": 14,
         "pending_session_decision": 45 + 360 + 21 + 531,
     }
     assert generator.SESSION_REVIEWED == COMPARED_LABEL
