@@ -108,9 +108,11 @@ from microcosm.build.us_runtime.acs_pums import (
 )
 from microcosm.build.us_runtime.acs_transfer import (
     ACS_DONOR_CHANNEL_AUTO,
+    ACS_PRODUCTION_COMBINED_PREDICTORS,
     ASEC_PUF_DONOR_SPINE,
     DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
     TargetFamilies,
+    declared_acs_transfer_target_families,
     normalize_acs_pension_donor,
     transfer_acs_inputs,
 )
@@ -566,6 +568,13 @@ def build_optional_acs_multispine(
             puma_ladder,
         )
 
+    # As in transfer_acs_inputs, a custom partial plan may use a partial
+    # donor. Production ASEC role selections retain the national columns.
+    expected_predictors = (
+        ACS_PRODUCTION_COMBINED_PREDICTORS
+        if target_families is None or target_families == declared_acs_transfer_target_families()
+        else ()
+    )
     hours_fit_records = ()
     hours_imputed_inputs = ()
     hours_donor_channel = None
@@ -589,6 +598,7 @@ def build_optional_acs_multispine(
         hours_transfer = transfer_acs_inputs(
             mapped_frame,
             hours_donor,
+            expected_combined_predictors=expected_predictors,
             target_families=acs_local_hours_transfer_target_families(),
             donor_spine=donor_spine,
             donor_channel=BASE_ASEC_SUPPORT_CHANNEL,
@@ -621,6 +631,8 @@ def build_optional_acs_multispine(
         income = transfer_acs_inputs(
             mapped_frame,
             base,
+            # Child support still uses shared retirement alongside OIP.
+            expected_combined_predictors=expected_predictors,
             target_families=acs_local_income_transfer_target_families(),
             donor_spine=donor_spine,
             donor_channel=ACS_LOCAL_INCOME_DONOR_CHANNEL,
@@ -656,6 +668,7 @@ def build_optional_acs_multispine(
         esi_transfer = transfer_acs_inputs(
             mapped_frame,
             esi_donor,
+            expected_combined_predictors=expected_predictors,
             target_families=acs_local_esi_premium_transfer_target_families(),
             donor_spine=donor_spine,
             donor_channel=BASE_ASEC_SUPPORT_CHANNEL,
@@ -700,6 +713,7 @@ def build_optional_acs_multispine(
         transferred = transfer_acs_inputs(
             mapped_frame,
             base,
+            expected_combined_predictors=expected_predictors,
             target_families=target_families,
             donor_spine=donor_spine,
             donor_channel=donor_channel,

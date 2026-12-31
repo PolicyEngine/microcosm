@@ -4921,3 +4921,29 @@ def test_the_early_gap_fill_asks_for_nothing_the_tax_file_step_makes():
     assert set(acs_transfer_module.ACS_EARLY_GAP_FILL_COMBINED_PREDICTORS) == {
         feature for feature, targets in later.items() if not targets
     }
+
+
+def test_complete_predictors_preserve_draws_and_bank_identity(tmp_path, monkeypatch):
+    _lock_bank_fixture_threads(monkeypatch)
+    donor, recipient = _conditioning_frames()
+    options = dict(
+        target_families={"person": {"tax_detail": ("qualified_dividend_income",)}},
+        seed=37,
+        n_estimators=5,
+    )
+    expected = acs_transfer_module.ACS_PRODUCTION_COMBINED_PREDICTORS
+    original = transfer_acs_inputs(
+        recipient, donor, target_bank=_bank_store(tmp_path), **options
+    )
+    for root in (tmp_path / "fresh", tmp_path):
+        bank = _bank_store(root)
+        checked = transfer_acs_inputs(
+            recipient,
+            donor,
+            expected_combined_predictors=expected,
+            target_bank=bank,
+            **options,
+        )
+        _assert_transfer_results_exact(checked, original)
+        status = "resumed" if root == tmp_path else "missing"
+        assert bank.receipt()["targets"]["0"]["load_status"] == status

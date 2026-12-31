@@ -249,6 +249,7 @@ def test__given_source__then_stages_run_in_order_and_provenance_is_json_ready(
             base,
             {
                 "target_families": target_families,
+                "expected_combined_predictors": (),
                 "donor_spine": "asec_puf",
                 "donor_channel": "puf_support",
                 "seed": 19,
@@ -2181,3 +2182,28 @@ def test__given_an_hours_donor_factory__then_its_donor_is_freed_before_the_join(
     assert donor_held_at_join == [False]
     assert result.provenance["fit_configuration"]["hours_donor_channel"] == "asec"
     assert result.provenance["local_hours_source"] == {"source": "fixture"}
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_local_production_requires_survey_rent(monkeypatch, tmp_path, explicit):
+    from microcosm.build.us_runtime.acs_transfer import _DONOR_COMBINED_COMPONENTS
+
+    base = _base_donor_frame()
+    missing = {
+        column: 0.0
+        for components in _DONOR_COMBINED_COMPONENTS.values()
+        for column in components
+        if column != "RNT_VAL" and column not in base.person
+    }
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (_raw_acs_frame(), {}),
+    )
+    plan = declared_acs_transfer_target_families() if explicit else None
+    with pytest.raises(ValueError, match="interest_dividend_rental_income.*RNT_VAL"):
+        acs_multispine.build_optional_acs_multispine(
+            base.with_columns("person", **missing),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            target_families=plan,
+        )
