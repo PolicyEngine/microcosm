@@ -559,12 +559,18 @@ printf '%s\n' "$WT_ROOT" "$COMMIT"
 
     def stop(self, asked=False):
         self.step = "Stop helper"
-        rc = subprocess.run(
+        result = subprocess.run(
             ["python3", "-I", HERE / STOP, self.root],
             cwd=HERE,
             env=ENV,
-            capture_output=True,
-        ).returncode
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            errors="replace",
+        )
+        if result.stdout:
+            print(result.stdout.rstrip("\n"))
+        rc = result.returncode
         self.event["exits"].append([self.step, rc])
         require(rc != 1, "A step is still running")
         require(rc != 2 or not asked, "There is no run folder")

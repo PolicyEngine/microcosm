@@ -1093,3 +1093,14 @@ def test_restart_message(app, capsys, command):
     assert line.startswith("STOP: Build")
     assert "send us" in line and "start nothing" not in line
     assert line.endswith(app.command_line("build"))
+
+
+@pytest.mark.parametrize("status", [0, 1, 2])
+def test_stop_advice(app, capsys, status):
+    advice = "Press Ctrl-C in the build window first" if status == 1 else "Step checked"
+    (app.HERE / app.STOP).write_text(f"print({advice!r})\nexit({status})")
+    assert app.main(["stop"]) == int(status != 0)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-2] == advice
+    assert lines[-1].startswith("STOP:" if status else "DONE:")
+    assert advice not in app.REPORT.read_text() + app.MEMORY.read_text()
