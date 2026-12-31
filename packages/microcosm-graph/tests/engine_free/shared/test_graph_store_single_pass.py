@@ -1183,17 +1183,16 @@ def test_a_hit_of_a_filter_reweight_or_expand_step_reads_only_its_frame_files(
         assert result.weights.values.tobytes() == stored.to_numpy().tobytes()
 
 
-def test_a_hit_returns_the_stored_weights_when_its_frame_holds_other_bytes(
-    tmp_path: Path,
-) -> None:
-    """A kernel may return a frame whose weights equal its returned weights
-    under ``np.array_equal`` but not byte for byte, such as a ``-0.0``. The
-    step's weight column then holds other bytes than its frame's weights
-    file, and the hit returns the weight column's values, as it always has."""
+def _stored_reweight_step(
+    tmp_path: Path, *, frame_weights: list[float], returned: Weights
+) -> tuple[ContentStore, Node, Mapping[str, object]]:
+    """A REWEIGHT step written to a new store: the store, the step, its record.
+
+    The step's frame holds ``frame_weights`` for households and the kernel
+    returns ``returned``.
+    """
 
     frame = _source_frame()
-    returned = Weights(np.asarray([-0.0, 2.0]), WeightKind.IMPORTANCE)
-    assert np.array_equal(returned.values, [0.0, 2.0])
     node = Node(
         "pool",
         "reweight@1",
@@ -1206,7 +1205,7 @@ def test_a_hit_returns_the_stored_weights_when_its_frame_holds_other_bytes(
     frame = Frame(
         {entity: frame.table(entity) for entity in frame.entities},
         frame.schema,
-        {"household": Weights(np.asarray([0.0, 2.0]), WeightKind.IMPORTANCE)},
+        {"household": Weights(np.asarray(frame_weights), WeightKind.IMPORTANCE)},
         frame.strata,
     )
     store = ContentStore(tmp_path / "store")
@@ -1224,6 +1223,22 @@ def test_a_hit_returns_the_stored_weights_when_its_frame_holds_other_bytes(
         opaque_artifacts={},
         verify_existing=True,
     )
+    return store, node, record
+
+
+def test_a_hit_returns_the_stored_weights_when_its_frame_holds_other_bytes(
+    tmp_path: Path,
+) -> None:
+    """A kernel may return a frame whose weights equal its returned weights
+    under ``np.array_equal`` but not byte for byte, such as a ``-0.0``. The
+    step's weight column then holds other bytes than its frame's weights
+    file, and the hit returns the weight column's values, as it always has."""
+
+    returned = Weights(np.asarray([-0.0, 2.0]), WeightKind.IMPORTANCE)
+    assert np.array_equal(returned.values, [0.0, 2.0])
+    store, node, record = _stored_reweight_step(
+        tmp_path, frame_weights=[0.0, 2.0], returned=returned
+    )
 
     result, _hit_artifacts = graph_executor._load_cached_result(
         ContentStore(store.root), node, None, record
@@ -1234,6 +1249,75 @@ def test_a_hit_returns_the_stored_weights_when_its_frame_holds_other_bytes(
     assert np.signbit(result.weights.values).tolist() == [True, False]
     assert result.frame is not None
     assert not np.signbit(result.frame.weights_for("household").values).any()
+
+
+def _record_with(record: Mapping[str, object], **changes: object) -> dict:
+    """``record`` with the top-level fields in ``changes`` replaced; a field
+    given as a dict of changes replaces those keys of that field."""
+
+    changed = dict(record)
+    for field, value in changes.items():
+        if isinstance(value, dict) and isinstance(changed.get(field), Mapping):
+            changed[field] = {**changed[field], **value}
+        else:
+            changed[field] = value
+    return changed
+
+
+_MALFORMED_RECORDS = {
+    # case: (changes to the record, error type, message)
+    "weight-key-not-a-store-key": (
+        {"weight": {"key": "zz"}},
+        StoreCorrupt,
+        "Cached node 'pool' weight entry is malformed.",
+    ),
+    "weight-key-missing": (
+        {"weight": {"key": None}},
+        StoreCorrupt,
+        "Cached node 'pool' weight entry is malformed.",
+    ),
+    "weight-kind-unknown": (
+        {"weight": {"kind": "unknown"}},
+        StoreCorrupt,
+        "Cached node 'pool' weight entry is malformed.",
+    ),
+    "weights-for-an-undeclared-entity": (
+        {"weight": {"entity": "person"}},
+        StoreCorrupt,
+        "Cached node 'pool' carries undeclared weights for 'person'.",
+    ),
+    "no-weights": (
+        {"weight": None},
+        StoreMiss,
+        "Cached node 'pool' is missing its weights artifact.",
+    ),
+    "no-frame": (
+        {"frame_key": None},
+        StoreMiss,
+        "Cached structural node 'pool' has no frame artifact.",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_MALFORMED_RECORDS))
+def test_a_hit_refuses_a_malformed_record_with_the_error_that_names_it(
+    tmp_path: Path, case: str
+) -> None:
+    """Each refusal of a cached step's record is a store error naming the
+    step, whichever object the hit reads first."""
+
+    changes, error_type, message = _MALFORMED_RECORDS[case]
+    returned = Weights(np.asarray([1.0, 2.0]), WeightKind.IMPORTANCE)
+    store, node, record = _stored_reweight_step(
+        tmp_path, frame_weights=[1.0, 2.0], returned=returned
+    )
+
+    with pytest.raises(error_type) as caught:
+        graph_executor._load_cached_result(
+            ContentStore(store.root), node, None, _record_with(record, **changes)
+        )
+
+    assert str(caught.value) == message
 
 
 _DAMAGED_PAYLOADS = {

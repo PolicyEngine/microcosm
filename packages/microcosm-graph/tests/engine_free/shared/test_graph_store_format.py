@@ -273,6 +273,28 @@ def test_an_unreadable_payload_is_written_again_by_the_same_instance(
     )
 
 
+def test_a_shortened_file_is_written_again_by_the_instance_that_wrote_it(
+    tmp_path: Path,
+) -> None:
+    """A file of the wrong size is written again, even by the instance that
+    wrote or checked its SHA-256: the writer already has the size."""
+    store = ContentStore(tmp_path / "store")
+    values = pd.Series([1.5, 2.5, 3.5], dtype="float64")
+    store.put_column(_key("a"), values, declared_dtype="float64")
+    path = store.payload_path(_key("a"), "values.npy")
+    original = path.read_bytes()
+    path.write_bytes(original[:-8])
+
+    store.put_column(_key("b"), values, declared_dtype="float64")
+
+    assert path.read_bytes() == original
+    pd.testing.assert_series_equal(
+        ContentStore(tmp_path / "store").load_column(_key("b")),
+        values,
+        check_exact=True,
+    )
+
+
 def test_an_object_of_the_earlier_format_names_the_converter(tmp_path: Path) -> None:
     root = tmp_path / "store"
     earlier = EarlierFormatStore(root)
