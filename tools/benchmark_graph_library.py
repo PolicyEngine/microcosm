@@ -17,6 +17,13 @@ Cases:
   (1,000,000 people, its 14 input columns, the two structural ones and the
   strata) and prints the median time of ``_context_digest``, the hash the
   executor compares before and after each step's ``run``.
+- ``store`` stores the CREATE step's result with ``_write_node``, as a
+  step that changes rows is stored (a column object for each column, then
+  the frame), and loads it back as its cache hit does, with
+  ``_load_cached_result``. It does both ``--repeats`` times into a new store
+  and prints the median time of each, the store's bytes on disk against the
+  population's bytes in memory, and the SHA-256 over every stored object's key
+  and payload table.
 
 To compare a branch with ``main``, run this same file under each checkout's
 environment, one after the other on a quiet machine:
@@ -34,6 +41,7 @@ import argparse
 import hashlib
 import json
 import platform
+import shutil
 import statistics
 import tempfile
 import time
@@ -277,9 +285,69 @@ def context_case(persons: int, repeats: int) -> None:
     )
 
 
+def store_case(persons: int, repeats: int) -> None:
+    frame = build_frame(persons)
+    node = create_node()
+    population = Population.from_frame(frame, node.id)
+    frame_bytes = sum(
+        int(frame.table(entity).memory_usage(deep=True).sum())
+        for entity in frame.entities
+    )
+    columns = sum(len(frame.table(entity).columns) for entity in frame.entities)
+    print(
+        f"store: the create step's result, {persons:,} people, {columns} columns, "
+        f"{frame_bytes / 2**30:.3f} GiB in memory"
+    )
+    key = hashlib.sha256(b"benchmark_graph_library store").hexdigest()
+    implementation = hashlib.sha256(CreatePopulation.ref.encode()).hexdigest()
+    store_timings: list[float] = []
+    load_timings: list[float] = []
+    with tempfile.TemporaryDirectory(prefix="benchmark-graph-library-") as folder:
+        store_root = Path(folder) / "store"
+        for _ in range(repeats):
+            started = time.perf_counter()
+            _artifacts, record = graph_executor._write_node(
+                ContentStore(store_root),
+                node,
+                key=key,
+                kernel_impl_hash=implementation,
+                capabilities=CreatePopulation.capabilities,
+                result=KernelResult(frame=frame),
+                population=population,
+                receipt={"rows": persons},
+                opaque_artifacts={},
+                verify_existing=True,
+            )
+            store_timings.append(time.perf_counter() - started)
+            started = time.perf_counter()
+            graph_executor._load_cached_result(
+                ContentStore(store_root), node, None, record
+            )
+            load_timings.append(time.perf_counter() - started)
+            stored_bytes = sum(
+                path.stat().st_size for path in store_root.rglob("*") if path.is_file()
+            )
+            tables_sha256 = payload_tables_sha256(store_root)
+            shutil.rmtree(store_root)
+    for label, timings in (
+        ("storing", store_timings),
+        ("loading as a cache hit", load_timings),
+    ):
+        print(
+            f"store: {label} median {statistics.median(timings):.3f} s over "
+            f"{repeats} runs (each: {', '.join(f'{t:.3f}' for t in timings)})"
+        )
+    print(
+        f"store: {stored_bytes / 2**30:.3f} GiB on disk, "
+        f"{stored_bytes / frame_bytes:.2f} times the population in memory"
+    )
+    print(f"store: payload tables sha256 {tables_sha256}")
+
+
 CASES: dict[str, Callable[[int, int], None]] = {
     "steps": steps_case,
     "context": context_case,
+    "store": store_case,
 }
 
 
