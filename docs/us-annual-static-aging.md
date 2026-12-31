@@ -206,8 +206,8 @@ have separate factors, the part's own sign selects the factor. The share
 is preserved when the part and whole have the same sign.
 
 A part without a weighted whole keeps its own factor. If neither column has
-a series, both pass through unchanged. Different series or a series on only
-one of the two columns stops the build. Each `projection_<year>.json` lists the active
+a series, both pass through unchanged. When the whole has a weighted amount,
+different series or a series on only one of the two columns stops the build. Each `projection_<year>.json` lists the active
 pairs in `part_to_whole` and says nothing of the others. For these pairs,
 `base_rows_part_outside_whole` counts the base rows
 whose part isn't zero and is larger than its whole or has the other sign. The
