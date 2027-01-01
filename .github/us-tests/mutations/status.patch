@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_release_gate_preflight.py
+# rule: says PASS although nothing was graded
+--- a/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py
++++ b/packages/microcosm-build/src/microcosm/build/us_runtime/release_gate_preflight.py
+@@ -879,7 +879,7 @@
+         "statically checkable)"
+     )
+     if not checkable:
+-        status = "SKIPPED"
++        status = "PASS"
+         summary = (
+             f"Graded 0 of {len(positive)} positive targets; none statically checkable"
+         )
