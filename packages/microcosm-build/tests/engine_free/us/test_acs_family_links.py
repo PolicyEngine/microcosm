@@ -506,7 +506,7 @@ def test_student_parent_units(tmp_path, links, students, units):
 
 
 def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
-    from types import SimpleNamespace
+    from dataclasses import make_dataclass
 
     from microcosm.build.us_runtime import acs_multispine
 
@@ -515,17 +515,34 @@ def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
     base = base.with_columns("person", takes_up_wic_if_eligible=False)
     column = "own_children_in_household"
 
+    drawn = {
+        "imputed_inputs": (),
+        "fit_records": (),
+        "deferred_inputs": (),
+        "resolved_donor_channel": "puf_support",
+    }
+    result_type = make_dataclass("Transferred", ["frame", *drawn])
+    student = "is_full_time_college_student"
+    flags = [False, True, True, False]
+    investment = {"rule": "investment"}
+
     def transfer(recipient, donor, **options):
-        return SimpleNamespace(
-            frame=recipient.with_columns("person", own_children_in_household=4),
-            imputed_inputs=(),
-            fit_records=(),
-            deferred_inputs=(),
-            resolved_donor_channel="puf_support",
+        return result_type(
+            frame=recipient.with_columns("person", own_children_in_household=4), **drawn
         )
+
+    def own_investment(frame):
+        return frame.with_columns("person", investment_marker=5), investment
+
+    def student_flag(frame, donor, **options):
+        # Only after the investment rule, and before the family links.
+        assert frame.table("person").investment_marker.eq(5).all()
+        assert frame.table("person")[column].tolist() == [4] * 4
+        return frame.with_columns("person", **{student: flags}), {"rule": "student"}
 
     def wic(frame, **options):
         assert frame.table("person")[column].tolist() == [1, 1, 1, 4]
+        assert frame.table("person")[student].tolist() == flags
         # A sentinel exposes even a repeat write of the same counts.
         return frame.with_columns(
             "person", own_children_in_household=7, takes_up_wic_if_eligible=False
@@ -533,20 +550,32 @@ def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
 
     monkeypatch.setattr(acs_multispine, "normalize_acs_pension_donor", lambda f: f)
     monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", transfer)
-    monkeypatch.setattr(
-        acs_multispine, "with_acs_local_student_flag", lambda f, d, **kw: (f, {})
-    )
+    monkeypatch.setattr(acs_multispine, "with_own_investment", own_investment)
+    monkeypatch.setattr(acs_multispine, "with_acs_local_student_flag", student_flag)
     monkeypatch.setattr(acs_multispine, "with_acs_local_wic_take_up", wic)
     monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", lambda b, f, **kw: f)
     result = acs_multispine.build_optional_acs_multispine(
         base,
         source,
+        own_investment=True,
         student_rule=True,
         family_links=True,
         own_children_from_relationship=True,
         wic_take_up=True,
     )
-    assert result.frame.table("person")[column].tolist() == [7] * 4
+    person = result.frame.table("person")
+    assert person[column].tolist() == [7] * 4
+    assert person[student].tolist() == flags
+    assert person.investment_marker.tolist() == [5] * 4
+    receipts = ("own_investment", "student_flag", "own_children")
+    assert {key: result.provenance[key] for key in receipts} == {
+        "own_investment": investment,
+        "student_flag": {"rule": "student"},
+        "own_children": {
+            "changed": 2,
+            "transitions": [{"old": 4, "new": 1, "records": 2}],
+        },
+    }
 
 
 SPOUSES = [_member(20, 32, married=True), _member(21, 30, married=True, sex=2)]
