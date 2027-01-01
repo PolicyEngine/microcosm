@@ -199,12 +199,24 @@ def ratios_when_matched_to_themselves(donors: pd.DataFrame) -> dict[str, float]:
 def groups_of(donors: pd.DataFrame) -> dict[str, tuple[pd.Series, str]]:
     everyone = pd.Series(True, index=donors.index)
     medicaid = donors.coverage.between(4, 7)
+    other_public = donors.coverage.eq(16)
     return {
         **{column: (everyone, column) for column in SPENDING_COLUMNS},
         "total, fair or poor health": (donors.poor_health.eq(1), TOTAL_COLUMN),
         "total, disabled": (donors.disabled.eq(1), TOTAL_COLUMN),
         "total, SSI": (donors.ssi.eq(1), TOTAL_COLUMN),
         "total, 85 and over": (donors.age.ge(85), TOTAL_COLUMN),
+        "total, TRICARE, CHAMPVA or VA": (donors.coverage.eq(8), TOTAL_COLUMN),
+        "total, other public program": (other_public, TOTAL_COLUMN),
+        "total, other public program under 19": (
+            other_public & donors.age.lt(19),
+            TOTAL_COLUMN,
+        ),
+        "total, other public program 19 and over": (
+            other_public & donors.age.ge(19),
+            TOTAL_COLUMN,
+        ),
+        "total, no coverage": (donors.coverage.eq(0), TOTAL_COLUMN),
         "Medicaid, enrolled under 19": (medicaid & donors.age.lt(19), MEDICAID),
         "Medicaid, enrolled 19-64": (medicaid & donors.age.between(19, 64), MEDICAID),
         "Medicaid, enrolled 65 and over": (medicaid & donors.age.ge(65), MEDICAID),

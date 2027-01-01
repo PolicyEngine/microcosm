@@ -149,9 +149,9 @@ def comparison_tables(
             "Medicaid or CHIP": weights[held.isin((4, 5, 6, 7))].sum() / 1e6,
             "Medicare": weights[held.isin((2, 3, 6, 7))].sum() / 1e6,
             "Private": weights[held.isin((1, 3, 5, 7))].sum() / 1e6,
-            "TRICARE, CHAMPVA or VA only": weights[held.eq(8)].sum() / 1e6,
-            "Other public program only": weights[held.eq(16)].sum() / 1e6,
-            "Uninsured all year": weights[held.eq(0)].sum() / 1e6,
+            "TRICARE, CHAMPVA or VA": weights[held.eq(8)].sum() / 1e6,
+            "Other public program": weights[held.eq(16)].sum() / 1e6,
+            "No coverage": weights[held.eq(0)].sum() / 1e6,
             "Fair or poor health": weights[rows.poor_health.eq(1)].sum() / 1e6,
             "Disabled, 15 and over": weights[rows.disabled.eq(1)].sum() / 1e6,
             "SSI": weights[rows.ssi.eq(1)].sum() / 1e6,
@@ -223,10 +223,13 @@ def render(tables: dict[str, pd.DataFrame], stamp: str) -> str:
             by_age_rematched,
             "## Medicaid by approximate eligibility group, $ billions",
             markdown(tables["medicaid_group"]),
-            "## People by matching trait, millions",
-            "Medicaid or CHIP includes children whose only coverage is Medicare.",
+            "## People by matching class, millions",
+            "These are the classes the stage matches on, not each survey's own "
+            "coverage counts. Under 19, Medicare alone counts as Medicaid and beside "
+            "other coverage is ignored. The last three coverage rows hold people with "
+            "none of the coverage above them, each in the first row that applies. A "
+            "newborn with no answer for the year is classed by coverage at interview.",
             markdown(tables["people"]),
-            "",
         ]
     )
 
@@ -319,7 +322,9 @@ def main() -> None:
         json.dumps(receipt, indent=1) + "\n", encoding="utf-8"
     )
     report = render(tables, stamp)
-    (args.out / "meps_medical_spending_tables.md").write_text(report, encoding="utf-8")
+    (args.out / "meps_medical_spending_tables.md").write_text(
+        report + "\n", encoding="utf-8"
+    )
     print(report)
 
 

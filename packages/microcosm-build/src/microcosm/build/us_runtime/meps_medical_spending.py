@@ -24,12 +24,13 @@ build does not carry health status or every calendar-year coverage item.
 
 **Draw.** A recipient draws from the MEPS respondents in its cell with
 probability proportional to the MEPS weight. Cells with fewer than
-:data:`MINIMUM_DONORS` respondents pool with each other, not with the full
-cells beside them, one rung of :data:`CELL_LADDER` at a time. Small cells are
-mostly sick people, and pooling them with everyone who shares their coverage
-and age would dilute their spending. Coverage never gives way. The draw is
-keyed on the person's ``(source_year, PERIDNUM)``, so support clones of one
-respondent agree and row order does not matter.
+:data:`MINIMUM_DONORS` respondents first pool with each other, one rung of
+:data:`CELL_LADDER` at a time. Small cells are mostly sick people, and pooling
+them with everyone who shares their coverage and age would dilute their
+spending. A person whose pooled small cells still hold too few donors falls back
+to the full cells, the healthy included, which does dilute it. Coverage never
+gives way. The draw is keyed on the person's ``(source_year, PERIDNUM)``, so
+support clones of one respondent agree and row order does not matter.
 """
 
 from __future__ import annotations
@@ -129,7 +130,7 @@ SPENDING_COLUMNS: tuple[str, ...] = (*PAYER_COLUMNS, TOTAL_COLUMN)
 #: What a donor and a recipient are matched on. ``coverage`` is a bit sum:
 #: 1 private (employer or direct purchase), 2 Medicare, 4 Medicaid or CHIP.
 #: With none of the three, 8 is TRICARE, CHAMPVA or VA care, 16 is another
-#: public program, and 0 is uninsured all year. Under 19, Medicare is too rare
+#: public program without those, and 0 is no coverage. Under 19, Medicare is too rare
 #: to define a class: it counts only when it is the sole coverage, and then as
 #: Medicaid.
 PREDICTORS: tuple[str, ...] = (
@@ -494,7 +495,8 @@ class DonorCells:
 
     Cell ``c`` owns ``donors[start[c]:stop[c]]``, positions in the donor table,
     each with its ``share`` of the cell's weight; ``cell`` gives each recipient's
-    ``c``. ``pooled`` is false on the second pass, which draws on full cells.
+    ``c``. ``pooled`` is true on the first pass, where small cells pool only with
+    each other, and false on the second, which draws on full cells.
     """
 
     rung: int
@@ -524,6 +526,7 @@ def donor_cells(
     recipient whose coverage no donor has is refused.
     """
 
+    _require(minimum >= 1, "A cell needs at least one donor.")
     by_id = np.argsort(donors.meps_person_id.to_numpy(str), kind="stable")
     donors_left, left = by_id, np.arange(len(recipients))
     weight = donors.weight.to_numpy(float)
@@ -545,14 +548,18 @@ def donor_cells(
             if served.any():
                 stop = np.cumsum(counts)
                 order = np.argsort(of_donor, kind="stable")
-                cell_weight = np.bincount(of_donor, weight[pool])
+                # Relative to the cell's largest weight, so no sum overflows.
+                largest = np.zeros(len(counts))
+                np.maximum.at(largest, of_donor, weight[pool])
+                relative = weight[pool] / largest[of_donor]
+                share = relative / np.bincount(of_donor, relative)[of_donor]
                 yield DonorCells(
                     rung=rung,
                     pooled=pooled,
                     recipients=left[served],
                     cell=of_recipient[served],
                     donors=pool[order],
-                    share=(weight[pool] / cell_weight[of_donor])[order],
+                    share=share[order],
                     start=stop - counts,
                     stop=stop,
                 )
@@ -623,13 +630,12 @@ def impute_meps_medical_spending(
     chosen = np.empty(len(recipients), dtype=np.int64)
     rung = np.empty(len(recipients), dtype=np.int8)
     for cells in donor_cells(recipients, donors):
-        running = np.concatenate([[0.0], np.cumsum(cells.share)])
-        start, stop = cells.start[cells.cell], cells.stop[cells.cell]
-        span = running[stop] - running[start]
-        target = running[start] + uniform[cells.recipients] * span
-        position = np.searchsorted(running, target, side="right") - 1
-        # Rounding at a cell's edge must not reach the neighbouring cell.
-        chosen[cells.recipients] = cells.donors[np.clip(position, start, stop - 1)]
+        for cell, served in pd.Series(cells.cell).groupby(cells.cell).indices.items():
+            pool = slice(cells.start[cell], cells.stop[cell])
+            people, upto = cells.recipients[served], np.cumsum(cells.share[pool])
+            position = np.searchsorted(upto, uniform[people] * upto[-1], side="right")
+            # Rounding at the cell's far edge must not step past its last donor.
+            chosen[people] = cells.donors[pool][np.minimum(position, len(upto) - 1)]
         rung[cells.recipients] = cells.rung + (0 if cells.pooled else len(CELL_LADDER))
     out = donors[[*SPENDING_COLUMNS, "meps_person_id"]].iloc[chosen]
     out = out.set_axis(recipients.index).assign(meps_match_rung=rung)
