@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_static_aging_parts.py
+# rule: names a wrong reason for an empty whole
+--- a/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
++++ b/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
+@@ -1629,7 +1629,7 @@
+         # Gains and losses can cancel even when both have weighted amounts.
+         weighted = person[whole].to_numpy(dtype=float)[weights != 0]
+         if not np.any(weighted):
+-            skipped[part] = "no_weighted_whole"
++            skipped[part] = "no_series"
+             continue
+         values = person[part].to_numpy(dtype=float)
+         if not np.isfinite(values).all():

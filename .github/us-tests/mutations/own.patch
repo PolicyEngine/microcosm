@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_static_aging_parts.py
+# rule: gives gains the whole's factor although the whole has none
+--- a/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
++++ b/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
+@@ -1645,7 +1645,7 @@
+                 "must follow the same series."
+             )
+         if own_sign is not None:
+-            if positive and not gains:
++            if False:
+                 own_sign[part] = "positive"
+             elif negative and not losses:
+                 own_sign[part] = "negative"

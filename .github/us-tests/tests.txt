@@ -1,0 +1,6 @@
+packages/microcosm-build/tests/engine_free/us/test_us_annual_static_aging_parts.py
+packages/microcosm-build/tests/engine_free/us/test_us_annual_static_aging_names.py
+packages/microcosm-build/tests/engine_free/us/test_us_annual_static_aging_local.py
+packages/microcosm-build/tests/engine_free/us/test_us_annual_release_assembler.py
+packages/microcosm-build/tests/engine_free/us/test_us_spine_blindness.py
+packages/microcosm-build/tests/engine_free/shared/test_transport_evidence_kernels.py

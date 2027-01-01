@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_annual_static_aging_parts.py
+# rule: claims a factor for a column without a series
+--- a/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
++++ b/packages/microcosm-build/src/microcosm/build/us_annual_static_aging.py
+@@ -1679,7 +1679,7 @@
+             if part in pairs and own_sign.get(part) != sign:
+                 source[sign] = "whole"
+             else:
+-                source[sign] = "part" if part in mapping and part in person else None
++                source[sign] = "part"
+         sources[part] = source
+     return sources
+ 
