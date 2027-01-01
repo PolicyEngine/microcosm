@@ -47,6 +47,11 @@ from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
     with_acs_local_esi_premium_anchor,
 )
+from microcosm.build.us_runtime.acs_local_farm_rent_holders import (
+    ACS_LOCAL_FARM_RENT_HOLDERS_KEY,
+    farm_rent_returns,
+    with_acs_local_farm_rent_holders,
+)
 from microcosm.build.us_runtime.acs_local_group_quarters_housing import (
     with_acs_local_group_quarters_housing,
 )
@@ -206,6 +211,7 @@ def build_optional_acs_multispine(
     snap_asset_predictors: bool = False,
     dependent_income: bool = False,
     own_investment: bool = False,
+    farm_rent_holders: bool = False,
     tips_donor: AcsLocalDonor | None = None,
     overtime_donor: AcsLocalDonor | None = None,
     auto_loans_donor: AcsLocalDonor | None = None,
@@ -330,6 +336,11 @@ def build_optional_acs_multispine(
     ``dependent_income`` sets ACS dependents' income to their own answers
     after all tax items have been drawn, before pooling. Its receipt is
     ``provenance["acs_local_dependent_income"]``.
+    ``farm_rent_holders`` (the ACS local lane) takes farm rent off ACS returns
+    after the dependents' step, until gains and losses are each as common as on
+    ``base``'s returns, by the national base's own rule. ``base`` is read before
+    any fit. No later step reads farm rent, so no other column changes. Its
+    receipt is ``provenance["acs_local_farm_rent_holders"]``.
     ``tips_donor``, ``overtime_donor`` and ``auto_loans_donor`` (the ACS
     local lane, microcosm#1720) run the donor release's own SIPP tip, CPS ORG
     wage and FLSA premium, and SCF car-loan functions on the ACS rows, in
@@ -427,6 +438,7 @@ def build_optional_acs_multispine(
                 "(microcosm#1712)."
             )
         require_acs_snap_asset_donor(base)
+    farm_rent_donor = farm_rent_returns(base) if farm_rent_holders else None
     family_link_tables: dict[str, pd.DataFrame] = {}
     loader_rules: dict[str, Any] = {}
     if student_rule:
@@ -498,8 +510,7 @@ def build_optional_acs_multispine(
             if donor_partner.isna().any() or (
                 not pd.api.types.is_bool_dtype(donor_partner.dtype)
                 and any(
-                    not isinstance(value, (bool, np.bool_))
-                    for value in donor_partner
+                    not isinstance(value, (bool, np.bool_)) for value in donor_partner
                 )
             ):
                 raise ValueError(
@@ -759,11 +770,25 @@ def build_optional_acs_multispine(
         )
         transferred = replace(transferred, frame=adjusted)
         del adjusted
-    own_investment_receipt = None
-    if own_investment:
+    own_investment_receipt = farm_rent_receipt = None
+    # Local lane only. Both come after the dependents' step, the last one that
+    # changes farm rent. The draw gives farm rent to too many ACS returns.
+    if own_investment and farm_rent_donor is not None:
+        adjusted, own_investment_receipt, farm_rent_receipt = (
+            with_own_investment_and_farm_rent_holders(
+                transferred.frame, farm_rent_donor
+            )
+        )
+    elif own_investment:
         adjusted, own_investment_receipt = with_own_investment(transferred.frame)
+    elif farm_rent_donor is not None:
+        adjusted, farm_rent_receipt = with_acs_local_farm_rent_holders(
+            transferred.frame, farm_rent_donor
+        )
+    if own_investment or farm_rent_donor is not None:
         transferred = replace(transferred, frame=adjusted)
         del adjusted
+    del farm_rent_donor
     adult_care_gate = _require_recipient_adult_care_structure(transferred.frame)
     weeks_deferrals_frame = None
     weeks_deferrals_fit_records = ()
@@ -1005,6 +1030,7 @@ def build_optional_acs_multispine(
         ("own_investment", own_investment_receipt),
         ("student_flag", student_receipt),
         ("own_children", children_receipt),
+        (ACS_LOCAL_FARM_RENT_HOLDERS_KEY, farm_rent_receipt),
         ("acs_local_tips", tips_receipt),
         ("acs_local_overtime", overtime_receipt),
         ("acs_local_auto_loans", auto_loans_receipt),
@@ -1014,9 +1040,7 @@ def build_optional_acs_multispine(
     if status_inputs_receipt is not None:
         provenance["acs_local_status_inputs"] = status_inputs_receipt
     if coverage_receipt is not None:
-        provenance["acs_local_coverage_anchors"] = _json_ready_mapping(
-            coverage_receipt
-        )
+        provenance["acs_local_coverage_anchors"] = _json_ready_mapping(coverage_receipt)
     if se_health_receipt is not None:
         provenance["acs_local_se_health_premiums"] = _json_ready_mapping(
             se_health_receipt

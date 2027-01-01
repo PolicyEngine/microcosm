@@ -93,6 +93,7 @@ ACS_LOCAL_START_RECEIPT_INPUTS: tuple[str, ...] = (
     "social_security_dependents",
     "social_security_survivors",
     "rental_income",
+    "farm_rent_income",
     "estate_income",
     "partnership_income",
     "s_corp_income",

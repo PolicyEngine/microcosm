@@ -27,6 +27,9 @@ from microcosm.build.us_runtime.acs_local_dependent_income import (
 from microcosm.build.us_runtime.acs_local_esi_premiums import (
     acs_local_esi_premium_transfer_target_families,
 )
+from microcosm.build.us_runtime.acs_local_farm_rent_holders import (
+    acs_local_farm_rent_holders_signal_gate,
+)
 from microcosm.build.us_runtime.acs_local_hours import (
     ACS_UNDER15_ZERO_POLICY,
     acs_local_hours_transfer_target_families,
@@ -913,6 +916,161 @@ def test_dependent_income_runs_between_the_asset_and_weeks_draws(
         receipt=result.provenance["acs_local_dependent_income"],
     )
     assert gate.passed, gate.failures
+
+
+def _copies(frame: Frame, count: int) -> Frame:
+    """``count`` copies of a small frame side by side, each with its own ids."""
+
+    tables = {}
+    for entity in frame.entities:
+        parts = []
+        for index in range(count):
+            table = frame.table(entity).copy()
+            for column in table:
+                if column == f"{entity}_id" or (
+                    column.startswith("person_") and column.endswith("_id")
+                ):
+                    table[column] += 100 * index
+            parts.append(table)
+        tables[entity] = pd.concat(parts, ignore_index=True)
+    weights = frame.weights_for("household")
+    return Frame(
+        tables,
+        US_SCHEMA,
+        {"household": Weights(np.tile(weights.values, count), weights.kind)},
+        pd.Series(frame.strata.iloc[0], index=tables["person"].index, dtype=object),
+    )
+
+
+def test_farm_rent_step_changes_only_farm_rent_after_the_dependents(
+    monkeypatch, tmp_path
+) -> None:
+    """The real mapping, draws and join on made-up people, with the step and
+    without it. Rental income, gains and flags are drawn, and stay bit for bit."""
+
+    count = 24
+    person = {
+        "tax_unit_role_input": ["HEAD", "DEPENDENT"],
+        "INTP": [100.0, 300.0],
+        "OIP": [0.0, 0.0],
+        "taxable_interest_income": [20.0, 10.0],
+        "taxable_private_pension_income": [40.0, 80.0],
+        "alimony_income": [60.0, 50.0],
+        # Each head drew a gain or a loss. Each dependent drew one part in three.
+        "farm_rent_income": [0.0, 5.0],
+    }
+    raw = _copies(_raw_acs_frame().with_columns("person", **person), count)
+    head = raw.person["tax_unit_role_input"].eq("HEAD").to_numpy()
+    drawn = raw.person["farm_rent_income"].to_numpy(copy=True)
+    drawn[head] = np.where(np.arange(count) % 3, 900.0, -70.0)
+    raw = raw.with_columns("person", farm_rent_income=drawn)
+    donor = _copies(_base_donor_frame(), 10)
+    rows = np.arange(donor.n("person"))
+    donor = donor.with_columns(
+        "person",
+        tax_unit_role_input=np.tile(["HEAD", "SPOUSE", "HEAD", "DEPENDENT"], 10),
+        # 1 of 20 returns has a gain and 2 have a loss: 300 and 200 of 4,000.
+        farm_rent_income=np.select([rows == 2, np.isin(rows, [4, 9])], [50.0, -9.0]),
+        rental_income=np.where(rows % 3, 0.0, 40.0 * rows - 300.0),
+        long_term_capital_gains_before_response=np.where(rows % 4, 0.0, 9.0 * rows),
+        farm_rent_income_would_be_qualified=rows % 2 == 0,
+    )
+    monkeypatch.setattr(
+        acs_multispine,
+        "build_acs_pums_unit_frame",
+        lambda source, *, chunksize: (raw, {}),
+    )
+    seen: list[pd.DataFrame] = []
+
+    def weeks(frame, base, **_kwargs):
+        seen.append(frame.person.copy())
+        return SimpleNamespace(
+            frame=frame.with_columns("person", weeks_unemployed=9.0),
+            fit_records=(),
+            imputed_inputs=(),
+            receipt={"resolved_donor_channel": "asec"},
+        )
+
+    monkeypatch.setattr(acs_multispine, "with_acs_local_weeks_deferrals", weeks)
+
+    def build(**options):
+        return acs_multispine.build_optional_acs_multispine(
+            donor,
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            target_families={
+                "person": {
+                    "tax_detail": (
+                        "rental_income",
+                        "long_term_capital_gains_before_response",
+                        "farm_rent_income_would_be_qualified",
+                    )
+                }
+            },
+            seed=4,
+            n_estimators=2,
+            dependent_income=True,
+            weeks_deferrals=True,
+            **options,
+        )
+
+    default, off, on = (
+        build(),
+        build(farm_rent_holders=False),
+        build(farm_rent_holders=True),
+    )
+    key, farm = "acs_local_farm_rent_holders", "farm_rent_income"
+    assert key not in default.provenance
+    assert off.provenance == default.provenance
+    assert {k: v for k, v in on.provenance.items() if k != key} == off.provenance
+    json.dumps(on.provenance, allow_nan=False)
+    for entity in off.frame.entities:
+        before, after = off.frame.table(entity), on.frame.table(entity)
+        if entity == "person":
+            before, after = before.drop(columns=farm), after.drop(columns=farm)
+        pd.testing.assert_frame_equal(after, before, check_exact=True)
+    # The weeks pass reads the frame with the step done.
+    assert (seen[2][farm] != seen[0][farm]).any()
+
+    receipt = on.provenance[key]
+    assert receipt["donor"]["rates"] == {"positive": 0.075, "negative": 0.05}
+    assert receipt["acs_before"]["tax_units"] == {"positive": 16, "negative": 8}
+    # 24 returns of one weight: 1.8 and 1.2 of them, so the second one crosses.
+    assert receipt["acs_after"]["tax_units"] == {"positive": 2, "negative": 2}
+    assert receipt["dependents_kept"]["people"] == count
+    people = on.frame.person
+    acs = people[spine_column("person")].eq("acs_2024_1yr")
+    dependents = people["tax_unit_role_input"].eq("DEPENDENT")
+    pd.testing.assert_series_equal(
+        people.loc[~acs | dependents, farm],
+        off.frame.person.loc[~acs | dependents, farm],
+    )
+    investment = ["taxable_interest_income", "rental_income", farm]
+    assert people.loc[acs & dependents, investment].sum(axis=1).to_numpy() == (
+        pytest.approx(330)
+    )
+    for gate in (
+        acs_local_farm_rent_holders_signal_gate(
+            on.frame, acs_rows=acs.to_numpy(), receipt=receipt
+        ),
+        acs_local_dependent_income_signal_gate(
+            on.frame,
+            acs_rows=acs.to_numpy(),
+            receipt=on.provenance["acs_local_dependent_income"],
+        ),
+    ):
+        assert gate.passed, gate.failures
+
+
+def test_a_donor_without_farm_rent_is_refused_before_the_acs_loads(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setattr(acs_multispine, "build_acs_pums_unit_frame", _must_not_run)
+    with pytest.raises(ValueError, match="Farm rent holders need person column"):
+        acs_multispine.build_optional_acs_multispine(
+            _base_donor_frame(),
+            AcsPumsSource(tmp_path / "csv_hus.zip", tmp_path / "csv_pus.zip"),
+            farm_rent_holders=True,
+        )
 
 
 def test_code_free_base_has_zero_federal_pensions_on_both_spines(

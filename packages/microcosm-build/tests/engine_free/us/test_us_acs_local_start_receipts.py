@@ -67,6 +67,7 @@ def _tables() -> dict[str, pd.DataFrame]:
             ],
             "taxable_interest_income": [100.0, 0, 0, 40, 0, 5, 0, 0, 20, 0, 0],
             "rental_income": [-50.0, 0, 0, 0, 200, 0, 0, 0, 0, 0, 0],
+            "farm_rent_income": [0.0] * 7 + [4.0, -10.0, 0, 0],
             # The raw CPS report: ACS rows don't have it.
             "RNT_VAL": [-50.0, 0, 0, 0, 200, 0] + [NAN] * 5,
             "acs_interest_dividend_rental_income": [NAN] * 6 + [300.0, NAN, 0, 0, 0],
@@ -173,6 +174,13 @@ def test_transferred_inputs_by_spine_and_state_match_hand_values() -> None:
     assert by_state["36"][ASEC]["taxable_interest_income"][
         "weighted_total"
     ] == pytest.approx(150.0)
+
+    # Farm rent has a line of its own (person 9, weight 50, and a dependent).
+    farm = block["by_spine"]
+    assert farm[ACS]["farm_rent_income"]["weighted_nonzero_tax_units"] == 90
+    assert farm[ACS]["farm_rent_income"]["negative_rows"] == 1
+    assert farm[ACS]["farm_rent_income"]["weighted_total"] == -340.0
+    assert farm[ASEC]["farm_rent_income"]["nonzero_rows"] == 0
 
     # Rental income carries both signs: the loss and the gain apart.
     rental = block["by_spine"][ASEC]["rental_income"]
