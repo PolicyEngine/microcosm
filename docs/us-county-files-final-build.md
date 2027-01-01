@@ -50,7 +50,7 @@ export RUN=/abs/path/county-files-final                    # outside the checkou
 export ACS_INPUTS=/abs/path/acs-pums-archives              # outside the checkout
 export DONOR_H5=/abs/path/microcosm_us_2024.h5              # the national build's H5
 export DONOR_MANIFEST=/abs/path/release_manifest.json       # its certified release manifest
-export DONOR_SNAP_TAKE_UP=/abs/path/us_snap_state_take_up.json  # beside that manifest
+export DONOR_SNAP_TAKE_UP=/abs/path/us_snap_state_take_up.json  # with build_record.json beside it
 export LADDER=/abs/path/us_puma_ladder_2020.npz             # SHA-256 39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8
 export FEED=/abs/path/us-chronicle-feed-54378082/consumer_facts.jsonl
 export FEED_SHA256=3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e
@@ -64,12 +64,14 @@ export PYTHONUNBUFFERED=1
   the Hub once published or from the certified build's folder. R1 checks the
   H5's SHA-256 against the manifest's one microdata artifact.
 - `us_snap_state_take_up.json` is the donor's SNAP take-up report, which
-  certification writes in the same release folder. Keep the national
-  `build_record.json` directly above the nearest `releases/` folder on the
-  path you give for the report. If a second record sits beside the report, the
-  two records must agree. For a copied report, keep
-  the record beside the copy. If that path has no record and leads through a
-  link, materialize looks in the same two places of the file behind it.
+  certification writes in the same release folder. Materialize also needs the
+  national `build_record.json`. The published release holds neither file. For a
+  build that was staged, `policyengine/populace-us-staging` holds the report
+  under `runs/<build>-certify/` and the record under `runs/<build>/`, in newer
+  runs each in `artifacts/` there. **Copy both into one folder and give the
+  report's path there.** In the certified build's own folder the record lies
+  directly above `releases/`, which materialize finds too; a second record
+  beside the report must agree with it.
   Materialize checks the dataset digest, the full SNAP record and the
   manifest build ID against that record. It reads
   its `fill_propensity` record, the fill factors the donor's SNAP stage
@@ -79,7 +81,7 @@ export PYTHONUNBUFFERED=1
   assets, and its ACS units are placed by their own income. A national
   built before `b225af4479` has no such record, `12693b9db` among them, and
   materialize refuses its file in its first minutes.
-- The ladder is the one the proof of concept used. A copy is in the private
+- The ladder is the one the proof of concept used. A copy is in the
   `policyengine/populace-us-staging` dataset at
   `inputs/us-puma-ladder/39a2ab2a/`.
 - The [main pin](../packages/microcosm-build/src/microcosm/build/us/chronicle_feed.json)

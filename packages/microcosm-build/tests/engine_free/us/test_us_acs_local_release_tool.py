@@ -15865,15 +15865,18 @@ def test_package_names_the_net_income_scales_calibrate_recorded(
     assert parsed.target_loss_cap == 2.0
 
 
-@pytest.mark.parametrize("county", [False, True])
-@pytest.mark.parametrize("recorded", [False, True])
+@pytest.mark.parametrize("run", ["state", "county", "no cap recorded"])
 @pytest.mark.parametrize("rent", [False, True])
 @pytest.mark.parametrize("own", [False, True])
 def test_package_names_the_rental_and_investment_options_once(
-    tmp_path, monkeypatch, own, rent, recorded, county
+    tmp_path, monkeypatch, own, rent, run
 ):
-    """The rental step reads the loss cap too, and the command names it once."""
+    """The rental step reads the loss cap too, and the command names it once.
 
+    Calibrate always records the cap now; a checkpoint without one is older.
+    """
+
+    recorded, county = run != "no cap recorded", run == "county"
     module = _load_tool_module()
     args = _package_evidence_args(
         module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
@@ -15900,7 +15903,8 @@ def test_package_names_the_rental_and_investment_options_once(
             "target_loss_cap": 3.0,
             "max_weight_ratio": 4.0,
         }
-        summary["target_loss_cap"] = 2.0
+        # The solver's one cap for all rows lies between the two.
+        summary["target_loss_cap"] = 2.5
     path.write_text(json.dumps(summary))
 
     release_dir = Path(module.do_package(args)["release_dir"])
@@ -15914,15 +15918,19 @@ def test_package_names_the_rental_and_investment_options_once(
     assert release.count("--own-investment") == own
     assert "--bounded-rent" not in staging
     assert release.count("--bounded-rent") == rent
-    capped = rent or recorded or county
+    capped = rent or recorded
     assert release.count("--target-loss-cap") == capped
     assert release.count("--county-target-loss-cap") == county
+    assert release.count("--county-target-loss-cap-scope") == county
     parsed = module._parse_args(release)
     assert (parsed.own_investment, parsed.bounded_rent) == (own, rent)
     if capped:
         assert parsed.target_loss_cap == 2.0
     if county:
         assert parsed.county_target_loss_cap == 3.0
+        # Without the scope, the county cap would hold for every other row too.
+        scope = module.COUNTY_CAP_SCOPE_COUNTY_ROWS
+        assert parsed.county_target_loss_cap_scope == scope
 
 
 @pytest.mark.parametrize(
