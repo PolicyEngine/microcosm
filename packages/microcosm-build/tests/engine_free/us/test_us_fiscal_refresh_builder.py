@@ -27755,3 +27755,17 @@ def test_huge_miscellaneous_draw_is_private_and_opt_in(tmp_path, capsys, enforce
 def test_columns_with_ordinary_large_records_are_qrf_outputs():
     builder = _load_builder_module()
     assert builder.US_QRF_LARGE_RECORD_COLUMNS <= builder._qrf_imputed_source_outputs()
+
+
+def test_qrf_record_limit_help_names_the_exceptions(capsys):
+    builder = _load_builder_module()
+    with pytest.raises(SystemExit) as exit_info:
+        builder._parse_args(["--help"])
+    assert exit_info.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert (
+        "--enforce-qrf-record-limit Fail the build when an exported QRF draw "
+        "exceeds $100 million in absolute value, except for long-term gains "
+        "before the response, short-term gains, gains on collectibles, "
+        "net worth and stocks."
+    ) in help_text

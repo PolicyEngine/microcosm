@@ -1,1 +1,1 @@
-US fiscal refresh reports now flag unusually large imputed values by table and column. `--enforce-qrf-record-limit` stops the build for such a value outside capital gains, net worth and stocks.
+US fiscal refresh reports now flag imputed values above $100 million in absolute value by table and column. `--enforce-qrf-record-limit` stops the build for such a value except for long-term gains before the response, short-term gains, gains on collectibles, net worth and stocks.

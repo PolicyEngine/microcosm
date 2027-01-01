@@ -2185,7 +2185,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help=(
             "Fail the build when an exported QRF draw exceeds $100 million "
-            "in absolute value, except in capital gains, net worth and stocks. "
+            "in absolute value, except for long-term gains before the response, "
+            "short-term gains, gains on collectibles, net worth and stocks. "
             "By default only report the table and column."
         ),
     )
