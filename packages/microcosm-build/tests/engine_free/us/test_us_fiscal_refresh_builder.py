@@ -27536,3 +27536,37 @@ def test_national_agi_class_checkpoint_rejects_other_setting(
         )
         is None
     )
+
+
+def test_main_wires_national_agi_classes_to_compile_coverage_and_checkpoint():
+    import ast
+
+    main = _builder_function(_load_builder_module(), "_main")
+    for name in (
+        "compile_us_fiscal_target_registry",
+        "_target_frame_checkpoint_identity",
+    ):
+        (call,) = _calls_named(main, name)
+        keywords = {kw.arg: ast.unparse(kw.value) for kw in call.keywords}
+        assert (
+            keywords["national_agi_class_targets"] == "args.national_agi_class_targets"
+        )
+
+    (coverage,) = [
+        call
+        for call in _calls_named(main, "_national_check")
+        if call.args
+        and isinstance(call.args[0], ast.Constant)
+        and call.args[0].value == "national.target_profile_coverage"
+    ]
+    (requirements,) = [
+        value
+        for node in ast.walk(coverage)
+        if isinstance(node, ast.Dict)
+        for key, value in zip(node.keys, node.values, strict=True)
+        if isinstance(key, ast.Constant) and key.value == "target_coverage_requirements"
+    ]
+    assert ast.unparse(requirements) == (
+        "US_FISCAL_TARGET_COVERAGE_REQUIREMENTS + (national_agi_class_requirements() "
+        "if args.national_agi_class_targets else ())"
+    )

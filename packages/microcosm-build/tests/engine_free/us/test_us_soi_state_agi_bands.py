@@ -1672,3 +1672,41 @@ def test_mixed_agi_classes_preserve_shared_rows():
     classes = _classes(on)
     assert len(classes) == 16
     assert list(off.specs) == [s for s in on.specs if s.name not in classes]
+
+
+def test_mixed_agi_release_surface():
+    from test_support.microcosm_build.us_fiscal_refresh_builder import (
+        load_builder_module,
+    )
+
+    builder = load_builder_module()
+    off, on = _mixed_registry(False), _mixed_registry(True)
+    builder._assert_supported_ledger_filter_metadata(on.specs)
+
+    def parity(registry):
+        return builder.us_release_target_parity_gate(
+            builder._without_opt_in_target_families(registry)
+        )
+
+    # The invented feed omits unrelated families on both runs.
+    assert parity(off) == parity(on)
+    rules = builder.national_agi_class_requirements()
+    assert len(rules) == 16
+    total = next(
+        rule
+        for rule in US_FISCAL_TARGET_COVERAGE_REQUIREMENTS
+        if rule.requirement_id == "irs_agi_distribution"
+    )
+    assert target_profile_coverage_gate(on.specs, (total, *rules)).passed
+    assert not target_profile_coverage_gate(off.specs, rules).passed
+    # Each numerator is one class, divided by 19 returns or $26,410,000,
+    # then multiplied by a national control 52 times the denominator.
+    expected = {}
+    for i, mean in enumerate((150, 300, 750, 1200, 1700, 3000, 7000, 12000), 2):
+        lo, hi = _CLASS_EDGES[i : i + 2]
+        prefix = f"irs_soi.ty2023.table_1_1.{lo}_to_{hi}."
+        expected[prefix + "return_count"] = 52.0000
+        expected[prefix + "adjusted_gross_income"] = 52.0000 * mean * 1000
+    for mode in ("full", "national_state"):
+        specs, _ = builder._select_target_surface(on.specs, mode)
+        assert {s.name: s.value for s in specs if s.name in expected} == expected
