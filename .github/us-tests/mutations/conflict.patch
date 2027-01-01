@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_donor_record_found_through_links packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_donor_record_layout packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_donor_record_only_beside_the_report
+# rule: accepts two different records
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -1647,7 +1647,7 @@
+                 other = json.loads(sibling.read_text())
+             except (OSError, ValueError) as exc:
+                 raise ValueError(f"cannot verify {sibling}: {exc}") from exc
+-            if national._canonical_json(record) != national._canonical_json(other):
++            if False:
+                 raise ValueError(f"conflicting build records {source} and {sibling}")
+         if not isinstance(record, dict):
+             raise ValueError(f"expected an object, found {type(record).__name__}")

@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_donor_record_found_through_links packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_donor_record_layout packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_donor_record_only_beside_the_report
+# rule: refuses a record that lies only beside its report
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -1638,7 +1638,7 @@
+     )
+     source = root / national.US_BUILD_RECORD_FILENAME
+     sibling = report.with_name(national.US_BUILD_RECORD_FILENAME)
+-    if sibling.exists() and not source.exists():
++    if False:
+         source = sibling
+     try:
+         record = json.loads(source.read_text())

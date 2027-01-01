@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_donor_record_found_through_links packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_donor_record_layout packages/microcosm-build/tests/engine_free/us/test_us_acs_local_release_tool.py::test_donor_record_only_beside_the_report
+# rule: follows links before it looks for the release folder
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -1631,7 +1631,7 @@
+             "Rerun staging and materialize."
+         )
+     # Don't follow links: a download cache stores the files themselves elsewhere.
+-    report = Path(os.path.abspath(path))
++    report = path.resolve()
+     root = next(
+         (folder.parent for folder in report.parents if folder.name == "releases"),
+         report.parent,
