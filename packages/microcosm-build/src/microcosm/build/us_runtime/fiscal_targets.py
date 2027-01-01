@@ -4097,20 +4097,23 @@ def _national_class_rows(facts, target_period):
             or _filing_status_label(_dimensions(fact).get("filing_status")) != "All"
         ):
             continue
-        lower, upper = _charity_bounds(fact)
         label = _str_at(fact, "layout", "groupby_value_id")
         if "selected" in label or "subtotal" in label or "selection" in label:
             continue
         key = ("", _measure_id(fact), year, _NATIONAL_CLASSES.member_record_set_prefix)
-        years.setdefault(year, {}).setdefault(key, []).append(
-            (fact, (lower, upper, _parsed_value_or_none(fact)))
-        )
+        years.setdefault(year, {}).setdefault(key, []).append(fact)
 
-    selected = {}
     for _, groups in sorted(years.items(), reverse=True):
         complete = {}
         edges = set()
-        for key, rows in groups.items():
+        for key, candidates in groups.items():
+            # A suppressed cell leaves a gap. A present but malformed
+            # amount still goes through the tiling check and raises.
+            rows = [
+                (fact, (*_charity_bounds(fact), _parsed_value_or_none(fact)))
+                for fact in candidates
+                if _at(fact, "value") is not None
+            ]
             # A cumulative selection such as $100k+ can accompany the
             # individual classes beginning at that same edge.
             starts = {lo for _, (lo, hi, _) in rows if hi < math.inf}
@@ -4128,13 +4131,9 @@ def _national_class_rows(facts, target_period):
             if tiling:
                 complete[key] = members
                 edges.add(tuple(sorted((lo, hi) for lo, hi, _ in tiling.values())))
-        if (
-            not selected
-            and len(complete) == len(_NATIONAL_CLASSES.measures)
-            and len(edges) == 1
-        ):
-            selected = complete
-    return selected
+        if len(complete) == len(_NATIONAL_CLASSES.measures) and len(edges) == 1:
+            return complete
+    return {}
 
 
 def _national_class_references(groups, target_period):
@@ -4471,6 +4470,8 @@ def _state_agi_band_tiling(
 
     state_fips, measure_id, period, record_set = key
     scope = "National Historic Table 2" if state_fips == "US" else "State"
+    if not state_fips:
+        scope = "National Table 1.1"
     unique: dict[str, tuple[float, float, float]] = {}
     for source_record_id, row in rows:
         lower, upper, value = row

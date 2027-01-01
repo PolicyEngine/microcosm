@@ -1710,3 +1710,28 @@ def test_mixed_agi_release_surface():
     for mode in ("full", "national_state"):
         specs, _ = builder._select_target_surface(on.specs, mode)
         assert {s.name: s.value for s in specs if s.name in expected} == expected
+
+
+@pytest.mark.parametrize("fault", ["overlap", "unreadable"])
+def test_national_vintage_ignores_older_errors(fault):
+    old = list(_national_table(2022))
+    if fault == "overlap":
+        old.append(list(_national_table(2022, wide=True))[4])
+    else:
+        old[5]["value"] = "broken"
+    new = list(_national_table(2023))
+    assert _classes(_national_registry(old + new)) == _classes(_national_registry(new))
+
+
+def test_national_vintage_suppression_moves_both_measures():
+    old = list(_national_table(2022))
+    new = list(_national_table(2023))
+    new[5]["value"] = None
+    assert _classes(_national_registry(old + new)) == _classes(_national_registry(old))
+
+
+def test_national_vintage_names_table_for_invalid_amount():
+    rows = list(_national_table(2023))
+    rows[4]["value"] = "broken"
+    with pytest.raises(ValueError, match="National Table 1.1 AGI band"):
+        _national_registry(rows)
