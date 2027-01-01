@@ -53,6 +53,15 @@ donor-spine immigration values and any stored ACS value are kept unchanged.
 - **Draws** are the kernel's seeded blake2b draws, keyed on
   ``acs_2024_1yr:SERIALNO:SPORDER``. ``SPORDER`` alone (the ACS
   ``source_person_id``) repeats in every household.
+- **The card follows the status, last.** Once both labels are settled, an ACS
+  person whose card is ``OTHER_NON_CITIZEN`` and whose status allows work by
+  itself gets ``NON_CITIZEN_VALID_EAD``, by the immigration stage's own
+  function and list (step 7 of its method), so both spines mean the same by a
+  card. Nothing that is drawn or counted moves. The stage never rewrites a
+  stored label, so :func:`require_acs_local_immigration_donor` refuses a donor
+  whose cards are older than that step, the gate refuses such a card on either
+  spine, and the receipt records the step for the release tool
+  (:func:`acs_local_immigration_receipt_failures`).
 
 ``years_since_us_entry`` is an **arrival-based status-duration proxy**.
 For foreign-born people it is the time period minus the arrival year,
@@ -114,6 +123,7 @@ from microcosm.build.us_runtime.immigration import (
     _NON_CITIZEN_SHARE_BAND,
     _PEW_INCLUDED_HUMANITARIAN_STATUS_VALUES,
     _SSN_CODE_TO_NAME,
+    _WORK_AUTHORIZED_STATUS_VALUES,
     IMMIGRATION_STATUS_VALUES,
     SSN_CARD_TYPE_VALUES,
     US_IMMIGRATION_OUTPUT_COLUMNS,
@@ -127,6 +137,7 @@ from microcosm.build.us_runtime.immigration import (
     _humanitarian_emitted_mask,
     _pew_unauthorized_rows,
     _source_aware_immigration_profile,
+    _ssn_card_type_by_status,
     us_immigration_composition_gate,
     us_immigration_controls,
 )
@@ -167,6 +178,17 @@ YEARS_SINCE_US_ENTRY_COLUMN = US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN
 #: method predates one of the two and is refused.
 ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD = (
     "national_control_minus_donor_pooled_delivered_v2"
+)
+#: The receipt's entry for the card's last step: the statuses it read, and how
+#: many people of the file still hold a card from before it. A staging receipt
+#: without the entry predates the step on ACS rows and is refused.
+_CARD_STEP = "card_follows_status"
+#: What to do about cards from before the step.
+_OLDER_CARD_REMEDY = (
+    "Label a new national base with the current code "
+    "(tools/build_us_puf_support_base.py; a base that stores labels keeps "
+    "them), build the donor from it, and run staging again "
+    "(tools/build_us_acs_multispine_base.py)."
 )
 #: Statuses the engine's five-year bar applies to: policyengine-us 2.2.1
 #: ``gov.hhs.medicaid.eligibility.eligible_immigration_statuses`` (the
@@ -818,32 +840,73 @@ def _adjustment_lag_sensitivity(
     }
 
 
+def _older_cards(person: pd.DataFrame) -> np.ndarray:
+    """People whose stored card the immigration stage's last step would change.
+
+    The step itself decides (:func:`_ssn_card_type_by_status`): a person whose
+    status allows work by itself and whose card is still ``OTHER_NON_CITIZEN``
+    was labelled before it. A missing label is not an older card.
+    """
+
+    card, status = (
+        person[column].astype(object).fillna("").to_numpy(dtype=object)
+        for column in ("ssn_card_type", "immigration_status_str")
+    )
+    return _ssn_card_type_by_status(card, status) != card
+
+
+def _card_step_failures(receipt: object) -> list[str]:
+    """Why a staging receipt doesn't show that every card follows the status."""
+
+    step = receipt.get(_CARD_STEP) if isinstance(receipt, Mapping) else None
+    if not isinstance(step, Mapping):
+        return [
+            f"{_CARD_STEP} is missing (a staging run from before ssn_card_type "
+            "followed the status on ACS rows)"
+        ]
+    failures: list[str] = []
+    if step.get("statuses") != list(_WORK_AUTHORIZED_STATUS_VALUES):
+        failures.append(
+            f"{_CARD_STEP}.statuses is not the immigration stage's list of "
+            "statuses that allow work"
+        )
+    older = step.get("older_cards")
+    if type(older) is not int or older != 0:
+        failures.append(
+            f"{_CARD_STEP}.older_cards is {older!r}, not 0: people keep a card "
+            "from before it followed the status"
+        )
+    return failures
+
+
 def acs_local_immigration_receipt_failures(
     receipt: Mapping[str, object],
 ) -> list[str]:
-    """Why a staging receipt's ACS targets are not the donor residuals.
+    """Why a staging receipt is not one the current stage writes for good labels.
 
-    Empty when the receipt carries
-    :data:`ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD`; for each controlled status,
-    ``residual == max(0, control - donor_delivered)`` and
+    Empty when the receipt shows that every card follows the status
+    (:data:`_CARD_STEP`) and that the ACS targets are the donor residuals: it
+    carries :data:`ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD`; for each controlled
+    status, ``residual == max(0, control - donor_delivered)`` and
     ``pooled_total == donor_delivered + acs_assigned``; and the same two
     identities (``target`` for ``control``) for exactly the packaged
     humanitarian draws.
     """
 
+    failures = _card_step_failures(receipt)
     controls = receipt.get("controls") if isinstance(receipt, Mapping) else None
     if (
         not isinstance(controls, Mapping)
         or controls.get("method") != ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD
     ):
         return [
+            *failures,
             f"controls.method is not {ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD!r} "
-            "(a staging run from before the current donor-residual targets)"
+            "(a staging run from before the current donor-residual targets)",
         ]
     statuses = controls.get("statuses")
     if not isinstance(statuses, Mapping):
-        return ["controls.statuses is missing"]
-    failures: list[str] = []
+        return [*failures, "controls.statuses is missing"]
     for status in _CONTROLLED_STATUSES:
         entry = statuses.get(status)
         try:
@@ -1025,10 +1088,10 @@ def require_acs_local_immigration_donor(base: Frame, *, time_period: int) -> Non
     """Fail before the ACS transfer when the donor cannot seed this stage.
 
     The stage runs after hours of transfer fitting; its donor-side inputs are
-    checked here first: a complete immigration surface, the ASEC citizenship
-    and entry-year codes, age, the birth-country evidence the humanitarian
-    cohorts read, and the worker and student columns that measure the
-    controlled counts the donor already delivers.
+    checked here first: a complete immigration surface whose cards follow the
+    status, the ASEC citizenship and entry-year codes, age, the birth-country
+    evidence the humanitarian cohorts read, and the worker and student columns
+    that measure the controlled counts the donor already delivers.
     """
 
     person = base.table("person")
@@ -1050,6 +1113,17 @@ def require_acs_local_immigration_donor(base: Frame, *, time_period: int) -> Non
     if incomplete:
         raise ValueError(
             f"The donor's immigration surface has missing cells in {incomplete}."
+        )
+    older = _older_cards(person)
+    if older.any():
+        statuses = person.loc[older, "immigration_status_str"].astype(str)
+        raise ValueError(
+            f"{int(older.sum())} donor person(s) hold the ssn_card_type "
+            "OTHER_NON_CITIZEN with a status that allows work by itself "
+            f"({', '.join(sorted(statuses.unique()))}): the donor's labels are "
+            "from before the card followed the status. The stage never rewrites "
+            "a donor row, so the file would mix both kinds of card. "
+            + _OLDER_CARD_REMEDY
         )
     citizenship, entry_year = _asec_entry_year(person, time_period=time_period)
     _years_since_entry(
@@ -1184,10 +1258,14 @@ def with_acs_local_immigration_inputs(
         view, codes, marks, time_period=time_period, arrival_year=entry_year
     )
     derived_ssn = np.full(len(person), None, dtype=object)
-    derived_ssn[acs] = np.asarray(
+    assigned_cards = np.asarray(
         [_SSN_CODE_TO_NAME[code] for code in range(len(_SSN_CODE_TO_NAME))],
         dtype=object,
     )[codes]
+    # Both labels are settled, so the card follows the status, by the same step
+    # that ends the donor's immigration stage. Every count reads the codes, the
+    # marks or the status, or knows the step (_humanitarian_emitted_mask).
+    derived_ssn[acs] = _ssn_card_type_by_status(assigned_cards, derived_status[acs])
 
     if YEARS_SINCE_US_ENTRY_COLUMN in person:
         stored_years = pd.to_numeric(
@@ -1284,6 +1362,10 @@ def with_acs_local_immigration_inputs(
             },
         },
         "preserved_acs_label_rows": int((acs & ~fill).sum()),
+        _CARD_STEP: {
+            "statuses": list(_WORK_AUTHORIZED_STATUS_VALUES),
+            "older_cards": int(_older_cards(final).sum()),
+        },
         "controls": {
             "method": ACS_LOCAL_IMMIGRATION_CONTROLS_METHOD,
             "decision": _CONTROLS_DECISION,
@@ -1352,6 +1434,19 @@ def _label_failures(
                 f"{spine}: {column} value(s) outside the engine enum domain: {outside}."
             )
     return failures
+
+
+def _older_card_failures(spine: str, person: pd.DataFrame) -> list[str]:
+    """People of one spine whose card is from before it followed the status."""
+
+    older = int(_older_cards(person).sum())
+    if not older:
+        return []
+    return [
+        f"{spine}: {older} person(s) hold the ssn_card_type OTHER_NON_CITIZEN "
+        "with a status that allows work by itself, a card from before it "
+        "followed the status. " + _OLDER_CARD_REMEDY
+    ]
 
 
 def _entry_clock_failures(
@@ -1450,8 +1545,9 @@ def acs_local_immigration_signal_gate(
 
     For each spine, fails when a label or the entry clock is missing or has
     missing cells, when a label is constant (the all-``CITIZEN`` signature of
-    microcosm#1020) or outside the engine enum domain, or when the entry clock
-    is the engine default 5 on every row. On the ACS spine, whose labels this
+    microcosm#1020) or outside the engine enum domain, when a card is from
+    before it followed the status, or when the entry clock is the engine
+    default 5 on every row. On the ACS spine, whose labels this
     stage assigns, it also fails when a label contradicts measured ``CIT``
     citizenship or the weighted non-citizen share leaves the immigration
     stage's band. Donor-spine composition is reported but not graded; the
@@ -1513,6 +1609,7 @@ def acs_local_immigration_signal_gate(
         failures += _entry_clock_failures(spine, rows, columns)
         if all(column in rows for column in US_IMMIGRATION_OUTPUT_COLUMNS):
             entry["composition"] = _composition(rows, weights[selected])
+            failures += _older_card_failures(spine, rows)
         if graded:
             failures += _measured_citizenship_failures(
                 spine,

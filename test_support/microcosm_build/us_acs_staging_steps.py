@@ -175,10 +175,13 @@ def _acs_population() -> list[dict[str, object]]:
 
 
 def _donor_population() -> list[dict[str, object]]:
-    """100 donor persons, 7% non-citizen, already labelled by the donor."""
+    """100 donor persons, 7% non-citizen, already labelled by the donor.
+
+    The donor's cards follow the status, as the national base writes them.
+    """
 
     lpr = {
-        "ssn_card_type": "OTHER_NON_CITIZEN",
+        "ssn_card_type": "NON_CITIZEN_VALID_EAD",
         "immigration_status_str": "LEGAL_PERMANENT_RESIDENT",
     }
     return (

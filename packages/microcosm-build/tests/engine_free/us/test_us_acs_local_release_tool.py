@@ -1853,6 +1853,18 @@ def test_finalize_reviewed_limitations_carries_staging_and_dedupes() -> None:
         "years_since_us_entry",
     }
     assert "acs_local_immigration_signal" in immigration["treatment"]
+    # A reader of the release learns what the card says and what it doesn't.
+    assert (
+        "a person whose status allows work by itself, a green card holder among "
+        "them, holds NON_CITIZEN_VALID_EAD, and immigration_status_str tells a "
+        "green card from a work permit. The exception is people with a work permit "
+        "who fit no other status: they also hold LEGAL_PERMANENT_RESIDENT, and no "
+        "column tells them from green card holders."
+    ) in immigration["reason"]
+    assert (
+        "doesn't show that every ssn_card_type follows the status"
+        in immigration["treatment"]
+    )
     ssi = by_id["ssi_aged_band_collapse_inherited"]
     assert ssi["measured_spine_ssi"] == {
         "acs_2024_1yr": 0.0259,
@@ -3132,6 +3144,22 @@ def _residual_controls(**worker_overrides) -> dict:
     }
 
 
+#: What a current staging run records about the card's last step: every card of
+#: the file follows the status.
+_CARD_FOLLOWS_STATUS = {
+    "statuses": [
+        "LEGAL_PERMANENT_RESIDENT",
+        "REFUGEE",
+        "ASYLEE",
+        "DEPORTATION_WITHHELD",
+        "CONDITIONAL_ENTRANT",
+        "COFA_RESIDENT",
+        "TPS",
+    ],
+    "older_cards": 0,
+}
+
+
 def _staging_immigration_summary(**overrides) -> dict:
     """The two entries a current staging run records (microcosm#1020)."""
 
@@ -3141,6 +3169,7 @@ def _staging_immigration_summary(**overrides) -> dict:
             "seed": 0,
             "assigned_sha256": "b" * 64,
             "controls": _residual_controls(),
+            "card_follows_status": dict(_CARD_FOLLOWS_STATUS),
         },
         "acs_local_immigration_gate": {
             "name": "acs_local_immigration_signal",
@@ -3170,6 +3199,7 @@ def _staging_immigration_summary(**overrides) -> dict:
             acs_local_immigration={
                 "issue": "microcosm#1020",
                 "assigned_sha256": "b" * 64,
+                "card_follows_status": _CARD_FOLLOWS_STATUS,
             }
         ),
         _staging_immigration_summary(
@@ -3177,6 +3207,7 @@ def _staging_immigration_summary(**overrides) -> dict:
                 "issue": "microcosm#1020",
                 "assigned_sha256": "b" * 64,
                 "controls": _residual_controls(residual=9.7e6 * 2 / 3),
+                "card_follows_status": _CARD_FOLLOWS_STATUS,
             }
         ),
         _staging_immigration_summary(
@@ -3187,6 +3218,7 @@ def _staging_immigration_summary(**overrides) -> dict:
                     **_residual_controls(),
                     "method": "national_control_minus_donor_pooled_delivered",
                 },
+                "card_follows_status": _CARD_FOLLOWS_STATUS,
             }
         ),
         _staging_immigration_summary(
@@ -3198,6 +3230,22 @@ def _staging_immigration_summary(**overrides) -> dict:
                     for key, value in _residual_controls().items()
                     if key != "humanitarian"
                 },
+                "card_follows_status": _CARD_FOLLOWS_STATUS,
+            }
+        ),
+        _staging_immigration_summary(
+            acs_local_immigration={
+                "issue": "microcosm#1020",
+                "assigned_sha256": "b" * 64,
+                "controls": _residual_controls(),
+            }
+        ),
+        _staging_immigration_summary(
+            acs_local_immigration={
+                "issue": "microcosm#1020",
+                "assigned_sha256": "b" * 64,
+                "controls": _residual_controls(),
+                "card_follows_status": {**_CARD_FOLLOWS_STATUS, "older_cards": 7},
             }
         ),
     ],
@@ -3213,6 +3261,8 @@ def _staging_immigration_summary(**overrides) -> dict:
         "targets-not-the-donor-residual",
         "pre-767-no-humanitarian-residuals",
         "no-humanitarian-block",
+        "before-the-card-followed-the-status",
+        "older-cards-kept",
     ],
 )
 def test_immigration_consumers_refuse_a_staging_run_without_the_stage(summary):
@@ -3229,19 +3279,31 @@ def test_immigration_consumers_accept_a_current_staging_run() -> None:
     )
 
 
-def test_materialize_refuses_a_pre_1020_staging_before_hashing_it(
-    tmp_path, monkeypatch
+def _older_cards(summary: dict) -> str:
+    """A staging run from before ssn_card_type followed the status on ACS rows."""
+
+    del summary["acs_local_immigration"]["card_follows_status"]
+    return "card_follows_status is missing.*Re-run staging"
+
+
+@pytest.mark.parametrize("older_cards", [False, True])
+def test_materialize_refuses_an_older_staging_before_hashing_it(
+    tmp_path, monkeypatch, older_cards
 ) -> None:
-    """The refusal comes before the staging H5 is hashed or loaded."""
+    """The refusal comes before the staging H5 is hashed or loaded, for a run
+    from before #1020 and for one whose ACS cards don't follow the status."""
 
     module = _load_tool_module()
     args = module._parse_args(_materialize_argv(tmp_path))
     (tmp_path / "staging.h5").write_bytes(b"staging")
+    summary = _staging_immigration_summary() if older_cards else {}
+    reason = _older_cards(summary) if older_cards else "Re-run staging"
     (tmp_path / "staging.summary.json").write_text(
         json.dumps(
             {
                 "reviewed_engine_input_nulls": [{"entity": "person"}],
                 "geography_ladder": _fixture_ladder(),
+                **summary,
             }
         )
     )
@@ -3261,7 +3323,7 @@ def test_materialize_refuses_a_pre_1020_staging_before_hashing_it(
         "_load_staging_columns",
         lambda path, *_columns, **_options: touched.append(path),
     )
-    with pytest.raises(SystemExit, match="Re-run staging"):
+    with pytest.raises(SystemExit, match=reason):
         module.do_materialize(args)
     assert touched == []
     assert not (args.checkpoint_dir / "run_identity.json").exists()
@@ -3552,14 +3614,20 @@ def _another_staging_engine(summary: dict) -> str:
 
 @pytest.mark.parametrize("stage", ["finalize", "package"])
 @pytest.mark.parametrize(
-    "spoil", [_older_dependents_step, _another_staging_file, _another_staging_engine]
+    "spoil",
+    [
+        _older_cards,
+        _older_dependents_step,
+        _another_staging_file,
+        _another_staging_engine,
+    ],
 )
 def test_the_last_stages_refuse_staging_without_dependents_answers(
     tmp_path, monkeypatch, stage, spoil
 ) -> None:
-    """Both stages state that dependents hold their own answers, so a resumed
-    run can't reach them on staging that doesn't show it, or that another
-    policyengine-us made."""
+    """Both stages state that dependents hold their own answers and that every
+    card follows the status, so a resumed run can't reach them on staging that
+    doesn't show it, or that another policyengine-us made."""
 
     module = _load_tool_module()
     if stage == "finalize":
@@ -3596,6 +3664,7 @@ def _no_dependents_step(summary: dict) -> str:
 @pytest.mark.parametrize(
     "spoil",
     [
+        _older_cards,
         _no_dependents_step,
         _older_dependents_step,
         _another_staging_file,
@@ -6851,6 +6920,7 @@ def _package_evidence_args(module, tmp_path: Path, monkeypatch, *, hours_report)
                 # No criteria-positive ACS person: the SSI take-up release
                 # block lets the run through.
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
+                **_staging_immigration_summary(),
                 **_dependent_income_summary(),
                 "output": {"sha256": module._sha256(staging)},
                 "engine_versions": _this_engine(module),
@@ -7502,6 +7572,7 @@ def _package_args_before_evidence(
     staging.write_bytes(b"staging")
     summary: dict = {
         "acs_local_ssi_disability": _staged_ssi_criteria(),
+        **_staging_immigration_summary(),
         **_dependent_income_summary(),
         "output": {"sha256": module._sha256(staging)},
         "engine_versions": _this_engine(module),
@@ -7605,6 +7676,7 @@ def test_do_package_requires_qa_and_consumer_evidence(tmp_path: Path) -> None:
             {
                 "orchestration": {"max_households": None},
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
+                **_staging_immigration_summary(),
                 **_dependent_income_summary(),
                 "output": {"sha256": module._sha256(staging)},
                 "engine_versions": _this_engine(module),
@@ -8127,6 +8199,7 @@ def _finalize_args(module, tmp_path: Path):
                 # No criteria-positive ACS person, so the package stage's SSI
                 # take-up release block lets these runs through.
                 "acs_local_ssi_disability": _staged_ssi_criteria(),
+                **_staging_immigration_summary(),
                 **_dependent_income_summary(),
                 "output": {"sha256": module._sha256(staging)},
                 "engine_versions": _this_engine(module),
@@ -8669,7 +8742,7 @@ def test_do_finalize_immigration_gate_fails_on_default_filled_acs_rows(
     real_gate = module.acs_local_immigration_signal_gate
     args = _finalize_args(module, tmp_path)
     frame = _plausible_hours_frame()
-    ssn = ["CITIZEN", "CITIZEN", "OTHER_NON_CITIZEN", "NONE"] + ["CITIZEN"] * 4
+    ssn = ["CITIZEN", "CITIZEN", "NON_CITIZEN_VALID_EAD", "NONE"] + ["CITIZEN"] * 4
     status = [
         "CITIZEN",
         "CITIZEN",

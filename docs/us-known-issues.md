@@ -256,6 +256,12 @@ who have no permit card, and `NONE` on undocumented people.
   that status to people with a work permit who fit no other status.
 - A reform that changes a list of accepted card values can't treat green card
   holders and permit holders differently.
-- Files built before this change, the ACS people in the local-area release and
-  the multispine pool still carry `OTHER_NON_CITIZEN` for green card holders,
-  refugees and the other statuses above.
+- Files built before this change and the multispine pool still carry
+  `OTHER_NON_CITIZEN` for green card holders, refugees and the other statuses
+  above.
+- In the local-area release, the ACS people's cards follow the status by the
+  same rule as the donor's. Staging refuses a donor whose cards are older than
+  the rule, and the release tool refuses a staging run from before it, so a new
+  2024 file holds one kind of card. The 2026 and 2027 files are made from a
+  finished 2024 file and copy its cards without checking them, so make them from
+  a 2024 file built with the rule.
