@@ -369,7 +369,7 @@ def test_splice_agrees_with_target_aging(series, data):
     )
     assert result is not None
     level = splice(actuals, projection)
-    assert np.isclose(result[0], level[end] / level[start], rtol=1e-12)
+    assert np.isclose(result.factor, level[end] / level[start], rtol=1e-12)
 
 
 # --- Dividends ---------------------------------------------------------------
