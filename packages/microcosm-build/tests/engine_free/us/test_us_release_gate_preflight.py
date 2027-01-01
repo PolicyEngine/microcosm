@@ -2776,3 +2776,24 @@ def test_zero_support_preview_without_positive_targets_still_passes() -> None:
     result = check_zero_support_preview(_frame(_POOL), [])
     assert result.status == "PASS"
     assert result.summary == "no positive fiscal targets to preview"
+
+
+def test_ungraded_preview_preserves_preflight_exit_and_failures(
+    monkeypatch, tmp_path
+) -> None:
+    frame = _new_lineage_frame()
+    del frame._tables["household"]["state_return_count"]
+    report = _run_synthetic_preflight(
+        monkeypatch, tmp_path, frame=frame, new_lineage=True
+    )
+    assert report.exit_code == 2  # Thin Keogh support still sets the exit code.
+    assert not any(check.failures for check in report.checks)
+    assert report.check_stage is not None
+    assert not report.check_stage.blocking
+    preview = next(
+        c for c in report.to_dict()["checks"] if c["name"] == "zero_support_preview"
+    )
+    assert preview["status"] == "SKIPPED"
+    assert preview["summary"].startswith("Graded 0 of 1 positive targets")
+    assert "[SKIPPED] zero_support_preview" in report.human_table()
+    assert preview["summary"] in report.human_table()

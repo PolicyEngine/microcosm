@@ -2436,3 +2436,29 @@ def test_a_sample_dry_run_fails_on_a_qrf_tail_list_it_cannot_read(
     assert tail.status == "FAIL"
     assert "sample_build" not in tail.details
     assert PreflightReport(checks=tuple(checks)).exit_code == 1
+
+
+def test_ungraded_preview_preserves_release_dry_run_exit_and_failures(
+    builder, monkeypatch
+) -> None:
+    frame = _tail_frame(builder)
+    del frame._tables["person"]["estate_income"]
+    early, checks = _release_dry_run_checks(builder, frame, monkeypatch)
+    preview = next(c for c in checks if c.name == "zero_support_preview")
+    assert preview.failures == preview.at_risks == ()
+    assert preview.status == "SKIPPED"
+    assert preview.summary.startswith("Graded 0 of 1 positive targets")
+    bounded = dry.bound_zero_support_on_l0(
+        preview, support_fixed=False, margins=dry.DryRunMargins()
+    )
+    assert bounded == preview
+
+    report = dry.ReleaseDryRunReport(checks=(preview,), inputs={})
+    assert report.exit_code == 0
+    assert report.to_dict()["checks"] == [preview.to_dict()]
+    assert "[SKIPPED] zero_support_preview" in report.human_table()
+    assert preview.summary in report.human_table()
+
+    full = dry.ReleaseDryRunReport(checks=tuple(checks), inputs={})
+    assert full.exit_code == 1
+    assert checks[0].failures == (early[0], "Pregnancy signal failed: band fixture")
