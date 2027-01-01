@@ -143,11 +143,12 @@ A US national build and its certification are two steps (microcosm#1585 item
 - **The comparison.** Certification scores the build and a build of the
   national release on the target registry compiled from the build's feed with
   its target-period options (`age_targets`, `allow_unaged_dollar_targets`),
-  with `tools/score_us_release_head_to_head.py`. Every compiled target is
-  scored, including any the build's `--target-surface` left out of
-  calibration, but not FSA's student loan targets, which only a
-  `--scf-education-debt` build compiles: the scoring tool takes no option that
-  adds or removes targets. It reports each build's weighted loss and how many
+  with `tools/score_us_release_head_to_head.py`. The tool scores every target
+  it compiles, including any the build's `--target-surface` left out of
+  calibration. It accepts no option that adds targets, so it omits both
+  the FSA student loan targets from `--scf-education-debt` and the 16 IRS
+  Table 1.1 targets from `--national-agi-class-targets`.
+  It reports each build's weighted loss and how many
   targets each fits more closely. The counts cover training rows.
   `zero_weight` holds the same counts for rows with no weight.
   The loss caps misses at 100%. The scorecard also counts the targets

@@ -323,7 +323,9 @@ which the one call over the SOI levels runs (`_state_agi_band_partitions`;
   With `--national-agi-class-targets`, return counts and AGI also bind
   from $100,000 up for all filing statuses combined. The compiler uses the
   latest complete tax year through the build year for both measures. A gap
-  sends both back to an earlier year. Overlapping classes are an error.
+  or suppressed value sends both back to an earlier year. The compiler
+  rejects overlaps and conflicting AGI bounds in a year it examines.
+  Once it finds a complete year, it stops checking older classes.
   Each class takes its share of the bound national total and its period.
   The denominator includes lower classes and returns without income, and
   excludes published subtotals. Counts stay fixed and AGI ages with its

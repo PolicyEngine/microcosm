@@ -96,9 +96,12 @@ county leg.
 
 ## The passes
 
-Three passes run in the compile, in one call of the operator, so every
-build has them: the national-to-state pass (see "National to state" below),
-the partition of the state AGI bands and the district pass. Two county
+Every build runs the national-to-state pass (see "National to state" below),
+the state AGI partition and the district pass in one call of the operator.
+With `--national-agi-class-targets`, the same call also partitions national
+return counts and AGI by income class. Each state keeps its own class shares.
+Table 1.1 includes Puerto Rico and other areas, so the compiler does not
+scale the sum of the states in a class to its national total. Two county
 passes join the same call when a county run passes the county facts: the
 county SOI pass and the ACS households pass. The population passes join it
 when a run passes the PUMA ladder: the district population pass, and the
@@ -108,6 +111,7 @@ county population pass when the run passes county populations too.
 |---|---|---|---|---|
 | 1, 2 | `newer_national_soi_control_vs_historic_table_2_states` (four of its pairs) | `target_nesting.nest_soi_levels`, in the compile | The Publication 1304 row: Table 1.4 (capital gains, and taxable interest since the re-pin to Chronicle `00151520`; Table 4.3 before it) | The Historic Table 2 state rows of the quantity, and its US rows other than the total |
 | 3 | `historic_table_2_state_agi_bands` (a partition) | `target_nesting.nest_soi_levels`, in the compile | The state's all-returns row, after it took its national control | The state's Historic Table 2 AGI bands of one vintage. The bands from $100k up bind; the others are in the denominator only |
+| Optional | `pub_1304_national_agi_classes` (a partition) | `target_nesting.nest_soi_levels`, with `--national-agi-class-targets` | The national Table 1.1 all-returns row for each measure | Eight classes from $100k up for returns and AGI. All classes of the same complete tax year enter the denominator |
 | 5 | `historic_table_2_state_vs_district_file` | `target_nesting.nest_soi_levels`, in the compile | The Historic Table 2 state row | District-file rows of the state |
 | 6 | `state_soi_vs_county_file` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the county facts | The broad state SOI row that exists, after it took its national control | County facts of the state. One declared combined cell covers a county with no IRS row |
 | 7 | `acs_households_state_is_the_county_sum` | `target_nesting.nest_soi_levels`, in the compile, when a run passes the county facts | The sum of the county estimates. It is a new state target | The county estimates |
@@ -397,10 +401,10 @@ takes its national control before it controls its districts.
   compile's nested rows and read its district receipt.
 
 The compile records the operator's receipt (`irs_soi_levels`) and one
-receipt for each tier and for the partition
+receipt for each tier and partition
 (`newer_national_soi_control_vs_historic_table_2_states`,
-`historic_table_2_state_vs_district_file` and
-`historic_table_2_state_agi_bands`) where a stage keeps the nesting
+`historic_table_2_state_vs_district_file`, `historic_table_2_state_agi_bands`
+and, when present, `pub_1304_national_agi_classes`) where a stage keeps the nesting
 receipts. At its end, it checks again that each district block adds up to
 its state row, after the passes that run later (the restamps and aging).
 
@@ -1760,8 +1764,10 @@ it compiles the registry and checks these things:
   the sum of the 51 state rows: this test found them as roles with no
   relation, and the declaration now names them;
 - no declaration names rows that are gone;
-- each partition has a member among the rows of its family and grain (a
-  row whose `cross_grain_control` is `<partition id>#<n>`);
+- each active partition has a member among the rows of its family and grain
+  (a row whose `cross_grain_control` is `<partition id>#<n>`). The check
+  ignores `pub_1304_national_agi_classes` when national classes are off.
+  When they bind, the state AGI partition must also have members;
 - no `subset` part is larger than its whole beyond the declared
   `max_excess`, and each whole is one positive row.
 
