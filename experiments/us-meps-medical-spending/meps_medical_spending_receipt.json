@@ -1,0 +1,406 @@
+{
+ "generated": "2027-01-01T18:38:02+00:00",
+ "microcosm_commit": "0e2798aff25ccb11cd04474567db51ab0fa2933e",
+ "build_id": "populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z",
+ "dataset_sha256": "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08",
+ "donor_file": "HC-256",
+ "donor_member_sha256": "b87ef02472bc9118d8efd6b59adfb51f73496ca0b475d8cf224203d48966d151",
+ "asec_archive_sha256": {
+  "2023": "cdb39cdac34bef99dd0940ab28e306f692404c2eea44d85dfd634214872a0a09",
+  "2024": "318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b",
+  "2025": "fe819d0d2fc4470c282e76c247b8aa8b6054811619730307e9f2fe6186707d93"
+ },
+ "seed": 0,
+ "minimum_donors": 20,
+ "persons": 283507,
+ "distinct_respondents": 216933,
+ "distinct_donors": 18238,
+ "weighted_share_by_rung": {
+  "0": 0.9267,
+  "1": 0.04286,
+  "2": 0.01279,
+  "6": 0.00534,
+  "7": 0.00829,
+  "8": 0.00131,
+  "9": 0.0027
+ },
+ "anchors": {
+  "national_accounts_2024": {
+   "title": "National Health Expenditure Accounts, personal health care by source of funds, calendar year 2024",
+   "publisher": "Centers for Medicare & Medicaid Services, Office of the Actuary",
+   "url": "https://www.cms.gov/files/zip/national-health-expenditures-type-service-source-funds-cy-1960-2025.zip",
+   "member": "NHE2025.csv",
+   "sha256": "552069fa315fdab84ba866b9169958cd1390e78773d3c2342839b7ced49af404",
+   "released": "2026-12",
+   "retrieved": "2027-01-01",
+   "note": "Medicaid (Title XIX) 853.666 and CHIP (Titles XIX and XXI) 25.658 are added together because MEPS counts CHIP as Medicaid. Other is the Department of Defense 46.582, the Department of Veterans Affairs 144.333 and other third-party payers and programs 405.207.",
+   "billions": {
+    "out_of_pocket": 556.018,
+    "private": 1457.033,
+    "medicare": 1053.248,
+    "medicaid_and_chip": 879.324,
+    "chip": 25.658,
+    "other": 596.122
+   },
+   "published_total_billions": 4541.746
+  },
+  "national_accounts_by_age_2020": {
+   "title": "National Health Expenditure Accounts, personal health care by age group and payer, calendar year 2020",
+   "publisher": "Centers for Medicare & Medicaid Services, Office of the Actuary",
+   "url": "https://www.cms.gov/research-statistics-data-and-systems/statistics-trends-and-reports/nationalhealthexpenddata/downloads/ageandgendercsvfiles.zip",
+   "member": "age and Sex.csv",
+   "sha256": "aaa567d332becefd47ed897fc5441309d45fa781a1033d9755cfb49f8b5098be",
+   "released": "2024-09-10",
+   "retrieved": "2027-01-01",
+   "note": "2020 is the latest year CMS has published by age. Age groups are 0-18, 19-44, 45-64, 65-84 and 85 and over. The Medicaid series excludes CHIP, which the file counts under other payers.",
+   "millions": {
+    "out_of_pocket": [
+     30456,
+     77986,
+     119272,
+     123608,
+     40969
+    ],
+    "private": [
+     108299,
+     295374,
+     429781,
+     137091,
+     25088
+    ],
+    "medicare": [
+     105,
+     23534,
+     112052,
+     516574,
+     107325
+    ],
+    "medicaid_and_chip": [
+     114486,
+     186042,
+     164507,
+     88142,
+     34570
+    ],
+    "other": [
+     70896,
+     177024,
+     214225,
+     138118,
+     31450
+    ]
+   }
+  },
+  "ahrq_reconciliation_2012": {
+   "title": "Reconciling Medical Expenditure Estimates from the MEPS and the NHEA, 2012 (Working Paper 17003), Tables 1, 5 and 6",
+   "publisher": "Agency for Healthcare Research and Quality",
+   "url": "https://meps.ahrq.gov/data_files/publications/workingpapers/wp_17003.pdf",
+   "sha256": "2314ed8071edddf12c1f4444dbf4c47f668768265239ef82f1fb6f8f3978c342",
+   "retrieved": "2027-01-01",
+   "note": "The paper's Medicaid column includes CHIP: 399.1 equals the accounts' 2012 Medicaid 388.3 plus CHIP 10.7 to rounding. Other is defense, veterans affairs, workers' compensation, other federal, other state and private non-patient. The paper puts MEPS below the adjusted accounts by 9.0 percent for out-of-pocket, 20.9 private, 21.9 Medicare and 35.2 Medicaid.",
+   "unadjusted_billions": {
+    "out_of_pocket": 318.3,
+    "private": 815.2,
+    "medicare": 534.9,
+    "medicaid_and_chip": 399.1,
+    "other": 299.3
+   },
+   "adjusted_billions": {
+    "out_of_pocket": 210.0,
+    "private": 742.8,
+    "medicare": 424.2,
+    "medicaid_and_chip": 226.2,
+    "other": 114.8
+   }
+  },
+  "macpac_fiscal_year_2024": {
+   "title": "MACStats: Medicaid and CHIP Data Book, December 2026, Exhibits 20 and 21",
+   "publisher": "Medicaid and CHIP Payment and Access Commission",
+   "url": "https://www.macpac.gov/wp-content/uploads/2026/12/MACSTATS_Dec2026_WEB-508.pdf",
+   "sha256": "2db25da7c34da597a6c43f0a88e5e67f00b20911e4032fb2a2a5392db30289a4",
+   "retrieved": "2027-01-01",
+   "note": "Medicaid benefit spending in fiscal year 2024, $888.617 billion, by eligibility group (child 15.2 percent, new adult 21.0, other adult 11.0, disabled 29.9, aged 22.9). It excludes Medicaid-expansion CHIP, administration, the territories and disproportionate share payments, and includes institutional care. Adult is the new adult group plus other adults.",
+   "billions": {
+    "child": 135.0,
+    "adult": 284.4,
+    "disabled": 265.3,
+    "aged": 203.9
+   },
+   "long_term_services_users_billions": 374.6
+  }
+ },
+ "tables": {
+  "payer": {
+   "Out of pocket": {
+    "MEPS respondents": 379.6492,
+    "Imputed, mean over donors": 382.111,
+    "Imputed, drawn": 386.5023,
+    "National accounts, MEPS scope": 366.8356,
+    "National accounts, published": 556.018,
+    "Drawn / accounts in scope": 1.0536,
+    "Drawn / accounts published": 0.6951
+   },
+   "Private insurance": {
+    "MEPS respondents": 1216.2586,
+    "Imputed, mean over donors": 1183.9981,
+    "Imputed, drawn": 1151.4679,
+    "National accounts, MEPS scope": 1327.6302,
+    "National accounts, published": 1457.033,
+    "Drawn / accounts in scope": 0.8673,
+    "Drawn / accounts published": 0.7903
+   },
+   "Medicare": {
+    "MEPS respondents": 740.4237,
+    "Imputed, mean over donors": 698.1613,
+    "Imputed, drawn": 699.3246,
+    "National accounts, MEPS scope": 835.2735,
+    "National accounts, published": 1053.248,
+    "Drawn / accounts in scope": 0.8372,
+    "Drawn / accounts published": 0.664
+   },
+   "Medicaid and CHIP": {
+    "MEPS respondents": 363.432,
+    "Imputed, mean over donors": 370.3212,
+    "Imputed, drawn": 376.881,
+    "National accounts, MEPS scope": 498.3791,
+    "National accounts, published": 879.324,
+    "Drawn / accounts in scope": 0.7562,
+    "Drawn / accounts published": 0.4286
+   },
+   "Other payers": {
+    "MEPS respondents": 136.3721,
+    "Imputed, mean over donors": 140.9881,
+    "Imputed, drawn": 143.5867,
+    "National accounts, MEPS scope": 228.6495,
+    "National accounts, published": 596.122,
+    "Drawn / accounts in scope": 0.628,
+    "Drawn / accounts published": 0.2409
+   },
+   "Total": {
+    "MEPS respondents": 2836.1355,
+    "Imputed, mean over donors": 2775.5797,
+    "Imputed, drawn": 2757.7625,
+    "National accounts, MEPS scope": 3256.7679,
+    "National accounts, published": 4541.745,
+    "Drawn / accounts in scope": 0.8468,
+    "Drawn / accounts published": 0.6072
+   }
+  },
+  "age_imputed": {
+   "Out of pocket": {
+    "0-18": 39.0975,
+    "19-44": 101.1069,
+    "45-64": 118.1667,
+    "65-84": 107.4599,
+    "85+": 20.6713,
+    "all": 386.5023
+   },
+   "Private insurance": {
+    "0-18": 107.3354,
+    "19-44": 367.5012,
+    "45-64": 506.1281,
+    "65-84": 156.8348,
+    "85+": 13.6684,
+    "all": 1151.4679
+   },
+   "Medicare": {
+    "0-18": 0.329,
+    "19-44": 28.3832,
+    "45-64": 70.5483,
+    "65-84": 510.7088,
+    "85+": 89.3552,
+    "all": 699.3246
+   },
+   "Medicaid and CHIP": {
+    "0-18": 118.1119,
+    "19-44": 112.9136,
+    "45-64": 122.0863,
+    "65-84": 21.4557,
+    "85+": 2.3135,
+    "all": 376.881
+   },
+   "Other payers": {
+    "0-18": 10.973,
+    "19-44": 31.0232,
+    "45-64": 41.1121,
+    "65-84": 47.7046,
+    "85+": 12.7738,
+    "all": 143.5867
+   },
+   "Total": {
+    "0-18": 275.8469,
+    "19-44": 640.9281,
+    "45-64": 858.0416,
+    "65-84": 844.1637,
+    "85+": 138.7822,
+    "all": 2757.7625
+   }
+  },
+  "age_meps": {
+   "Out of pocket": {
+    "0-18": 38.4385,
+    "19-44": 98.8154,
+    "45-64": 117.7192,
+    "65-84": 110.8821,
+    "85+": 13.7941,
+    "all": 379.6492
+   },
+   "Private insurance": {
+    "0-18": 116.0788,
+    "19-44": 389.405,
+    "45-64": 542.1288,
+    "65-84": 155.5479,
+    "85+": 13.098,
+    "all": 1216.2586
+   },
+   "Medicare": {
+    "0-18": 0.3423,
+    "19-44": 25.3583,
+    "45-64": 100.6183,
+    "65-84": 525.2309,
+    "85+": 88.8739,
+    "all": 740.4237
+   },
+   "Medicaid and CHIP": {
+    "0-18": 115.799,
+    "19-44": 112.3052,
+    "45-64": 101.1039,
+    "65-84": 27.299,
+    "85+": 6.9248,
+    "all": 363.432
+   },
+   "Other payers": {
+    "0-18": 8.1106,
+    "19-44": 22.3465,
+    "45-64": 45.4405,
+    "65-84": 50.9593,
+    "85+": 9.5153,
+    "all": 136.3721
+   },
+   "Total": {
+    "0-18": 278.7691,
+    "19-44": 648.2305,
+    "45-64": 907.0107,
+    "65-84": 869.9191,
+    "85+": 132.2061,
+    "all": 2836.1355
+   }
+  },
+  "age_accounts": {
+   "Out of pocket": {
+    "0-18": 43.1671,
+    "19-44": 110.5343,
+    "45-64": 169.0515,
+    "65-84": 175.1972,
+    "85+": 58.0679,
+    "all": 556.018
+   },
+   "Private insurance": {
+    "0-18": 158.4873,
+    "19-44": 432.2573,
+    "45-64": 628.9517,
+    "65-84": 200.6222,
+    "85+": 36.7144,
+    "all": 1457.033
+   },
+   "Medicare": {
+    "0-18": 0.1456,
+    "19-44": 32.6323,
+    "45-64": 155.3714,
+    "65-84": 716.2819,
+    "85+": 148.8169,
+    "all": 1053.248
+   },
+   "Medicaid and CHIP": {
+    "0-18": 191.9418,
+    "19-44": 270.2144,
+    "45-64": 238.9362,
+    "65-84": 128.0208,
+    "85+": 50.2108,
+    "all": 879.324
+   },
+   "Other payers": {
+    "0-18": 44.1232,
+    "19-44": 174.2405,
+    "45-64": 210.8565,
+    "65-84": 135.9462,
+    "85+": 30.9555,
+    "all": 596.122
+   },
+   "Total": {
+    "0-18": 437.8651,
+    "19-44": 1019.8789,
+    "45-64": 1403.1673,
+    "65-84": 1356.0683,
+    "85+": 324.7654,
+    "all": 4541.745
+   }
+  },
+  "medicaid_group": {
+   "Child": {
+    "MEPS respondents": 108.5588,
+    "Imputed, drawn": 108.0899,
+    "MACPAC, fiscal 2024": 135.0,
+    "Drawn / MACPAC": 0.8007
+   },
+   "Adult": {
+    "MEPS respondents": 94.3022,
+    "Imputed, drawn": 89.8046,
+    "MACPAC, fiscal 2024": 284.4,
+    "Drawn / MACPAC": 0.3158
+   },
+   "Disabled": {
+    "MEPS respondents": 126.3472,
+    "Imputed, drawn": 155.2173,
+    "MACPAC, fiscal 2024": 265.3,
+    "Drawn / MACPAC": 0.5851
+   },
+   "Aged": {
+    "MEPS respondents": 34.2238,
+    "Imputed, drawn": 23.7692,
+    "MACPAC, fiscal 2024": 203.9,
+    "Drawn / MACPAC": 0.1166
+   },
+   "All": {
+    "MEPS respondents": 363.432,
+    "Imputed, drawn": 376.881,
+    "MACPAC, fiscal 2024": 888.6,
+    "Drawn / MACPAC": 0.4241
+   }
+  },
+  "people": {
+   "All": {
+    "MEPS respondents": 339.7976,
+    "Dataset": 343.1208
+   },
+   "Medicaid or CHIP": {
+    "MEPS respondents": 78.1767,
+    "Dataset": 68.2826
+   },
+   "Medicare": {
+    "MEPS respondents": 69.6699,
+    "Dataset": 64.7849
+   },
+   "Private": {
+    "MEPS respondents": 213.831,
+    "Dataset": 210.145
+   },
+   "No coverage": {
+    "MEPS respondents": 23.3361,
+    "Dataset": 28.5198
+   },
+   "Fair or poor health": {
+    "MEPS respondents": 37.4212,
+    "Dataset": 40.456
+   },
+   "Disabled, 15 and over": {
+    "MEPS respondents": 46.4542,
+    "Dataset": 39.5329
+   },
+   "SSI": {
+    "MEPS respondents": 6.575,
+    "Dataset": 8.2293
+   }
+  }
+ }
+}

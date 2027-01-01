@@ -1,0 +1,604 @@
+{
+ "generated": "2027-01-01T18:37:28+00:00",
+ "microcosm_commit": "0e2798aff25ccb11cd04474567db51ab0fa2933e",
+ "donor_file": "HC-256",
+ "donor_member_sha256": "b87ef02472bc9118d8efd6b59adfb51f73496ca0b475d8cf224203d48966d151",
+ "respondents": 18683,
+ "sampling_units": 264,
+ "folds": 5,
+ "bootstrap_replicates": 400,
+ "minimum_donors": 20,
+ "stage_predictors": [
+  "coverage",
+  "age_band",
+  "age_third",
+  "disabled",
+  "ssi",
+  "poor_health"
+ ],
+ "matched_to_themselves": {
+  "meps_out_of_pocket_medical_spending": 0.9984,
+  "meps_private_paid_medical_spending": 0.9914,
+  "meps_medicare_paid_medical_spending": 0.9996,
+  "meps_medicaid_paid_medical_spending": 1.002,
+  "meps_other_paid_medical_spending": 0.9989,
+  "meps_medical_spending": 0.9962
+ },
+ "values": "[ratio, standard error]",
+ "methods": {
+  "coverage, age band, sex": {
+   "mean": {
+    "meps_out_of_pocket_medical_spending": [
+     0.9955,
+     0.0346
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9984,
+     0.0435
+    ],
+    "meps_medicare_paid_medical_spending": [
+     1.0047,
+     0.0346
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9869,
+     0.1091
+    ],
+    "meps_other_paid_medical_spending": [
+     0.9807,
+     0.0776
+    ],
+    "meps_medical_spending": [
+     0.9973,
+     0.0263
+    ],
+    "total, fair or poor health": [
+     0.4969,
+     0.0274
+    ],
+    "total, disabled": [
+     0.643,
+     0.0228
+    ],
+    "total, SSI": [
+     0.723,
+     0.0675
+    ],
+    "total, 85 and over": [
+     0.8987,
+     0.0808
+    ],
+    "Medicaid, enrolled under 19": [
+     0.9694,
+     0.2853
+    ],
+    "Medicaid, enrolled 19-64": [
+     1.001,
+     0.0868
+    ],
+    "Medicaid, enrolled 65 and over": [
+     0.9636,
+     0.157
+    ]
+   },
+   "crps": {
+    "meps_out_of_pocket_medical_spending": [
+     1.0,
+     0.0
+    ],
+    "meps_private_paid_medical_spending": [
+     1.0,
+     0.0
+    ],
+    "meps_medicare_paid_medical_spending": [
+     1.0,
+     0.0
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     1.0,
+     0.0
+    ],
+    "meps_other_paid_medical_spending": [
+     1.0,
+     0.0
+    ],
+    "meps_medical_spending": [
+     1.0,
+     0.0
+    ]
+   }
+  },
+  "+ disability, SSI": {
+   "mean": {
+    "meps_out_of_pocket_medical_spending": [
+     0.9931,
+     0.0342
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9883,
+     0.0422
+    ],
+    "meps_medicare_paid_medical_spending": [
+     1.004,
+     0.0335
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9886,
+     0.109
+    ],
+    "meps_other_paid_medical_spending": [
+     1.0073,
+     0.0776
+    ],
+    "meps_medical_spending": [
+     0.994,
+     0.0249
+    ],
+    "total, fair or poor health": [
+     0.5831,
+     0.0306
+    ],
+    "total, disabled": [
+     0.9889,
+     0.0354
+    ],
+    "total, SSI": [
+     0.9164,
+     0.0797
+    ],
+    "total, 85 and over": [
+     0.9107,
+     0.0815
+    ],
+    "Medicaid, enrolled under 19": [
+     0.9637,
+     0.282
+    ],
+    "Medicaid, enrolled 19-64": [
+     0.999,
+     0.083
+    ],
+    "Medicaid, enrolled 65 and over": [
+     1.0104,
+     0.1665
+    ]
+   },
+   "crps": {
+    "meps_out_of_pocket_medical_spending": [
+     0.9955,
+     0.0019
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9977,
+     0.0022
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.9826,
+     0.0041
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9869,
+     0.0056
+    ],
+    "meps_other_paid_medical_spending": [
+     0.9996,
+     0.0032
+    ],
+    "meps_medical_spending": [
+     0.987,
+     0.0025
+    ]
+   }
+  },
+  "+ disability, SSI, health (stage)": {
+   "mean": {
+    "meps_out_of_pocket_medical_spending": [
+     0.9888,
+     0.0344
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9919,
+     0.0433
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.999,
+     0.0339
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9818,
+     0.1066
+    ],
+    "meps_other_paid_medical_spending": [
+     0.9854,
+     0.0755
+    ],
+    "meps_medical_spending": [
+     0.9918,
+     0.0257
+    ],
+    "total, fair or poor health": [
+     0.9759,
+     0.052
+    ],
+    "total, disabled": [
+     0.9848,
+     0.0346
+    ],
+    "total, SSI": [
+     0.9382,
+     0.0813
+    ],
+    "total, 85 and over": [
+     0.87,
+     0.0803
+    ],
+    "Medicaid, enrolled under 19": [
+     0.9605,
+     0.2844
+    ],
+    "Medicaid, enrolled 19-64": [
+     0.9922,
+     0.0805
+    ],
+    "Medicaid, enrolled 65 and over": [
+     0.9943,
+     0.1649
+    ]
+   },
+   "crps": {
+    "meps_out_of_pocket_medical_spending": [
+     0.9995,
+     0.002
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9922,
+     0.0042
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.9786,
+     0.0058
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.979,
+     0.0084
+    ],
+    "meps_other_paid_medical_spending": [
+     0.9982,
+     0.0045
+    ],
+    "meps_medical_spending": [
+     0.9784,
+     0.0036
+    ]
+   }
+  },
+  "stage, age kept one rung longer": {
+   "mean": {
+    "meps_out_of_pocket_medical_spending": [
+     0.987,
+     0.0343
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9946,
+     0.0432
+    ],
+    "meps_medicare_paid_medical_spending": [
+     1.0048,
+     0.0342
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9721,
+     0.1042
+    ],
+    "meps_other_paid_medical_spending": [
+     0.97,
+     0.0752
+    ],
+    "meps_medical_spending": [
+     0.9922,
+     0.0254
+    ],
+    "total, fair or poor health": [
+     0.9708,
+     0.0511
+    ],
+    "total, disabled": [
+     0.9817,
+     0.0346
+    ],
+    "total, SSI": [
+     0.866,
+     0.0769
+    ],
+    "total, 85 and over": [
+     0.8908,
+     0.0812
+    ],
+    "Medicaid, enrolled under 19": [
+     0.9368,
+     0.2776
+    ],
+    "Medicaid, enrolled 19-64": [
+     0.9911,
+     0.0798
+    ],
+    "Medicaid, enrolled 65 and over": [
+     0.98,
+     0.1628
+    ]
+   },
+   "crps": {
+    "meps_out_of_pocket_medical_spending": [
+     1.0005,
+     0.002
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9917,
+     0.0044
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.9792,
+     0.0055
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9819,
+     0.0081
+    ],
+    "meps_other_paid_medical_spending": [
+     1.0025,
+     0.0041
+    ],
+    "meps_medical_spending": [
+     0.9787,
+     0.0037
+    ]
+   }
+  },
+  "stage + out-of-pocket third, agreement 1.0": {
+   "mean": {
+    "meps_out_of_pocket_medical_spending": [
+     0.9889,
+     0.0278
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9894,
+     0.0384
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.9971,
+     0.0332
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9754,
+     0.1065
+    ],
+    "meps_other_paid_medical_spending": [
+     0.9961,
+     0.0775
+    ],
+    "meps_medical_spending": [
+     0.9899,
+     0.0226
+    ],
+    "total, fair or poor health": [
+     0.972,
+     0.0514
+    ],
+    "total, disabled": [
+     0.9837,
+     0.035
+    ],
+    "total, SSI": [
+     0.9169,
+     0.0777
+    ],
+    "total, 85 and over": [
+     0.8712,
+     0.0774
+    ],
+    "Medicaid, enrolled under 19": [
+     0.9518,
+     0.2829
+    ],
+    "Medicaid, enrolled 19-64": [
+     0.9932,
+     0.0809
+    ],
+    "Medicaid, enrolled 65 and over": [
+     0.9528,
+     0.1607
+    ]
+   },
+   "crps": {
+    "meps_out_of_pocket_medical_spending": [
+     0.7229,
+     0.0083
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9203,
+     0.0055
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.9448,
+     0.0069
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9715,
+     0.0081
+    ],
+    "meps_other_paid_medical_spending": [
+     1.0036,
+     0.005
+    ],
+    "meps_medical_spending": [
+     0.888,
+     0.0053
+    ]
+   }
+  },
+  "stage + out-of-pocket third, agreement 0.7": {
+   "mean": {
+    "meps_out_of_pocket_medical_spending": [
+     0.9819,
+     0.0297
+    ],
+    "meps_private_paid_medical_spending": [
+     0.979,
+     0.0404
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.9881,
+     0.0332
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9757,
+     0.1065
+    ],
+    "meps_other_paid_medical_spending": [
+     0.995,
+     0.077
+    ],
+    "meps_medical_spending": [
+     0.9821,
+     0.0247
+    ],
+    "total, fair or poor health": [
+     0.948,
+     0.0529
+    ],
+    "total, disabled": [
+     0.9531,
+     0.0344
+    ],
+    "total, SSI": [
+     0.9169,
+     0.0777
+    ],
+    "total, 85 and over": [
+     0.8538,
+     0.0783
+    ],
+    "Medicaid, enrolled under 19": [
+     0.943,
+     0.2804
+    ],
+    "Medicaid, enrolled 19-64": [
+     0.9945,
+     0.0808
+    ],
+    "Medicaid, enrolled 65 and over": [
+     0.9621,
+     0.1616
+    ]
+   },
+   "crps": {
+    "meps_out_of_pocket_medical_spending": [
+     0.9437,
+     0.0062
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9761,
+     0.0057
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.9735,
+     0.0068
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9787,
+     0.0083
+    ],
+    "meps_other_paid_medical_spending": [
+     1.0059,
+     0.005
+    ],
+    "meps_medical_spending": [
+     0.9543,
+     0.0049
+    ]
+   }
+  },
+  "stage + out-of-pocket third, agreement 0.4": {
+   "mean": {
+    "meps_out_of_pocket_medical_spending": [
+     0.9752,
+     0.0308
+    ],
+    "meps_private_paid_medical_spending": [
+     0.9731,
+     0.0398
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.9856,
+     0.0337
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9762,
+     0.1068
+    ],
+    "meps_other_paid_medical_spending": [
+     0.9726,
+     0.0746
+    ],
+    "meps_medical_spending": [
+     0.977,
+     0.0239
+    ],
+    "total, fair or poor health": [
+     0.9348,
+     0.0495
+    ],
+    "total, disabled": [
+     0.9341,
+     0.0334
+    ],
+    "total, SSI": [
+     0.9169,
+     0.0777
+    ],
+    "total, 85 and over": [
+     0.8574,
+     0.0772
+    ],
+    "Medicaid, enrolled under 19": [
+     0.9334,
+     0.2766
+    ],
+    "Medicaid, enrolled 19-64": [
+     0.9967,
+     0.0817
+    ],
+    "Medicaid, enrolled 65 and over": [
+     0.9869,
+     0.1669
+    ]
+   },
+   "crps": {
+    "meps_out_of_pocket_medical_spending": [
+     1.1096,
+     0.0096
+    ],
+    "meps_private_paid_medical_spending": [
+     1.0128,
+     0.0061
+    ],
+    "meps_medicare_paid_medical_spending": [
+     0.9904,
+     0.0072
+    ],
+    "meps_medicaid_paid_medical_spending": [
+     0.9864,
+     0.009
+    ],
+    "meps_other_paid_medical_spending": [
+     1.0054,
+     0.0049
+    ],
+    "meps_medical_spending": [
+     1.0051,
+     0.0051
+    ]
+   }
+  }
+ }
+}
