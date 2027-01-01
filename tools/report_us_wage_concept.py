@@ -14,7 +14,7 @@ from microcosm.build.us_runtime import support_provenance as provenance
 from microcosm.data import us_engine_variables as variables
 
 
-def wage_targets(path, year):
+def national_state_targets(path, year):
     registry = release.compile_us_fiscal_target_registry(
         release.load_ledger_consumer_artifact(path).facts,
         target_period=year,
@@ -26,9 +26,13 @@ def wage_targets(path, year):
         ),
     )
     specs, _ = release._select_target_surface(registry.specs, "national_state")
+    return specs
+
+
+def wage_targets(path, year):
     return [
         s
-        for s in specs
+        for s in national_state_targets(path, year)
         if (
             s.family == "irs_soi"
             and s.metadata.get("source_variable") == "employment_income"
@@ -38,14 +42,19 @@ def wage_targets(path, year):
     ]
 
 
-def engine_batch(tables, year, engine):
+def simulation_for_batch(tables, year, engine):
     simulation, dataset, system = engine
     variables.require_soi_filer_inputs(system, tables["tax_unit"])
     sim = simulation(
         dataset=dataset(**tables, time_period=year),
         spm=dict(measures.US_RELEASE_SPM_SELECTION),
     )
-    parameters = system.parameters(f"{year}-01-01")
+    return sim
+
+
+def engine_batch(tables, year, engine):
+    sim = simulation_for_batch(tables, year, engine)
+    parameters = engine[2].parameters(f"{year}-01-01")
     kinds = parameters.gov.irs.gross_income.pre_tax_contributions
     names = (
         "person_id",
@@ -75,6 +84,10 @@ def _units(batch, values, kinds):
         "payroll_43000": np.minimum(gross, 43_000),
         **{name: values[name] for name in kinds},
     }
+    return tax_units(batch, values, people, amounts)
+
+
+def tax_units(batch, values, people, amounts):
     amounts = pd.DataFrame(amounts, index=people.index, dtype=float)
     if not np.isfinite(amounts.to_numpy()).all():
         raise ValueError("Non-finite wages or contributions.")
@@ -95,7 +108,7 @@ def _units(batch, values, kinds):
     return units
 
 
-def _row_values(spec, units, values):
+def row_mask(spec, units, values):
     meta = spec.metadata
     mask = np.ones(len(units), dtype=bool)
     if "state_fips" in meta:
@@ -112,6 +125,12 @@ def _row_values(spec, units, values):
         if status is not None:
             names = release._filing_status_names(values["filing_status"])
             mask &= np.isin(names, list(status) if isinstance(status, set) else status)
+    return mask
+
+
+def _row_values(spec, units, values):
+    meta = spec.metadata
+    mask = row_mask(spec, units, values)
     for concept in ("old", "new"):
         amount = units["bea" if spec.family == "bea" else concept].to_numpy()
         if meta["measure_mode"] == "indicator_sum":
