@@ -16478,7 +16478,8 @@ def test_resume_requires_a_known_solver_and_same_code_to_continue(
         if legacy
         else r"started at a{40} \(dirty=False\).*now at b{40} \(dirty=False\).*"
         "To continue with --resume, go back to the commit it started at, with "
-        "the local changes of then if it started dirty and without any"
+        "the local changes of then if it started dirty and without any if it "
+        r"started clean\.$"
     )
     with pytest.raises(SystemExit, match=match):
         module.do_calibrate(args)
@@ -16534,6 +16535,7 @@ def test_output_paths_checked_before_materialize(tmp_path, monkeypatch, output):
     "state,refused",
     [
         ("clean", "could dirty the checkout"),
+        ("git without a branch name", "could dirty the checkout"),
         ("through a link", "could dirty the checkout"),
         ("git without an answer on the path", "Git can't say"),
         ("ignored", None),
@@ -16572,6 +16574,11 @@ def test_output_path_check_of_a_run_without_calibrate(
         (root / "edit").write_text("")
     elif state == "git refuses the checkout":
         (root / ".git/HEAD").write_text("")
+    elif state == "git without a branch name":
+        config = ["git", "-C", str(root), "config", "color.branch", "bad"]
+        subprocess.run(config, check=True)
+        with pytest.raises(subprocess.CalledProcessError):
+            module._repo_code_identity(allow_dirty=True)
     elif state == "git missing":
         monkeypatch.setenv("PATH", str(tmp_path))
     args = SimpleNamespace(checkpoint_dir=folder, stages=[stage])
@@ -16580,6 +16587,22 @@ def test_output_path_check_of_a_run_without_calibrate(
             module._check_output_paths(args, None)
     else:
         module._check_output_paths(args, None)
+
+
+@pytest.mark.parametrize("stage", ["materialize", "qa", "finalize", "package"])
+def test_a_run_without_calibrate_checks_its_paths_first(tmp_path, monkeypatch, stage):
+    module = _load_tool_module()
+    args, events = _calibrate_through_the_write(module, tmp_path, monkeypatch, [])
+    root = tmp_path / "checkout"
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    monkeypatch.setattr(module, "_REPO_ROOT", root)
+    args.stages, args.checkpoint_dir = [stage], root / "new"
+    monkeypatch.setattr(module, "_parse_args", lambda argv: args)
+    for name in ("do_materialize", "do_qa", "do_finalize", "do_package"):
+        monkeypatch.setattr(module, name, lambda *a, **kw: pytest.fail("late"))
+    with pytest.raises(SystemExit, match="could dirty the checkout"):
+        module.main([])
+    assert events == [] and not (root / "new").exists()
 
 
 @requires_pytables

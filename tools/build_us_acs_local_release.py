@@ -10930,16 +10930,22 @@ def _check_output_paths(args, code: dict | None) -> None:
         if not resolved.is_relative_to(root):
             continue
         if code is None:
-            # Stages without calibration have no initial solver identity and
-            # need no git. Where git can't answer, they run unchecked.
+            # A run without calibrate brings no state of the checkout. Where git
+            # can't say whether it is clean, this check is left out. Package
+            # asks git for the commit later and refuses by itself.
             if not (root / ".git").exists():
                 return
             try:
-                code = _repo_code_identity(allow_dirty=True)
-            except (subprocess.CalledProcessError, FileNotFoundError):
+                state = subprocess.run(
+                    ["git", "-C", str(root), "status", "--porcelain"],
+                    capture_output=True,
+                    text=True,
+                )
+            except FileNotFoundError:
                 return
-            if code["dirty"]:
+            if state.returncode or state.stdout.strip():
                 return
+            code = {"dirty": False}
         relative = str(resolved.relative_to(root))
         # A directory-only ignore rule must work before the folder exists.
         if path in directories:
