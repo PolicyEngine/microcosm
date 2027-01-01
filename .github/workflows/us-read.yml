@@ -1,0 +1,57 @@
+name: US donor review trial (test copy)
+
+# Test-only branches named us-read-donor-*: the review script alone, run by the
+# January build's own checkout on a public national file laid out as
+# certification leaves it. Never merged.
+on:
+  push:
+    branches: ["us-read-donor-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  laptop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2c8afd253820f6627be7ca404971026cf1732088
+          path: january
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: |
+          mkdir -p ~/january/facts && mv january ~/january/microcosm && cp .github/us-read/review_donor.py ~/january/
+          cd ~/january/microcosm && uv sync --all-packages --locked
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-chronicle_feed
+          path: ${{ runner.temp }}/feed
+          run-id: "51790894915"
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          mv "$RUNNER_TEMP/feed/consumer_facts.jsonl" ~/january/facts/
+          n=populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z
+          b=~/route-a-inputs/pe/_route-a-runs-national-2c8afd25/run-2c8afd253820/release-out/$n; d=$b/releases/microcosm-us-2024-national; mkdir -p "$d" "$b/artifacts"
+          u=https://huggingface.co/datasets/policyengine/populace-us/resolve/03f441158180d89646a2c0c20df16aa959bd8284/releases/microcosm-us-2024-national/$n
+          for f in release_manifest.json build_manifest.json calibration_diagnostics.json; do curl -sSfL --retry 3 -A "microcosm-research/1.0" -o "$d/$f" "$u/$f"; done
+          curl -sSfL --retry 3 -A "microcosm-research/1.0" -o "$b/artifacts/microcosm_us_2024.h5" "$u/microcosm_us_2024.h5"
+      - shell: bash
+        run: |
+          cd ~/january/microcosm
+          B=$(ls -d ~/route-a-inputs/pe/_route-a-runs-national-2c8afd25/run-2c8afd253820/release-out/populace-us-2024-*)
+          .venv/bin/python -B ~/january/review_donor.py --release-dir "$B/releases/microcosm-us-2024-national" --h5 "$B/artifacts/microcosm_us_2024.h5" --feed ~/january/facts/consumer_facts.jsonl --feed-sha256 3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e --out ~/january/donor-review.json
+          ls -l ~/january/donor-review.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: donor-review
+          path: ~/january/donor-review.json
+          retention-days: 14
