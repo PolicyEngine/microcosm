@@ -27752,8 +27752,19 @@ def test_huge_miscellaneous_draw_is_private_and_opt_in(tmp_path, capsys, enforce
         assert private not in output
 
 
+_EXPECTED_LARGE_PERSON_COLUMNS = {
+    "long_term_capital_gains_before_response",
+    "long_term_capital_gains_on_collectibles",
+    "short_term_capital_gains",
+    "stock_assets",
+}
+
+
 def test_columns_with_ordinary_large_records_are_qrf_outputs():
     builder = _load_builder_module()
+    assert builder.US_QRF_LARGE_RECORD_COLUMNS == _EXPECTED_LARGE_PERSON_COLUMNS | {
+        "net_worth"
+    }
     assert builder.US_QRF_LARGE_RECORD_COLUMNS <= builder._qrf_imputed_source_outputs()
 
 
@@ -27769,3 +27780,34 @@ def test_qrf_record_limit_help_names_the_exceptions(capsys):
         "before the response, short-term gains, gains on collectibles, "
         "net worth and stocks."
     ) in help_text
+
+
+def test_qrf_record_limit_reports_all_six_but_stops_only_non_sch_d(tmp_path):
+    builder = _load_builder_module()
+    args = builder._parse_args(_l0_builder_argv("--enforce-qrf-record-limit"))
+    person_columns = _EXPECTED_LARGE_PERSON_COLUMNS | {"non_sch_d_capital_gains"}
+    draw = np.array([100_000_001, 40_000, 40_000])
+    frame = _qrf_person_frame(
+        builder,
+        {column: draw for column in person_columns},
+        np.array([0.00001, 1.0, 1.0]),
+        household_columns={"net_worth": draw},
+    )
+    failures = []
+    with open_national_check_run(builder, tmp_path / "out"):
+        builder._record_qrf_tail_concentration_gate(
+            frame,
+            base_frame=frame,
+            base_dataset_sha256=_QRF_TEST_BASE,
+            terminal_gate_failures=failures,
+            release_dir=tmp_path,
+            telemetry=builder._TerminalBatchProgress(_RecordingTelemetry(), failures),
+            enforce_record_limit=args.enforce_qrf_record_limit,
+        )
+    report = json.loads((tmp_path / "qrf_tail_concentration.json").read_text())
+    assert set(report["oversized_records"]) == {
+        "Oversized QRF record in household.net_worth",
+        *(f"Oversized QRF record in person.{column}" for column in person_columns),
+    }
+    assert failures == ["Oversized QRF record in person.non_sch_d_capital_gains"]
+    assert report["unexpected_oversized_records"] == failures
