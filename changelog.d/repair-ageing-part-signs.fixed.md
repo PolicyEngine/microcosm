@@ -1,1 +1,1 @@
-US annual builds now grow gains or losses separately when the whole has no weighted amount of that sign, and show which factor each part used in the projection receipt.
+In US annual builds, a column that is part of another (tips in wages, for example) now takes its own growth for gains or for losses when the other column has no weighted amount of that sign. The projection receipt shows which factor each part used.

@@ -64,6 +64,64 @@ def test_series_need_to_match_only_for_a_shared_sign():
         annual._part_columns(person, mapping, weights)
 
 
+@pytest.mark.parametrize(
+    ("tips", "wages", "mapping", "entry"),
+    [
+        ([10, 0], [100, 50], MAPPING, {"positive": "whole", "negative": "whole"}),
+        ([10, 0], [-100, 50], MAPPING, {"positive": "whole", "negative": "whole"}),
+        ([0, 10], [-100, 0], MAPPING, {"positive": "part", "negative": "whole"}),
+        ([0, -10], [100, 0], MAPPING, {"positive": "whole", "negative": "part"}),
+        (
+            [10, 0],
+            [0, 0],
+            MAPPING,
+            {"reason": "no_weighted_whole", "positive": "part", "negative": "part"},
+        ),
+        (
+            [10, 0],
+            [100, 0],
+            {},
+            {"reason": "no_series", "positive": None, "negative": None},
+        ),
+        (
+            [10, 0],
+            [-100, 0],
+            {PART: "tips", WHOLE: "wages"},
+            {"reason": "no_shared_sign", "positive": "part", "negative": "part"},
+        ),
+        (
+            [10, 0],
+            [-100, 0],
+            {WHOLE: "wages"},
+            {"reason": "no_shared_sign", "positive": None, "negative": None},
+        ),
+        (
+            None,
+            [100, 0],
+            MAPPING,
+            {"reason": "missing_column", "positive": None, "negative": None},
+        ),
+        (
+            [10, 0],
+            None,
+            MAPPING,
+            {"reason": "missing_column", "positive": "part", "negative": "part"},
+        ),
+    ],
+)
+def test_receipt_names_each_source_and_reason(tips, wages, mapping, entry):
+    columns = {PART: tips, WHOLE: wages}
+    person = pd.DataFrame(
+        {name: np.array(v, dtype=float) for name, v in columns.items() if v is not None}
+    )
+    own, skipped = {}, {}
+    pairs = annual._part_columns(person, mapping, np.ones(2), own, skipped)
+    sources = annual._part_sources(person, mapping, pairs, own, skipped)
+    assert sources.keys() == annual.PART_TO_WHOLE.keys()
+    assert sources[PART] == {"whole": WHOLE} | entry
+    assert (PART in pairs) == ("reason" not in entry)
+
+
 def test_all_supported_parts_keep_exact_factors_and_amounts():
     person = pd.DataFrame(
         {name: [10.0, -7.0] for name in annual.PART_TO_WHOLE}

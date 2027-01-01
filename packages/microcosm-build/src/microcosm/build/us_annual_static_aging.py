@@ -43,8 +43,8 @@ the year keeps is met to ``margin_tolerance`` or the year fails. It
 then scales each monetary column that follows an engine uprating series by
 one national factor per independent column, pooling the four Social Security
 payments on the national line. A listed part uses its whole's factor only
-for signs with weighted amounts in the whole. For amounts of the same
-sign this preserves each person's share up to storage rounding. Reweighting
+for signs with weighted amounts in the whole. With the whole's factor each
+person's share stays the same up to storage rounding. Reweighting
 can change the part's national share.
 
 * An independent column whose series is a national total gets ``growth * base weighted
@@ -1668,6 +1668,22 @@ def _part_factors(factors, pairs, own_sign):
         )
 
 
+def _part_sources(person, mapping, pairs, own_sign, skipped):
+    """For the receipt: where each part's factors come from, or why it has none."""
+    sources = {}
+    for part, whole in PART_TO_WHOLE.items():
+        source = {"whole": whole}
+        if part in skipped:
+            source["reason"] = skipped[part]
+        for sign in ("positive", "negative"):
+            if part in pairs and own_sign.get(part) != sign:
+                source[sign] = "whole"
+            else:
+                source[sign] = "part" if part in mapping and part in person else None
+        sources[part] = source
+    return sources
+
+
 def _benefit_columns(
     person: pd.DataFrame, mapping: Mapping[str, str], *, local: bool
 ) -> tuple[str, ...]:
@@ -2450,19 +2466,9 @@ def build_annual_static_aging(
         own_sign,
         skipped_pairs,
     )
-    part_sources = {}
-    for part, whole in PART_TO_WHOLE.items():
-        source = {"whole": whole}
-        if part in skipped_pairs:
-            source["reason"] = skipped_pairs[part]
-        for sign in ("positive", "negative"):
-            if part in part_to_whole and own_sign.get(part) != sign:
-                source[sign] = "whole"
-            else:
-                source[sign] = (
-                    "part" if part in mapping and part in frame.person else None
-                )
-        part_sources[part] = source
+    part_sources = _part_sources(
+        frame.person, mapping, part_to_whole, own_sign, skipped_pairs
+    )
     outside_rows = {
         part: _outside_whole(frame.person[part], frame.person[whole])
         for part, whole in part_to_whole.items()

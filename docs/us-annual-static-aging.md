@@ -201,7 +201,8 @@ negative amounts in each part listed in `PART_TO_WHOLE`. For example, positive
 tips grow with positive wages if anyone with nonzero base weight has positive
 wages. Otherwise positive tips use their own series and weights. The same
 rule applies to negative amounts. A zero-weight row cannot supply a sign.
-For same-sign amounts this keeps each person's share up to storage rounding.
+Where the part takes the whole's factor, each person's share stays the same up
+to storage rounding.
 The national share can shift with the weights.
 
 If the whole supplies a factor for any sign present in the part, different
@@ -213,7 +214,8 @@ Each `projection_<year>.json` keeps the pairs in `part_to_whole`.
 `positive` and `negative` factor sources (`whole`, `part`, or `null` when
 there is no factor). An omitted pair has a `reason` of `missing_column`,
 `no_series`, `no_weighted_whole`, or `no_shared_sign` for different series
-with no sign to share. For pairs in `part_to_whole`,
+with no sign to share. A sign that the part doesn't have is listed too and has
+no effect. For pairs in `part_to_whole`,
 `base_rows_part_outside_whole` counts the base rows
 whose part isn't zero and is larger than its whole or has the other sign. The
 comparison uses the part's stored precision. The build leaves those rows uncapped.
