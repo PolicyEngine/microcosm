@@ -110,7 +110,10 @@ from microcosm.build.us_runtime.acs_local_work_disability import (
     map_acs_local_work_disability_inputs,
     record_acs_local_work_disability_transfer,
 )
-from microcosm.build.us_runtime.acs_own_investment import with_own_investment
+from microcosm.build.us_runtime.acs_own_investment import (
+    with_own_investment,
+    with_own_investment_and_farm_rent_holders,
+)
 from microcosm.build.us_runtime.acs_pums import (
     DEFAULT_CHUNKSIZE,
     AcsPumsSource,
@@ -340,7 +343,9 @@ def build_optional_acs_multispine(
     after the dependents' step, until gains and losses are each as common as on
     ``base``'s returns, by the national base's own rule. ``base`` is read before
     any fit. No later step reads farm rent, so no other column changes. Its
-    receipt is ``provenance["acs_local_farm_rent_holders"]``.
+    receipt is ``provenance["acs_local_farm_rent_holders"]``. With
+    ``own_investment`` too, each person's INTP answer is split before and after
+    it, so what a return loses in farm rent goes to its other investment income.
     ``tips_donor``, ``overtime_donor`` and ``auto_loans_donor`` (the ACS
     local lane, microcosm#1720) run the donor release's own SIPP tip, CPS ORG
     wage and FLSA premium, and SCF car-loan functions on the ACS rows, in

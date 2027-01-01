@@ -11,6 +11,10 @@ from microcosm.build.us_runtime.acs_local_dependent_income import (
     _reconcile,
     _write,
 )
+from microcosm.build.us_runtime.acs_local_farm_rent_holders import (
+    FarmRentReturns,
+    with_acs_local_farm_rent_holders,
+)
 from microcosm.build.us_runtime.acs_local_tax_scale_predictors import (
     ACS_LOCAL_TAX_SCALE_INVESTMENT_SOURCE as ANSWER,
 )
@@ -108,3 +112,31 @@ def with_own_investment(frame: Frame) -> tuple[Frame, dict]:
         "all": all_people,
         "states": by_state,
     }
+
+
+def with_own_investment_and_farm_rent_holders(
+    frame: Frame, donor: FarmRentReturns
+) -> tuple[Frame, dict, dict]:
+    """Split each answer, take excess farm rent off, and split the rest again.
+
+    The first split drops farm losses, which can turn a couple's loss into a
+    gain, so the farm rent rule counts after it. The second split gives the
+    answers of those who lost farm rent to their other investment income. It
+    changes no one else's, and nobody starts or stops holding farm rent.
+    The first receipt's ``before`` and the second's ``after`` make one receipt.
+    """
+    frame, first = with_own_investment(frame)
+    frame, farm_rent = with_acs_local_farm_rent_holders(frame, donor)
+    frame, last = with_own_investment(frame)
+
+    def joined(old: dict, new: dict) -> dict:
+        return {
+            column: {**new[column], "before": old[column]["before"]} for column in new
+        }
+
+    last["all"] = joined(first["all"], last["all"])
+    last["states"] = {
+        state: joined(first["states"][state], columns)
+        for state, columns in last["states"].items()
+    }
+    return frame, last, farm_rent
