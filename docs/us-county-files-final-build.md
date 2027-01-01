@@ -67,7 +67,7 @@ export PYTHONUNBUFFERED=1
   certification writes in the same release folder. Keep the national
   `build_record.json` directly above the nearest `releases/` folder on the
   path you give for the report. If a second record sits beside the report, the
-  two records must agree. For a report copied outside `releases/`, keep
+  two records must agree. For a copied report, keep
   the record beside the copy.
   Materialize checks the dataset digest, the full SNAP record and the
   manifest build ID against that record. It reads

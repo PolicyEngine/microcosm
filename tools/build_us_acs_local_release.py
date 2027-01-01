@@ -1638,6 +1638,8 @@ def _require_donor_snap_origin(
     )
     source = root / national.US_BUILD_RECORD_FILENAME
     sibling = report.with_name(national.US_BUILD_RECORD_FILENAME)
+    if sibling.exists() and not source.exists():
+        source = sibling
     try:
         record = json.loads(source.read_text())
         if sibling != source and sibling.exists():

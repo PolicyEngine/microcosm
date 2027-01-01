@@ -15901,6 +15901,33 @@ def test_donor_record_layout(tmp_path, layout):
         assert str(sibling) in str(exc.value)
 
 
+@pytest.mark.parametrize("layout", ["releases/toy", "releases/a/toy", "releases/b/c/d"])
+def test_donor_record_only_beside_the_report(tmp_path, layout):
+    """A copied report and its record may lie anywhere, also below releases/."""
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as national
+
+    folder = tmp_path / layout
+    folder.mkdir(parents=True)
+    report = folder / "us_snap_state_take_up.json"
+    payload = {"state": "06"}
+    report.write_text(json.dumps(payload))
+    staged = (tmp_path / "summary.json", {"sha256": "a" * 64})
+    record = {
+        "kind": national.US_BUILD_RECORD_KIND,
+        "build": "toy",
+        "files": {"dataset": staged[1]},
+        "take_up": {"snap_state": payload},
+    }
+    source = national._write_us_build_record(folder, record)
+    module._require_donor_snap_origin(report, payload, staged)
+    other = {"files": {"dataset": {"sha256": "b" * 64}}}
+    national._write_us_build_record(folder, record | other)
+    with pytest.raises(SystemExit) as exc:
+        module._require_donor_snap_origin(report, payload, staged)
+    assert str(source) in str(exc.value)
+
+
 def test_donor_record_found_through_links(tmp_path, monkeypatch):
     """huggingface_hub's snapshot folder holds links into a folder of blobs."""
     module = _load_tool_module()
