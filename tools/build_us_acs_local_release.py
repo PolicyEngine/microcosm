@@ -1610,6 +1610,30 @@ def acs_local_aca_take_up_targets(
     return {"target_tables": tables}
 
 
+def _donor_build_records(path: Path, name: str) -> list[Path]:
+    """The build records that belong to a donor's report, or where one should lie.
+
+    A record lies above the nearest ``releases/`` folder or beside the report.
+    The path as given comes first, because a download cache's links lead to
+    files stored elsewhere. The path that the links lead to comes second.
+    """
+    given, stored = Path(os.path.abspath(path)), Path(os.path.realpath(path))
+    # After a link to a folder, ".." leads elsewhere than in the shortened path.
+    if not (given.exists() and stored.exists() and given.samefile(stored)):
+        given = stored
+    wanted = []
+    for report in (given, stored):
+        root = next(
+            (folder.parent for folder in report.parents if folder.name == "releases"),
+            report.parent,
+        )
+        places = list(dict.fromkeys([root / name, report.with_name(name)]))
+        if found := [place for place in places if place.exists()]:
+            return found
+        wanted += places
+    return wanted[:1]
+
+
 def _require_donor_snap_origin(
     path: Path, payload: dict, staged_donor: tuple[Path, dict] | None
 ) -> None:
@@ -1630,19 +1654,10 @@ def _require_donor_snap_origin(
             f"{summary}: expected base.sha256 for {path}, found {expected!r}. "
             "Rerun staging and materialize."
         )
-    # Don't follow links: a download cache stores the files themselves elsewhere.
-    report = Path(os.path.abspath(path))
-    root = next(
-        (folder.parent for folder in report.parents if folder.name == "releases"),
-        report.parent,
-    )
-    source = root / national.US_BUILD_RECORD_FILENAME
-    sibling = report.with_name(national.US_BUILD_RECORD_FILENAME)
-    if sibling.exists() and not source.exists():
-        source = sibling
+    source, *others = _donor_build_records(path, national.US_BUILD_RECORD_FILENAME)
     try:
         record = json.loads(source.read_text())
-        if sibling != source and sibling.exists():
+        for sibling in others:
             try:
                 other = json.loads(sibling.read_text())
             except (OSError, ValueError) as exc:

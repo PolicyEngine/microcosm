@@ -68,7 +68,8 @@ export PYTHONUNBUFFERED=1
   `build_record.json` directly above the nearest `releases/` folder on the
   path you give for the report. If a second record sits beside the report, the
   two records must agree. For a copied report, keep
-  the record beside the copy.
+  the record beside the copy. If that path has no record and leads through a
+  link, materialize looks in the same two places of the file behind it.
   Materialize checks the dataset digest, the full SNAP record and the
   manifest build ID against that record. It reads
   its `fill_propensity` record, the fill factors the donor's SNAP stage
