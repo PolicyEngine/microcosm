@@ -602,3 +602,11 @@ def test_in_law_links_off(tmp_path):
     )
     for entity in off.entities:
         pd.testing.assert_frame_equal(off.table(entity), legacy.table(entity))
+
+
+@pytest.mark.parametrize("draw,expected", [(0, 2), (3, 3)])
+def test_in_law_other_relative_outside_subfamily(tmp_path, draw, expected):
+    # Only the younger child and the spouse are known children. The other
+    # relative could be another sibling of the spouse.
+    home = [*SPOUSES, *MOTHER_IN_LAW, _member(33, 25)]
+    _assert_in_law_counts(tmp_path, home, draw, [draw, draw, expected, draw, draw])

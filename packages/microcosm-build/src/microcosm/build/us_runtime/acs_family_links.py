@@ -31,8 +31,11 @@ def link_subfamilies(
     A linked parent coded 29 also has the reference person as a child.
     A parent-in-law (31) counts the resident spouse (21 or 23) instead.
     RELSHIPP 28 includes half- and step-siblings, so siblings outside the
-    subfamily cannot be assigned to that parent. Flag the count as a lower
-    bound in those homes without changing the reference person's pointers.
+    subfamily cannot be assigned to that parent. The spouse's siblings
+    have no separate code among other relatives (33). Treat the count
+    as a lower bound when someone outside the subfamily has code 28
+    for a parent or code 33 for a parent-in-law. These counts leave
+    the reference person's and spouse's pointers unchanged.
     """
     number = person.pop("SFN").dropna()
     role = person.pop("SFR").loc[number.index].astype(int)
@@ -86,10 +89,16 @@ def link_subfamilies(
     spouse_homes = person.loc[person.RELSHIPP.isin([21, 23]), "household_id"]
     own = count(child) + reference_parent
     own += parent_in_law & rows.household_id.isin(spouse_homes)
-    siblings = person.loc[person.RELSHIPP.eq(28), "household_id"].value_counts()
-    outside = rows.household_id.map(siblings).fillna(0) > count(rows.RELSHIPP.eq(28))
+
+    def outside_subfamily(code: int) -> pd.Series:
+        totals = person.loc[person.RELSHIPP.eq(code), "household_id"].value_counts()
+        return rows.household_id.map(totals).fillna(0) > count(rows.RELSHIPP.eq(code))
+
     members = own.where(parent).loc[linked].to_frame("own_children")
-    members["lower_bound"] = (reference_parent & outside).loc[linked]
+    members["lower_bound"] = (
+        (reference_parent & outside_subfamily(28))
+        | (parent_in_law & outside_subfamily(33))
+    ).loc[linked]
     members.index = pd.Index(rows.loc[linked, "source_row_id"])
     once = ~group.duplicated()
     weights = rows.SERIALNO.map(household.set_index("SERIALNO").WGTP)
