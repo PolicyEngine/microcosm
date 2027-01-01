@@ -75,6 +75,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     DISTRICT_SOI,
     NATIONAL_AGI_CLASSES,
     NATIONAL_SOI,
+    STATE_AGI_BANDS,
     load_us_cross_grain_declarations,
     us_bridge_selector,
     us_county_soi_nesting,
@@ -1520,6 +1521,8 @@ def nest_soi_levels(
     if kept_class_by_key:
         bands: dict[tuple, int] = {}
         for _operator_id, cell, _positions in state_cells:
+            if cell.partition_id != STATE_AGI_BANDS:
+                continue
             state = str(specs[cell.parent].metadata["state_fips"])
             for index in cell.members:
                 bands[(state, concept_identity(specs[index]))] = index

@@ -1442,10 +1442,13 @@ _CLASS_EDGES = (None, 0, 100, 200, 500, 1000, 1500, 2000, 5000, 10000, None)
 _CLASS_MEANS = (-10, 50, 150, 300, 750, 1200, 1700, 3000, 7000, 12000)
 
 
-def _national_table(year, *, wide=False):
+def _national_table(year, *, wide=False, detailed=False):
     table = f"irs_soi.ty{year}.table_1_1"
     edges = tuple(x for x in _CLASS_EDGES if not wide or x != 200)
     means = (*_CLASS_MEANS[:2], 225, *_CLASS_MEANS[4:]) if wide else _CLASS_MEANS
+    if detailed:
+        edges = (None, 0.001, 5, 10, 15, 20, 25, 30, 40, 50, 75, *edges[2:])
+        means = (-1, 3, 7, 12, 17, 22, 27, 35, 45, 60, 83, *means[2:])
     for lo, hi, mean in zip(edges[:-1], edges[1:], means, strict=True):
         for measure, value in zip(MEASURES, (1, mean * 1000), strict=True):
             band = f"{lo}_to_{hi}"
@@ -1572,7 +1575,9 @@ def test_national_agi_class_requires_bound_parent(monkeypatch):
 
 
 def test_national_aliases_pass_build_guard():
-    from test_support.microcosm_build.us_fiscal_refresh_builder import load_builder_module
+    from test_support.microcosm_build.us_fiscal_refresh_builder import (
+        load_builder_module,
+    )
 
     registry = _national_registry(list(_national_table(2023)))
     assert len(_classes(registry)) == 16
@@ -1585,3 +1590,85 @@ def test_national_aliases_must_agree(edge):
     rows[4]["dimensions"][edge] = "123"
     with pytest.raises(ValueError, match=f"conflicting {edge}"):
         _national_registry(rows)
+
+
+def _mixed_registry(enabled):
+    facts = list(_national_table(2023, detailed=True))
+    # One return per class. The first eleven sum to 310 thousand,
+    # the other eight to 26,100 thousand. Each state has one such set.
+    cells = [
+        (1, -1),
+        (2, 10),
+        (3, 51),
+        (3, 107),
+        (1, 60),
+        (1, 83),
+        (1, 150),
+        (1, 300),
+        (1, 750),
+        (5, 24900),
+    ]
+    values = {
+        band: (count, amount * 1000)
+        for (band, _, _), (count, amount) in zip(BANDS, cells, strict=True)
+    }
+    for postal in POSTAL_TO_FIPS:
+        facts.extend(_partition(postal, 2023, values))
+        facts.extend(
+            map(_with_publisher_concept, _totals(postal, 2023, 19, 26_410_000))
+        )
+    # Both US totals include one more set outside the states.
+    for table in ("historic_table_2.us", "table_1_1"):
+        for measure, total in zip(MEASURES, (19, 26_410_000), strict=True):
+            facts.append(
+                _us_total_fact(f"irs_soi.ty2023.{table}", 2023, measure, total * 52)
+            )
+    crosswalk = []
+    table = "irs_soi.ty2023.congressional_district_2023.agi_classes"
+    for district in ("0601", "0602"):
+        source = f"5001800US{district}"
+        crosswalk.append(
+            {
+                "source_geography_id": source,
+                "target_geography_id": f"5001900US{district}",
+                "weight": 1.0,
+            }
+        )
+        for lo, hi in ((100000, 200000), (200000, 500000), (500000, None)):
+            for measure in MEASURES:
+                fact = _fact(
+                    source_record_id=f"{table}.{district}.{lo}.{measure}",
+                    record_set_id=table,
+                    measure_id=measure,
+                    value=1,
+                    period=2023,
+                    geography_level="congressional_district",
+                    geography_id=source,
+                    dimensions={"filing_status": "all"},
+                    groupby_dimension=AGI,
+                    groupby_value_id=str(lo),
+                    constraints=[
+                        {"variable": AGI, "operator": op, "value": bound}
+                        for op, bound in ((">=", lo), ("<", hi))
+                        if bound is not None
+                    ],
+                )
+                facts.append(_with_publisher_concept(fact))
+    for fact in facts:
+        fact["domain"] = "all_individual_income_tax_returns"
+    return compile_us_fiscal_target_registry(
+        [*_packaged_reference_facts(), *facts],
+        congressional_district_vintage_crosswalk=crosswalk,
+        allow_unaged_dollar_targets=True,
+        national_agi_class_targets=enabled,
+    )
+
+
+def test_mixed_agi_classes_preserve_shared_rows():
+    off = _mixed_registry(False)
+    assert len(_band_specs(off)) == 51 * 4 * 2
+    assert sum("congressional_district_geoid" in s.metadata for s in off.specs) == 12
+    on = _mixed_registry(True)
+    classes = _classes(on)
+    assert len(classes) == 16
+    assert list(off.specs) == [s for s in on.specs if s.name not in classes]
