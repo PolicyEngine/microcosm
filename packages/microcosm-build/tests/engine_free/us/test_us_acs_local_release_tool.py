@@ -15927,6 +15927,66 @@ def test_the_staging_command_names_the_family_rules(
     assert staging.acs_family_links is family_links
 
 
+@pytest.mark.parametrize("county", [False, True])
+@pytest.mark.parametrize("recorded", [False, True])
+@pytest.mark.parametrize("rent", [False, True])
+@pytest.mark.parametrize("own", [False, True])
+def test_package_names_the_rental_and_investment_options_once(
+    tmp_path, monkeypatch, own, rent, recorded, county
+):
+    """The rental step reads the loss cap too, and the command names it once."""
+
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+    )
+    # Package takes the options that the checkpoint records, and no others.
+    args.own_investment, args.bounded_rent = own, rent
+    args.target_loss_cap = args._requested_target_loss_cap = 2.0
+    path = args.checkpoint_dir / "run_identity.json"
+    identity = json.loads(path.read_text())
+    if own:
+        identity["own_investment"] = True
+    if rent:
+        identity["bounded_rent"] = {"target_loss_cap": 2.0}
+    path.write_text(json.dumps(identity))
+    path = args.checkpoint_dir / "calibration_summary.json"
+    summary = json.loads(path.read_text())
+    settings = summary["solver_settings"] = {}
+    if recorded:
+        settings["target_loss_cap"] = 2.0
+    if county:
+        # Only under this scope do the county rows have a cap of their own.
+        settings["county_solver_profile"] = {
+            "scope": module.COUNTY_CAP_SCOPE_COUNTY_ROWS,
+            "target_loss_cap": 3.0,
+            "max_weight_ratio": 4.0,
+        }
+        summary["target_loss_cap"] = 2.0
+    path.write_text(json.dumps(summary))
+
+    release_dir = Path(module.do_package(args)["release_dir"])
+
+    manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    staging, release = (
+        shlex.split(manifest["refresh_recipe"][name])[3:]
+        for name in ("staging", "release")
+    )
+    assert staging.count("--own-investment") == own
+    assert release.count("--own-investment") == own
+    assert "--bounded-rent" not in staging
+    assert release.count("--bounded-rent") == rent
+    capped = rent or recorded or county
+    assert release.count("--target-loss-cap") == capped
+    assert release.count("--county-target-loss-cap") == county
+    parsed = module._parse_args(release)
+    assert (parsed.own_investment, parsed.bounded_rent) == (own, rent)
+    if capped:
+        assert parsed.target_loss_cap == 2.0
+    if county:
+        assert parsed.county_target_loss_cap == 3.0
+
+
 @pytest.mark.parametrize(
     "layout",
     ["releases/toy", "releases/national/toy", "copy", "releases/root/releases/a/b"],
@@ -15965,7 +16025,7 @@ def test_donor_record_layout(tmp_path, layout):
 
 @pytest.mark.parametrize("layout", ["releases/toy", "releases/a/toy", "releases/b/c/d"])
 def test_donor_record_only_beside_the_report(tmp_path, layout):
-    """A copied report and its record may lie anywhere, also below releases/."""
+    """Below releases/ too, the record beside a copy counts if it's the only one."""
     module = _load_tool_module()
     import build_us_fiscal_refresh_release as national
 
@@ -16017,6 +16077,56 @@ def test_donor_record_found_through_links(tmp_path, monkeypatch):
     module._require_donor_snap_origin(report, payload, staged)
     monkeypatch.chdir(folder)
     module._require_donor_snap_origin(Path(report.name), payload, staged)
+
+
+@pytest.mark.parametrize("beside", [False, True])
+@pytest.mark.parametrize("way", ["file", "folder", "folder and back"])
+def test_donor_record_behind_a_link(tmp_path, monkeypatch, way, beside):
+    """A link from elsewhere leads to the record of the file that it opens."""
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as national
+
+    payload = {"state": "06"}
+    staged = (tmp_path / "summary.json", {"sha256": "a" * 64})
+    record = {
+        "kind": national.US_BUILD_RECORD_KIND,
+        "build": "toy",
+        "files": {"dataset": staged[1]},
+        "take_up": {"snap_state": payload},
+    }
+    folder = tmp_path / "snapshot" / "releases" / "national" / "toy"
+    (folder / "sub").mkdir(parents=True)
+    report = folder / "us_snap_state_take_up.json"
+    report.write_text(json.dumps(payload))
+    place = folder if beside else tmp_path / "snapshot"
+    source = national._write_us_build_record(place, record)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    if way == "file":
+        path = Path("report.json")
+        path.symlink_to(report)
+    elif way == "folder":
+        Path("via").symlink_to(folder)
+        path = Path("via") / report.name
+    else:
+        Path("via").symlink_to(folder / "sub")
+        path = Path("via") / ".." / report.name
+        # The shortened path names another report with a record of its own.
+        Path(report.name).write_text("{}")
+        national._write_us_build_record(elsewhere, record | {"build": "other"})
+    module._require_donor_snap_origin(path, payload, staged)
+    source.unlink()
+    with pytest.raises(SystemExit, match="Restore the donor's report and record"):
+        module._require_donor_snap_origin(path, payload, staged)
+    if way == "file":
+        # A record beside the link decides before the one behind it.
+        national._write_us_build_record(place, record)
+        other = {"files": {"dataset": {"sha256": "b" * 64}}}
+        nearer = national._write_us_build_record(elsewhere, record | other)
+        with pytest.raises(SystemExit) as exc:
+            module._require_donor_snap_origin(path, payload, staged)
+        assert str(nearer) in str(exc.value)
 
 
 def test_unversioned_core_dependency_requires_one_locked_core(tmp_path, monkeypatch):
