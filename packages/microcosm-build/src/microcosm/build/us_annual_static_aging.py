@@ -1613,17 +1613,23 @@ def _part_columns(
     mapping: Mapping[str, str],
     weights: np.ndarray,
     own_sign: dict[str, str] | None = None,
+    skipped: dict[str, str] | None = None,
 ) -> dict[str, str]:
     """Record the one sign, if any, that a paired part must solve itself."""
     pairs = {}
+    if skipped is None:
+        skipped = {}
     for part, whole in PART_TO_WHOLE.items():
         if part not in person or whole not in person:
+            skipped[part] = "missing_column"
             continue
         if not mapping.get(part) and not mapping.get(whole):
+            skipped[part] = "no_series"
             continue
         # Gains and losses can cancel even when both have weighted amounts.
         weighted = person[whole].to_numpy(dtype=float)[weights != 0]
         if not np.any(weighted):
+            skipped[part] = "no_weighted_whole"
             continue
         values = person[part].to_numpy(dtype=float)
         if not np.isfinite(values).all():
@@ -1632,6 +1638,7 @@ def _part_columns(
         positive, negative = np.any(values > 0), np.any(values < 0)
         if mapping.get(part) != mapping.get(whole):
             if not ((gains and positive) or (losses and negative)):
+                skipped[part] = "no_shared_sign"
                 continue
             raise ValueError(
                 f"{part} ({mapping.get(part)}) and {whole} ({mapping.get(whole)}) "
@@ -2435,10 +2442,27 @@ def build_annual_static_aging(
         totals, tuple(range(base_year, end_year + 1)), system=system
     )
     benefits = _benefit_columns(frame.person, mapping, local=local)
-    own_sign = {}
+    own_sign, skipped_pairs = {}, {}
     part_to_whole = _part_columns(
-        frame.person, mapping, frame.resolve_weights("person").values, own_sign
+        frame.person,
+        mapping,
+        frame.resolve_weights("person").values,
+        own_sign,
+        skipped_pairs,
     )
+    part_sources = {}
+    for part, whole in PART_TO_WHOLE.items():
+        source = {"whole": whole}
+        if part in skipped_pairs:
+            source["reason"] = skipped_pairs[part]
+        for sign in ("positive", "negative"):
+            if part in part_to_whole and own_sign.get(part) != sign:
+                source[sign] = "whole"
+            else:
+                source[sign] = (
+                    "part" if part in mapping and part in frame.person else None
+                )
+        part_sources[part] = source
     outside_rows = {
         part: _outside_whole(frame.person[part], frame.person[whole])
         for part, whole in part_to_whole.items()
@@ -2649,6 +2673,7 @@ def build_annual_static_aging(
                     "base_year": base_year,
                     "column_series": mapping,
                     "part_to_whole": part_to_whole,
+                    "part_factor_sources": part_sources,
                     "base_rows_part_outside_whole": outside_rows,
                     "totals": totals,
                     "indices": indices,

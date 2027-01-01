@@ -754,3 +754,90 @@ def test_pair_without_series_is_left_out():
             annual._part_columns(person, {name: "wages"}, weights)
         # An empty whole counts as a missing one.
         assert annual._part_columns(person, {name: "wages"}, 0 * weights) == {}
+
+
+@pytest.mark.parametrize("line", ["local", "national", "national_weightless"])
+@pytest.mark.parametrize("sign", [1, -1])
+def test_projected_part_sources(inputs, tmp_path, monkeypatch, line, sign):
+    from microcosm.calibrate.static_aging import _factors
+    from microcosm.frame import MassChange
+    from test_support.microcosm_build.us_annual_local import (
+        Household,
+        install_engine_stand_ins,
+        local_build_kwargs,
+        read_tables,
+        scaling_static_aging,
+    )
+
+    def exact_weights(frame, *, base_year, years, series, column_series, **kwargs):
+        # Supply the example's weights exactly. Raking only estimates them.
+        result = scaling_static_aging(1)(frame, base_year=base_year, years=years)
+        projection = result.year(years[0])
+        projection.weights = Weights(
+            np.array([2.0, *weights[1:]]), WeightKind.CALIBRATED
+        )
+        aged = frame.with_weights(
+            "household",
+            projection.weights,
+            mass=MassChange(factor=None, reason="first household doubles"),
+        )
+        projection.factors = _factors(
+            aged, frame, base_year, years[0], series, column_series
+        )
+        return result
+
+    install_engine_stand_ins(monkeypatch, static_aging=exact_weights)
+    monkeypatch.setattr(annual, "_verify", lambda path, tables, year: {})
+    whole = "employment_income_before_lsr"
+    part = "tip_income"
+    mapping = dict.fromkeys((whole, part, "fsla_overtime_premium"), "wages")
+    monkeypatch.setattr(
+        annual,
+        "uprating_series",
+        lambda *args, **kwargs: ({"wages": {2024: 100, 2025: 120}}, {}, mapping),
+    )
+    weightless = line == "national_weightless"
+    wages = [-100.0 * sign, 0.0, 15.0 * sign if weightless else 0.0]
+    weights = [1.0, 1.0, 0.0 if weightless else 1.0]
+    columns = {
+        part: [0.0, 10.0 * sign, 0.0],
+        "fsla_overtime_premium": [-5.0 * sign, 10.0 * sign, -5.0 * sign],
+    }
+    if line == "local":
+        households = [
+            Household(6, 1, 1, ((40, i != 0, True, 7860, 2310, w, 0),))
+            for i, w in enumerate(wages)
+        ]
+        inputs = local_build_kwargs(tmp_path, households, person_columns=columns)
+    else:
+        base = inputs["base_h5"]
+        with pd.HDFStore(base, "a") as store:
+            person = read_frame_table(store, "person").assign(
+                is_female=[False, True, True], **{whole: wages}, **columns
+            )
+            household = read_frame_table(store, "household")
+            household["household_weight"] = weights
+            for name, table in (("person", person), ("household", household)):
+                put_frame_table(
+                    store, name, table, preferred_format="table", data_columns=True
+                )
+        inputs["base_sha256"] = annual._sha256(base)
+    inputs["end_year"] = 2025
+    annual.build_annual_static_aging(**inputs)
+    output = inputs["output_dir"]
+    person = read_tables(next(output.glob("microcosm_us_2025*.h5")))["person"]
+    # The first weight doubles, so only its sign uses 1.2 / 2.
+    np.testing.assert_array_equal(person[part], sign * np.array([0, 12.0000, 0]))
+    np.testing.assert_array_equal(
+        person["fsla_overtime_premium"], sign * np.array([-3.0000, 12.0000, -3.0000])
+    )
+    receipt = json.loads((output / "projection_2025.json").read_text())
+    sources = receipt["part_factor_sources"]
+    assert sources.keys() == annual.PART_TO_WHOLE.keys()
+    assert sources[part] == {
+        "whole": whole,
+        "positive": "part" if sign > 0 else "whole",
+        "negative": "part" if sign < 0 else "whole",
+    }
+    assert sources["fsla_overtime_premium"] == sources[part]
+    assert sources["tax_exempt_disability_benefits"]["reason"] == "missing_column"
