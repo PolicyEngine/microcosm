@@ -505,14 +505,17 @@ def test_student_parent_units(tmp_path, links, students, units):
         assert frame.weights_for("household").values.tolist() == [10]
 
 
-def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
+@pytest.mark.parametrize("rent", [False, True])
+def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch, rent):
     from dataclasses import make_dataclass
 
     from microcosm.build.us_runtime import acs_multispine
 
     source = _archive(tmp_path, STUDENT_PARENT_HOME)
     base, _ = build_acs_pums_unit_frame(source)
-    base = base.with_columns("person", takes_up_wic_if_eligible=False)
+    base = base.with_columns(
+        "person", takes_up_wic_if_eligible=False, farm_rent_income=[9.0, 0, 0, 0]
+    )
     column = "own_children_in_household"
 
     drawn = {
@@ -532,7 +535,13 @@ def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
         )
 
     def own_investment(frame):
+        assert not rent
         return frame.with_columns("person", investment_marker=5), investment
+
+    def investment_and_rent(frame, donor):
+        assert rent and donor.person_amounts.tolist() == [9, 0, 0, 0]
+        frame = frame.with_columns("person", investment_marker=5)
+        return frame, investment, {"rule": "rent"}
 
     def student_flag(frame, donor, **options):
         # Only after the investment rule, and before the family links.
@@ -551,6 +560,9 @@ def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
     monkeypatch.setattr(acs_multispine, "normalize_acs_pension_donor", lambda f: f)
     monkeypatch.setattr(acs_multispine, "transfer_acs_inputs", transfer)
     monkeypatch.setattr(acs_multispine, "with_own_investment", own_investment)
+    monkeypatch.setattr(
+        acs_multispine, "with_own_investment_and_farm_rent_holders", investment_and_rent
+    )
     monkeypatch.setattr(acs_multispine, "with_acs_local_student_flag", student_flag)
     monkeypatch.setattr(acs_multispine, "with_acs_local_wic_take_up", wic)
     monkeypatch.setattr(acs_multispine, "with_optional_acs_spine", lambda b, f, **kw: f)
@@ -558,6 +570,7 @@ def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
         base,
         source,
         own_investment=True,
+        farm_rent_holders=rent,
         student_rule=True,
         family_links=True,
         own_children_from_relationship=True,
@@ -567,6 +580,8 @@ def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
     assert person[column].tolist() == [7] * 4
     assert person[student].tolist() == flags
     assert person.investment_marker.tolist() == [5] * 4
+    found = result.provenance.get("acs_local_farm_rent_holders")
+    assert found == ({"rule": "rent"} if rent else None)
     receipts = ("own_investment", "student_flag", "own_children")
     assert {key: result.provenance[key] for key in receipts} == {
         "own_investment": investment,

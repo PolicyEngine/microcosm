@@ -75,8 +75,12 @@ def _donor(rows=DONOR):
 def _gate(after: Frame, receipt, donor=DONOR):
     """The staging's own gate, on the finished file with the donor's half."""
 
+    # Pooling empties the frames it joins.
+    copy = after.replace_tables(
+        **{entity: after.table(entity).copy() for entity in after.entities}
+    )
     frame = with_optional_acs_spine(
-        _returns(donor), after, acs_share=0.5, max_peak_bytes=None
+        _returns(donor), copy, acs_share=0.5, max_peak_bytes=None
     )
     return farm.acs_local_farm_rent_holders_signal_gate(
         frame,
@@ -147,7 +151,7 @@ def test_neither_rule_alone_holds_after_the_other() -> None:
     split, _ = with_own_investment(before)
     thinned, receipt = farm.with_acs_local_farm_rent_holders(split, _donor())
     assert _gate(thinned, receipt).passed
-    with pytest.raises(ValueError, match="doesn't match|does not match"):
+    with pytest.raises(ValueError, match="split does not match"):
         _requires(thinned)
 
 
