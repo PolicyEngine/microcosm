@@ -7169,6 +7169,7 @@ def _soi_requirement(
     metadata = {
         "source_measure_id": measure,
         "ledger_geography_level": "state" if state else "country",
+        "ledger_domain": "all_individual_income_tax_returns",
         "agi_lower_bound": str(float(lower)),
         "agi_upper_bound": str(float(upper)),
         "filing_status": "All",

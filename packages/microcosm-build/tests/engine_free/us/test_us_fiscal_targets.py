@@ -10923,6 +10923,7 @@ def _soi_coverage_row(measure, state=None, lower=-np.inf, upper=np.inf):
         "metadata": {
             "ledger_geography_level": "state" if state else "country",
             **({"state_fips": state} if state else {}),
+            "ledger_domain": "all_individual_income_tax_returns",
             "source_measure_id": measure,
             "filing_status": "All",
             "soi_return_universe": "all_returns",
@@ -11036,3 +11037,90 @@ def test_required_soi_agi_total_and_optional_classes():
         assert not target_profile_coverage_gate(
             [total, *classes[:index], *classes[index + 1 :]], enabled
         ).passed
+
+
+def test_compiled_eitc_agi_cannot_supply_the_all_returns_total():
+    fact = _soi_eitc_table_2_5_total_fact(
+        2023, measure_id="adjusted_gross_income", value=100
+    )
+    fact["domain"] = "individual_income_tax_returns_with_earned_income_credit"
+    registry = compile_us_fiscal_target_registry(
+        [*packaged_reference_facts(), fact], allow_unaged_dollar_targets=True
+    )
+    (row,) = [spec for spec in registry.specs if spec.family == "irs_soi"]
+    assert row.name == fact["lineage"]["source_record_id"]
+    assert row.metadata["ledger_domain"] == fact["domain"]
+    assert not target_profile_coverage_gate([row], _distribution_rules("agi")).passed
+
+
+def test_compiled_soi_income_interest_and_agi_domains():
+    facts = list(packaged_reference_facts())
+    domain = "all_individual_income_tax_returns"
+    concepts = {
+        "wages_salaries_amount": "irs_soi.total_wages",
+        "ordinary_dividends_amount": "irs_soi.ordinary_dividends",
+        "taxable_pension_income_amount": "irs_soi.taxable_pension_income",
+        "taxable_social_security_amount": "irs_soi.taxable_social_security_benefits",
+    }
+
+    def add(table, measure, *, state=None, band="all", lower=None, upper=None):
+        record_set = f"irs_soi.ty2023.{table}"
+        fact = _soi_taxable_interest_fact(
+            2023,
+            source_record_id=f"{record_set}.{band}.{measure}",
+            layout_record_set_id=record_set,
+            measure_id=measure,
+            value=10 if state or band != "all" else 520,
+            geography_level="state" if state else "country",
+            geography_id=f"0400000US{state}" if state else "0100000US",
+            income_range=band,
+            lower=lower,
+            upper=upper,
+        )
+        fact["domain"] = domain
+        if measure in concepts:
+            fact["observed_measure"]["source_concept"] = concepts[measure]
+        facts.append(fact)
+
+    add("table_1_1", "adjusted_gross_income")
+    for measure in (
+        *_INCOME_TOTALS.values(),
+        "taxable_interest_amount",
+        "taxable_interest_returns",
+    ):
+        add("historic_table_2.us", measure)
+        # Schedule C and combined partnership/S-corp income have no Table 1.4
+        # pair. Historic Table 2 itself holds their national levels.
+        if measure not in (
+            "schedule_c_income_amount",
+            "partnership_scorp_income_amount",
+        ):
+            add("table_1_4", measure)
+        for state, postal in US_STATE_FIPS_TO_POSTAL.items():
+            add(f"historic_table_2.state_broad.{postal.lower()}", measure, state=state)
+    for row in _interest_rows():
+        meta = row["metadata"]
+        if "state_fips" in meta:
+            continue
+        lo, hi = float(meta["agi_lower_bound"]), float(meta["agi_upper_bound"])
+        add(
+            "historic_table_2.us",
+            meta["source_measure_id"],
+            band=f"{lo:g}_to_{hi:g}",
+            lower=lo if np.isfinite(lo) else None,
+            upper=hi if np.isfinite(hi) else None,
+        )
+    registry = compile_us_fiscal_target_registry(
+        facts, target_period=2024, allow_unaged_dollar_targets=True
+    )
+    rules = [
+        rule
+        for key in (*_INCOME_TOTALS, "interest", "agi")
+        for rule in _distribution_rules(key)
+    ]
+    assert len(rules) == 7 * 52 + 122 + 1
+    for spec in registry.specs:
+        if spec.family == "irs_soi":
+            assert spec.metadata["ledger_domain"] == domain, spec.name
+    gate = target_profile_coverage_gate(registry.specs, rules)
+    assert gate.passed, gate.failures
