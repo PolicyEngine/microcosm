@@ -268,7 +268,9 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   own, which doesn't look at the amounts. A return is a head and spouse together.
   Dependents keep their farm rent, which is part of their own investment answer.
   Nobody gains farm rent, no kept amount changes, and no other column changes in
-  R1. The return that crosses the donor's share stays, so a small sample can end
+  R1. Only with `--own-investment`, which this build leaves off, do the other
+  investment amounts make up for it ([state rental targets](acs-local-rental.md)).
+  The return that crosses the donor's share stays, so a small sample can end
   a little above it.
   Check `acs_local_farm_rent_holders` and `acs_local_farm_rent_holders_gate` in
   the summary: the first gives the holders and their share by sign for the

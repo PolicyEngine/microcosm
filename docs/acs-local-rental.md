@@ -10,6 +10,10 @@ on every invocation. Repeat the same switches on later release stages.
   with no positive draws and its allocation of a negative answer to rent.
   The staging summary reports each part under `own_investment`, by state and
   across the ACS, using ACS design weights before pooling.
+  Staging also takes excess farm rent off ACS returns
+  ([step 1 of the county build](us-county-files-final-build.md)). With this
+  option it splits the answers, takes the farm rent off, and splits again, so a
+  person who loses farm rent keeps their whole answer in the other parts.
 * Pass `--bounded-rent` to the release tool to adjust the split on the
   selected rung. It works independently of the first option. Keep the
   state loss cap the same when resuming. Materialization first runs take-up
