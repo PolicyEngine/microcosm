@@ -878,6 +878,11 @@ def check_zero_support_preview(
         f"positive targets ({not_checkable} derived/reform-materialized, not "
         "statically checkable)"
     )
+    if not checkable:
+        status = "SKIPPED"
+        summary = (
+            f"Graded 0 of {len(positive)} positive targets; none statically checkable"
+        )
     return CheckResult(
         name="zero_support_preview",
         status=status,

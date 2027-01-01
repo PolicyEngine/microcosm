@@ -2745,3 +2745,34 @@ def test__cli__a_release_manifest_without_build_details_is_refused(
         cli._load_release_base_pool_receipt(release_manifest)
     with pytest.raises(ValueError, match="no build details"):
         cli._require_release_without_selection_source(release_manifest)
+
+
+def test_zero_support_preview_skips_when_no_positive_target_compiles() -> None:
+    specs = [
+        TargetSpec(
+            name=f"{measure}_total",
+            entity="household",
+            measure=measure,
+            value=100.0,
+            source="synthetic",
+        )
+        for measure in ("income_tax", "payroll_tax")
+    ]
+    result = check_zero_support_preview(_frame(_POOL), specs)
+
+    assert result.status == "SKIPPED"
+    assert result.summary.startswith("Graded 0 of 2 positive targets")
+    assert result.details == {
+        "positive_targets": 2,
+        "statically_checkable": 0,
+        "not_statically_checkable": 2,
+        "zero_support": 0,
+    }
+    assert [row["verdict"] for row in result.rows] == ["not_statically_checkable"] * 2
+    assert result.failures == ()
+
+
+def test_zero_support_preview_without_positive_targets_still_passes() -> None:
+    result = check_zero_support_preview(_frame(_POOL), [])
+    assert result.status == "PASS"
+    assert result.summary == "no positive fiscal targets to preview"
