@@ -235,7 +235,16 @@ def _write_folder(
         ),
         encoding="utf-8",
     )
+    diagnostics = (folder / "calibration_diagnostics.json").read_bytes()
+    _record_diagnostics(folder, hashlib.sha256(diagnostics).hexdigest())
     return folder
+
+
+def _record_diagnostics(folder: Path, sha256: str | None) -> None:
+    path = folder / "release_manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["artifacts"]["calibration_diagnostics"]["sha256"] = sha256
+    path.write_text(json.dumps(manifest), encoding="utf-8")
 
 
 @pytest.fixture
@@ -580,12 +589,33 @@ def test_manifests_that_disagree_on_the_build_are_refused(review, folder, feed) 
         _report(review, folder, feed)
 
 
+def test_another_builds_diagnostics_are_refused(review, tmp_path, feed) -> None:
+    ours = _write_folder(tmp_path / "ours")
+    theirs = _write_folder(tmp_path / "theirs", tips_error=0.25)
+    name = "calibration_diagnostics.json"
+    own, other = (ours / name).read_bytes(), (theirs / name).read_bytes()
+    digest = hashlib.sha256(own).hexdigest()
+    found = _report(review, ours, feed)["donor"]["diagnostics"]
+    assert found == {"sha256": digest, "recorded_by_the_release_manifest": True}
+
+    (ours / name).write_bytes(other)
+    with pytest.raises(review.LineageReviewError, match=f"records {digest}"):
+        _report(review, ours, feed)
+    # A manifest that says nothing about the file doesn't vouch for it.
+    (ours / name).write_bytes(own)
+    _record_diagnostics(ours, None)
+    with pytest.raises(review.LineageReviewError, match="records None"):
+        _report(review, ours, feed)
+
+
 def test_one_manifest_is_enough(review, folder, feed) -> None:
     both = _report(review, folder, feed)["limitations"]
     (folder / "release_manifest.json").unlink()
 
     report = _report(review, folder, feed)
 
+    diagnostics = report["donor"]["diagnostics"]
+    assert diagnostics["recorded_by_the_release_manifest"] is False
     assert report["donor"]["build"] == _BUILD
     assert report["limitations"][_SSI]["source"].startswith("build_manifest.json")
     assert report["limitations"][_SPARSE]["source"] == "build_manifest.json"

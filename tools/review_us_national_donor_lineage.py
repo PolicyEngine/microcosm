@@ -224,6 +224,16 @@ def _microdata_artifact(release: Mapping[str, Any]) -> dict[str, str] | None:
     }
 
 
+def _recorded_diagnostics_sha256(release: Mapping[str, Any]) -> object:
+    artifacts = release.get("artifacts")
+    entry = (
+        artifacts.get("calibration_diagnostics")
+        if isinstance(artifacts, Mapping)
+        else None
+    )
+    return entry.get("sha256") if isinstance(entry, Mapping) else None
+
+
 def read_build_folder(folder: Path, h5: Path | None = None) -> dict[str, Any]:
     """The build's identity, manifests and diagnostics, with the H5 verified.
 
@@ -231,7 +241,10 @@ def read_build_folder(folder: Path, h5: Path | None = None) -> dict[str, Any]:
     when given: a certified build that is not yet published keeps it in its
     artifact root. Refuses a folder with no manifest, manifests that disagree
     on the build, the release or the H5's digest, an H5 whose bytes are not
-    that digest, and a folder without its calibration diagnostics.
+    that digest, and a folder without its calibration diagnostics. Refuses
+    diagnostics too whose digest isn't the release manifest's. The build
+    manifest records none, so a folder without a release manifest can't show
+    that they are the build's own, and the report says so.
     """
 
     if not folder.is_dir():
@@ -273,6 +286,14 @@ def read_build_folder(folder: Path, h5: Path | None = None) -> dict[str, Any]:
     diagnostics_path = folder / DIAGNOSTICS
     if not diagnostics_path.is_file():
         raise LineageReviewError(f"{folder} has no {DIAGNOSTICS}.")
+    diagnostics_sha256 = _sha256_of(diagnostics_path)
+    if release:
+        recorded = _recorded_diagnostics_sha256(release)
+        if recorded != diagnostics_sha256:
+            raise LineageReviewError(
+                f"{DIAGNOSTICS} has sha256 {diagnostics_sha256}; "
+                f"{RELEASE_MANIFEST} records {recorded}."
+            )
     code = build.get("code") if isinstance(build.get("code"), Mapping) else {}
     return {
         "release": _one_value(
@@ -286,6 +307,7 @@ def read_build_folder(folder: Path, h5: Path | None = None) -> dict[str, Any]:
         "release_manifest": dict(release),
         "build_manifest": dict(build),
         "diagnostics": _read_json(diagnostics_path),
+        "diagnostics_sha256": diagnostics_sha256,
     }
 
 
@@ -1168,6 +1190,10 @@ def build_report(
                 "path": str(folder["h5_path"]),
                 "sha256": folder["h5_sha256"],
                 "size_bytes": folder["h5_size_bytes"],
+            },
+            "diagnostics": {
+                "sha256": folder["diagnostics_sha256"],
+                "recorded_by_the_release_manifest": bool(folder["release_manifest"]),
             },
         },
         "feed": references,
