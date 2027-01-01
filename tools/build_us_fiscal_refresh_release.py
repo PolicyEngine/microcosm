@@ -420,6 +420,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     GIFT_COMPARISONS,
     ITEMIZED_AGI_BANDS,
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
+    SOI_SUM_CONCEPTS,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     TOP_CHARITY_AMOUNT,
     require_complete_us_s1501_attainment_cells,
@@ -11239,6 +11240,8 @@ def _base_simulation_household_columns(
     }
     variable_cache: dict[str, np.ndarray] = {}
     for source_name, pe_name in SOI_VARIABLE_MAP.items():
+        if source_name in SOI_SUM_CONCEPTS:
+            continue
         if source_name in optional_soi and source_name not in requested_soi:
             continue
         if source_name == "ctc":
@@ -11273,6 +11276,22 @@ def _base_simulation_household_columns(
             variable_cache["education_tax_credits"],
             variable_cache["income_tax_before_credits"],
         )
+    # Both pension lines use the same taxable accounts. Read each once and
+    # let the engine supply its default for inputs absent from older files.
+    terms: dict[str, np.ndarray] = {}
+    for source_name, names in SOI_SUM_CONCEPTS.items():
+        if source_name not in requested_soi:
+            continue
+        for name in names:
+            if name not in system.variables:
+                raise ValueError(
+                    f"The engine lacks {name} required for SOI {source_name}."
+                )
+            if name not in terms:
+                terms[name] = _soi_tax_unit_values(
+                    frame=frame, simulation=simulation, system=system, variable=name
+                )
+        variable_cache[source_name] = sum(terms[name] for name in names)
     for source_name, (minuend, subtrahend) in SOI_DIFFERENCE_CONCEPTS.items():
         if minuend not in system.variables or subtrahend not in system.variables:
             continue

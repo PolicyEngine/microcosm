@@ -344,7 +344,8 @@ def test_the_file_declares_exactly_the_registers_the_code_reads() -> None:
     registers = package_registers(
         "microcosm.build.us", US_FISCAL_TARGET_REGISTERS_RESOURCE
     )
-    assert set(registers) == set(SECTIONS)
+    # The sum register is new and has no former Python literal to pin.
+    assert set(registers) == set(SECTIONS) | {"soi_sum_concepts"}
     assert sorted(SECTIONS.values()) == sorted(
         name for _module, name in PINNED_REGISTERS
     )

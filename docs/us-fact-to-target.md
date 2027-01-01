@@ -105,7 +105,13 @@ exclusion register instead.
   → concept) and `SOI_VARIABLE_MAP` (concept → engine variable).
 - Bind each SOI column to the engine quantity that matches SOI's own
   definition (the column's line in SOI's guide), not to the engine variable
-  with the nearest name. When no single engine variable carries it, list the
+  with the nearest name. For a sum, keep the original binding and list all
+  columns in `soi_sum_concepts`. Line 5b adds taxable 401(k), 403(b) and
+  Keogh withdrawals to taxable pensions. Line 5a adds those withdrawals
+  and exempt 401(k) and 403(b) withdrawals to total pensions. Line 4b adds
+  taxable SEP distributions to taxable IRA distributions. Sum over all
+  members of the tax unit, then count each positive return once.
+- For a line computed by subtraction, list the
   concept in `SOI_DIFFERENCE_CONCEPTS` (`soi_difference_concepts` in
   `us/fiscal_target_registers.json`: concept → minuend and subtrahend)
   instead of `SOI_VARIABLE_MAP`. Each tax unit's value is the minuend less
