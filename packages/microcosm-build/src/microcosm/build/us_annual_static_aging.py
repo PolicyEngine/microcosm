@@ -42,8 +42,8 @@ and the ``max_weight_ratio`` cap; under ``aging_method="raking"`` each target
 the year keeps is met to ``margin_tolerance`` or the year fails. It
 then scales each monetary column that follows an engine uprating series by
 one national factor per independent column, pooling the four Social Security
-payments on the national line. On both lines a listed part with a weighted
-whole uses the whole's factor for the part's sign. For amounts of the same
+payments on the national line. A listed part uses its whole's factor only
+for signs with weighted amounts in the whole. For amounts of the same
 sign this preserves each person's share up to storage rounding. Reweighting
 can change the part's national share.
 
@@ -1609,9 +1609,12 @@ def _outside_whole(part: pd.Series, whole: pd.Series) -> int:
 
 
 def _part_columns(
-    person: pd.DataFrame, mapping: Mapping[str, str], weights: np.ndarray
+    person: pd.DataFrame,
+    mapping: Mapping[str, str],
+    weights: np.ndarray,
+    own_sign: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Parts that take their whole's factor. ``weights`` are the base weights."""
+    """Record the one sign, if any, that a paired part must solve itself."""
     pairs = {}
     for part, whole in PART_TO_WHOLE.items():
         if part not in person or whole not in person:
@@ -1619,18 +1622,43 @@ def _part_columns(
         if not mapping.get(part) and not mapping.get(whole):
             continue
         # Gains and losses can cancel even when both have weighted amounts.
-        if not np.any(person[whole].to_numpy(dtype=float)[weights != 0]):
+        weighted = person[whole].to_numpy(dtype=float)[weights != 0]
+        if not np.any(weighted):
             continue
+        values = person[part].to_numpy(dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError(f"Column {part!r} contains non-finite values.")
+        gains, losses = np.any(weighted > 0), np.any(weighted < 0)
+        positive, negative = np.any(values > 0), np.any(values < 0)
         if mapping.get(part) != mapping.get(whole):
+            if not ((gains and positive) or (losses and negative)):
+                continue
             raise ValueError(
                 f"{part} ({mapping.get(part)}) and {whole} ({mapping.get(whole)}) "
                 "must follow the same series."
             )
-        # Keep the solver's input check for columns it no longer sees.
-        if not np.isfinite(person[part].to_numpy(dtype=float)).all():
-            raise ValueError(f"Column {part!r} contains non-finite values.")
+        if own_sign is not None:
+            if positive and not gains:
+                own_sign[part] = "positive"
+            elif negative and not losses:
+                own_sign[part] = "negative"
         pairs[part] = whole
     return pairs
+
+
+def _part_factors(factors, pairs, own_sign):
+    """Combine the solver's factors without recalculating either component."""
+    for part, whole in pairs.items():
+        if part not in own_sign:
+            factors[part] = factors[whole]
+            continue
+        positive, negative = factors[part], factors[whole]
+        if own_sign[part] == "negative":
+            positive, negative = negative, positive
+        factors[part] = SignedScale(
+            positive.positive if isinstance(positive, SignedScale) else positive,
+            negative.negative if isinstance(negative, SignedScale) else negative,
+        )
 
 
 def _benefit_columns(
@@ -2407,15 +2435,18 @@ def build_annual_static_aging(
         totals, tuple(range(base_year, end_year + 1)), system=system
     )
     benefits = _benefit_columns(frame.person, mapping, local=local)
+    own_sign = {}
     part_to_whole = _part_columns(
-        frame.person, mapping, frame.resolve_weights("person").values
+        frame.person, mapping, frame.resolve_weights("person").values, own_sign
     )
     outside_rows = {
         part: _outside_whole(frame.person[part], frame.person[whole])
         for part, whole in part_to_whole.items()
     }
     independent = {
-        k: v for k, v in mapping.items() if k not in benefits and k not in part_to_whole
+        k: v
+        for k, v in mapping.items()
+        if k not in benefits and (k not in part_to_whole or k in own_sign)
     }
     if benefits:
         path_name = mapping[benefits[0]]
@@ -2603,8 +2634,7 @@ def build_annual_static_aging(
                 projection = result.year(year)
                 year_weights = projection.weights.values
                 factors = dict(projection.factors)
-                for part, whole in part_to_whole.items():
-                    factors[part] = factors[whole]
+                _part_factors(factors, part_to_whole, own_sign)
                 if benefits:
                     factor = _benefit_factor(
                         frame.person,
