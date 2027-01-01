@@ -552,3 +552,56 @@ def test_own_investment_splits_spouses_separately_and_preserves_blanks():
         damaged.loc[row, "rental_income"] += 1
         with pytest.raises(ValueError, match="investment"):
             require_own_investment(damaged, np.ones(len(person), bool), before=person)
+
+
+def test_staging_checks_after_own_investment():
+    from microcosm.build.us_runtime.acs_own_investment import (
+        require_own_investment,
+        with_own_investment,
+    )
+
+    frame = _frame(
+        _person(
+            48,
+            "HEAD",
+            200,
+            taxable_interest_income=100.0,
+            taxable_private_pension_income=50.0,
+            alimony_income=10.0,
+        ),
+        _person(41, "HEAD", 50, qualified_dividend_income=100.0),
+        _person(38, "HEAD", 100, rental_income=100.0),
+        _person(47, "SPOUSE", -60, rental_income=20.0),
+        _person(18, investment=40, taxable_interest_income=80.0),
+    )
+    frame = frame.replace_tables(
+        household=frame.table("household").assign(state_fips=6)
+    )
+    split, receipt = income.with_acs_local_dependent_income(frame)
+    staged, _ = with_own_investment(split)
+    # Each positive answer has one draw, so that component gets the full answer.
+    assert staged.person["taxable_interest_income"].tolist() == [
+        200.0000,
+        0.0000,
+        0.0000,
+        0.0000,
+        40.0000,
+    ]
+    assert staged.person.at[1, "qualified_dividend_income"] == 50.0000
+    assert staged.person.at[2, "rental_income"] == 100.0000
+    assert staged.person.at[3, "rental_income"] == -60.0000
+
+    rows = np.ones(len(staged.person), dtype=bool)
+    gate = income.acs_local_dependent_income_signal_gate(
+        staged, acs_rows=rows, receipt=receipt
+    )
+    assert gate.passed, gate.failures
+    require_own_investment(staged.person, rows)
+
+    damaged = staged.person.copy()
+    damaged.at[4, "taxable_interest_income"] += 1
+    gate = income.acs_local_dependent_income_signal_gate(
+        staged.replace_tables(person=damaged), acs_rows=rows, receipt=receipt
+    )
+    assert not gate.passed
+    assert "1 ACS dependents violate the investment answer." in gate.failures

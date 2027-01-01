@@ -15925,3 +15925,114 @@ def test_the_staging_command_names_the_family_rules(
     assert staging.acs_student_rule is student_rule
     assert staging.acs_own_children is own_children
     assert staging.acs_family_links is family_links
+
+
+@pytest.mark.parametrize(
+    "layout",
+    ["releases/toy", "releases/national/toy", "copy", "releases/root/releases/a/b"],
+)
+def test_donor_record_layout(tmp_path, layout):
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as national
+
+    folder = tmp_path / layout
+    folder.mkdir(parents=True)
+    report = folder / "us_snap_state_take_up.json"
+    payload = {"state": "06"}
+    report.write_text(json.dumps(payload))
+    staged = (tmp_path / "summary.json", {"sha256": "a" * 64})
+    root = {
+        "copy": folder,
+        "releases/root/releases/a/b": tmp_path / "releases/root",
+    }.get(layout, tmp_path)
+    record = {
+        "kind": national.US_BUILD_RECORD_KIND,
+        "build": "toy",
+        "files": {"dataset": staged[1]},
+        "take_up": {"snap_state": payload},
+    }
+    source = national._write_us_build_record(root, record)
+    module._require_donor_snap_origin(report, payload, staged)
+    if root != folder:
+        sibling = national._write_us_build_record(folder, record)
+        module._require_donor_snap_origin(report, payload, staged)
+        national._write_us_build_record(folder, record | {"build": "other"})
+        with pytest.raises(SystemExit) as exc:
+            module._require_donor_snap_origin(report, payload, staged)
+        assert str(source) in str(exc.value)
+        assert str(sibling) in str(exc.value)
+
+
+@pytest.mark.parametrize("layout", ["releases/toy", "releases/a/toy", "releases/b/c/d"])
+def test_donor_record_only_beside_the_report(tmp_path, layout):
+    """A copied report and its record may lie anywhere, also below releases/."""
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as national
+
+    folder = tmp_path / layout
+    folder.mkdir(parents=True)
+    report = folder / "us_snap_state_take_up.json"
+    payload = {"state": "06"}
+    report.write_text(json.dumps(payload))
+    staged = (tmp_path / "summary.json", {"sha256": "a" * 64})
+    record = {
+        "kind": national.US_BUILD_RECORD_KIND,
+        "build": "toy",
+        "files": {"dataset": staged[1]},
+        "take_up": {"snap_state": payload},
+    }
+    source = national._write_us_build_record(folder, record)
+    module._require_donor_snap_origin(report, payload, staged)
+    other = {"files": {"dataset": {"sha256": "b" * 64}}}
+    national._write_us_build_record(folder, record | other)
+    with pytest.raises(SystemExit) as exc:
+        module._require_donor_snap_origin(report, payload, staged)
+    assert str(source) in str(exc.value)
+
+
+def test_donor_record_found_through_links(tmp_path, monkeypatch):
+    """huggingface_hub's snapshot folder holds links into a folder of blobs."""
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as national
+
+    payload = {"state": "06"}
+    staged = (tmp_path / "summary.json", {"sha256": "a" * 64})
+    blobs, snapshot = tmp_path / "blobs", tmp_path / "snapshots" / "revision"
+    folder = snapshot / "releases" / "national" / "toy"
+    blobs.mkdir()
+    folder.mkdir(parents=True)
+    stored = national._write_us_build_record(
+        blobs,
+        {
+            "kind": national.US_BUILD_RECORD_KIND,
+            "build": "toy",
+            "files": {"dataset": staged[1]},
+            "take_up": {"snap_state": payload},
+        },
+    ).rename(blobs / "record")
+    (blobs / "report").write_text(json.dumps(payload))
+    (snapshot / national.US_BUILD_RECORD_FILENAME).symlink_to(stored)
+    report = folder / "us_snap_state_take_up.json"
+    report.symlink_to(blobs / "report")
+    module._require_donor_snap_origin(report, payload, staged)
+    monkeypatch.chdir(folder)
+    module._require_donor_snap_origin(Path(report.name), payload, staged)
+
+
+def test_unversioned_core_dependency_requires_one_locked_core(tmp_path, monkeypatch):
+    from microcosm.build.us_runtime import local_engine
+
+    path = tmp_path / "uv.lock"
+    engine = (
+        '[[package]]\nname="policyengine-us"\n'
+        'dependencies=[{name="policyengine-core"}]\n'
+    )
+    core = '[[package]]\nname="policyengine-core"\nversion="1.2.3"\n'
+    monkeypatch.setattr(local_engine, "version", lambda _: "1.2.3")
+    monkeypatch.delitem(sys.modules, "policyengine_core", raising=False)
+    path.write_text(engine + core)
+    assert local_engine.checked_core(path, stage="staging") == "1.2.3"
+    for packages in ("", core + core.replace("1.2.3", "2.0.0")):
+        path.write_text(engine + packages)
+        with pytest.raises(SystemExit, match="Restore the lock"):
+            local_engine.checked_core(path, stage="staging")
