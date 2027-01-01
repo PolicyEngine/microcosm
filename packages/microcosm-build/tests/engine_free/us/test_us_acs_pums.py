@@ -963,7 +963,7 @@ def test_built_acs_lineage_assembles_with_asec_without_measured_coercion(
     )
 
 
-def test_stacked_pool_h5_preserves_object_typehugq_and_local_spm_status(
+def test_stacked_pool_h5_preserves_typehugq_codes_and_local_spm_status(
     tmp_path: Path,
 ) -> None:
     pytest.importorskip("microunit")
@@ -990,12 +990,13 @@ def test_stacked_pool_h5_preserves_object_typehugq_and_local_spm_status(
     ]
 
     def check_stack(frame: Frame) -> None:
-        # Each survey's integer column is padded with None on the other arm.
+        # Each survey's integer column is float64 with NaN on the other arm.
         household = frame.table("household")
-        assert household["TYPEHUGQ"].dtype == object
-        assert household["HRHTYPE"].dtype == object
-        assert household["TYPEHUGQ"].tolist() == [2, 3, 1, 1, 1, None]
-        assert household["HRHTYPE"].tolist() == [None, None, None, None, None, 9]
+        assert household["TYPEHUGQ"].dtype == np.float64
+        assert household["HRHTYPE"].dtype == np.float64
+        nan = np.nan
+        np.testing.assert_array_equal(household["TYPEHUGQ"], [2, 3, 1, 1, 1, nan])
+        np.testing.assert_array_equal(household["HRHTYPE"], [nan] * 5 + [9])
         np.testing.assert_array_equal(
             attach_spm_universe_status(frame).status, expected
         )
