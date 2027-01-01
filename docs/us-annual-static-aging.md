@@ -196,19 +196,24 @@ end in `_reported`. The stored sum is excluded.
 Local files still scale Social Security payments separately. Both backcast
 tools keep per-column factors.
 
-In national and local annual files, a part listed in `PART_TO_WHOLE` uses
-its whole's factor when both columns are present and the whole is nonzero
-on at least one person with nonzero weight. For example, tips and
-overtime premiums grow with wages. The whole's weighted total follows its
-national series. Each person's part keeps its share up to storage rounding,
-so its national share can shift with the weights. When gains and losses
-have separate factors, the part's own sign selects the factor. The share
-is preserved when the part and whole have the same sign.
+National and local builds choose a factor separately for positive and
+negative amounts in each part listed in `PART_TO_WHOLE`. For example, positive
+tips grow with positive wages if anyone with nonzero base weight has positive
+wages. Otherwise positive tips use their own series and weights. The same
+rule applies to negative amounts. A zero-weight row cannot supply a sign.
+For same-sign amounts this keeps each person's share up to storage rounding.
+The national share can shift with the weights.
 
-A part without a weighted whole keeps its own factor. If neither column has
-a series, both pass through unchanged. When the whole has a weighted amount,
-different series or a series on only one of the two columns stops the build. Each `projection_<year>.json` lists the active
-pairs in `part_to_whole` and says nothing of the others. For these pairs,
+If the whole supplies a factor for any sign present in the part, different
+series or a series on just one column stops the build. Otherwise each column
+follows its own series, and a column without a series stays unchanged.
+
+Each `projection_<year>.json` keeps the pairs in `part_to_whole`.
+`part_factor_sources` names the whole for each listed part and gives the
+`positive` and `negative` factor sources (`whole`, `part`, or `null` when
+there is no factor). An omitted pair has a `reason` of `missing_column`,
+`no_series`, `no_weighted_whole`, or `no_shared_sign` for different series
+with no sign to share. For pairs in `part_to_whole`,
 `base_rows_part_outside_whole` counts the base rows
 whose part isn't zero and is larger than its whole or has the other sign. The
 comparison uses the part's stored precision. The build leaves those rows uncapped.

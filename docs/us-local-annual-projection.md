@@ -98,10 +98,15 @@ Static aging changes two things, as on the national line
   factors in every county. The national line pools the four Social Security
   payments, and the local line gives each its own factor.
   As in the [national build](us-annual-static-aging.md),
-  a listed part uses its whole's factor for the part's sign when both
-  columns are present and the whole is nonzero for at least one person.
-  Otherwise it keeps its own factor. This keeps each person's share for same-sign amounts
-  up to storage rounding. The part's national share can change. For each
+  a listed part uses the whole's positive factor if anyone with nonzero
+  base weight has a positive whole. Otherwise positive amounts use the
+  part's own factor. Negative amounts follow the same rule separately.
+  The two series must match whenever the whole supplies a factor for a
+  sign present in the part. This preserves each person's share for same-sign
+  amounts up to storage rounding. The part's national share can change.
+  In `projection_<year>.json`, `part_to_whole` lists the pairs and
+  `part_factor_sources` gives each part's `positive` and `negative`
+  sources and a `reason` for each omitted pair. For each
   independent column the factor depends on the kind of series:
   - **A national total** (a CBO or IRS SOI aggregate). The factor is
     `growth × base weighted total / reweighted total`: the column's 2024
