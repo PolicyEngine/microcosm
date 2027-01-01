@@ -127,10 +127,11 @@ PAYER_COLUMNS: dict[str, tuple[str, ...]] = {
 SPENDING_COLUMNS: tuple[str, ...] = (*PAYER_COLUMNS, TOTAL_COLUMN)
 
 #: What a donor and a recipient are matched on. ``coverage`` is a bit sum:
-#: 1 private (employer or direct purchase), 2 Medicare, 4 Medicaid or CHIP;
-#: 8 is TRICARE, CHAMPVA or VA care with none of the three; 0 is none. Under 19,
-#: Medicare is too rare to define a class: it counts only when it is the sole
-#: coverage, and then as Medicaid.
+#: 1 private (employer or direct purchase), 2 Medicare, 4 Medicaid or CHIP.
+#: With none of the three, 8 is TRICARE, CHAMPVA or VA care, 16 is another
+#: public program, and 0 is uninsured all year. Under 19, Medicare is too rare
+#: to define a class: it counts only when it is the sole coverage, and then as
+#: Medicaid.
 PREDICTORS: tuple[str, ...] = (
     "coverage",
     "age_band",
@@ -149,7 +150,8 @@ CELL_LADDER: tuple[tuple[str, ...], ...] = (
 MINIMUM_DONORS = 20
 _AGE_BAND_STARTS = (1, 6, 13, 19, 26, 35, 45, 55, 65, 75, 85)
 _AGE_THIRD_STARTS = (19, 65)
-#: Both surveys ask about difficulties and SSI from this age.
+#: The CPS asks about difficulties and SSI from this age. MEPS asks some of them
+#: about younger children too, whose answers are not used.
 _ADULT_ITEM_AGE = 15
 _ADULT_COVERAGE_AGE = 19
 #: HC-256 rounds each of its ten payer amounts and the total to whole dollars.
@@ -166,7 +168,7 @@ _MEPS_DIFFICULTIES = (
 )
 #: Self-rated health, latest round first.
 _MEPS_HEALTH = ("RTHLTH53", "RTHLTH42", "RTHLTH31")
-_MEPS_COVERAGE = ("PRVEV24", "MCREV24", "MCDEV24", "TRIEV24", "VAEV24")
+_MEPS_COVERAGE = ("PRVEV24", "MCREV24", "MCDEV24", "TRIEV24", "VAEV24", "GVAEV24")
 _MEPS_COLUMNS: tuple[str, ...] = (
     "DUPERSID",
     "PERWT24F",
@@ -193,6 +195,7 @@ _ASEC_COVERAGE: dict[str, str] = {
     "MIL": "NOW_MIL",
     "CHAMPVA": "NOW_CHAMPVA",
     "VACARE": "NOW_VACARE",
+    "OTHMT": "NOW_OTHMT",
 }
 _ASEC_DIFFICULTIES = (
     "PEDISDRS",
@@ -348,6 +351,7 @@ def meps_medical_spending_donors(raw: pd.DataFrame) -> pd.DataFrame:
             medicare=raw.MCREV24.eq(1),
             medicaid=raw.MCDEV24.eq(1),
             military=raw.TRIEV24.eq(1) | raw.VAEV24.eq(1),
+            other_public=raw.GVAEV24.eq(1),
             difficulty=raw[list(_MEPS_DIFFICULTIES)].eq(1).any(axis=1),
             ssi=raw.SSIP24X.gt(0),
             poor_health=health.ge(4),
@@ -382,6 +386,7 @@ def _predictors(
     medicare: pd.Series,
     medicaid: pd.Series,
     military: pd.Series,
+    other_public: pd.Series,
     difficulty: pd.Series,
     ssi: pd.Series,
     poor_health: pd.Series,
@@ -389,12 +394,13 @@ def _predictors(
     """The one construction both surveys go through."""
 
     child = age.lt(_ADULT_COVERAGE_AGE)
-    medicaid = medicaid | (child & medicare & ~private)
+    medicaid = medicaid | (child & medicare & ~(private | military | other_public))
     coverage = private * 1 + (medicare & ~child) * 2 + medicaid * 4
+    other_only = np.select([military, other_public], [8, 16], default=0)
     asked = age.ge(_ADULT_ITEM_AGE)
     return pd.DataFrame(
         {
-            "coverage": coverage.mask(coverage.eq(0) & military, 8).astype(int),
+            "coverage": coverage.mask(coverage.eq(0), other_only).astype(int),
             "age_band": np.digitize(age, _AGE_BAND_STARTS),
             "age_third": np.digitize(age, _AGE_THIRD_STARTS),
             "disabled": (difficulty & asked).astype(int),
@@ -428,6 +434,7 @@ def asec_medical_spending_predictors(raw: pd.DataFrame) -> pd.DataFrame:
         medicare=held["MCARE"],
         medicaid=held["CAID"] | held["PCHIP"],
         military=held["MIL"] | held["CHAMPVA"] | held["VACARE"],
+        other_public=held["OTHMT"],
         difficulty=raw[list(_ASEC_DIFFICULTIES)].eq(1).any(axis=1),
         ssi=raw.SSI_YN.eq(1),
         poor_health=raw.HEA.ge(4),
@@ -485,9 +492,9 @@ def person_medical_spending_predictors(
 class DonorCells:
     """The recipients one rung serves, and their donors grouped by cell.
 
-    Cell ``c`` owns ``donors[start[c]:stop[c]]``, positions in the donor table;
-    ``cell`` gives each recipient's ``c``. ``pooled`` is false on the second
-    pass, which draws on full cells.
+    Cell ``c`` owns ``donors[start[c]:stop[c]]``, positions in the donor table,
+    each with its ``share`` of the cell's weight; ``cell`` gives each recipient's
+    ``c``. ``pooled`` is false on the second pass, which draws on full cells.
     """
 
     rung: int
@@ -495,6 +502,7 @@ class DonorCells:
     recipients: np.ndarray
     cell: np.ndarray
     donors: np.ndarray
+    share: np.ndarray
     start: np.ndarray
     stop: np.ndarray
 
@@ -510,15 +518,15 @@ def donor_cells(
 
     The first pass splits the donors: a donor leaves with the first cell, from
     the finest rung to the last but one, that holds ``minimum`` of the donors
-    still left. A
-    recipient left over, because no donor shares its finer cells or too few
-    remain, takes the finest full cell with ``minimum`` donors on the second
-    pass. The last rung there takes any cell with a donor, and a recipient
-    whose coverage no donor has is refused.
+    still left. A recipient left over, because no donor shares its finer cells
+    or too few remain, takes the finest full cell with ``minimum`` donors on the
+    second pass. The last rung there takes any cell with a donor, and a
+    recipient whose coverage no donor has is refused.
     """
 
     by_id = np.argsort(donors.meps_person_id.to_numpy(str), kind="stable")
     donors_left, left = by_id, np.arange(len(recipients))
+    weight = donors.weight.to_numpy(float)
     for pooled in (True, False):
         # Pooling on coverage alone would mix children with adults.
         for rung, columns in enumerate(ladder[:-1] if pooled else ladder):
@@ -536,12 +544,15 @@ def donor_cells(
             served = enough[of_recipient]
             if served.any():
                 stop = np.cumsum(counts)
+                order = np.argsort(of_donor, kind="stable")
+                cell_weight = np.bincount(of_donor, weight[pool])
                 yield DonorCells(
                     rung=rung,
                     pooled=pooled,
                     recipients=left[served],
                     cell=of_recipient[served],
-                    donors=pool[np.argsort(of_donor, kind="stable")],
+                    donors=pool[order],
+                    share=(weight[pool] / cell_weight[of_donor])[order],
                     start=stop - counts,
                     stop=stop,
                 )
@@ -580,20 +591,13 @@ def expected_medical_spending(
     """Mean spending over each recipient's possible donors: the draw's expectation."""
 
     _check_matchable(recipients, donors)
-    weight = donors.weight.to_numpy(float)
     amounts = donors[list(SPENDING_COLUMNS)].to_numpy(float)
     out = np.empty((len(recipients), amounts.shape[1]))
     for cells in donor_cells(recipients, donors, ladder=ladder, minimum=minimum):
-        running = np.concatenate(
-            [
-                np.zeros((1, amounts.shape[1] + 1)),
-                np.cumsum(
-                    np.c_[amounts * weight[:, None], weight][cells.donors], axis=0
-                ),
-            ]
-        )
-        sums = (running[cells.stop] - running[cells.start])[cells.cell]
-        out[cells.recipients] = sums[:, :-1] / sums[:, -1:]
+        mean = np.zeros((len(cells.start), amounts.shape[1]))
+        of_donor = np.repeat(np.arange(len(mean)), cells.stop - cells.start)
+        np.add.at(mean, of_donor, amounts[cells.donors] * cells.share[:, None])
+        out[cells.recipients] = mean[cells.cell]
     return pd.DataFrame(out, index=recipients.index, columns=list(SPENDING_COLUMNS))
 
 
@@ -616,11 +620,10 @@ def impute_meps_medical_spending(
     _check_matchable(recipients, donors)
     _require(len(identities) == len(recipients), "Give one identity per recipient.")
     uniform = stable_identity_uniforms(list(identities), seed=seed, salt=_DRAW_SALT)
-    weight = donors.weight.to_numpy(float)
     chosen = np.empty(len(recipients), dtype=np.int64)
     rung = np.empty(len(recipients), dtype=np.int8)
     for cells in donor_cells(recipients, donors):
-        running = np.concatenate([[0.0], np.cumsum(weight[cells.donors])])
+        running = np.concatenate([[0.0], np.cumsum(cells.share)])
         start, stop = cells.start[cells.cell], cells.stop[cells.cell]
         span = running[stop] - running[start]
         target = running[start] + uniform[cells.recipients] * span

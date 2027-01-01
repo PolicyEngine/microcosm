@@ -9,7 +9,8 @@ respondents, whose own spending is known. Two measures, per method:
   a proper score, as a ratio to cells of coverage, age band and sex alone
   (below 1 is better).
 
-Standard errors resample PSUs. Run from the repository root:
+Standard errors linearize each ratio over HC-256's variance strata and PSUs, and
+take the predictions as given. Run from the repository root:
 
     uv run python experiments/us-meps-medical-spending/holdout.py --out DIR
     uv run python experiments/us-meps-medical-spending/holdout.py --forest --out DIR
@@ -42,22 +43,22 @@ from microcosm.build.us_runtime.meps_medical_spending import (
 )
 
 FOLDS = 5
-REPLICATES = 400
 MEDICAID = "meps_medicaid_paid_medical_spending"
 REFERENCE = "coverage, age band, sex"
+STAGE = "stage: coverage, age band, disability, SSI, health"
 LADDERS: dict[str, tuple[tuple[str, ...], ...]] = {
     REFERENCE: (
         ("coverage", "age_band", "sex"),
         ("coverage", "age_third"),
         ("coverage",),
     ),
-    "+ disability, SSI": (
+    "coverage, age band, disability, SSI": (
         ("coverage", "age_band", "disabled", "ssi"),
         ("coverage", "age_third", "disabled", "ssi"),
         ("coverage", "age_third"),
         ("coverage",),
     ),
-    "+ disability, SSI, health (stage)": CELL_LADDER,
+    STAGE: CELL_LADDER,
     "stage, age kept one rung longer": (
         CELL_LADDER[0],
         ("coverage", "age_band", "poor_health"),
@@ -65,7 +66,8 @@ LADDERS: dict[str, tuple[tuple[str, ...], ...]] = {
         *CELL_LADDER[1:],
     ),
 }
-#: Agreement assumed between CPS and MEPS reports of out-of-pocket spending.
+#: Agreement assumed between CPS and MEPS reports of out-of-pocket spending: the
+#: correlation of their ranks on a normal scale.
 OUT_OF_POCKET_AGREEMENT = (1.0, 0.7, 0.4)
 
 
@@ -86,26 +88,28 @@ def crps(values: np.ndarray, weights: np.ndarray, actual: np.ndarray) -> np.ndar
 
 def predict_cells(
     recipients: pd.DataFrame, donors: pd.DataFrame, ladder: tuple[tuple[str, ...], ...]
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return each recipient's predicted mean and CRPS, by spending column."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Return each recipient's predicted mean and CRPS by column, and donors."""
 
     amounts = donors[list(SPENDING_COLUMNS)].to_numpy(float)
     actual = recipients[list(SPENDING_COLUMNS)].to_numpy(float)
     weight = donors.weight.to_numpy(float)
     mean, score = np.empty_like(actual), np.empty_like(actual)
+    count = np.empty(len(recipients))
     for cells in donor_cells(recipients, donors, ladder=ladder):
         for cell in np.unique(cells.cell):
             rows = cells.recipients[cells.cell == cell]
             pool = cells.donors[cells.start[cell] : cells.stop[cell]]
+            count[rows] = len(pool)
             mean[rows] = np.average(amounts[pool], axis=0, weights=weight[pool])
             for j in range(amounts.shape[1]):
                 score[rows, j] = crps(amounts[pool, j], weight[pool], actual[rows, j])
-    return mean, score
+    return mean, score, count
 
 
 def predict_forest(
     recipients: pd.DataFrame, donors: pd.DataFrame
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Predict with the repository's forest neighbourhoods, within coverage."""
 
     from microcosm.fit.donors import forest_neighbourhoods
@@ -114,6 +118,7 @@ def predict_forest(
     amounts = donors[list(SPENDING_COLUMNS)].to_numpy(float)
     actual = recipients[list(SPENDING_COLUMNS)].to_numpy(float)
     mean, score = np.empty_like(actual), np.empty_like(actual)
+    count = np.empty(len(recipients))
     for coverage in np.unique(recipients.coverage):
         pool = np.flatnonzero(donors.coverage == coverage)
         rows = np.flatnonzero(recipients.coverage == coverage)
@@ -129,37 +134,57 @@ def predict_forest(
             near = slice(neighbours.indptr[k], neighbours.indptr[k + 1])
             value = amounts[pool[neighbours.indices[near]]]
             share = neighbours.data[near]
+            count[row] = len(share)
             mean[row] = np.average(value, axis=0, weights=share)
             for j in range(amounts.shape[1]):
                 score[row, j] = crps(value[:, j], share, actual[row, j : j + 1])[0]
-    return mean, score
+    return mean, score, count
 
 
-def out_of_pocket_thirds(donors: pd.DataFrame) -> dict[float, np.ndarray]:
-    """Rank out-of-pocket spending within coverage and age, then add noise.
+def out_of_pocket_third(
+    people: pd.DataFrame, donors: pd.DataFrame, agreement: float, seed: int
+) -> np.ndarray:
+    """Place each person's out-of-pocket report in a third of the donors' spending.
 
-    A rank correlation of 1 treats the CPS report as the MEPS amount itself.
+    The thirds come from ``donors`` alone, within coverage and age. ``agreement``
+    1 treats the report as the MEPS amount itself; below 1, noise moves the
+    person's rank. Ties, mostly at zero, are broken at random.
     """
 
-    rng = np.random.default_rng(0)
-    groups = donors.groupby(["coverage", "age_third"]).ngroup()
-    amount = donors["meps_out_of_pocket_medical_spending"]
+    column = "meps_out_of_pocket_medical_spending"
+    rng = np.random.default_rng(seed)
+    rank = np.full(len(people), 0.5)
+    ranked = donors.groupby(["coverage", "age_third"])
+    for cell, rows in people.groupby(["coverage", "age_third"]).indices.items():
+        if cell not in ranked.groups:
+            continue
+        pool = donors.loc[ranked.groups[cell]].sort_values(column)
+        below = np.r_[0.0, np.cumsum(pool.weight) / pool.weight.sum()]
+        amount = people[column].to_numpy(float)[rows]
+        low, high = (
+            below[np.searchsorted(pool[column], amount, side=side)]
+            for side in ("left", "right")
+        )
+        rank[rows] = low + rng.random(len(rows)) * (high - low)
+    noise = rng.standard_normal(len(people)) * np.sqrt(1 - agreement**2)
+    rank = norm.cdf(agreement * norm.ppf(rank.clip(1e-9, 1 - 1e-9)) + noise)
+    return np.minimum((rank * 3).astype(int), 2)
 
-    def rank(values: np.ndarray) -> np.ndarray:
-        order = np.lexsort((rng.random(len(donors)), values, groups))
-        w = donors.weight.to_numpy()[order]
-        of = groups.to_numpy()[order]
-        running = pd.Series(w).groupby(of).cumsum().to_numpy() - w / 2
-        out = np.empty(len(donors))
-        out[order] = running / pd.Series(w).groupby(of).transform("sum").to_numpy()
-        return out
 
-    true = rank(amount.to_numpy(float))
-    ranks = {1.0: true}
-    for rho in OUT_OF_POCKET_AGREEMENT[1:]:
-        noise = rng.standard_normal(len(donors)) * np.sqrt(1 - rho**2)
-        ranks[rho] = rank(rho * norm.ppf(true) + noise)
-    return {rho: np.minimum((value * 3).astype(int), 2) for rho, value in ranks.items()}
+def ratio_and_error(
+    numerator: np.ndarray, denominator: np.ndarray, donors: pd.DataFrame
+) -> list[float]:
+    """Return a ratio of weighted totals and its stratified standard error."""
+
+    weight = donors.weight.to_numpy(float)
+    bottom = (denominator * weight).sum()
+    ratio = (numerator * weight).sum() / bottom
+    influence = pd.Series((numerator - ratio * denominator) * weight / bottom)
+    units = influence.groupby(donors.psu.to_numpy()).sum()
+    strata = units.groupby(units.index // 10)
+    size = strata.size()
+    variance = (strata.var(ddof=1) * size).sum()
+    return [round(float(ratio), 4), round(float(np.sqrt(variance)), 4)]
 
 
 def ratios_when_matched_to_themselves(donors: pd.DataFrame) -> dict[str, float]:
@@ -173,7 +198,7 @@ def ratios_when_matched_to_themselves(donors: pd.DataFrame) -> dict[str, float]:
 
 def groups_of(donors: pd.DataFrame) -> dict[str, tuple[pd.Series, str]]:
     everyone = pd.Series(True, index=donors.index)
-    medicaid = donors.coverage.isin((4, 5, 6, 7))
+    medicaid = donors.coverage.between(4, 7)
     return {
         **{column: (everyone, column) for column in SPENDING_COLUMNS},
         "total, fair or poor health": (donors.poor_health.eq(1), TOTAL_COLUMN),
@@ -210,15 +235,13 @@ def main() -> None:
             "forest, age as years": predict_forest,
         }
     else:
-        thirds = out_of_pocket_thirds(donors)
         for rho in OUT_OF_POCKET_AGREEMENT:
 
             def with_reports(r, d, rho=rho):
-                ladder = ((*CELL_LADDER[0], "oop"), *CELL_LADDER)
                 return predict_cells(
-                    r.assign(oop=thirds[rho][r.index]),
-                    d.assign(oop=thirds[1.0][d.index]),
-                    ladder,
+                    r.assign(oop=out_of_pocket_third(r, d, rho, seed=1)),
+                    d.assign(oop=out_of_pocket_third(d, d, 1.0, seed=0)),
+                    ((*CELL_LADDER[0], "oop"), *CELL_LADDER),
                 )
 
             methods[f"stage + out-of-pocket third, agreement {rho}"] = with_reports
@@ -226,36 +249,30 @@ def main() -> None:
     results = {}
     for name, method in methods.items():
         mean = np.empty((len(donors), len(SPENDING_COLUMNS)))
-        score = np.empty_like(mean)
+        score, count = np.empty_like(mean), np.empty(len(donors))
         for k in range(FOLDS):
             held = np.flatnonzero(fold == k)
-            mean[held], score[held] = method(
+            mean[held], score[held], count[held] = method(
                 donors.iloc[held], donors.iloc[np.flatnonzero(fold != k)]
             )
-        results[name] = mean, score
+        results[name] = mean, score, count
 
-    weight = donors.weight.to_numpy()
     actual = donors[list(SPENDING_COLUMNS)].to_numpy(float)
-    draws = rng.integers(0, units, (REPLICATES, units))
-
-    def ratio(numerator: np.ndarray, denominator: np.ndarray) -> list[float]:
-        top = np.bincount(psu, numerator * weight, units)
-        bottom = np.bincount(psu, denominator * weight, units)
-        replicates = top[draws].sum(axis=1) / bottom[draws].sum(axis=1)
-        return [round(top.sum() / bottom.sum(), 4), round(float(replicates.std()), 4)]
-
     table = {}
-    for name, (mean, score) in results.items():
+    for name, (mean, score, count) in results.items():
         means = {}
         for label, (rows, column) in groups_of(donors).items():
             j = SPENDING_COLUMNS.index(column)
             keep = rows.to_numpy(float)
-            means[label] = ratio(mean[:, j] * keep, actual[:, j] * keep)
+            means[label] = ratio_and_error(
+                mean[:, j] * keep, actual[:, j] * keep, donors
+            )
         reference = results[REFERENCE][1]
         table[name] = {
+            "median_donors": float(np.median(count)),
             "mean": means,
             "crps": {
-                column: ratio(score[:, j], reference[:, j])
+                column: ratio_and_error(score[:, j], reference[:, j], donors)
                 for j, column in enumerate(SPENDING_COLUMNS)
             },
         }
@@ -272,7 +289,7 @@ def main() -> None:
         "respondents": len(donors),
         "sampling_units": int(units),
         "folds": FOLDS,
-        "bootstrap_replicates": REPLICATES,
+        "variance_strata": int((donors.psu // 10).nunique()),
         "minimum_donors": MINIMUM_DONORS,
         "stage_predictors": list(PREDICTORS),
         "matched_to_themselves": ratios_when_matched_to_themselves(donors),

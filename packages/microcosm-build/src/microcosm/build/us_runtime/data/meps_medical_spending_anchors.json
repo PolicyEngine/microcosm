@@ -58,12 +58,12 @@
     }
   },
   "macpac_fiscal_year_2024": {
-    "title": "MACStats: Medicaid and CHIP Data Book, December 2026, Exhibits 20 and 21",
+    "title": "MACStats: Medicaid and CHIP Data Book, December 2026, Exhibits 18 and 20",
     "publisher": "Medicaid and CHIP Payment and Access Commission",
     "url": "https://www.macpac.gov/wp-content/uploads/2026/12/MACSTATS_Dec2026_WEB-508.pdf",
     "sha256": "2db25da7c34da597a6c43f0a88e5e67f00b20911e4032fb2a2a5392db30289a4",
     "retrieved": "2027-01-01",
-    "note": "Medicaid benefit spending in fiscal year 2024, $888.617 billion, by eligibility group (child 15.2 percent, new adult 21.0, other adult 11.0, disabled 29.9, aged 22.9). It excludes Medicaid-expansion CHIP, administration, the territories and disproportionate share payments, and includes institutional care. Adult is the new adult group plus other adults.",
+    "note": "Medicaid benefit spending by eligibility group in fiscal year 2024 (Exhibit 18). It excludes Medicaid-expansion CHIP, administration, the territories and disproportionate share payments, and includes institutional care. Adult is the new adult group 186.9 plus other adults 97.5. Exhibit 20 gives spending for people who used long-term services.",
     "billions": {
       "child": 135.0,
       "adult": 284.4,

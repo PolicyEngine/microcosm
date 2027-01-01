@@ -104,11 +104,14 @@ def comparison_tables(
     """Compare imputed totals with MEPS and with the published totals."""
 
     donor_totals = payer_age_table(donors, donors.weight, donors.age)
+    rematched = expected_medical_spending(donors, donors)
+    rematched_totals = payer_age_table(rematched, donors.weight, donors.age)
     imputed_totals = payer_age_table(imputed, weight, age)
     accounts = national_accounts_in_meps_scope()
     by_payer = pd.DataFrame(
         {
             "MEPS respondents": donor_totals["all"],
+            "MEPS matched to itself": rematched_totals["all"],
             "Imputed, mean over donors": payer_age_table(expected, weight, age)["all"],
             "Imputed, drawn": imputed_totals["all"],
             "National accounts, MEPS scope": accounts["in_meps_scope"],
@@ -146,7 +149,9 @@ def comparison_tables(
             "Medicaid or CHIP": weights[held.isin((4, 5, 6, 7))].sum() / 1e6,
             "Medicare": weights[held.isin((2, 3, 6, 7))].sum() / 1e6,
             "Private": weights[held.isin((1, 3, 5, 7))].sum() / 1e6,
-            "No coverage": weights[held.eq(0)].sum() / 1e6,
+            "TRICARE, CHAMPVA or VA only": weights[held.eq(8)].sum() / 1e6,
+            "Other public program only": weights[held.eq(16)].sum() / 1e6,
+            "Uninsured all year": weights[held.eq(0)].sum() / 1e6,
             "Fair or poor health": weights[rows.poor_health.eq(1)].sum() / 1e6,
             "Disabled, 15 and over": weights[rows.disabled.eq(1)].sum() / 1e6,
             "SSI": weights[rows.ssi.eq(1)].sum() / 1e6,
@@ -156,6 +161,7 @@ def comparison_tables(
         "payer": by_payer.rename(index=LABELS),
         "age_imputed": imputed_totals.rename(index=LABELS),
         "age_meps": donor_totals.rename(index=LABELS),
+        "age_meps_rematched": rematched_totals.rename(index=LABELS),
         "age_accounts": national_accounts_by_age().rename(index=LABELS),
         "medicaid_group": by_group.rename(index=str.capitalize),
         "people": pd.DataFrame(
@@ -185,33 +191,40 @@ def markdown(table: pd.DataFrame, digits: int = 1) -> str:
 
 def render(tables: dict[str, pd.DataFrame], stamp: str) -> str:
     ages = [label for label, _start in AGE_GROUPS] + ["all"]
-    imputed, accounts = tables["age_imputed"], tables["age_accounts"]
-    combined = pd.DataFrame(
-        {
-            age: [
-                f"{imputed.loc[payer, age]:,.1f} / {accounts.loc[payer, age]:,.1f} "
-                f"({imputed.loc[payer, age] / accounts.loc[payer, age]:.2f})"
-                for payer in imputed.index
+
+    def compare(name: str, reference: str) -> str:
+        values, against = tables[name], tables[reference]
+        lines = ["| | " + " | ".join(ages) + " |", "|---|" + "---:|" * len(ages)]
+        for payer in values.index:
+            cells = [
+                f"{value:,.1f} / {other:,.1f} "
+                + (f"({value / other:.2f})" if other else "(n/a)")
+                for value, other in zip(
+                    values.loc[payer, ages], against.loc[payer, ages], strict=True
+                )
             ]
-            for age in ages
-        },
-        index=imputed.index,
-    )
-    by_age = "\n".join(
-        ["| | " + " | ".join(ages) + " |", "|---|" + "---:|" * len(ages)]
-        + [f"| {k} | " + " | ".join(row) + " |" for k, row in combined.iterrows()]
-    )
+            lines.append(f"| {payer} | " + " | ".join(cells) + " |")
+        return "\n".join(lines)
+
+    by_age = compare("age_imputed", "age_accounts")
+    by_age_rematched = compare("age_meps_rematched", "age_meps")
     return "\n\n".join(
         [
             stamp,
             "## By payer, $ billions, 2024",
             markdown(tables["payer"]),
-            "## By payer and age, $ billions, 2024: imputed / published accounts "
-            "(ratio)",
+            "## By payer and age, $ billions, 2024: imputed / accounts (ratio)",
+            "The accounts side is constructed: each payer's published 2024 total, "
+            "spread by its published 2020 age shares, with all of CHIP in ages 0-18. "
+            "It includes care outside MEPS's scope.",
             by_age,
+            "## By payer and age, $ billions, 2024: MEPS matched to itself / MEPS "
+            "(ratio)",
+            by_age_rematched,
             "## Medicaid by approximate eligibility group, $ billions",
             markdown(tables["medicaid_group"]),
-            "## People, millions",
+            "## People by matching trait, millions",
+            "Medicaid or CHIP includes children whose only coverage is Medicare.",
             markdown(tables["people"]),
             "",
         ]

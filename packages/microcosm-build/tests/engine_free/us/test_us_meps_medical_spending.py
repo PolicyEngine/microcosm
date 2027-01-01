@@ -11,7 +11,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 import pytest
-from hypothesis import given, settings
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.us_runtime import meps_medical_spending as stage
@@ -20,6 +20,10 @@ from test_support.paths import paths_for
 
 PAYERS = list(stage.PAYER_COLUMNS)
 MEDICAID = "meps_medicaid_paid_medical_spending"
+#: Building a toy survey row by row can trip Hypothesis's input-speed check.
+PROPERTY = settings(
+    max_examples=50, deadline=None, suppress_health_check=[HealthCheck.too_slow]
+)
 
 
 def _meps_rows(rows: int = 3, **overrides) -> pd.DataFrame:
@@ -63,18 +67,22 @@ def _asec_rows(rows: int = 3, **overrides) -> pd.DataFrame:
 
 
 def test_every_meps_payer_lands_in_one_output_and_the_total_is_their_sum():
-    sources = [source for group in stage.PAYER_COLUMNS.values() for source in group]
-    assert len(sources) == len(set(sources)) == 10
-    amounts = {source: [2**i] * 3 for i, source in enumerate(sources)}
-    donors = stage.meps_medical_spending_donors(
-        _meps_rows(**amounts, TOTEXP24=[2**10 - 1] * 3)
-    )
-    row = donors.iloc[0]
-    assert row["meps_out_of_pocket_medical_spending"] == amounts["TOTSLF24"][0]
-    assert row["meps_private_paid_medical_spending"] == amounts["TOTPRV24"][0]
-    assert row["meps_medicare_paid_medical_spending"] == amounts["TOTMCR24"][0]
-    assert row[MEDICAID] == amounts["TOTMCD24"][0]
-    assert row[stage.TOTAL_COLUMN] == 2**10 - 1 == row[PAYERS].sum()
+    """HC-256's ten source-of-payment totals, as its codebook names them."""
+
+    direct = {
+        "TOTSLF24": "meps_out_of_pocket_medical_spending",
+        "TOTPRV24": "meps_private_paid_medical_spending",
+        "TOTMCR24": "meps_medicare_paid_medical_spending",
+        "TOTMCD24": MEDICAID,
+    }
+    other = ("TOTVA24", "TOTTRI24", "TOTOFD24", "TOTSTL24", "TOTWCP24", "TOTOSR24")
+    amounts = {source: 2**i for i, source in enumerate((*direct, *other))}
+    raw = _meps_rows(**{k: [v] * 3 for k, v in amounts.items()}, TOTEXP24=[1023] * 3)
+    row = stage.meps_medical_spending_donors(raw).iloc[0]
+    for source, output in direct.items():
+        assert row[output] == amounts[source]
+    assert row["meps_other_paid_medical_spending"] == sum(amounts[k] for k in other)
+    assert row[stage.TOTAL_COLUMN] == 1023 == row[PAYERS].sum()
 
 
 def test_total_may_differ_from_meps_by_rounding_only():
@@ -106,16 +114,53 @@ def test_respondents_outside_the_2024_population_are_not_donors():
         (40, ("TRIEV24",), 8),
         (40, ("VAEV24",), 8),
         (40, ("TRIEV24", "MCDEV24"), 4),
+        (40, ("GVAEV24",), 16),
+        (40, ("GVAEV24", "VAEV24"), 8),
+        (40, ("GVAEV24", "PRVEV24"), 1),
         (18, ("MCREV24",), 4),
         (18, ("MCREV24", "PRVEV24"), 1),
         (18, ("MCREV24", "MCDEV24"), 4),
+        (18, ("MCREV24", "TRIEV24"), 8),
+        (18, ("MCREV24", "GVAEV24"), 16),
         (19, ("MCREV24",), 2),
     ],
 )
-def test_coverage_classes(age, held, coverage):
+def test_coverage_classes_agree_between_the_surveys(age, held, coverage):
     flags = {c: [1 if c in held else 2] * 3 for c in stage._MEPS_COVERAGE}
     donors = stage.meps_medical_spending_donors(_meps_rows(AGELAST=[age] * 3, **flags))
     assert donors.coverage.tolist() == [coverage] * 3
+
+    in_asec = {
+        "PRVEV24": "GRP",
+        "MCREV24": "MCARE",
+        "MCDEV24": "CAID",
+        "TRIEV24": "MIL",
+        "VAEV24": "VACARE",
+        "GVAEV24": "OTHMT",
+    }
+    people = stage.asec_medical_spending_predictors(
+        _asec_rows(A_AGE=[age] * 3, **{in_asec[c]: [1] * 3 for c in held})
+    )
+    assert people.coverage.tolist() == [coverage] * 3
+
+
+@pytest.mark.parametrize("position", range(6))
+def test_any_one_difficulty_counts_from_age_15(position):
+    meps = {stage._MEPS_DIFFICULTIES[position]: [1] * 3}
+    asec = {stage._ASEC_DIFFICULTIES[position]: [1] * 3}
+    donors = stage.meps_medical_spending_donors(
+        _meps_rows(AGELAST=[14, 15, 70], **meps)
+    )
+    people = stage.asec_medical_spending_predictors(
+        _asec_rows(A_AGE=[14, 15, 70], **asec)
+    )
+    assert donors.disabled.tolist() == people.disabled.tolist() == [0, 1, 1]
+    assert len(set(stage._MEPS_DIFFICULTIES)) == len(set(stage._ASEC_DIFFICULTIES)) == 6
+
+
+def test_any_ssi_income_counts():
+    donors = stage.meps_medical_spending_donors(_meps_rows(SSIP24X=[0, 1, 9000]))
+    assert donors.ssi.tolist() == [0, 1, 1]
 
 
 def test_health_reads_the_latest_answered_round():
@@ -165,6 +210,10 @@ def test_public_file_is_verified_cached_and_loaded(tmp_path, monkeypatch):
                 replace(pin, **{bad: "0" * 64}), source=source, cache_dir=tmp_path / bad
             )
         assert not (tmp_path / bad / "toy.dta").exists()
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        stage.load_meps_medical_spending_donors(
+            path, replace(pin, member_sha256="0" * 64)
+        )
     with pytest.raises(ValueError, match="expected 4"):
         stage.load_meps_medical_spending_donors(path, replace(pin, rows=4))
 
@@ -201,7 +250,7 @@ def test_both_surveys_give_one_person_the_same_predictors():
     predictors = list(stage.PREDICTORS)
     pd.testing.assert_frame_equal(meps[predictors], asec[predictors], check_dtype=False)
     assert asec.coverage.tolist() == [1, 6, 4]
-    # Difficulties and SSI are asked from 15, so a child of 10 carries neither.
+    # The CPS asks about difficulties and SSI from 15, so a child of 10 has neither.
     assert asec.disabled.tolist() == [1, 0, 0]
     assert asec.ssi.tolist() == [0, 1, 0]
 
@@ -275,6 +324,8 @@ def test_persons_join_their_own_source_year(pooled):
         ("PERIDNUM", "9" * 22, "lacks 1 of the build's persons"),
         ("A_AGE", 41, "A_AGE differs from A_AGE"),
         ("source_household_id", 9, "PH_SEQ differs from source_household_id"),
+        ("P_SEQ", 2, "P_SEQ differs from P_SEQ"),
+        ("A_LINENO", 2, "A_LINENO differs from A_LINENO"),
         ("source_year", 2025, "give a pinned ASEC file for each"),
     ],
 )
@@ -301,6 +352,7 @@ def _people(draw, size: int, coverages) -> pd.DataFrame:
         medicare=pd.Series([bool(c & 2) for c in held]),
         medicaid=pd.Series([bool(c & 4) for c in held]),
         military=pd.Series([c == 8 for c in held]),
+        other_public=pd.Series([c == 16 for c in held]),
         difficulty=pd.Series(column([False, False, True])),
         ssi=pd.Series(column([False, False, True])),
         poor_health=pd.Series(column([False, False, True])),
@@ -334,7 +386,7 @@ def _matches(draw):
     return donors, recipients
 
 
-@settings(max_examples=60, deadline=None)
+@PROPERTY
 @given(match=_matches(), seed=st.integers(0, 5))
 def test_every_person_copies_one_donor_with_the_same_coverage(match, seed):
     donors, people = match
@@ -348,7 +400,7 @@ def test_every_person_copies_one_donor_with_the_same_coverage(match, seed):
     assert got.index.equals(people.index)
 
 
-@settings(max_examples=40, deadline=None)
+@PROPERTY
 @given(match=_matches(), order=st.randoms(use_true_random=False))
 def test_order_and_clones_do_not_change_a_draw(match, order):
     donors, people = match
@@ -365,7 +417,7 @@ def test_order_and_clones_do_not_change_a_draw(match, order):
     pd.testing.assert_frame_equal(again, got.loc[rows].reset_index(drop=True))
 
 
-@settings(max_examples=60, deadline=None)
+@PROPERTY
 @given(match=_matches())
 def test_rungs_serve_everyone_once_and_never_split_a_cell(match):
     donors, people = match
@@ -381,7 +433,7 @@ def test_rungs_serve_everyone_once_and_never_split_a_cell(match):
     assert sorted(served) == list(range(len(people)))
 
 
-@settings(max_examples=60, deadline=None)
+@PROPERTY
 @given(donors=_donors(smallest=30))
 def test_pooled_cells_return_the_survey_its_own_totals(donors):
     """Donors matched to themselves keep each pooled rung's weighted totals."""
@@ -426,9 +478,48 @@ def test_draws_follow_the_survey_weights():
     donors["weight"] = [1.0] * 20 + [3.0] * 20
     people = pd.concat([donors[list(stage.PREDICTORS)]] * 200, ignore_index=True)
     got = stage.impute_meps_medical_spending(people, donors, range(len(people)))
-    assert stage.expected_medical_spending(people, donors)[MEDICAID].eq(75.0).all()
+    expected = stage.expected_medical_spending(people, donors)[MEDICAID]
+    np.testing.assert_allclose(expected, 75.0)
     # 8,000 draws of a 0.75 share: four standard errors is 0.019.
     assert got[MEDICAID].gt(0).mean() == pytest.approx(0.75, abs=0.019)
+
+
+def test_another_seed_gives_another_draw():
+    donors = _cell(40, 1.0, "a")
+    first, same, other = (
+        stage.impute_meps_medical_spending(donors, donors, range(40), seed=seed)
+        for seed in (0, 0, 1)
+    )
+    assert first.meps_person_id.equals(same.meps_person_id)
+    assert not first.meps_person_id.equals(other.meps_person_id)
+
+
+@pytest.mark.parametrize("uniform", [0.0, np.nextafter(1.0, 0.0), 1.0])
+def test_a_draw_at_a_cell_edge_stays_in_the_cell(uniform, monkeypatch):
+    """Rounding can carry a target to the edge, where the next cell begins."""
+
+    monkeypatch.setattr(
+        stage,
+        "stable_identity_uniforms",
+        lambda identities, **_: np.full(len(identities), uniform),
+    )
+    donors = pd.concat(
+        [_cell(21, float(band), f"d{band}", age_band=band) for band in range(1, 8)],
+        ignore_index=True,
+    ).assign(weight=0.1)
+    got = stage.impute_meps_medical_spending(donors, donors, donors.meps_person_id)
+    assert got[MEDICAID].tolist() == donors.age_band.tolist()
+
+
+@pytest.mark.parametrize("scale", [1e12, 1e18])
+def test_a_heavy_cell_does_not_swallow_a_light_one(scale):
+    heavy = _cell(20, 100_000.0, "a").assign(weight=scale)
+    donors = pd.concat([heavy, _cell(20, 1.0, "b", ssi=1)], ignore_index=True)
+    expected = stage.expected_medical_spending(donors, donors)[MEDICAID]
+    drawn = stage.impute_meps_medical_spending(donors, donors, range(40))
+    np.testing.assert_allclose(expected, [100_000.0] * 20 + [1.0] * 20)
+    assert drawn[MEDICAID].tolist() == [100_000.0] * 20 + [1.0] * 20
+    assert drawn.meps_person_id.nunique() > 20
 
 
 def test_the_draw_refuses_what_it_cannot_match():
@@ -457,12 +548,18 @@ def test_published_totals_add_up():
     assert accounts.in_meps_scope[stage.TOTAL_COLUMN] == pytest.approx(
         accounts.in_meps_scope[PAYERS].sum()
     )
-    assert (accounts.in_meps_scope < accounts.as_published).all()
+    # Each payer keeps its own 2012 share, adjusted over unadjusted (Tables 1, 5).
+    share = (accounts.in_meps_scope / accounts.as_published)[PAYERS]
+    np.testing.assert_allclose(
+        share,
+        [210.0 / 318.3, 742.8 / 815.2, 424.2 / 534.9, 226.2 / 399.1, 114.8 / 299.3],
+    )
 
     # The reconciliation's own totals (Tables 1 and 5).
     scope = anchors["ahrq_reconciliation_2012"]
     assert sum(scope["unadjusted_billions"].values()) == pytest.approx(2366.9, abs=0.2)
     assert sum(scope["adjusted_billions"].values()) == pytest.approx(1717.9, abs=0.2)
+    # MACPAC's own total is in Exhibit 21, in millions.
     macpac = anchors["macpac_fiscal_year_2024"]["billions"]
     assert sum(macpac.values()) == pytest.approx(888.617, abs=0.1)
     ages = anchors["national_accounts_by_age_2020"]["millions"]
@@ -476,11 +573,14 @@ def test_accounts_by_age_keep_each_payer_total_and_move_chip_to_children():
     np.testing.assert_allclose(table.loc[PAYERS].sum(), table.loc[stage.TOTAL_COLUMN])
     anchors = stage.load_medical_spending_anchors()
     chip = anchors["national_accounts_2024"]["billions"]["chip"]
-    medicaid = anchors["national_accounts_by_age_2020"]["millions"]["medicaid_and_chip"]
-    level = accounts[MEDICAID] - chip
-    assert table.loc[MEDICAID, "0-18"] == pytest.approx(
-        level * medicaid[0] / sum(medicaid) + chip
-    )
+    ages = anchors["national_accounts_by_age_2020"]["millions"]
+    for output, payer, moved in (
+        (MEDICAID, "medicaid_and_chip", chip),
+        ("meps_other_paid_medical_spending", "other", -chip),
+    ):
+        shares = np.array(ages[payer]) / sum(ages[payer])
+        expected = (accounts[output] - moved) * shares + [moved, 0, 0, 0, 0]
+        np.testing.assert_allclose(table.loc[output].drop("all"), expected)
 
 
 def test_payer_age_table_groups_ages_as_the_accounts_do():
@@ -549,6 +649,7 @@ def test_tool_tables_compare_imputed_with_published(tool):
     )
     payer = tables["payer"].loc["Medicaid and CHIP"]
     assert payer["Imputed, drawn"] == payer["MEPS respondents"] == 2000.0
+    assert payer["MEPS matched to itself"] == pytest.approx(2000.0)
     assert payer["Drawn / accounts published"] == pytest.approx(2000 / 879.324)
     assert tables["medicaid_group"]["Imputed, drawn"].to_dict() == {
         "Child": 1000.0,
@@ -560,3 +661,23 @@ def test_tool_tables_compare_imputed_with_published(tool):
     report = tool.render(tables, "stamp")
     assert "| Medicaid and CHIP | 2,000.0 / " in report
     assert "nan" not in report
+
+
+def test_tool_counts_only_people_with_no_coverage_as_uninsured(tool):
+    donors = pd.concat(
+        [_cell(20, 0.0, f"c{held}", coverage=held) for held in (0, 4, 6, 8, 16)],
+        ignore_index=True,
+    ).assign(age=40, weight=1e5)
+    people = tool.comparison_tables(
+        imputed=donors,
+        expected=donors,
+        weight=donors.weight,
+        age=donors.age,
+        predictors=donors,
+        donors=donors,
+    )["people"]["Dataset"]
+    assert people["All"] == 10.0
+    assert people["Medicaid or CHIP"] == 4.0
+    assert people["Medicare"] == people["Uninsured all year"] == 2.0
+    assert people["TRICARE, CHAMPVA or VA only"] == 2.0
+    assert people["Other public program only"] == 2.0
