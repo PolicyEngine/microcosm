@@ -102,10 +102,16 @@ exclusion register instead.
 
 - Facts with **real measure ids** route through
   `SOI_AMOUNT_MEASURE_VARIABLES` / `SOI_RETURN_MEASURE_VARIABLES` (measure id
-  → concept) and `SOI_VARIABLE_MAP` (concept → engine variable).
+  → concept), then through the variable, sum or difference register.
+- Use `SOI_SUM_CONCEPTS` for a line spanning several engine columns.
+  Form 1040 line 5b adds taxable 401(k), taxable 403(b) and Keogh
+  distributions to taxable pensions. Line 5a adds those distributions and
+  exempt 401(k) and 403(b) amounts to total pensions. Line 4b adds taxable
+  SEP distributions to taxable IRA distributions. Sum across the tax unit
+  before counting each return with a positive total once.
 - Bind each SOI column to the engine quantity that matches SOI's own
   definition (the column's line in SOI's guide), not to the engine variable
-  with the nearest name. When no single engine variable carries it, list the
+  with the nearest name. When the line subtracts two amounts, list the
   concept in `SOI_DIFFERENCE_CONCEPTS` (`soi_difference_concepts` in
   `us/fiscal_target_registers.json`: concept → minuend and subtrahend)
   instead of `SOI_VARIABLE_MAP`. Each tax unit's value is the minuend less

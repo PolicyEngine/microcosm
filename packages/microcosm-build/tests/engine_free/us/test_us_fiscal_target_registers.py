@@ -80,6 +80,9 @@ PINNED_REGISTERS = {
     ("fiscal_targets", "_SOI_BASE_VARIABLE_OVERRIDES"): (
         "a5a2c8154207b01bcb519d89435868a28e85f18b9318bce532cc92647dc1d808"
     ),
+    ("fiscal_targets", "SOI_SUM_CONCEPTS"): (
+        "c36be25627a32dc8992d8a2d4dc15e26e0844af1e285390f2fc2f9d632352455"
+    ),
     # The literal of microcosm#1539's draft, declared in the file.
     ("fiscal_targets", "SOI_DIFFERENCE_CONCEPTS"): (
         "2eebf3b3be9806126eaaadf03687614a2cfab11157e2997ebe202410e35dc0e3"
@@ -281,6 +284,7 @@ SECTIONS = {
     "soi_variables": "SOI_VARIABLE_MAP",
     "soi_base_variable_overrides": "_SOI_BASE_VARIABLE_OVERRIDES",
     "soi_difference_concepts": "SOI_DIFFERENCE_CONCEPTS",
+    "soi_sum_concepts": "SOI_SUM_CONCEPTS",
     "direct_targets": "DIRECT_LEDGER_TARGETS",
     "indicator_targets": "INDICATOR_LEDGER_TARGETS",
     "m_chip_state_fips": "_M_CHIP_STATE_FIPS",

@@ -420,6 +420,7 @@ from microcosm.build.us_runtime.fiscal_targets import (  # noqa: F401
     GIFT_COMPARISONS,
     ITEMIZED_AGI_BANDS,
     SOI_NET_INCOME_LESS_LOSS_VARIABLES,
+    SOI_SUM_CONCEPTS,
     SSA_SSI_AGE_BAND_RECIPIENTS_TARGET_ROLE,
     TOP_CHARITY_AMOUNT,
     require_complete_us_s1501_attainment_cells,
@@ -1041,7 +1042,8 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # 18: keep partial deductions and match displaced premiums to earnings
 # limits. Recompute target rows built under the old placement rule.
 # 19: the first version with both changes above.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 19
+# 20: retirement rows include account withdrawals before counting returns.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 20
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 # The most selection solves an --l0-target-records search may spend: the
@@ -10724,6 +10726,14 @@ def _person_variable_to_tax_unit(*, frame: Frame, values: np.ndarray) -> np.ndar
     return out
 
 
+def soi_sum_columns(system, source_name):
+    names = SOI_SUM_CONCEPTS[source_name]
+    for name in names:
+        if name not in system.variables:
+            raise ValueError(f"The engine lacks {name} required for SOI {source_name}.")
+    return names
+
+
 def _soi_tax_unit_values(*, frame: Frame, simulation, system, variable: str):
     """``variable`` per tax unit: a tax-unit variable as is, a person one summed."""
 
@@ -11273,6 +11283,15 @@ def _base_simulation_household_columns(
             variable_cache["education_tax_credits"],
             variable_cache["income_tax_before_credits"],
         )
+    # Let the engine supply defaults for inputs absent from the file.
+    for source_name in SOI_SUM_CONCEPTS:
+        if source_name in requested_soi:
+            variable_cache[source_name] = sum(
+                _soi_tax_unit_values(
+                    frame=frame, simulation=simulation, system=system, variable=name
+                )
+                for name in soi_sum_columns(system, source_name)
+            )
     for source_name, (minuend, subtrahend) in SOI_DIFFERENCE_CONCEPTS.items():
         if minuend not in system.variables or subtrahend not in system.variables:
             continue

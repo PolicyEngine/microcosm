@@ -1146,10 +1146,6 @@
           "variable": "interest_deduction"
         },
         {
-          "soi_variable": "ira_distributions",
-          "variable": "taxable_ira_distributions"
-        },
-        {
           "soi_variable": "itemized_taxable_income_deductions",
           "variable": "itemized_taxable_income_deductions"
         },
@@ -1270,20 +1266,12 @@
           "variable": "tax_unit_size"
         },
         {
-          "soi_variable": "taxable_pension_income",
-          "variable": "taxable_pension_income"
-        },
-        {
           "soi_variable": "taxable_social_security",
           "variable": "tax_unit_taxable_social_security"
         },
         {
           "soi_variable": "tip_income",
           "variable": "tip_income"
-        },
-        {
-          "soi_variable": "total_pension_income",
-          "variable": "pension_income"
         },
         {
           "soi_variable": "total_social_security",
@@ -1335,6 +1323,43 @@
           "base_variables": [
             "rental_income",
             "farm_rent_income"
+          ]
+        }
+      ]
+    },
+    "soi_sum_concepts": {
+      "description": [
+        "Add these columns across a tax unit before testing whether its return counts.",
+        "The first column is the original line used for fixed-weight comparisons."
+      ],
+      "key": "soi_variable",
+      "value": "base_variables",
+      "entries": [
+        {
+          "soi_variable": "taxable_pension_income",
+          "base_variables": [
+            "taxable_pension_income",
+            "taxable_401k_distributions",
+            "taxable_403b_distributions",
+            "keogh_distributions"
+          ]
+        },
+        {
+          "soi_variable": "total_pension_income",
+          "base_variables": [
+            "pension_income",
+            "taxable_401k_distributions",
+            "taxable_403b_distributions",
+            "keogh_distributions",
+            "tax_exempt_401k_distributions",
+            "tax_exempt_403b_distributions"
+          ]
+        },
+        {
+          "soi_variable": "ira_distributions",
+          "base_variables": [
+            "taxable_ira_distributions",
+            "taxable_sep_distributions"
           ]
         }
       ]

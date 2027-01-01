@@ -3780,8 +3780,7 @@ def test_soi_amount_and_return_rows_of_one_column_share_a_concept() -> None:
 
 
 def test_every_reachable_soi_concept_resolves_in_exactly_one_register() -> None:
-    """A concept is one engine variable (``SOI_VARIABLE_MAP``) or one engine
-    variable less another (``SOI_DIFFERENCE_CONCEPTS``), never both."""
+    """Every concept resolves uniquely to a variable, sum or difference."""
 
     reachable = {
         *fiscal_targets.SOI_AMOUNT_MEASURE_VARIABLES.values(),
@@ -3792,11 +3791,13 @@ def test_every_reachable_soi_concept_resolves_in_exactly_one_register() -> None:
     } - {"count"}
     single = set(fiscal_targets.SOI_VARIABLE_MAP)
     difference = set(fiscal_targets.SOI_DIFFERENCE_CONCEPTS)
+    sums = set(fiscal_targets.SOI_SUM_CONCEPTS)
+    assert not sums & (single | difference)
     assert not single & difference
     assert {
         concept
         for concept in reachable
-        if (concept in single) + (concept in difference) != 1
+        if (concept in single) + (concept in difference) + (concept in sums) != 1
     } == set()
     for concept in difference:
         assert len(fiscal_targets._soi_base_variables(concept)) == 2

@@ -144,6 +144,7 @@ __all__ = [
     "US_JCT_TAX_EXPENDITURE_TARGET_REFERENCES",
     "SOI_DIFFERENCE_CONCEPTS",
     "SOI_NET_INCOME_LESS_LOSS_VARIABLES",
+    "SOI_SUM_CONCEPTS",
     "SOI_VARIABLE_MAP",
     "UnregisteredSoiNetIncomeLessLossFamilyError",
     "US_SOI_STATE_AGI_BAND_MINIMUM_LOWER_BOUND",
@@ -243,6 +244,10 @@ _EDUCATION_CREDIT_TOTALS = {
 
 #: Declared in ``us/fiscal_target_registers.json`` (``soi_variables``), with the notes on its entries.
 SOI_VARIABLE_MAP: dict[str, str] = us_fiscal_target_register("soi_variables")
+
+SOI_SUM_CONCEPTS: dict[str, tuple[str, ...]] = us_fiscal_target_register(
+    "soi_sum_concepts"
+)
 
 #: Declared in ``us/fiscal_target_registers.json`` (``soi_base_variable_overrides``).
 _SOI_BASE_VARIABLE_OVERRIDES: dict[str, tuple[str, ...]] = us_fiscal_target_register(
@@ -5806,6 +5811,8 @@ def _soi_base_variables(variable: str) -> tuple[str, ...]:
         return ()
     if variable in SOI_DIFFERENCE_CONCEPTS:
         return SOI_DIFFERENCE_CONCEPTS[variable]
+    if variable in SOI_SUM_CONCEPTS:
+        return SOI_SUM_CONCEPTS[variable]
     return _SOI_BASE_VARIABLE_OVERRIDES.get(variable, (SOI_VARIABLE_MAP[variable],))
 
 
