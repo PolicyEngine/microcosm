@@ -15913,7 +15913,7 @@ def test_the_staging_command_names_the_family_rules(
         "student_rule": student_rule,
         "own_children_from_relationship": own_children,
     }
-    links = {"enabled": family_links}
+    links = _link_record(family_links)
     command = recipe({"acs_family_rules": rules, "acs_family_links": links})
     if not (student_rule or own_children or family_links):
         assert command == recipe({})
@@ -15925,6 +15925,160 @@ def test_the_staging_command_names_the_family_rules(
     assert staging.acs_student_rule is student_rule
     assert staging.acs_own_children is own_children
     assert staging.acs_family_links is family_links
+
+
+def _link_record(enabled):
+    if not enabled:
+        return {"enabled": False}
+    return {
+        "enabled": True,
+        "patterns": {"couple": {"records": 1, "weighted": 2.0000}},
+        "skipped": {},
+        "people_by_relshipp": {"29": {"records": 2, "weighted": 4.0000}},
+    }
+
+
+def _family_records(enabled):
+    return {
+        "acs_family_rules": {
+            "student_rule": False,
+            "own_children_from_relationship": enabled,
+            "children": {"changed": 0, "transitions": []} if enabled else None,
+        },
+        "acs_family_links": _link_record(enabled),
+    }
+
+
+def _add_records(path, records):
+    path.write_text(json.dumps({**json.loads(path.read_text()), **records}))
+
+
+@pytest.mark.parametrize("enabled", [None, False, True])
+def test_packaged_family_records(tmp_path, monkeypatch, enabled):
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+    )
+    records = {} if enabled is None else _family_records(enabled)
+    _add_records(module._staging_summary_path(args), records)
+    _add_records(args.checkpoint_dir / "calibration_summary.json", records)
+    directory = Path(module.do_package(args)["release_dir"])
+    manifest = json.loads((directory / "build_manifest.json").read_text())
+    settings = manifest["staging_orchestration"]
+    for key in _family_records(False):
+        if enabled is None:
+            assert key not in settings
+        else:
+            assert settings[key] == records[key]
+        assert key not in manifest["run_identity"]
+
+
+def test_incomplete_family_links():
+    check = _load_tool_module()._family_links
+
+    def reject(record):
+        with pytest.raises(SystemExit) as error:
+            check({"acs_family_links": record})
+        assert (
+            str(error.value) == "Incomplete acs_family_links receipt. Re-run staging."
+        )
+
+    for record in (None, {}, {"enabled": "false"}, {"enabled": 0}, {"enabled": True}):
+        reject(record)
+    for field in ("patterns", "skipped", "people_by_relshipp"):
+        record = _link_record(True)
+        del record[field]
+        reject(record)
+        reject({**record, field: []})
+        for counts in (
+            {"records": 1},
+            {"weighted": 1},
+            {"records": -1, "weighted": 1},
+            {"records": True, "weighted": 1},
+            {"records": 1, "weighted": -1},
+            {"records": 1, "weighted": float("nan")},
+        ):
+            reject({**record, field: {"group": counts}})
+
+
+@pytest.mark.parametrize("name", ["acs_family_rules", "acs_family_links"])
+@pytest.mark.parametrize("stage", ["package", "resume"])
+def test_changed_family_record(tmp_path, monkeypatch, name, stage):
+    module = _load_tool_module()
+    if stage == "package":
+        args = _package_evidence_args(
+            module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+        )
+        _add_records(
+            args.checkpoint_dir / "calibration_summary.json", _family_records(True)
+        )
+        run = module.do_package
+    else:
+        args, _ = _calibrate_through_the_write(
+            module, tmp_path, monkeypatch, [_STARTED_CODE] * 4
+        )
+        _add_records(module._staging_summary_path(args), _family_records(True))
+        module.do_calibrate(args)
+        args.resume = True
+        run = module.do_calibrate
+    records = _family_records(True)
+    if name == "acs_family_links":
+        records[name]["enabled"] = False
+    else:
+        records[name]["children"] = {
+            "changed": 1,
+            "transitions": [{"old": 0, "new": 1, "records": 1}],
+        }
+    _add_records(module._staging_summary_path(args), records)
+    with pytest.raises(SystemExit, match=f"{name}.*--stage calibrate"):
+        run(args)
+
+
+def test_legacy_family_records():
+    module = _load_tool_module()
+    check = module._require_same_family_records
+    off = _family_records(False)
+    check(off, {})
+    for name, record in _family_records(True).items():
+        with pytest.raises(SystemExit, match=name):
+            check({**off, name: record}, {})
+        with pytest.raises(SystemExit, match=name):
+            check(off, {key: value for key, value in off.items() if key != name})
+
+
+def test_family_defaults_preserve_calibration(tmp_path, monkeypatch):
+    module = _load_tool_module()
+    args, _ = _calibrate_through_the_write(
+        module, tmp_path, monkeypatch, [_STARTED_CODE] * 4
+    )
+    path = args.checkpoint_dir / "calibration_summary.json"
+    staging = module._staging_summary_path(args)
+    command = module.staging_refresh_recipe(json.loads(staging.read_text()))
+    module.do_calibrate(args)
+    before = json.loads(path.read_text())
+    _add_records(staging, _family_records(False))
+    assert module.staging_refresh_recipe(json.loads(staging.read_text())) == command
+    args.resume = False
+    module.do_calibrate(args)
+    after = json.loads(path.read_text())
+    for key in (
+        "run_identity_sha256",
+        "solver_settings",
+        "weights_sha256",
+        "final_loss",
+    ):
+        assert after[key] == before[key]
+
+
+def test_family_staging_documentation():
+    runbook = _TEST_PATHS.repository / "docs" / "us-modal-stage-runbook.md"
+    owned = runbook.read_text().split("The runner owns", 1)[1].split("Plans may set")[0]
+    for flag in ("--acs-student-rule", "--acs-own-children", "--acs-family-links"):
+        assert flag in owned
+    assert "A plan cannot switch on these family rules" in owned
+    doc = _load_tool_module()._family_links.__doc__
+    assert "linked and skipped patterns" in doc
+    assert "before tax units" in doc
 
 
 @pytest.mark.parametrize("run", ["state", "county", "no cap recorded"])

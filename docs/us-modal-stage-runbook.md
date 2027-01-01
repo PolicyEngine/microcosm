@@ -1811,8 +1811,10 @@ credential-name environment values, and consumes the staged files.
 The runner owns `--base-h5`, `--donor-release-manifest`, `--source-manifest`,
 `--inputs-dir`, `--puma-ladder`, `--out-h5`, `--summary`, `--sipp-donor`,
 the household-location flags (`--location-rule`, `--location-seed`,
-`--location-clones`, `--block-ladder`) and `--allow-default-donor-column`.
-It never passes the last six, so a staging run keeps the `legacy` location
+`--location-clones`, `--block-ladder`), `--allow-default-donor-column` and
+the family flags `--acs-student-rule`, `--acs-own-children` and
+`--acs-family-links`. A plan cannot switch on these family rules.
+The runner never passes the last nine flags, so a staging run keeps the `legacy` location
 rule and the whole dense-donor coverage gate (an allowance is a reviewed local
 decision for one patched donor, microcosm#922). Plans may set
 only the builder's tuning flags: `--acs-share`, `--n-estimators`,

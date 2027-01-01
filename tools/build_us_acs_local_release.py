@@ -9088,7 +9088,7 @@ def do_calibrate(args) -> None:
     # pre-#1022 (income or SSI disability) staging run: the consumer export at
     # the end of this stage would refuse its summary.
     staging_summary = _stage_record(_staging_summary_path(args), "staging")
-    family_rules = _family_rules(staging_summary)
+    family_records = _family_records(staging_summary)
     _require_local_immigration(staging_summary)
     _require_local_work_disability(staging_summary)
     _require_local_income_transfer(staging_summary)
@@ -9199,6 +9199,7 @@ def do_calibrate(args) -> None:
             and previous.get("weights_sha256") == _weights_digest(warm)
         ):
             _require_stage_core(previous, str(summary_path), "--stage calibrate")
+            _require_same_family_records(family_records, previous)
             # The summary's evidence must be what this code computes from the
             # checkpoint and these weights. Otherwise the shortcut ships what
             # an older build wrote, such as county reliability grades that
@@ -9330,8 +9331,7 @@ def do_calibrate(args) -> None:
     summary = {
         **scale_report,
         "engine_versions": _stage_versions("calibrate"),
-        "acs_family_rules": family_rules,
-        "acs_family_links": _family_links(staging_summary),
+        **family_records,
         "run_identity_sha256": stamp,
         "solver_settings": settings,
         "weights_sha256": _weights_digest(result.weights),
@@ -13635,11 +13635,30 @@ def _require_summary_of_staging(staging_summary: dict, staging_sha256: str) -> N
 
 
 def _family_links(staging_summary: dict) -> dict:
-    """The staging record of the related subfamilies that became own tax units."""
-    return staging_summary.get("acs_family_links") or {
-        "enabled": False,
-        "status": "not recorded",
-    }
+    """Return counts of linked and skipped patterns before tax units are formed."""
+    if "acs_family_links" not in staging_summary:
+        return {"enabled": False, "status": "not recorded"}
+    record = staging_summary["acs_family_links"]
+    try:
+        if not isinstance(record["enabled"], bool):
+            raise ValueError
+        if record["enabled"]:
+            for field in ("patterns", "skipped", "people_by_relshipp"):
+                for counts in record[field].values():
+                    rows, weighted = counts["records"], counts["weighted"]
+                    if (
+                        type(rows) is not int
+                        or rows < 0
+                        or type(weighted) not in (int, float)
+                        or not math.isfinite(weighted)
+                        or weighted < 0
+                    ):
+                        raise ValueError
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as exc:
+        raise SystemExit(
+            "Incomplete acs_family_links receipt. Re-run staging."
+        ) from exc
+    return record
 
 
 def _family_rules(staging_summary: dict) -> dict:
@@ -13695,6 +13714,36 @@ def _family_rules(staging_summary: dict) -> dict:
             "Incomplete acs_family_rules receipt. Re-run staging."
         ) from exc
     return record
+
+
+def _family_records(staging_summary: dict) -> dict:
+    return {
+        "acs_family_rules": _family_rules(staging_summary),
+        "acs_family_links": _family_links(staging_summary),
+    }
+
+
+def _require_same_family_records(records: dict, calibration: dict) -> None:
+    legacy = records.keys().isdisjoint(calibration)
+    for name, record in records.items():
+        if legacy:
+            # Before receipts, calibration could only use the defaults.
+            if name == "acs_family_rules":
+                changed = (
+                    record["student_rule"] or record["own_children_from_relationship"]
+                )
+            else:
+                changed = record["enabled"]
+        else:
+            # JSON distinguishes switches from integer counts (True == 1 in Python).
+            changed = json.dumps(record, sort_keys=True) != json.dumps(
+                calibration.get(name), sort_keys=True
+            )
+        if changed:
+            raise SystemExit(
+                f"{name} differs between staging and calibration. "
+                "Re-run --stage calibrate without --resume."
+            )
 
 
 def _require_local_dependent_income(staging_summary: dict) -> dict:
@@ -14966,6 +15015,10 @@ def _require_uncapped_staging(staging_summary: dict) -> dict[str, object]:
     household_location = staging_household_location(staging_summary)
     if household_location is not None:
         projected["household_location"] = household_location
+    if "acs_family_rules" in staging_summary:
+        projected["acs_family_rules"] = _family_rules(staging_summary)
+    if "acs_family_links" in staging_summary:
+        projected["acs_family_links"] = _family_links(staging_summary)
     return projected
 
 
@@ -15184,6 +15237,7 @@ def do_package(
         )
     # Before any release directory exists: a refused smoke leaves nothing.
     staging_orchestration = _require_uncapped_staging(staging_summary)
+    _require_same_family_records(_family_records(staging_summary), diagnostics)
     _require_local_dependent_income(staging_summary)
     _require_staging_engine(staging_summary)
     soi_mode = _require_recorded_soi_mode(materialize_rss)
