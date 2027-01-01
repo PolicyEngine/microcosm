@@ -85,3 +85,41 @@ def test_failed_release_records_its_own_failure(release, monkeypatch):
 
     assert builder._ACTIVE_PROGRESS.staging_bundle.status == "failed"
     assert emitter.events[-1]["status"] == "failed"
+
+
+@pytest.mark.parametrize("early_exit", ["parser", "resource_plan"])
+def test_early_exit_leaves_interrupted_dry_run_alone(monkeypatch, tmp_path, early_exit):
+    builder = load_builder_module()
+    emitter = FakeTelemetryEmitter(TelemetryRun("dry", "US", "us_fiscal_refresh"))
+    report = tmp_path / "report.json"
+    argv = ["--ledger-facts", "facts.jsonl", "--out", str(tmp_path)]
+
+    def interrupt(*args, **kwargs):
+        # A normal dry-run report clears its own handle in _write. Interrupt
+        # before that point so the next invocation has to clear it itself.
+        assert builder._ACTIVE_DRY_RUN is not None
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        builder, "start_local_telemetry_emitter_service", lambda **run: emitter
+    )
+    monkeypatch.setattr(builder, "_git_dirty", lambda: False)
+    monkeypatch.setattr(builder, "_load_export_input_mass_reference", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        builder.main([*argv, "--dry-run-gates-report", str(report)])
+    assert emitter.events[-1]["status"] == "failed"
+    assert not report.exists()
+
+    def refuse(*args, **kwargs):
+        raise SystemExit("no resources for second build")
+
+    monkeypatch.setattr(builder, "_release_resource_plan", refuse)
+    with pytest.raises(SystemExit) as stopped:
+        builder.main(
+            [*argv, "--unknown-release-option"] if early_exit == "parser" else argv
+        )
+    assert stopped.value.code == (
+        2 if early_exit == "parser" else "no resources for second build"
+    )
+    assert not report.exists()
+    assert builder._ACTIVE_DRY_RUN is None
