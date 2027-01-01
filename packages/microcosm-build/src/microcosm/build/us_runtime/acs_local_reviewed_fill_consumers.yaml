@@ -1177,7 +1177,7 @@ entries:
       Bedrooms in the home. Staging maps ACS BDSP natively on housing units
       (microcosm#2052) and leaves group quarters blank; before microcosm#2052 no stage
       wrote the column and every household read the engine's 0. policyengine-us
-      2.180.7 reads it for HUD's payment standard (pha_payment_standard: a PHA's
+      2.247.2 reads it for HUD's payment standard (pha_payment_standard: a PHA's
       ZIP-level standard, the metro Small Area FMR, the Los Angeles County schedule or
       the county FMR, each by bedroom count) and utility allowance
       (hud_utility_allowance, encoded for Los Angeles County, the Texas TDHCA area and
@@ -1187,8 +1187,8 @@ entries:
       through the utility allowance) reach no program here: the liheap program's root
       is the spm_unit_energy_subsidy input.
     consumers: [aca_ptc, chip, ctc, eitc, general_assistance, head_start,
-      housing_assistance, lifeline, medicaid, school_meals, snap, ssi, state_benefits,
-      tanf, wic]
+      housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, ssi,
+      state_benefits, tanf, wic]
     notes:
       - programs: [housing_assistance]
         verdict: known_bias
@@ -1289,6 +1289,16 @@ entries:
           the Marketplace too (is_medicaid_ineligible_due_to_work_requirement in
           gov.aca.ineligible_coverage), so their credit is 0 either way. Kept known_bias
           because REVIEWED_FILL_COUPLINGS requires it wherever Medicaid is.
+      - programs: [msp, part_d_lis]
+        verdict: harmless
+        note: >-
+          Both serve only Medicare enrollees and read Medicaid enrollment. The fill
+          moves Medicaid only through the work requirement and the Indiana renter's
+          deduction (see the Medicaid note). The work requirement exempts a person
+          eligible for Medicare (is_medicare_eligible in
+          medicaid_work_requirement_eligible), and the deduction's effect is
+          negligible. Neither program's own income test reads housing assistance or
+          rent.
       - programs: [chip, ctc]
         verdict: harmless
         note: >-
