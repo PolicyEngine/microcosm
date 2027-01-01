@@ -121,6 +121,19 @@ def test_stored_types(tables, dtype, missing):
         pd.testing.assert_frame_equal(h, expected)
 
 
+@pytest.mark.parametrize("code", [84000, "84000"])
+def test_one_category(tables, code):
+    """pandas keeps a mapped column categorical only if its codes stay distinct."""
+    homes, people = tables
+    homes["place_fips"] = 84000
+    expected = city_inputs(homes, people)[0]
+    assert expected.in_yonkers.sum() == 2
+    homes["place_fips"] = pd.Categorical([code] * len(homes))
+    h, _, audit = city_inputs(homes, people)
+    assert not audit["unavailable"]
+    pd.testing.assert_frame_equal(h, expected)
+
+
 @pytest.mark.parametrize("code", ["084000", "84e3", "8400", "84000.0", " 84000"])
 def test_malformed_code(tables, code):
     homes, people = tables
