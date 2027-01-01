@@ -1,5 +1,7 @@
 """Sign selection on the national frame and the slim local calibration frame."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -81,3 +83,13 @@ def test_all_supported_parts_keep_exact_factors_and_amounts():
         np.testing.assert_array_equal(
             apply_scale(values, factors[name]), apply_scale(values, previous[name])
         )
+
+
+@pytest.mark.parametrize(
+    "guide", ["us-annual-static-aging", "us-local-annual-projection"]
+)
+def test_guides_identify_part_receipt_fields(guide):
+    text = (Path(__file__).resolve().parents[5] / "docs" / f"{guide}.md").read_text()
+    fields = ("part_to_whole", "part_factor_sources", "positive", "negative", "reason")
+    for field in fields:
+        assert f"`{field}`" in text
