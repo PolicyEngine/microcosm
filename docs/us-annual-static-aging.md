@@ -201,8 +201,8 @@ negative amounts in each part listed in `PART_TO_WHOLE`. For example, positive
 tips grow with positive wages if anyone with nonzero base weight has positive
 wages. Otherwise positive tips use their own series and weights. The same
 rule applies to negative amounts. A zero-weight row cannot supply a sign.
-Where the part takes the whole's factor, each person's share stays the same up
-to storage rounding.
+Where the part takes the whole's factor and has the same sign as the whole, each
+person's share stays the same up to storage rounding.
 The national share can shift with the weights.
 
 If the whole supplies a factor for any sign present in the part, different

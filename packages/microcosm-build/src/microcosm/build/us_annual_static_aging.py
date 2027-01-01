@@ -43,8 +43,9 @@ the year keeps is met to ``margin_tolerance`` or the year fails. It
 then scales each monetary column that follows an engine uprating series by
 one national factor per independent column, pooling the four Social Security
 payments on the national line. A listed part uses its whole's factor only
-for signs with weighted amounts in the whole. With the whole's factor each
-person's share stays the same up to storage rounding. Reweighting
+for signs with weighted amounts in the whole. With the whole's factor and
+the same sign in both, each person's share stays the same up to storage rounding.
+Reweighting
 can change the part's national share.
 
 * An independent column whose series is a national total gets ``growth * base weighted
