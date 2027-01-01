@@ -1,0 +1,763 @@
+"""Medical spending by payer for US person records, from the MEPS Household Component.
+
+The Medical Expenditure Panel Survey's household component (MEPS-HC) is the
+public survey that records what each payer paid for each person's care. This
+stage gives every person record of a US build one donor from the 2024
+full-year file (HC-256) and copies the donor's six payer amounts.
+
+**Auxiliary, not engine input.** PolicyEngine-US reads none of these amounts.
+It prices Medicaid by formula from state and eligibility-group averages, and
+its out-of-pocket input comes from the CPS ASEC itself. The stage therefore
+returns a separate table keyed by ``person_id`` and never touches a build's
+columns. ``docs/us-meps-medical-spending.md`` names the consumer, or the lack
+of one, for each output.
+
+**Whole donors.** A person takes all six amounts from one MEPS respondent, so
+the payers sum to the total and keep their joint distribution. Amounts stay at
+MEPS level: MEPS undercounts the national accounts, and
+:func:`payer_age_table` with the pinned anchors measures by how much.
+
+**Predictors.** Coverage during the calendar year, age, disability, SSI
+receipt and fair or poor health are measured in both surveys. Recipients read
+them from the pinned Census ASEC person files by exact ``PERIDNUM``, because a
+build carries calendar-year coverage for some pooled years only.
+
+**Draw.** A recipient draws from the MEPS respondents in its cell with
+probability proportional to the MEPS weight. Cells with fewer than
+:data:`MINIMUM_DONORS` respondents pool with each other, not with the full
+cells beside them, one rung of :data:`CELL_LADDER` at a time. Small cells are
+mostly sick people, and pooling them with everyone who shares their coverage
+and age would dilute their spending. Coverage never gives way. The draw is
+keyed on the person's ``(source_year, PERIDNUM)``, so support clones of one
+respondent agree and row order does not matter.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import urllib.request
+import zipfile
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.us_runtime.spm_role_source import (
+    ASEC_SPM_ROLE_SOURCES,
+    AsecSpmRoleSource,
+    read_pinned_asec_person_columns,
+)
+
+__all__ = [
+    "AGE_GROUPS",
+    "ASEC_PREDICTOR_COLUMNS",
+    "CELL_LADDER",
+    "MEPS_HC_2024",
+    "MINIMUM_DONORS",
+    "PAYER_COLUMNS",
+    "PREDICTORS",
+    "SPENDING_COLUMNS",
+    "TOTAL_COLUMN",
+    "DonorCells",
+    "MepsPublicFile",
+    "asec_medical_spending_predictors",
+    "donor_cells",
+    "expected_medical_spending",
+    "fetch_meps_public_file",
+    "impute_meps_medical_spending",
+    "load_medical_spending_anchors",
+    "load_meps_medical_spending_donors",
+    "medicaid_eligibility_group",
+    "meps_medical_spending_donors",
+    "national_accounts_by_age",
+    "national_accounts_in_meps_scope",
+    "payer_age_table",
+    "person_medical_spending_predictors",
+]
+
+
+@dataclass(frozen=True)
+class MepsPublicFile:
+    """Pinned identity of one MEPS public-use Stata file."""
+
+    name: str
+    year: int
+    url: str
+    zip_sha256: str
+    member: str
+    member_sha256: str
+    rows: int
+
+
+MEPS_HC_2024 = MepsPublicFile(
+    name="HC-256",
+    year=2024,
+    url="https://meps.ahrq.gov/mepsweb/data_files/pufs/h256/h256dta.zip",
+    zip_sha256="81a14caebc57fe3eb71b0e47bea7c113091d756e09c4c1b95c74e309da78aca5",
+    member="h256.dta",
+    member_sha256="b87ef02472bc9118d8efd6b59adfb51f73496ca0b475d8cf224203d48966d151",
+    rows=19_140,
+)
+
+TOTAL_COLUMN = "meps_medical_spending"
+#: Output column -> the HC-256 source-of-payment totals it sums. MEPS counts
+#: CHIP as Medicaid. "Other" is TRICARE, VA, other federal, state and local,
+#: workers' compensation and other sources.
+PAYER_COLUMNS: dict[str, tuple[str, ...]] = {
+    "meps_out_of_pocket_medical_spending": ("TOTSLF24",),
+    "meps_private_paid_medical_spending": ("TOTPRV24",),
+    "meps_medicare_paid_medical_spending": ("TOTMCR24",),
+    "meps_medicaid_paid_medical_spending": ("TOTMCD24",),
+    "meps_other_paid_medical_spending": (
+        "TOTTRI24",
+        "TOTVA24",
+        "TOTOFD24",
+        "TOTSTL24",
+        "TOTWCP24",
+        "TOTOSR24",
+    ),
+}
+SPENDING_COLUMNS: tuple[str, ...] = (*PAYER_COLUMNS, TOTAL_COLUMN)
+
+#: What a donor and a recipient are matched on. ``coverage`` is a bit sum:
+#: 1 private (employer or direct purchase), 2 Medicare, 4 Medicaid or CHIP;
+#: 8 is TRICARE, CHAMPVA or VA care with none of the three; 0 is none. Under 19,
+#: Medicare is too rare to define a class: it counts only when it is the sole
+#: coverage, and then as Medicaid.
+PREDICTORS: tuple[str, ...] = (
+    "coverage",
+    "age_band",
+    "age_third",
+    "disabled",
+    "ssi",
+    "poor_health",
+)
+CELL_LADDER: tuple[tuple[str, ...], ...] = (
+    ("coverage", "age_band", "disabled", "ssi", "poor_health"),
+    ("coverage", "age_third", "disabled", "ssi", "poor_health"),
+    ("coverage", "age_third", "poor_health"),
+    ("coverage", "age_third"),
+    ("coverage",),
+)
+MINIMUM_DONORS = 20
+_AGE_BAND_STARTS = (1, 6, 13, 19, 26, 35, 45, 55, 65, 75, 85)
+_AGE_THIRD_STARTS = (19, 65)
+#: Both surveys ask about difficulties and SSI from this age.
+_ADULT_ITEM_AGE = 15
+_ADULT_COVERAGE_AGE = 19
+#: HC-256 rounds each of its ten payer amounts and the total to whole dollars.
+_ROUNDING_TOLERANCE = 5.5
+_DRAW_SALT = "us_meps_medical_spending"
+
+_MEPS_DIFFICULTIES = (
+    "DFHEAR42",
+    "DFSEE42",
+    "DFCOG42",
+    "DFWLKC42",
+    "DFDRSB42",
+    "DFERND42",
+)
+#: Self-rated health, latest round first.
+_MEPS_HEALTH = ("RTHLTH53", "RTHLTH42", "RTHLTH31")
+_MEPS_COVERAGE = ("PRVEV24", "MCREV24", "MCDEV24", "TRIEV24", "VAEV24")
+_MEPS_COLUMNS: tuple[str, ...] = (
+    "DUPERSID",
+    "PERWT24F",
+    "VARSTR",
+    "VARPSU",
+    "AGELAST",
+    "SEX",
+    "SSIP24X",
+    "TOTEXP24",
+    *_MEPS_COVERAGE,
+    *_MEPS_DIFFICULTIES,
+    *_MEPS_HEALTH,
+    *(source for sources in PAYER_COLUMNS.values() for source in sources),
+)
+
+#: Calendar-year coverage item -> the at-interview item that stands in for a
+#: person born after the calendar year, whom the ASEC codes 0.
+_ASEC_COVERAGE: dict[str, str] = {
+    "GRP": "NOW_GRP",
+    "DIR": "NOW_DIR",
+    "MCARE": "NOW_MCARE",
+    "CAID": "NOW_CAID",
+    "PCHIP": "NOW_PCHIP",
+    "MIL": "NOW_MIL",
+    "CHAMPVA": "NOW_CHAMPVA",
+    "VACARE": "NOW_VACARE",
+}
+_ASEC_DIFFICULTIES = (
+    "PEDISDRS",
+    "PEDISEAR",
+    "PEDISEYE",
+    "PEDISOUT",
+    "PEDISPHY",
+    "PEDISREM",
+)
+#: ASEC identity column -> the build's column that must equal it.
+_ASEC_IDENTITY: dict[str, str] = {
+    "PH_SEQ": "source_household_id",
+    "P_SEQ": "P_SEQ",
+    "A_LINENO": "A_LINENO",
+    "A_AGE": "A_AGE",
+}
+ASEC_PREDICTOR_COLUMNS: tuple[str, ...] = (
+    "PERIDNUM",
+    *_ASEC_IDENTITY,
+    "HEA",
+    "SSI_YN",
+    *_ASEC_COVERAGE,
+    *_ASEC_COVERAGE.values(),
+    *_ASEC_DIFFICULTIES,
+)
+
+#: National Health Expenditure age groups, as (label, first age).
+AGE_GROUPS: tuple[tuple[str, int], ...] = (
+    ("0-18", 0),
+    ("19-44", 19),
+    ("45-64", 45),
+    ("65-84", 65),
+    ("85+", 85),
+)
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
+def _require_columns(frame: pd.DataFrame, columns: Sequence[str], label: str) -> None:
+    missing = sorted(set(columns) - set(frame.columns))
+    _require(not missing, f"{label} is missing columns {missing}.")
+
+
+def _require_codes(values: pd.Series, codes: Sequence[int], label: str) -> None:
+    bad = sorted(set(values[~values.isin(codes)].tolist()), key=str)[:5]
+    _require(not bad, f"{label} has codes outside {tuple(codes)}: {bad}.")
+
+
+def _sha256(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+# --- Donors -----------------------------------------------------------------
+
+
+def fetch_meps_public_file(
+    public_file: MepsPublicFile = MEPS_HC_2024,
+    *,
+    source: str | Path | None = None,
+    cache_dir: str | Path | None = None,
+) -> Path:
+    """Return the verified Stata member, reading ``source`` or downloading the zip.
+
+    The zip and its member must both match their pinned SHA-256. A cached
+    member that matches is reused without a network call.
+    """
+
+    root = (
+        Path(cache_dir).expanduser()
+        if cache_dir is not None
+        else Path.home() / ".cache" / "microcosm" / "meps"
+    )
+    target = root / public_file.member
+    if target.is_file() and _sha256(target.read_bytes()) == public_file.member_sha256:
+        return target
+    if source is not None:
+        payload = Path(source).expanduser().read_bytes()
+    else:
+        request = urllib.request.Request(
+            public_file.url, headers={"User-Agent": "Mozilla/5.0 (compatible)"}
+        )
+        with urllib.request.urlopen(request, timeout=300) as response:  # noqa: S310
+            payload = response.read()
+    _require(
+        _sha256(payload) == public_file.zip_sha256,
+        f"MEPS {public_file.name} archive SHA-256 mismatch.",
+    )
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        member = archive.read(public_file.member)
+    _require(
+        _sha256(member) == public_file.member_sha256,
+        f"MEPS {public_file.name} member SHA-256 mismatch.",
+    )
+    root.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(member)
+    return target
+
+
+def load_meps_medical_spending_donors(
+    path: str | Path, public_file: MepsPublicFile = MEPS_HC_2024
+) -> pd.DataFrame:
+    """Read the pinned Stata member and build the donor table."""
+
+    payload = Path(path).read_bytes()
+    _require(
+        _sha256(payload) == public_file.member_sha256,
+        f"MEPS {public_file.name} member SHA-256 mismatch.",
+    )
+    raw = pd.read_stata(
+        io.BytesIO(payload), columns=list(_MEPS_COLUMNS), convert_categoricals=False
+    )
+    _require(
+        len(raw) == public_file.rows,
+        f"MEPS {public_file.name} has {len(raw)} rows, expected {public_file.rows}.",
+    )
+    return meps_medical_spending_donors(raw)
+
+
+def meps_medical_spending_donors(raw: pd.DataFrame) -> pd.DataFrame:
+    """Turn HC-256 person rows into donors: weight, predictors and payer amounts.
+
+    Respondents with no 2024 person weight are out of the survey's population
+    and are dropped.
+    """
+
+    _require_columns(raw, _MEPS_COLUMNS, "MEPS person file")
+    raw = raw.loc[raw.PERWT24F.gt(0)].reset_index(drop=True)
+    _require(len(raw) > 0, "MEPS person file has no positive-weight respondent.")
+    for column in _MEPS_COVERAGE:
+        _require_codes(raw[column], (1, 2), f"MEPS {column}")
+    _require(bool(raw.AGELAST.ge(0).all()), "MEPS AGELAST must be nonnegative.")
+
+    health = pd.Series(-1.0, index=raw.index)
+    for column in _MEPS_HEALTH:
+        health = health.where(health.gt(0), raw[column])
+    donors = pd.DataFrame(
+        {
+            "meps_person_id": raw.DUPERSID.astype(str),
+            "weight": raw.PERWT24F.astype(float),
+            "psu": (raw.VARSTR.astype(int) * 10 + raw.VARPSU.astype(int)),
+            "sex": raw.SEX.astype(int),
+            "age": raw.AGELAST.astype(int),
+        }
+    )
+    _require(donors.meps_person_id.is_unique, "MEPS DUPERSID must be unique.")
+    donors = donors.join(
+        _predictors(
+            age=donors.age,
+            private=raw.PRVEV24.eq(1),
+            medicare=raw.MCREV24.eq(1),
+            medicaid=raw.MCDEV24.eq(1),
+            military=raw.TRIEV24.eq(1) | raw.VAEV24.eq(1),
+            difficulty=raw[list(_MEPS_DIFFICULTIES)].eq(1).any(axis=1),
+            ssi=raw.SSIP24X.gt(0),
+            poor_health=health.ge(4),
+        )
+    )
+    for column, sources in PAYER_COLUMNS.items():
+        donors[column] = raw[list(sources)].sum(axis=1).astype(float)
+    donors[TOTAL_COLUMN] = donors[list(PAYER_COLUMNS)].sum(axis=1)
+    rounding = (donors[TOTAL_COLUMN] - raw.TOTEXP24).abs()
+    _require(
+        bool(rounding.le(_ROUNDING_TOLERANCE).all()),
+        "MEPS payers do not sum to TOTEXP24.",
+    )
+    _check_spending(donors, "MEPS person file")
+    return donors
+
+
+def _check_spending(frame: pd.DataFrame, label: str) -> None:
+    amounts = frame[list(SPENDING_COLUMNS)].to_numpy(float)
+    _require(
+        bool(np.isfinite(amounts).all() and (amounts >= 0).all()),
+        f"{label} spending must be finite and nonnegative.",
+    )
+    gap = np.abs(amounts[:, :-1].sum(axis=1) - amounts[:, -1])
+    _require(bool((gap < 0.5).all()), f"{label} payers do not sum to total spending.")
+
+
+def _predictors(
+    *,
+    age: pd.Series,
+    private: pd.Series,
+    medicare: pd.Series,
+    medicaid: pd.Series,
+    military: pd.Series,
+    difficulty: pd.Series,
+    ssi: pd.Series,
+    poor_health: pd.Series,
+) -> pd.DataFrame:
+    """The one construction both surveys go through."""
+
+    child = age.lt(_ADULT_COVERAGE_AGE)
+    medicaid = medicaid | (child & medicare & ~private)
+    coverage = private * 1 + (medicare & ~child) * 2 + medicaid * 4
+    asked = age.ge(_ADULT_ITEM_AGE)
+    return pd.DataFrame(
+        {
+            "coverage": coverage.mask(coverage.eq(0) & military, 8).astype(int),
+            "age_band": np.digitize(age, _AGE_BAND_STARTS),
+            "age_third": np.digitize(age, _AGE_THIRD_STARTS),
+            "disabled": (difficulty & asked).astype(int),
+            "ssi": (ssi & asked).astype(int),
+            "poor_health": poor_health.astype(int),
+        },
+        index=age.index,
+    )
+
+
+# --- Recipients -------------------------------------------------------------
+
+
+def asec_medical_spending_predictors(raw: pd.DataFrame) -> pd.DataFrame:
+    """Build the recipient predictors from Census ASEC person columns."""
+
+    _require_columns(raw, ASEC_PREDICTOR_COLUMNS, "ASEC person file")
+    held = {}
+    for column, at_interview in _ASEC_COVERAGE.items():
+        _require_codes(raw[column], (0, 1, 2), f"ASEC {column}")
+        newborn = raw[column].eq(0)
+        _require_codes(raw.loc[newborn, at_interview], (1, 2), f"ASEC {at_interview}")
+        held[column] = raw[column].mask(newborn, raw[at_interview]).eq(1)
+    _require_codes(raw.HEA, (1, 2, 3, 4, 5), "ASEC HEA")
+    _require_codes(raw.SSI_YN, (0, 1, 2), "ASEC SSI_YN")
+    for column in _ASEC_DIFFICULTIES:
+        _require_codes(raw[column], (-1, 1, 2), f"ASEC {column}")
+    return _predictors(
+        age=raw.A_AGE,
+        private=held["GRP"] | held["DIR"],
+        medicare=held["MCARE"],
+        medicaid=held["CAID"] | held["PCHIP"],
+        military=held["MIL"] | held["CHAMPVA"] | held["VACARE"],
+        difficulty=raw[list(_ASEC_DIFFICULTIES)].eq(1).any(axis=1),
+        ssi=raw.SSI_YN.eq(1),
+        poor_health=raw.HEA.ge(4),
+    )
+
+
+def person_medical_spending_predictors(
+    persons: pd.DataFrame,
+    asec_sources: Mapping[int, str | Path],
+    *,
+    pins: Mapping[int, AsecSpmRoleSource] = ASEC_SPM_ROLE_SOURCES,
+) -> pd.DataFrame:
+    """Read each person's predictors from the pinned ASEC file of its source year.
+
+    The join is exact on ``(source_year, PERIDNUM)`` and refuses a person the
+    Census file does not hold, or whose household, person, line number or age
+    there differs. The result keeps the index of ``persons``.
+    """
+
+    _require_columns(
+        persons,
+        ("source_year", "PERIDNUM", *_ASEC_IDENTITY.values()),
+        "Person table",
+    )
+    years = sorted(persons.source_year.unique().tolist())
+    _require(
+        set(years) <= set(asec_sources) & set(pins),
+        f"Person table pools income years {years}; give a pinned ASEC file for each.",
+    )
+    parts = []
+    for year in years:
+        label = f"ASEC income year {year}"
+        raw, _form = read_pinned_asec_person_columns(
+            Path(asec_sources[year]), pins[year], label, ASEC_PREDICTOR_COLUMNS
+        )
+        raw = raw.assign(PERIDNUM=raw.PERIDNUM.astype(str)).set_index("PERIDNUM")
+        _require(raw.index.is_unique, f"{label} has duplicate PERIDNUM.")
+        group = persons.loc[persons.source_year.eq(year)]
+        keys = group.PERIDNUM.astype(str)
+        unmatched = int((~keys.isin(raw.index)).sum())
+        _require(unmatched == 0, f"{label} lacks {unmatched} of the build's persons.")
+        source = raw.loc[keys]
+        for column, built in _ASEC_IDENTITY.items():
+            same = source[column].to_numpy(float) == group[built].to_numpy(float)
+            _require(bool(same.all()), f"{label} {column} differs from {built}.")
+        predictors = asec_medical_spending_predictors(source.reset_index())
+        parts.append(predictors.set_axis(group.index))
+    return pd.concat(parts).loc[persons.index]
+
+
+# --- Draw -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DonorCells:
+    """The recipients one rung serves, and their donors grouped by cell.
+
+    Cell ``c`` owns ``donors[start[c]:stop[c]]``, positions in the donor table;
+    ``cell`` gives each recipient's ``c``. ``pooled`` is false on the second
+    pass, which draws on full cells.
+    """
+
+    rung: int
+    pooled: bool
+    recipients: np.ndarray
+    cell: np.ndarray
+    donors: np.ndarray
+    start: np.ndarray
+    stop: np.ndarray
+
+
+def donor_cells(
+    recipients: pd.DataFrame,
+    donors: pd.DataFrame,
+    *,
+    ladder: Sequence[Sequence[str]] = CELL_LADDER,
+    minimum: int = MINIMUM_DONORS,
+) -> Iterator[DonorCells]:
+    """Yield the rungs that serve at least one recipient. Each is served once.
+
+    The first pass splits the donors: a donor leaves with the first cell, from
+    the finest rung to the last but one, that holds ``minimum`` of the donors
+    still left. A
+    recipient left over, because no donor shares its finer cells or too few
+    remain, takes the finest full cell with ``minimum`` donors on the second
+    pass. The last rung there takes any cell with a donor, and a recipient
+    whose coverage no donor has is refused.
+    """
+
+    by_id = np.argsort(donors.meps_person_id.to_numpy(str), kind="stable")
+    donors_left, left = by_id, np.arange(len(recipients))
+    for pooled in (True, False):
+        # Pooling on coverage alone would mix children with adults.
+        for rung, columns in enumerate(ladder[:-1] if pooled else ladder):
+            if not len(left):
+                return
+            pool = donors_left if pooled else by_id
+            keys = pd.concat(
+                [donors[list(columns)].iloc[pool], recipients[list(columns)].iloc[left]]
+            )
+            codes = keys.groupby(list(columns), sort=True).ngroup().to_numpy()
+            of_donor, of_recipient = codes[: len(pool)], codes[len(pool) :]
+            counts = np.bincount(of_donor, minlength=codes.max() + 1)
+            any_donor = not pooled and rung == len(ladder) - 1
+            enough = counts >= (1 if any_donor else minimum)
+            served = enough[of_recipient]
+            if served.any():
+                stop = np.cumsum(counts)
+                yield DonorCells(
+                    rung=rung,
+                    pooled=pooled,
+                    recipients=left[served],
+                    cell=of_recipient[served],
+                    donors=pool[np.argsort(of_donor, kind="stable")],
+                    start=stop - counts,
+                    stop=stop,
+                )
+            left = left[~served]
+            if pooled:
+                donors_left = pool[~enough[of_donor]]
+    _require(not len(left), f"{len(left)} persons hold coverage no MEPS donor has.")
+
+
+def _check_matchable(recipients: pd.DataFrame, donors: pd.DataFrame) -> None:
+    _require_columns(recipients, PREDICTORS, "Recipient table")
+    _require_columns(
+        donors,
+        ("meps_person_id", "weight", *PREDICTORS, *SPENDING_COLUMNS),
+        "Donor table",
+    )
+    weight = donors.weight.to_numpy(float)
+    _require(
+        bool(np.isfinite(weight).all() and (weight > 0).all()),
+        "Donor weights must be positive.",
+    )
+    _require(donors.meps_person_id.is_unique, "Donor ids must be unique.")
+    _require(
+        not recipients[list(PREDICTORS)].isna().to_numpy().any(),
+        "Recipient predictors must not be missing.",
+    )
+
+
+def expected_medical_spending(
+    recipients: pd.DataFrame,
+    donors: pd.DataFrame,
+    *,
+    ladder: Sequence[Sequence[str]] = CELL_LADDER,
+    minimum: int = MINIMUM_DONORS,
+) -> pd.DataFrame:
+    """Mean spending over each recipient's possible donors: the draw's expectation."""
+
+    _check_matchable(recipients, donors)
+    weight = donors.weight.to_numpy(float)
+    amounts = donors[list(SPENDING_COLUMNS)].to_numpy(float)
+    out = np.empty((len(recipients), amounts.shape[1]))
+    for cells in donor_cells(recipients, donors, ladder=ladder, minimum=minimum):
+        running = np.concatenate(
+            [
+                np.zeros((1, amounts.shape[1] + 1)),
+                np.cumsum(
+                    np.c_[amounts * weight[:, None], weight][cells.donors], axis=0
+                ),
+            ]
+        )
+        sums = (running[cells.stop] - running[cells.start])[cells.cell]
+        out[cells.recipients] = sums[:, :-1] / sums[:, -1:]
+    return pd.DataFrame(out, index=recipients.index, columns=list(SPENDING_COLUMNS))
+
+
+def impute_meps_medical_spending(
+    recipients: pd.DataFrame,
+    donors: pd.DataFrame,
+    identities: Sequence[str] | pd.Series,
+    *,
+    seed: int = 0,
+) -> pd.DataFrame:
+    """Draw one MEPS donor per recipient and return the donor's payer amounts.
+
+    ``identities`` keys the draw: recipients with equal identity and equal
+    predictors draw the same donor. The result keeps the recipients' index and
+    adds ``meps_person_id``, from which any other HC-256 item of the donor can
+    be joined, and ``meps_match_rung``, the rung of :data:`CELL_LADDER` used
+    (plus the ladder's length on the second pass).
+    """
+
+    _check_matchable(recipients, donors)
+    _require(len(identities) == len(recipients), "Give one identity per recipient.")
+    uniform = stable_identity_uniforms(list(identities), seed=seed, salt=_DRAW_SALT)
+    weight = donors.weight.to_numpy(float)
+    chosen = np.empty(len(recipients), dtype=np.int64)
+    rung = np.empty(len(recipients), dtype=np.int8)
+    for cells in donor_cells(recipients, donors):
+        running = np.concatenate([[0.0], np.cumsum(weight[cells.donors])])
+        start, stop = cells.start[cells.cell], cells.stop[cells.cell]
+        span = running[stop] - running[start]
+        target = running[start] + uniform[cells.recipients] * span
+        position = np.searchsorted(running, target, side="right") - 1
+        # Rounding at a cell's edge must not reach the neighbouring cell.
+        chosen[cells.recipients] = cells.donors[np.clip(position, start, stop - 1)]
+        rung[cells.recipients] = cells.rung + (0 if cells.pooled else len(CELL_LADDER))
+    out = donors[[*SPENDING_COLUMNS, "meps_person_id"]].iloc[chosen]
+    out = out.set_axis(recipients.index).assign(meps_match_rung=rung)
+    _check_spending(out, "Imputed")
+    _require(
+        bool((donors.coverage.to_numpy()[chosen] == recipients.coverage).all()),
+        "A donor's coverage differs from its recipient's.",
+    )
+    return out
+
+
+# --- Comparison with published totals ---------------------------------------
+
+
+def load_medical_spending_anchors() -> dict[str, Any]:
+    """Load the published totals, each with its source, date and SHA-256."""
+
+    text = (
+        resources.files("microcosm.build.us_runtime.data")
+        .joinpath("meps_medical_spending_anchors.json")
+        .read_text(encoding="utf-8")
+    )
+    return json.loads(text)
+
+
+def payer_age_table(
+    spending: pd.DataFrame, weight: pd.Series, age: pd.Series
+) -> pd.DataFrame:
+    """Weighted spending in $ billions, payers by national-accounts age group."""
+
+    labels = [label for label, _start in AGE_GROUPS]
+    group = np.digitize(age, [start for _label, start in AGE_GROUPS[1:]])
+    dollars = spending[list(SPENDING_COLUMNS)].mul(weight, axis=0)
+    table = dollars.groupby(group).sum().reindex(range(len(labels)), fill_value=0.0)
+    table = table.set_axis(labels).T / 1e9
+    return table.assign(all=table.sum(axis=1))
+
+
+def _accounts_by_output(amounts: Mapping[str, float]) -> pd.Series:
+    """Add up accounts payers to the outputs' payer definitions, with a total."""
+
+    series = pd.Series(
+        {
+            "meps_out_of_pocket_medical_spending": amounts["out_of_pocket"],
+            "meps_private_paid_medical_spending": amounts["private"],
+            "meps_medicare_paid_medical_spending": amounts["medicare"],
+            "meps_medicaid_paid_medical_spending": amounts["medicaid_and_chip"],
+            "meps_other_paid_medical_spending": amounts["other"],
+        }
+    )
+    series[TOTAL_COLUMN] = series.sum()
+    return series
+
+
+def national_accounts_in_meps_scope(
+    anchors: Mapping[str, Any] | None = None,
+) -> pd.DataFrame:
+    """2024 personal health care in $ billions, as published and in MEPS scope.
+
+    AHRQ's reconciliation took institutional and other out-of-scope care out of
+    the 2012 accounts. ``in_meps_scope`` applies its 2012 share by payer to
+    2024, which assumes the share has not moved since.
+    """
+
+    anchors = load_medical_spending_anchors() if anchors is None else anchors
+    accounts = _accounts_by_output(anchors["national_accounts_2024"]["billions"])
+    scope = anchors["ahrq_reconciliation_2012"]
+    share = _accounts_by_output(scope["adjusted_billions"]) / _accounts_by_output(
+        scope["unadjusted_billions"]
+    )
+    in_scope = accounts * share
+    in_scope[TOTAL_COLUMN] = in_scope.drop(TOTAL_COLUMN).sum()
+    return pd.DataFrame({"as_published": accounts, "in_meps_scope": in_scope})
+
+
+def national_accounts_by_age(
+    anchors: Mapping[str, Any] | None = None,
+) -> pd.DataFrame:
+    """2024 personal health care in $ billions by payer and age group.
+
+    CMS last published spending by age for 2020, so each 2024 payer total is
+    spread by its 2020 age shares. That file counts CHIP under other payers;
+    here CHIP moves to Medicaid, all of it in the 0-18 group.
+    """
+
+    anchors = load_medical_spending_anchors() if anchors is None else anchors
+    accounts = anchors["national_accounts_2024"]["billions"]
+    chip = accounts["chip"]
+    ages = {
+        payer: np.asarray(values, float)
+        for payer, values in anchors["national_accounts_by_age_2020"][
+            "millions"
+        ].items()
+    }
+    levels = {
+        "out_of_pocket": accounts["out_of_pocket"],
+        "private": accounts["private"],
+        "medicare": accounts["medicare"],
+        "medicaid_and_chip": accounts["medicaid_and_chip"] - chip,
+        "other": accounts["other"] + chip,
+    }
+    spread = {
+        payer: levels[payer] * ages[payer] / ages[payer].sum() for payer in levels
+    }
+    spread["medicaid_and_chip"][0] += chip
+    spread["other"][0] -= chip
+    table = pd.DataFrame(
+        {
+            label: _accounts_by_output(
+                {payer: values[column] for payer, values in spread.items()}
+            )
+            for column, (label, _start) in enumerate(AGE_GROUPS)
+        }
+    )
+    return table.assign(all=table.sum(axis=1))
+
+
+def medicaid_eligibility_group(predictors: pd.DataFrame, age: pd.Series) -> pd.Series:
+    """Approximate MACPAC's eligibility groups from what both surveys measure.
+
+    Neither survey records the eligibility pathway. Aged is 65 and over;
+    disabled is under 65 with SSI or a reported difficulty; child is under 19.
+    """
+
+    group = np.select(
+        [
+            age.ge(65),
+            predictors.ssi.eq(1) | predictors.disabled.eq(1),
+            age.lt(19),
+        ],
+        ["aged", "disabled", "child"],
+        default="adult",
+    )
+    return pd.Series(group, index=predictors.index)

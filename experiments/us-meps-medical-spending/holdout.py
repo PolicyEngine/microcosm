@@ -1,0 +1,287 @@
+"""Hold MEPS sampling units out of the donor pool and predict their spending.
+
+Each of five folds holds out a fifth of HC-256's primary sampling units (PSUs).
+The stage's cells, built on the other four fifths, predict the held-out
+respondents, whose own spending is known. Two measures, per method:
+
+- ``mean``: predicted over actual weighted spending (1 is unbiased);
+- ``crps``: the continuous ranked probability score of the donor distribution,
+  a proper score, as a ratio to cells of coverage, age band and sex alone
+  (below 1 is better).
+
+Standard errors resample PSUs. Run from the repository root:
+
+    uv run python experiments/us-meps-medical-spending/holdout.py --out DIR
+    uv run python experiments/us-meps-medical-spending/holdout.py --forest --out DIR
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy.stats import norm
+
+from microcosm.build.us_runtime.meps_medical_spending import (
+    CELL_LADDER,
+    MEPS_HC_2024,
+    MINIMUM_DONORS,
+    PREDICTORS,
+    SPENDING_COLUMNS,
+    TOTAL_COLUMN,
+    donor_cells,
+    fetch_meps_public_file,
+    load_meps_medical_spending_donors,
+)
+
+FOLDS = 5
+REPLICATES = 400
+MEDICAID = "meps_medicaid_paid_medical_spending"
+REFERENCE = "coverage, age band, sex"
+LADDERS: dict[str, tuple[tuple[str, ...], ...]] = {
+    REFERENCE: (
+        ("coverage", "age_band", "sex"),
+        ("coverage", "age_third"),
+        ("coverage",),
+    ),
+    "+ disability, SSI": (
+        ("coverage", "age_band", "disabled", "ssi"),
+        ("coverage", "age_third", "disabled", "ssi"),
+        ("coverage", "age_third"),
+        ("coverage",),
+    ),
+    "+ disability, SSI, health (stage)": CELL_LADDER,
+    "stage, age kept one rung longer": (
+        CELL_LADDER[0],
+        ("coverage", "age_band", "poor_health"),
+        ("coverage", "age_band"),
+        *CELL_LADDER[1:],
+    ),
+}
+#: Agreement assumed between CPS and MEPS reports of out-of-pocket spending.
+OUT_OF_POCKET_AGREEMENT = (1.0, 0.7, 0.4)
+
+
+def crps(values: np.ndarray, weights: np.ndarray, actual: np.ndarray) -> np.ndarray:
+    """Score one weighted donor distribution against each actual value."""
+
+    order = np.argsort(values, kind="stable")
+    x, p = values[order], weights[order] / weights.sum()
+    below = np.cumsum(p)
+    first_moment = np.cumsum(p * x)
+    position = np.searchsorted(x, actual, side="right")
+    mass = np.r_[0.0, below][position]
+    moment = np.r_[0.0, first_moment][position]
+    distance = actual * (2 * mass - 1) + first_moment[-1] - 2 * moment
+    spread = (np.diff(x) * below[:-1] * (1 - below[:-1])).sum()
+    return distance - spread
+
+
+def predict_cells(
+    recipients: pd.DataFrame, donors: pd.DataFrame, ladder: tuple[tuple[str, ...], ...]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return each recipient's predicted mean and CRPS, by spending column."""
+
+    amounts = donors[list(SPENDING_COLUMNS)].to_numpy(float)
+    actual = recipients[list(SPENDING_COLUMNS)].to_numpy(float)
+    weight = donors.weight.to_numpy(float)
+    mean, score = np.empty_like(actual), np.empty_like(actual)
+    for cells in donor_cells(recipients, donors, ladder=ladder):
+        for cell in np.unique(cells.cell):
+            rows = cells.recipients[cells.cell == cell]
+            pool = cells.donors[cells.start[cell] : cells.stop[cell]]
+            mean[rows] = np.average(amounts[pool], axis=0, weights=weight[pool])
+            for j in range(amounts.shape[1]):
+                score[rows, j] = crps(amounts[pool, j], weight[pool], actual[rows, j])
+    return mean, score
+
+
+def predict_forest(
+    recipients: pd.DataFrame, donors: pd.DataFrame
+) -> tuple[np.ndarray, np.ndarray]:
+    """Predict with the repository's forest neighbourhoods, within coverage."""
+
+    from microcosm.fit.donors import forest_neighbourhoods
+
+    features = ["age", "sex", "disabled", "ssi", "poor_health"]
+    amounts = donors[list(SPENDING_COLUMNS)].to_numpy(float)
+    actual = recipients[list(SPENDING_COLUMNS)].to_numpy(float)
+    mean, score = np.empty_like(actual), np.empty_like(actual)
+    for coverage in np.unique(recipients.coverage):
+        pool = np.flatnonzero(donors.coverage == coverage)
+        rows = np.flatnonzero(recipients.coverage == coverage)
+        neighbours = forest_neighbourhoods(
+            donors[features].to_numpy(float)[pool],
+            np.log1p(amounts[pool]),
+            recipients[features].to_numpy(float)[rows],
+            donor_weights=donors.weight.to_numpy(float)[pool],
+            n_estimators=100,
+            seed=0,
+        ).tocsr()
+        for k, row in enumerate(rows):
+            near = slice(neighbours.indptr[k], neighbours.indptr[k + 1])
+            value = amounts[pool[neighbours.indices[near]]]
+            share = neighbours.data[near]
+            mean[row] = np.average(value, axis=0, weights=share)
+            for j in range(amounts.shape[1]):
+                score[row, j] = crps(value[:, j], share, actual[row, j : j + 1])[0]
+    return mean, score
+
+
+def out_of_pocket_thirds(donors: pd.DataFrame) -> dict[float, np.ndarray]:
+    """Rank out-of-pocket spending within coverage and age, then add noise.
+
+    A rank correlation of 1 treats the CPS report as the MEPS amount itself.
+    """
+
+    rng = np.random.default_rng(0)
+    groups = donors.groupby(["coverage", "age_third"]).ngroup()
+    amount = donors["meps_out_of_pocket_medical_spending"]
+
+    def rank(values: np.ndarray) -> np.ndarray:
+        order = np.lexsort((rng.random(len(donors)), values, groups))
+        w = donors.weight.to_numpy()[order]
+        of = groups.to_numpy()[order]
+        running = pd.Series(w).groupby(of).cumsum().to_numpy() - w / 2
+        out = np.empty(len(donors))
+        out[order] = running / pd.Series(w).groupby(of).transform("sum").to_numpy()
+        return out
+
+    true = rank(amount.to_numpy(float))
+    ranks = {1.0: true}
+    for rho in OUT_OF_POCKET_AGREEMENT[1:]:
+        noise = rng.standard_normal(len(donors)) * np.sqrt(1 - rho**2)
+        ranks[rho] = rank(rho * norm.ppf(true) + noise)
+    return {rho: np.minimum((value * 3).astype(int), 2) for rho, value in ranks.items()}
+
+
+def groups_of(donors: pd.DataFrame) -> dict[str, tuple[pd.Series, str]]:
+    everyone = pd.Series(True, index=donors.index)
+    medicaid = donors.coverage.isin((4, 5, 6, 7))
+    return {
+        **{column: (everyone, column) for column in SPENDING_COLUMNS},
+        "total, fair or poor health": (donors.poor_health.eq(1), TOTAL_COLUMN),
+        "total, disabled": (donors.disabled.eq(1), TOTAL_COLUMN),
+        "total, SSI": (donors.ssi.eq(1), TOTAL_COLUMN),
+        "total, 85 and over": (donors.age.ge(85), TOTAL_COLUMN),
+        "Medicaid, enrolled under 19": (medicaid & donors.age.lt(19), MEDICAID),
+        "Medicaid, enrolled 19-64": (medicaid & donors.age.between(19, 64), MEDICAID),
+        "Medicaid, enrolled 65 and over": (medicaid & donors.age.ge(65), MEDICAID),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--meps-source", type=Path)
+    parser.add_argument("--forest", action="store_true")
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+
+    path = fetch_meps_public_file(source=args.meps_source)
+    donors = load_meps_medical_spending_donors(path)
+    psu = pd.factorize(donors.psu)[0]
+    units = psu.max() + 1
+    rng = np.random.default_rng(20270101)
+    fold = (rng.permutation(units) % FOLDS)[psu]
+
+    methods: dict[str, Callable] = {
+        name: lambda r, d, ladder=ladder: predict_cells(r, d, ladder)
+        for name, ladder in LADDERS.items()
+    }
+    if args.forest:
+        methods = {
+            REFERENCE: methods[REFERENCE],
+            "forest, age as years": predict_forest,
+        }
+    else:
+        thirds = out_of_pocket_thirds(donors)
+        for rho in OUT_OF_POCKET_AGREEMENT:
+
+            def with_reports(r, d, rho=rho):
+                ladder = ((*CELL_LADDER[0], "oop"), *CELL_LADDER)
+                return predict_cells(
+                    r.assign(oop=thirds[rho][r.index]),
+                    d.assign(oop=thirds[1.0][d.index]),
+                    ladder,
+                )
+
+            methods[f"stage + out-of-pocket third, agreement {rho}"] = with_reports
+
+    results = {}
+    for name, method in methods.items():
+        mean = np.empty((len(donors), len(SPENDING_COLUMNS)))
+        score = np.empty_like(mean)
+        for k in range(FOLDS):
+            held = np.flatnonzero(fold == k)
+            mean[held], score[held] = method(
+                donors.iloc[held], donors.iloc[np.flatnonzero(fold != k)]
+            )
+        results[name] = mean, score
+
+    weight = donors.weight.to_numpy()
+    actual = donors[list(SPENDING_COLUMNS)].to_numpy(float)
+    draws = rng.integers(0, units, (REPLICATES, units))
+
+    def ratio(numerator: np.ndarray, denominator: np.ndarray) -> list[float]:
+        top = np.bincount(psu, numerator * weight, units)
+        bottom = np.bincount(psu, denominator * weight, units)
+        replicates = top[draws].sum(axis=1) / bottom[draws].sum(axis=1)
+        return [round(top.sum() / bottom.sum(), 4), round(float(replicates.std()), 4)]
+
+    table = {}
+    for name, (mean, score) in results.items():
+        means = {}
+        for label, (rows, column) in groups_of(donors).items():
+            j = SPENDING_COLUMNS.index(column)
+            keep = rows.to_numpy(float)
+            means[label] = ratio(mean[:, j] * keep, actual[:, j] * keep)
+        reference = results[REFERENCE][1]
+        table[name] = {
+            "mean": means,
+            "crps": {
+                column: ratio(score[:, j], reference[:, j])
+                for j, column in enumerate(SPENDING_COLUMNS)
+            },
+        }
+    receipt = {
+        "generated": datetime.now(UTC).isoformat(timespec="seconds"),
+        "microcosm_commit": subprocess.run(
+            ["git", "describe", "--always", "--abbrev=40", "--dirty", "--exclude=*"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip(),
+        "donor_file": MEPS_HC_2024.name,
+        "donor_member_sha256": MEPS_HC_2024.member_sha256,
+        "respondents": len(donors),
+        "sampling_units": int(units),
+        "folds": FOLDS,
+        "bootstrap_replicates": REPLICATES,
+        "minimum_donors": MINIMUM_DONORS,
+        "stage_predictors": list(PREDICTORS),
+        "values": "[ratio, standard error]",
+        "methods": table,
+    }
+    args.out.mkdir(parents=True, exist_ok=True)
+    target = args.out / ("holdout-forest.json" if args.forest else "holdout.json")
+    target.write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")
+    shown = pd.DataFrame(
+        {
+            name: {
+                **{f"mean {k}": v[0] for k, v in entry["mean"].items()},
+                **{f"crps {k}": v[0] for k, v in entry["crps"].items()},
+            }
+            for name, entry in table.items()
+        }
+    )
+    print(shown.to_string())
+
+
+if __name__ == "__main__":
+    main()
