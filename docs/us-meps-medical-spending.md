@@ -16,7 +16,7 @@ Checked on 1 January 2027 against policyengine-us `b11f969ac55`.
 
 | Output | Reader in PolicyEngine-US |
 |---|---|
-| `meps_medicaid_paid_medical_spending` | None. `medicaid_cost_if_enrolled` prices Medicaid by formula from MACPAC averages by state and cost group, so that a reform cannot change a person's expected cost (policyengine-us #8497). |
+| `meps_medicaid_paid_medical_spending` | None. `medicaid_cost_if_enrolled` prices Medicaid by formula from MACPAC averages by state and cost group, so that moving a person between eligibility pathways does not change their cost (policyengine-us #8497). Medicare and employer coverage do change it. |
 | `meps_private_paid_medical_spending` | None. |
 | `meps_medicare_paid_medical_spending` | None. |
 | `meps_other_paid_medical_spending` | None. |
@@ -67,6 +67,7 @@ A person and a donor match on five traits that both surveys measure.
 | Medicare in the year | `MCREV24` | `MCARE` |
 | Medicaid or CHIP in the year | `MCDEV24` | `CAID` or `PCHIP` |
 | TRICARE, CHAMPVA or VA care, with none of the above | `TRIEV24`, `VAEV24` | `MIL`, `CHAMPVA`, `VACARE` |
+| Another public program, with none of the above | `GVAEV24` | `OTHMT` |
 | Age, in 12 bands | `AGELAST` | `A_AGE` |
 | Any of six difficulties, from age 15 | `DF*42` | `PEDIS*` |
 | SSI, from age 15 | `SSIP24X` | `SSI_YN` |
@@ -75,19 +76,22 @@ A person and a donor match on five traits that both surveys measure.
 The CPS values come from the pinned Census ASEC files by exact `PERIDNUM`, and
 the join checks household, person, line number and age. The release itself has
 no health status, employer, direct-purchase, CHIP or VA coverage for the calendar
-year.
+year. A person with none of this coverage is uninsured by each survey's own flag
+too (`UNINS24`, `COV_CYR`).
 
 - A child born after the calendar year has no answer for that year and takes
   coverage at interview.
 - Under 19, Medicare does not define a class: 24 MEPS children report it.
-  Alone it counts as Medicaid; beside other coverage it is ignored.
+  Alone it counts as Medicaid; beside any other coverage it is ignored.
+- The CPS asks about difficulties and SSI only from age 15, so MEPS's answers for
+  younger children are not used.
 - Region and income relative to poverty are shared too, and are left out. The
   stage has not been tested on spending by income or region.
 - Reported out-of-pocket spending is left out on purpose. It would help only if
   CPS and MEPS reports rank people alike, which neither survey can show. In the
   holdout it improves the score for total spending from 0.978 to 0.888 if they
-  agree perfectly and to 0.954 at a rank correlation of 0.7, and worsens it to
-  1.005 at 0.4.
+  agree perfectly and to 0.954 if their ranks correlate at 0.7 (on a normal
+  scale), and worsens it to 1.012 at 0.4.
 
 ## Draw
 
@@ -98,57 +102,87 @@ agree and row order does not matter.
 A cell with fewer than 20 donors pools with other small cells, first across age
 bands, then across disability and SSI, then across health. Small cells pool with
 each other and not with the full cells beside them, because they hold mostly sick
-people whose spending a larger healthy group would dilute. With donors matched to
-themselves, this keeps MEPS's total within 0.4% and its Medicaid total within
-0.2%. Coverage never gives way, and 92.7% of the release's population matches on
-every trait.
+people whose spending a larger healthy group would dilute. Coverage never gives
+way, and 92.5% of the release's population matches on every trait.
+
+Pooling still moves some spending between groups. With MEPS matched to itself, the
+total comes back 0.5% low and Medicaid 0.2% high, and totals by age group come
+back within 3% below age 85 and 10% low above it. Smaller groups move more: at 85
+and over, Medicaid comes back at 62% of its MEPS total and private insurance at
+78%. `meps_medical_spending_tables.md` has every payer by age.
 
 ## Holdout
 
 Five folds hold out a fifth of MEPS's 264 sampling units at a time. The cells
 built on the rest predict the held-out respondents. Values are predicted over
-actual spending, with standard errors from resampling sampling units.
+actual spending. Standard errors follow the survey's strata and sampling units and
+take the predictions as given, so they leave out uncertainty in the cells
+themselves.
 
-| | Coverage, age, sex | + disability, SSI | + health (the stage) | Forest |
+| | Coverage, age, sex | Coverage, age, disability, SSI | + health (the stage) | Forest |
 |---|---:|---:|---:|---:|
-| Out of pocket | 1.00 (0.03) | 0.99 (0.03) | 0.99 (0.03) | 1.00 (0.04) |
-| Private insurance | 1.00 (0.04) | 0.99 (0.04) | 0.99 (0.04) | 1.00 (0.05) |
+| Out of pocket | 1.00 (0.03) | 0.99 (0.03) | 0.99 (0.03) | 1.00 (0.03) |
+| Private insurance | 1.00 (0.04) | 0.99 (0.04) | 0.99 (0.04) | 0.99 (0.05) |
 | Medicare | 1.00 (0.03) | 1.00 (0.03) | 1.00 (0.03) | 1.00 (0.03) |
-| Medicaid and CHIP | 0.99 (0.11) | 0.99 (0.11) | 0.98 (0.11) | 1.01 (0.12) |
-| Total | 1.00 (0.03) | 0.99 (0.02) | 0.99 (0.03) | 1.00 (0.03) |
-| Total, fair or poor health | 0.50 (0.03) | 0.58 (0.03) | 0.98 (0.05) | 0.98 (0.06) |
-| Total, disabled | 0.64 (0.02) | 0.99 (0.04) | 0.98 (0.03) | 1.02 (0.04) |
-| Total, SSI | 0.72 (0.07) | 0.92 (0.08) | 0.94 (0.08) | 1.02 (0.11) |
+| Medicaid and CHIP | 0.99 (0.11) | 0.99 (0.11) | 0.98 (0.10) | 1.01 (0.11) |
+| Other payers | 0.98 (0.08) | 1.00 (0.08) | 0.98 (0.08) | 1.05 (0.11) |
+| Total | 1.00 (0.03) | 0.99 (0.02) | 0.99 (0.02) | 1.00 (0.03) |
+| Total, fair or poor health | 0.50 (0.03) | 0.58 (0.03) | 0.98 (0.05) | 0.97 (0.06) |
+| Total, disabled | 0.64 (0.03) | 0.99 (0.04) | 0.98 (0.04) | 1.01 (0.05) |
+| Total, SSI | 0.72 (0.07) | 0.92 (0.08) | 0.94 (0.08) | 1.01 (0.11) |
 | Total, 85 and over | 0.90 (0.08) | 0.91 (0.08) | 0.87 (0.08) | 0.94 (0.09) |
-| Medicaid, enrolled under 19 | 0.97 (0.29) | 0.96 (0.28) | 0.96 (0.28) | 0.96 (0.30) |
-| Score for total spending (lower is better) | 1 | 0.987 (0.003) | 0.978 (0.004) | 1.122 (0.010) |
+| Medicaid, enrolled under 19 | 0.97 (0.28) | 0.96 (0.27) | 0.96 (0.27) | 0.96 (0.29) |
+| Score for total spending (lower is better) | 1 | 0.987 (0.003) | 0.978 (0.004) | 1.120 (0.009) |
 
 The score is the continuous ranked probability score relative to the first
-column. The forest gets averages right but gives each person a narrower set of
-donors, and its score is worse. The chosen cells beat coverage, age and sex by
-only 2% on that score: **use the output for groups, not for individuals.**
+column. The forest also predicts within coverage. It gets averages right, but it
+usually gives a person far fewer donors (a median of 31, against 354 for the stage),
+and its score is worse. The chosen cells beat coverage, age and sex by only 2% on
+that score: **use the output for groups, not for individuals.**
+
+The holdout stays inside MEPS, so it cannot show whether the CPS measures a trait
+the same way. The two surveys disagree on how many people have several of them,
+and each difference moves the imputed totals. Millions of people by matching trait
+(Medicaid or CHIP includes children whose only coverage is Medicare):
+
+| | MEPS | Release |
+|---|---:|---:|
+| All | 339.8 | 343.1 |
+| Medicaid or CHIP | 78.2 | 68.3 |
+| Medicare | 69.7 | 64.8 |
+| Private | 213.8 | 210.1 |
+| TRICARE, CHAMPVA or VA only | 4.2 | 6.8 |
+| Other public program only | 1.3 | 0.7 |
+| Uninsured all year | 22.0 | 27.8 |
+| Fair or poor health | 37.4 | 40.5 |
+| Disabled, 15 and over | 46.5 | 39.5 |
+| SSI | 6.6 | 8.2 |
 
 ## Imputed totals against published totals
 
 Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`, microcosm
-`0e2798aff25c`, run 1 January 2027. Billions of dollars, 2024.
+`041abea2c4d4`, run 1 January 2027. Billions of dollars, 2024.
 
-| | MEPS | Imputed, mean | Imputed, drawn | Accounts in MEPS scope | Accounts as published | Drawn / in scope | Drawn / published |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Out of pocket | 379.6 | 382.1 | 386.5 | 366.8 | 556.0 | 1.05 | 0.70 |
-| Private insurance | 1,216.3 | 1,184.0 | 1,151.5 | 1,327.6 | 1,457.0 | 0.87 | 0.79 |
-| Medicare | 740.4 | 698.2 | 699.3 | 835.3 | 1,053.2 | 0.84 | 0.66 |
-| Medicaid and CHIP | 363.4 | 370.3 | 376.9 | 498.4 | 879.3 | 0.76 | 0.43 |
-| Other payers | 136.4 | 141.0 | 143.6 | 228.6 | 596.1 | 0.63 | 0.24 |
-| Total | 2,836.1 | 2,775.6 | 2,757.8 | 3,256.8 | 4,541.7 | 0.85 | 0.61 |
+| | MEPS | MEPS matched to itself | Imputed, mean | Imputed, drawn | Accounts in MEPS scope | Accounts as published | Drawn / in scope | Drawn / published |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Out of pocket | 379.6 | 378.8 | 381.9 | 386.7 | 366.8 | 556.0 | 1.05 | 0.70 |
+| Private insurance | 1,216.3 | 1,202.9 | 1,180.3 | 1,146.9 | 1,327.6 | 1,457.0 | 0.86 | 0.79 |
+| Medicare | 740.4 | 740.0 | 698.1 | 698.8 | 835.3 | 1,053.2 | 0.84 | 0.66 |
+| Medicaid and CHIP | 363.4 | 364.0 | 370.2 | 376.7 | 498.4 | 879.3 | 0.76 | 0.43 |
+| Other payers | 136.4 | 135.5 | 140.1 | 143.8 | 228.6 | 596.1 | 0.63 | 0.24 |
+| Total | 2,836.1 | 2,821.4 | 2,770.5 | 2,752.8 | 3,256.8 | 4,541.7 | 0.85 | 0.61 |
 
-Reading across separates three gaps:
+Reading across separates four steps:
 
-- **MEPS to imputed mean** is the difference between the two populations. The
-  release has 68.3 million people with Medicaid or CHIP in the year where MEPS
-  has 78.2 million, and 8.2 million on SSI where MEPS has 6.6 million.
-- **Mean to drawn** is chance from drawing one donor per person.
-- **MEPS to the accounts** is the survey's shortfall, and the largest of the three.
+- **MEPS to MEPS matched to itself** is what pooling small cells does, described
+  under "Draw".
+- **That to the imputed mean** is the difference between the two populations as
+  each survey measures them, shown above.
+- **Mean to drawn** is chance from drawing one donor per person. Over 100 seeds
+  the draws average to the mean, with a standard deviation of $27 billion for
+  the total, $18 billion for private insurance and $15 billion for Medicaid
+  (`seeds.json`). The draw shown is the default seed, 0.
+- **MEPS to the accounts** is the survey's shortfall, and the largest of the four.
 
 "Accounts" are CMS's National Health Expenditure Accounts, personal health care,
 December 2026 release. "In MEPS scope" takes out institutional and other care
@@ -158,19 +192,19 @@ shares have not moved.
 
 ### By payer and age
 
-Each cell is imputed / published (ratio). CMS last published spending by age for
-2020, so the published side spreads each 2024 payer total by its 2020 age shares
-and puts all of CHIP in ages 0-18. It is not adjusted to MEPS scope, and nursing
-home care explains much of the gap at older ages.
+Each cell is imputed / accounts (ratio). The accounts side is constructed: CMS last
+published spending by age for 2020, so each published 2024 payer total is spread by
+its 2020 age shares, with all of CHIP in ages 0-18. It is not adjusted to MEPS
+scope, and nursing home care explains much of the gap at older ages.
 
 | | 0-18 | 19-44 | 45-64 | 65-84 | 85+ |
 |---|---:|---:|---:|---:|---:|
-| Out of pocket | 39.1 / 43.2 (0.91) | 101.1 / 110.5 (0.91) | 118.2 / 169.1 (0.70) | 107.5 / 175.2 (0.61) | 20.7 / 58.1 (0.36) |
-| Private insurance | 107.3 / 158.5 (0.68) | 367.5 / 432.3 (0.85) | 506.1 / 629.0 (0.80) | 156.8 / 200.6 (0.78) | 13.7 / 36.7 (0.37) |
-| Medicare | 0.3 / 0.1 (2.26) | 28.4 / 32.6 (0.87) | 70.5 / 155.4 (0.45) | 510.7 / 716.3 (0.71) | 89.4 / 148.8 (0.60) |
-| Medicaid and CHIP | 118.1 / 191.9 (0.62) | 112.9 / 270.2 (0.42) | 122.1 / 238.9 (0.51) | 21.5 / 128.0 (0.17) | 2.3 / 50.2 (0.05) |
-| Other payers | 11.0 / 44.1 (0.25) | 31.0 / 174.2 (0.18) | 41.1 / 210.9 (0.19) | 47.7 / 135.9 (0.35) | 12.8 / 31.0 (0.41) |
-| Total | 275.8 / 437.9 (0.63) | 640.9 / 1,019.9 (0.63) | 858.0 / 1,403.2 (0.61) | 844.2 / 1,356.1 (0.62) | 138.8 / 324.8 (0.43) |
+| Out of pocket | 39.4 / 43.2 (0.91) | 100.6 / 110.5 (0.91) | 118.5 / 169.1 (0.70) | 107.5 / 175.2 (0.61) | 20.7 / 58.1 (0.36) |
+| Private insurance | 108.2 / 158.5 (0.68) | 366.6 / 432.3 (0.85) | 501.4 / 629.0 (0.80) | 156.9 / 200.6 (0.78) | 13.7 / 36.7 (0.37) |
+| Medicare | 0.4 / 0.1 (2.41) | 27.9 / 32.6 (0.86) | 70.5 / 155.4 (0.45) | 510.7 / 716.3 (0.71) | 89.4 / 148.8 (0.60) |
+| Medicaid and CHIP | 118.2 / 191.9 (0.62) | 112.9 / 270.2 (0.42) | 121.9 / 238.9 (0.51) | 21.5 / 128.0 (0.17) | 2.3 / 50.2 (0.05) |
+| Other payers | 11.5 / 44.1 (0.26) | 30.8 / 174.2 (0.18) | 41.0 / 210.9 (0.19) | 47.6 / 135.9 (0.35) | 12.8 / 31.0 (0.41) |
+| Total | 277.6 / 437.9 (0.63) | 638.9 / 1,019.9 (0.63) | 853.3 / 1,403.2 (0.61) | 844.2 / 1,356.1 (0.62) | 138.8 / 324.8 (0.43) |
 
 ### Medicaid by eligibility group
 
@@ -184,9 +218,9 @@ billion of the $888.6 billion.
 |---|---:|---:|---:|---:|
 | Child | 108.6 | 108.1 | 135.0 | 0.80 |
 | Adult | 94.3 | 89.8 | 284.4 | 0.32 |
-| Disabled | 126.3 | 155.2 | 265.3 | 0.59 |
+| Disabled | 126.3 | 155.0 | 265.3 | 0.58 |
 | Aged | 34.2 | 23.8 | 203.9 | 0.12 |
-| All | 363.4 | 376.9 | 888.6 | 0.42 |
+| All | 363.4 | 376.7 | 888.6 | 0.42 |
 
 ## Using the amounts
 
@@ -217,7 +251,7 @@ uv run python tools/build_us_meps_medical_spending.py \
 
 1. **Should MEPS replace the CPS for out-of-pocket spending?** The release's
    `other_medical_expenses` totals $307.9 billion, all from the CPS; the same
-   people get $386.5 billion here. Replacing it would move the Supplemental
+   people get $386.7 billion here. Replacing it would move the Supplemental
    Poverty Measure, the itemized medical deduction and SNAP, so it needs its own
    proposal and impact run.
 2. **Should a release carry these columns?** Only once something reads them. That

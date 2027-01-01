@@ -1,12 +1,12 @@
 {
- "generated": "2027-01-01T18:38:05+00:00",
- "microcosm_commit": "0e2798aff25ccb11cd04474567db51ab0fa2933e",
+ "generated": "2027-01-01T20:59:11+00:00",
+ "microcosm_commit": "041abea2c4d4f1fc2f9fc17a097cef9e0537acf1",
  "donor_file": "HC-256",
  "donor_member_sha256": "b87ef02472bc9118d8efd6b59adfb51f73496ca0b475d8cf224203d48966d151",
  "respondents": 18683,
  "sampling_units": 264,
  "folds": 5,
- "bootstrap_replicates": 400,
+ "variance_strata": 105,
  "minimum_donors": 20,
  "stage_predictors": [
   "coverage",
@@ -17,68 +17,69 @@
   "poor_health"
  ],
  "matched_to_themselves": {
-  "meps_out_of_pocket_medical_spending": 0.9984,
-  "meps_private_paid_medical_spending": 0.9914,
-  "meps_medicare_paid_medical_spending": 0.9996,
-  "meps_medicaid_paid_medical_spending": 1.002,
-  "meps_other_paid_medical_spending": 0.9989,
-  "meps_medical_spending": 0.9962
+  "meps_out_of_pocket_medical_spending": 0.9979,
+  "meps_private_paid_medical_spending": 0.989,
+  "meps_medicare_paid_medical_spending": 0.9995,
+  "meps_medicaid_paid_medical_spending": 1.0016,
+  "meps_other_paid_medical_spending": 0.9939,
+  "meps_medical_spending": 0.9948
  },
  "values": "[ratio, standard error]",
  "methods": {
   "coverage, age band, sex": {
+   "median_donors": 274.0,
    "mean": {
     "meps_out_of_pocket_medical_spending": [
-     0.9955,
-     0.0346
+     0.9956,
+     0.0296
     ],
     "meps_private_paid_medical_spending": [
-     0.9984,
-     0.0435
+     0.9988,
+     0.0412
     ],
     "meps_medicare_paid_medical_spending": [
      1.0047,
-     0.0346
+     0.0338
     ],
     "meps_medicaid_paid_medical_spending": [
      0.9869,
-     0.1091
+     0.1083
     ],
     "meps_other_paid_medical_spending": [
-     0.9807,
-     0.0776
+     0.9844,
+     0.0818
     ],
     "meps_medical_spending": [
-     0.9973,
-     0.0263
+     0.9977,
+     0.0258
     ],
     "total, fair or poor health": [
-     0.4969,
-     0.0274
+     0.4967,
+     0.0281
     ],
     "total, disabled": [
-     0.643,
-     0.0228
+     0.6431,
+     0.025
     ],
     "total, SSI": [
-     0.723,
-     0.0675
+     0.7227,
+     0.0674
     ],
     "total, 85 and over": [
-     0.8987,
-     0.0808
+     0.8986,
+     0.082
     ],
     "Medicaid, enrolled under 19": [
      0.9694,
-     0.2853
+     0.2778
     ],
     "Medicaid, enrolled 19-64": [
      1.001,
-     0.0868
+     0.0805
     ],
     "Medicaid, enrolled 65 and over": [
      0.9636,
-     0.157
+     0.1566
     ]
    },
    "crps": {
@@ -109,84 +110,85 @@
    }
   },
   "forest, age as years": {
+   "median_donors": 31.0,
    "mean": {
     "meps_out_of_pocket_medical_spending": [
-     0.9983,
-     0.0372
+     0.998,
+     0.0316
     ],
     "meps_private_paid_medical_spending": [
-     0.995,
-     0.0486
+     0.9913,
+     0.0455
     ],
     "meps_medicare_paid_medical_spending": [
-     1.0015,
-     0.0348
+     1.0016,
+     0.0336
     ],
     "meps_medicaid_paid_medical_spending": [
-     1.0115,
-     0.1155
+     1.0112,
+     0.1142
     ],
     "meps_other_paid_medical_spending": [
-     1.0594,
-     0.098
+     1.0521,
+     0.1056
     ],
     "meps_medical_spending": [
-     1.0023,
-     0.0292
+     1.0003,
+     0.0264
     ],
     "total, fair or poor health": [
-     0.9798,
-     0.0584
+     0.9733,
+     0.0563
     ],
     "total, disabled": [
-     1.0166,
-     0.0436
+     1.014,
+     0.0453
     ],
     "total, SSI": [
-     1.0201,
-     0.1108
+     1.0145,
+     0.1145
     ],
     "total, 85 and over": [
-     0.9396,
-     0.0887
+     0.9397,
+     0.0908
     ],
     "Medicaid, enrolled under 19": [
      0.9614,
-     0.2967
+     0.2852
     ],
     "Medicaid, enrolled 19-64": [
      1.0423,
-     0.1056
+     0.0978
     ],
     "Medicaid, enrolled 65 and over": [
      1.0148,
-     0.1759
+     0.1685
     ]
    },
    "crps": {
     "meps_out_of_pocket_medical_spending": [
-     1.1073,
-     0.0101
+     1.1076,
+     0.0097
     ],
     "meps_private_paid_medical_spending": [
-     1.1034,
-     0.013
+     1.1015,
+     0.0127
     ],
     "meps_medicare_paid_medical_spending": [
      1.1678,
-     0.0148
+     0.0151
     ],
     "meps_medicaid_paid_medical_spending": [
-     1.1901,
-     0.037
+     1.1899,
+     0.0368
     ],
     "meps_other_paid_medical_spending": [
-     1.1718,
-     0.0314
+     1.1727,
+     0.0333
     ],
     "meps_medical_spending": [
-     1.1217,
-     0.0098
+     1.1199,
+     0.0094
     ]
    }
   }

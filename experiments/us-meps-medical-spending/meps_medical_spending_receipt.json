@@ -1,6 +1,6 @@
 {
- "generated": "2027-01-01T18:38:02+00:00",
- "microcosm_commit": "0e2798aff25ccb11cd04474567db51ab0fa2933e",
+ "generated": "2027-01-01T20:59:12+00:00",
+ "microcosm_commit": "041abea2c4d4f1fc2f9fc17a097cef9e0537acf1",
  "build_id": "populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z",
  "dataset_sha256": "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08",
  "donor_file": "HC-256",
@@ -14,15 +14,15 @@
  "minimum_donors": 20,
  "persons": 283507,
  "distinct_respondents": 216933,
- "distinct_donors": 18238,
+ "distinct_donors": 18234,
  "weighted_share_by_rung": {
-  "0": 0.9267,
-  "1": 0.04286,
+  "0": 0.92517,
+  "1": 0.04348,
   "2": 0.01279,
-  "6": 0.00534,
-  "7": 0.00829,
-  "8": 0.00131,
-  "9": 0.0027
+  "6": 0.00533,
+  "7": 0.00831,
+  "8": 0.00143,
+  "9": 0.0035
  },
  "anchors": {
   "national_accounts_2024": {
@@ -114,12 +114,12 @@
    }
   },
   "macpac_fiscal_year_2024": {
-   "title": "MACStats: Medicaid and CHIP Data Book, December 2026, Exhibits 20 and 21",
+   "title": "MACStats: Medicaid and CHIP Data Book, December 2026, Exhibits 18 and 20",
    "publisher": "Medicaid and CHIP Payment and Access Commission",
    "url": "https://www.macpac.gov/wp-content/uploads/2026/12/MACSTATS_Dec2026_WEB-508.pdf",
    "sha256": "2db25da7c34da597a6c43f0a88e5e67f00b20911e4032fb2a2a5392db30289a4",
    "retrieved": "2027-01-01",
-   "note": "Medicaid benefit spending in fiscal year 2024, $888.617 billion, by eligibility group (child 15.2 percent, new adult 21.0, other adult 11.0, disabled 29.9, aged 22.9). It excludes Medicaid-expansion CHIP, administration, the territories and disproportionate share payments, and includes institutional care. Adult is the new adult group plus other adults.",
+   "note": "Medicaid benefit spending by eligibility group in fiscal year 2024 (Exhibit 18). It excludes Medicaid-expansion CHIP, administration, the territories and disproportionate share payments, and includes institutional care. Adult is the new adult group 186.9 plus other adults 97.5. Exhibit 20 gives spending for people who used long-term services.",
    "billions": {
     "child": 135.0,
     "adult": 284.4,
@@ -133,107 +133,113 @@
   "payer": {
    "Out of pocket": {
     "MEPS respondents": 379.6492,
-    "Imputed, mean over donors": 382.111,
-    "Imputed, drawn": 386.5023,
+    "MEPS matched to itself": 378.8396,
+    "Imputed, mean over donors": 381.9361,
+    "Imputed, drawn": 386.6644,
     "National accounts, MEPS scope": 366.8356,
     "National accounts, published": 556.018,
-    "Drawn / accounts in scope": 1.0536,
-    "Drawn / accounts published": 0.6951
+    "Drawn / accounts in scope": 1.0541,
+    "Drawn / accounts published": 0.6954
    },
    "Private insurance": {
     "MEPS respondents": 1216.2586,
-    "Imputed, mean over donors": 1183.9981,
-    "Imputed, drawn": 1151.4679,
+    "MEPS matched to itself": 1202.9189,
+    "Imputed, mean over donors": 1180.2522,
+    "Imputed, drawn": 1146.8635,
     "National accounts, MEPS scope": 1327.6302,
     "National accounts, published": 1457.033,
-    "Drawn / accounts in scope": 0.8673,
-    "Drawn / accounts published": 0.7903
+    "Drawn / accounts in scope": 0.8638,
+    "Drawn / accounts published": 0.7871
    },
    "Medicare": {
     "MEPS respondents": 740.4237,
-    "Imputed, mean over donors": 698.1613,
-    "Imputed, drawn": 699.3246,
+    "MEPS matched to itself": 740.0347,
+    "Imputed, mean over donors": 698.1049,
+    "Imputed, drawn": 698.8392,
     "National accounts, MEPS scope": 835.2735,
     "National accounts, published": 1053.248,
-    "Drawn / accounts in scope": 0.8372,
-    "Drawn / accounts published": 0.664
+    "Drawn / accounts in scope": 0.8367,
+    "Drawn / accounts published": 0.6635
    },
    "Medicaid and CHIP": {
     "MEPS respondents": 363.432,
-    "Imputed, mean over donors": 370.3212,
-    "Imputed, drawn": 376.881,
+    "MEPS matched to itself": 364.0296,
+    "Imputed, mean over donors": 370.1709,
+    "Imputed, drawn": 376.7035,
     "National accounts, MEPS scope": 498.3791,
     "National accounts, published": 879.324,
-    "Drawn / accounts in scope": 0.7562,
-    "Drawn / accounts published": 0.4286
+    "Drawn / accounts in scope": 0.7559,
+    "Drawn / accounts published": 0.4284
    },
    "Other payers": {
     "MEPS respondents": 136.3721,
-    "Imputed, mean over donors": 140.9881,
-    "Imputed, drawn": 143.5867,
+    "MEPS matched to itself": 135.5342,
+    "Imputed, mean over donors": 140.0577,
+    "Imputed, drawn": 143.765,
     "National accounts, MEPS scope": 228.6495,
     "National accounts, published": 596.122,
-    "Drawn / accounts in scope": 0.628,
-    "Drawn / accounts published": 0.2409
+    "Drawn / accounts in scope": 0.6288,
+    "Drawn / accounts published": 0.2412
    },
    "Total": {
     "MEPS respondents": 2836.1355,
-    "Imputed, mean over donors": 2775.5797,
-    "Imputed, drawn": 2757.7625,
+    "MEPS matched to itself": 2821.3571,
+    "Imputed, mean over donors": 2770.5218,
+    "Imputed, drawn": 2752.8357,
     "National accounts, MEPS scope": 3256.7679,
     "National accounts, published": 4541.745,
-    "Drawn / accounts in scope": 0.8468,
-    "Drawn / accounts published": 0.6072
+    "Drawn / accounts in scope": 0.8453,
+    "Drawn / accounts published": 0.6061
    }
   },
   "age_imputed": {
    "Out of pocket": {
-    "0-18": 39.0975,
-    "19-44": 101.1069,
-    "45-64": 118.1667,
-    "65-84": 107.4599,
-    "85+": 20.6713,
-    "all": 386.5023
+    "0-18": 39.4282,
+    "19-44": 100.6283,
+    "45-64": 118.4707,
+    "65-84": 107.473,
+    "85+": 20.6642,
+    "all": 386.6644
    },
    "Private insurance": {
-    "0-18": 107.3354,
-    "19-44": 367.5012,
-    "45-64": 506.1281,
-    "65-84": 156.8348,
-    "85+": 13.6684,
-    "all": 1151.4679
+    "0-18": 108.1565,
+    "19-44": 366.6466,
+    "45-64": 501.447,
+    "65-84": 156.9449,
+    "85+": 13.6686,
+    "all": 1146.8635
    },
    "Medicare": {
-    "0-18": 0.329,
-    "19-44": 28.3832,
-    "45-64": 70.5483,
-    "65-84": 510.7088,
+    "0-18": 0.3515,
+    "19-44": 27.9434,
+    "45-64": 70.4787,
+    "65-84": 510.7104,
     "85+": 89.3552,
-    "all": 699.3246
+    "all": 698.8392
    },
    "Medicaid and CHIP": {
-    "0-18": 118.1119,
-    "19-44": 112.9136,
-    "45-64": 122.0863,
-    "65-84": 21.4557,
-    "85+": 2.3135,
-    "all": 376.881
+    "0-18": 118.1642,
+    "19-44": 112.8645,
+    "45-64": 121.9066,
+    "65-84": 21.4564,
+    "85+": 2.3119,
+    "all": 376.7035
    },
    "Other payers": {
-    "0-18": 10.973,
-    "19-44": 31.0232,
-    "45-64": 41.1121,
-    "65-84": 47.7046,
-    "85+": 12.7738,
-    "all": 143.5867
+    "0-18": 11.5412,
+    "19-44": 30.807,
+    "45-64": 41.0031,
+    "65-84": 47.644,
+    "85+": 12.7697,
+    "all": 143.765
    },
    "Total": {
-    "0-18": 275.8469,
-    "19-44": 640.9281,
-    "45-64": 858.0416,
-    "65-84": 844.1637,
-    "85+": 138.7822,
-    "all": 2757.7625
+    "0-18": 277.6416,
+    "19-44": 638.8898,
+    "45-64": 853.3061,
+    "65-84": 844.2286,
+    "85+": 138.7695,
+    "all": 2752.8357
    }
   },
   "age_meps": {
@@ -284,6 +290,56 @@
     "65-84": 869.9191,
     "85+": 132.2061,
     "all": 2836.1355
+   }
+  },
+  "age_meps_rematched": {
+   "Out of pocket": {
+    "0-18": 38.3958,
+    "19-44": 97.9064,
+    "45-64": 117.6408,
+    "65-84": 110.971,
+    "85+": 13.9256,
+    "all": 378.8396
+   },
+   "Private insurance": {
+    "0-18": 115.3968,
+    "19-44": 394.7015,
+    "45-64": 527.4703,
+    "65-84": 155.1779,
+    "85+": 10.1724,
+    "all": 1202.9189
+   },
+   "Medicare": {
+    "0-18": 0.3598,
+    "19-44": 27.0304,
+    "45-64": 97.3986,
+    "65-84": 534.1832,
+    "85+": 81.0627,
+    "all": 740.0347
+   },
+   "Medicaid and CHIP": {
+    "0-18": 117.9449,
+    "19-44": 115.7912,
+    "45-64": 97.0593,
+    "65-84": 28.9674,
+    "85+": 4.2667,
+    "all": 364.0296
+   },
+   "Other payers": {
+    "0-18": 7.9034,
+    "19-44": 26.1035,
+    "45-64": 40.7667,
+    "65-84": 51.209,
+    "85+": 9.5516,
+    "all": 135.5342
+   },
+   "Total": {
+    "0-18": 280.0008,
+    "19-44": 661.5331,
+    "45-64": 880.3357,
+    "65-84": 880.5085,
+    "85+": 118.979,
+    "all": 2821.3571
    }
   },
   "age_accounts": {
@@ -339,33 +395,33 @@
   "medicaid_group": {
    "Child": {
     "MEPS respondents": 108.5588,
-    "Imputed, drawn": 108.0899,
+    "Imputed, drawn": 108.1387,
     "MACPAC, fiscal 2024": 135.0,
-    "Drawn / MACPAC": 0.8007
+    "Drawn / MACPAC": 0.801
    },
    "Adult": {
     "MEPS respondents": 94.3022,
-    "Imputed, drawn": 89.8046,
+    "Imputed, drawn": 89.7861,
     "MACPAC, fiscal 2024": 284.4,
-    "Drawn / MACPAC": 0.3158
+    "Drawn / MACPAC": 0.3157
    },
    "Disabled": {
     "MEPS respondents": 126.3472,
-    "Imputed, drawn": 155.2173,
+    "Imputed, drawn": 155.0105,
     "MACPAC, fiscal 2024": 265.3,
-    "Drawn / MACPAC": 0.5851
+    "Drawn / MACPAC": 0.5843
    },
    "Aged": {
     "MEPS respondents": 34.2238,
-    "Imputed, drawn": 23.7692,
+    "Imputed, drawn": 23.7682,
     "MACPAC, fiscal 2024": 203.9,
     "Drawn / MACPAC": 0.1166
    },
    "All": {
     "MEPS respondents": 363.432,
-    "Imputed, drawn": 376.881,
+    "Imputed, drawn": 376.7035,
     "MACPAC, fiscal 2024": 888.6,
-    "Drawn / MACPAC": 0.4241
+    "Drawn / MACPAC": 0.4239
    }
   },
   "people": {
@@ -375,7 +431,7 @@
    },
    "Medicaid or CHIP": {
     "MEPS respondents": 78.1767,
-    "Dataset": 68.2826
+    "Dataset": 68.2744
    },
    "Medicare": {
     "MEPS respondents": 69.6699,
@@ -385,9 +441,17 @@
     "MEPS respondents": 213.831,
     "Dataset": 210.145
    },
-   "No coverage": {
-    "MEPS respondents": 23.3361,
-    "Dataset": 28.5198
+   "TRICARE, CHAMPVA or VA only": {
+    "MEPS respondents": 4.1971,
+    "Dataset": 6.8114
+   },
+   "Other public program only": {
+    "MEPS respondents": 1.3398,
+    "Dataset": 0.6942
+   },
+   "Uninsured all year": {
+    "MEPS respondents": 21.9962,
+    "Dataset": 27.8257
    },
    "Fair or poor health": {
     "MEPS respondents": 37.4212,
