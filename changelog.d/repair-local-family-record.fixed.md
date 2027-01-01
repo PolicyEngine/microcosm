@@ -1,1 +1,1 @@
-The state and district build manifest now shows which ACS family rules were on or off and the counts recorded for linked and skipped subfamilies.
+The build manifest of US state, district and county files now shows which ACS family rules were on or off and the counts recorded for linked and skipped subfamilies. Packaging and a resumed calibration refuse a family record that is damaged or has changed since the calibration.

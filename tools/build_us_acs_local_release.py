@@ -13727,7 +13727,8 @@ def _require_same_family_records(records: dict, calibration: dict) -> None:
     legacy = records.keys().isdisjoint(calibration)
     for name, record in records.items():
         if legacy:
-            # Before receipts, calibration could only use the defaults.
+            # A calibration from before these records can't show that its
+            # staging file was built with a rule on.
             if name == "acs_family_rules":
                 changed = (
                     record["student_rule"] or record["own_children_from_relationship"]

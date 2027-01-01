@@ -16044,6 +16044,12 @@ def test_legacy_family_records():
             check({**off, name: record}, {})
         with pytest.raises(SystemExit, match=name):
             check(off, {key: value for key, value in off.items() if key != name})
+    student = {**off["acs_family_rules"], "student_rule": True}
+    with pytest.raises(SystemExit, match="acs_family_rules"):
+        check({**off, "acs_family_rules": student}, {})
+    # Zero isn't a no, although Python calls the two equal.
+    with pytest.raises(SystemExit, match="acs_family_links"):
+        check(off, {**off, "acs_family_links": {"enabled": 0}})
 
 
 def test_family_defaults_preserve_calibration(tmp_path, monkeypatch):
