@@ -15,6 +15,7 @@ import math
 import random
 from dataclasses import replace
 from hashlib import sha256
+from types import SimpleNamespace
 
 import pytest
 
@@ -1723,19 +1724,23 @@ def test_national_vintage_ignores_older_errors(fault):
     assert _classes(_national_registry(old + new)) == _classes(_national_registry(new))
 
 
-def test_national_vintage_suppression_moves_both_measures():
+@pytest.mark.parametrize("form", [dict, SimpleNamespace])
+def test_national_vintage_suppression_moves_both_measures(form):
     old = list(_national_table(2022))
     new = list(_national_table(2023))
     new[5]["value"] = None
+    new[5] = form(**new[5])
     assert _classes(_national_registry(old + new)) == _classes(_national_registry(old))
 
 
+@pytest.mark.parametrize("form", [dict, SimpleNamespace])
 @pytest.mark.parametrize("value", ["broken", "missing"])
-def test_national_vintage_names_table_for_invalid_amount(value):
+def test_national_vintage_names_table_for_invalid_amount(value, form):
     rows = list(_national_table(2023))
     rows[4]["value"] = value
     if value == "missing":
         del rows[4]["value"]
+    rows[4] = form(**rows[4])
     with pytest.raises(ValueError, match="National Table 1.1 AGI band"):
         _national_registry([*_national_table(2022), *rows])
 
