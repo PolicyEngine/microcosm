@@ -3202,13 +3202,14 @@ def _nest_soi_levels(
     ]
     scaled = [plan for plan in plans if plan.shape is _NationalSoiShape.SCALE]
     partitions, band_gone, band_receipt = _state_agi_band_partitions(specs, facts)
+    partition_receipts = [band_receipt]
     if national_rows:
         classes, gone, receipt = _state_agi_band_partitions(
             specs, facts, national_rows=national_rows
         )
         partitions.extend(classes)
         band_gone.update(gone)
-        target_nesting.record_pass_receipt(NATIONAL_AGI_CLASSES, receipt)
+        partition_receipts.append(receipt)
 
     def share_leg(plan: _NationalSoiPlan, concept: str, rows: Sequence[int]):
         control, own = specs[plan.control], specs[plan.own_total]
@@ -3301,9 +3302,10 @@ def _nest_soi_levels(
         },
     )
     target_nesting.record_pass_receipt(DISTRICT_SOI, levels.district)
-    target_nesting.record_pass_receipt(
-        STATE_AGI_BANDS, {**band_receipt, "partitions": list(levels.partitions)}
-    )
+    for receipt in partition_receipts:
+        partition = receipt["partition"]
+        blocks = [row for row in levels.partitions if row["partition"] == partition]
+        target_nesting.record_pass_receipt(partition, {**receipt, "partitions": blocks})
     if levels.county is not None:
         target_nesting.record_pass_receipt(COUNTY_SOI, levels.county)
         target_nesting.record_pass_receipt(COUNTY_ACS_HOUSEHOLDS, levels.households)

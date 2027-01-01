@@ -1735,3 +1735,17 @@ def test_national_vintage_names_table_for_invalid_amount():
     rows[4]["value"] = "broken"
     with pytest.raises(ValueError, match="National Table 1.1 AGI band"):
         _national_registry(rows)
+
+
+def test_separate_agi_partition_receipts():
+    from microcosm.build.us_runtime.cross_grain_declarations import NATIONAL_AGI_CLASSES
+    from microcosm.build.us_runtime.target_nesting import (
+        last_pass_receipt,
+        nesting_record,
+    )
+
+    with nesting_record() as receipts:
+        _mixed_registry(True)
+    for partition in (STATE_AGI_BANDS, NATIONAL_AGI_CLASSES):
+        receipt = last_pass_receipt(receipts, partition)
+        assert [block["partition"] for block in receipt["partitions"]] == [partition]

@@ -14,6 +14,7 @@ from tools import report_us_national_agi_classes as tool
 
 class _Households:
     n_households = 4
+    income_column = "test_income"
 
     def select(self, rows):
         # Household 2 has a filer and a nonfiler at the same income.
@@ -39,7 +40,7 @@ class _Households:
         for column in SOI_FILER_INPUTS:
             tax[column] = False
         tax[SOI_FILER_VARIABLE] = units != 101
-        tax["adjusted_gross_income"] = np.repeat(
+        tax[self.income_column] = np.repeat(
             [100_000, 150_000, 200_000, 10_000_000], [99, 2, 99, 1]
         )[mask]
         weights = np.array([2.0, 3.0, 10.0, 1.0])[rows]
@@ -58,6 +59,8 @@ class _Engine:
 
     def calculate(self, variable, period):
         assert period == tool.release.PERIOD
+        if variable == "adjusted_gross_income":
+            return self.tax["test_income"]
         return self.tax[variable]
 
     def get_holder(self, variable):
@@ -128,3 +131,26 @@ def test_incomplete_targets(monkeypatch):
     comparison = tool.report(specs, _Households(), 4)["state_comparisons"][0]
     assert comparison["missing_states"] == [next(iter(US_STATE_FIPS_TO_POSTAL))]
     assert "state_sum" not in comparison
+
+
+@pytest.fixture(autouse=True)
+def _formula_metadata(monkeypatch):
+    # Stand in for the engine's variable declarations in engine-free tests.
+    def computed(tables, *, period):
+        return {"adjusted_gross_income"}.intersection(tables["tax_unit"])
+
+    monkeypatch.setattr(
+        tool.release,
+        "_formula_owned_gate_adapter",
+        lambda: SimpleNamespace(_engine_computed_columns=computed),
+    )
+
+
+def test_stored_agi_refused_before_engine(monkeypatch):
+    reader = _Households()
+    reader.income_column = "adjusted_gross_income"
+    monkeypatch.setattr(
+        tool.release, "_input_batch_engine", lambda frame: pytest.fail("engine started")
+    )
+    with pytest.raises(ValueError, match="Formula-owned.*adjusted_gross_income"):
+        tool.report(_specs(), reader, 4)

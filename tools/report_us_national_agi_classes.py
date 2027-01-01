@@ -64,6 +64,7 @@ def _estimates(reader, batch_size):
     positions = household_position_batches(reader.n_households, batch_size)
     for batch, rows in enumerate(positions, start=1):
         frame = reader.select(rows)
+        release._assert_no_formula_owned_columns(frame)
         with checked_batch_engine(
             release._input_batch_engine(frame),
             refuse_population_aggregates=batches > 1,
