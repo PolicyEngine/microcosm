@@ -878,9 +878,10 @@ def draft_reasons(
             f"{_millions(tips['weighted_tax_units_with_tips'])} weighted tax "
             "units carry tips against SOI's "
             f"{_millions(tips['soi_tip_returns'])} Form W-2 Box 7 returns "
-            f"({_percent(tips['relative_difference'])}){amount_clause}. Tip "
-            "columns transfer from the donor, so the deficit rides this "
-            "artifact too."
+            f"({_percent(tips['relative_difference'])}){amount_clause}. Donor "
+            "rows enter this artifact as they are. ACS tips come from the SIPP "
+            "in a step of their own (microcosm#1720), so this count doesn't "
+            "cover them."
         )
 
     selection = limitations["donor_sparse_selection_training_set"]

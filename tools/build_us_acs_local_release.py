@@ -11501,8 +11501,10 @@ REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                     "The donor under-carries tip-return counts: 1.38M weighted "
                     "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
                     "returns (-77.2%), while the tips amount is calibrated "
-                    "($28.29B against $28.28B). Tip columns transfer from the "
-                    "donor, so the deficit rides this artifact too."
+                    "($28.29B against $28.28B). Donor rows enter this artifact "
+                    "as they are. ACS tips come from the SIPP in a step of "
+                    "their own (microcosm#1720), so this count doesn't cover "
+                    "them."
                 ),
             }
         ),
@@ -11520,8 +11522,10 @@ REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                     "The donor under-carries tip-return counts: 1.69M weighted "
                     "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
                     "returns (-72.1%), while the tips amount is calibrated "
-                    "($34.27B against $34.29B). Tip columns transfer from the "
-                    "donor, so the deficit rides this artifact too."
+                    "($34.27B against $34.29B). Donor rows enter this artifact "
+                    "as they are. ACS tips come from the SIPP in a step of "
+                    "their own (microcosm#1720), so this count doesn't cover "
+                    "them."
                 ),
             }
         ),
@@ -11815,8 +11819,9 @@ def finalize_reviewed_limitations(
             "reason": (
                 "The certified Build O sparse donor under-carries tip-return "
                 "counts (-50.25% against its ledger target, recorded in its "
-                "own release evidence). Tip columns transfer from that "
-                "donor, so the deficit rides this artifact too."
+                "own release evidence). Donor rows enter this artifact as they "
+                "are. ACS tips come from the SIPP in a step of their own "
+                "(microcosm#1720), so this count doesn't cover them."
             ),
             "calibration_blocker": False,
         },

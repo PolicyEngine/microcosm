@@ -259,7 +259,7 @@
         {
           "id": "tips_return_count_carrier_deficit_inherited",
           "status": "reviewed_inherited_defect",
-          "reason": "The certified Build O sparse donor under-carries tip-return counts (-50.25% against its ledger target, recorded in its own release evidence). Tip columns transfer from that donor, so the deficit rides this artifact too.",
+          "reason": "The certified Build O sparse donor under-carries tip-return counts (-50.25% against its ledger target, recorded in its own release evidence). Donor rows enter this artifact as they are. ACS tips come from the SIPP in a step of their own (microcosm#1720), so this count doesn't cover them.",
           "calibration_blocker": false
         },
         {

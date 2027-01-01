@@ -57,7 +57,7 @@ donor-spine immigration values and any stored ACS value are kept unchanged.
   person whose card is ``OTHER_NON_CITIZEN`` and whose status allows work by
   itself gets ``NON_CITIZEN_VALID_EAD``, by the immigration stage's own
   function and list (step 7 of its method), so both spines mean the same by a
-  card. Nothing that is drawn or counted moves. The stage never rewrites a
+  card. No draw and no controlled count moves. The stage never rewrites a
   stored label, so :func:`require_acs_local_immigration_donor` refuses a donor
   whose cards are older than that step, the gate refuses such a card on either
   spine, and the receipt records the step for the release tool
