@@ -6754,6 +6754,43 @@ def test_package_ships_the_qa_snap_reports_spine_qa_records(
     assert "us_snap_caseload_composition_holdout" in manifest["artifacts"]
 
 
+@pytest.mark.parametrize("setting", [None, ("rental", 10.0), ("net_income", None)])
+def test_package_names_the_net_income_scales_calibrate_recorded(
+    tmp_path: Path, monkeypatch, setting
+) -> None:
+    """The recipe takes the option from calibrate's records, not from the
+    command line of the package stage. A build without it keeps its recipe."""
+
+    module = _load_tool_module()
+    args = _package_evidence_args(
+        module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
+    )
+    args.net_income_scale_rows = "none" if setting else "rental"
+    path = args.checkpoint_dir / "calibration_summary.json"
+    summary = {**json.loads(path.read_text()), "epochs": 17, "epoch_batch": 4}
+    if setting:
+        stamp = {"rows": setting[0], "cap": setting[1]}
+        summary["solver_settings"] = {
+            "target_loss": {"net_income_scale": stamp},
+            "target_loss_cap": 2.0,
+        }
+    path.write_text(json.dumps(summary))
+
+    release_dir = Path(module.do_package(args)["release_dir"])
+
+    manifest = json.loads((release_dir / "build_manifest.json").read_text())
+    flags = shlex.split(manifest["refresh_recipe"]["release"])[3:]
+    if setting is None:
+        added = {"--net-income-scale-rows", "--net-income-scale-cap"}
+        added |= {"--target-loss-cap", "--epochs", "--epoch-batch"}
+        assert not added & set(flags)
+        return
+    parsed = module._parse_args(flags)
+    assert (parsed.net_income_scale_rows, parsed.net_income_scale_cap) == setting
+    assert (parsed.epochs, parsed.epoch_batch) == (17, 4)
+    assert parsed.target_loss_cap == 2.0
+
+
 def test_package_without_recorded_qa_snap_reports_ships_none(
     tmp_path: Path, monkeypatch
 ) -> None:
