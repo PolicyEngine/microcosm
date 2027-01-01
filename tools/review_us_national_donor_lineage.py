@@ -224,14 +224,31 @@ def _microdata_artifact(release: Mapping[str, Any]) -> dict[str, str] | None:
     }
 
 
-def _recorded_diagnostics_sha256(release: Mapping[str, Any]) -> object:
+def _require_recorded_diagnostics(release: Mapping[str, Any], found: str) -> None:
+    """Refuse diagnostics that aren't the ones the release manifest records.
+
+    A national build records the digest twice, with its artifacts and with the
+    outcome of writing the file. Older manifests have the artifact alone.
+    """
+
+    name = "calibration_diagnostics"
     artifacts = release.get("artifacts")
-    entry = (
-        artifacts.get("calibration_diagnostics")
-        if isinstance(artifacts, Mapping)
-        else None
-    )
-    return entry.get("sha256") if isinstance(entry, Mapping) else None
+    records = [artifacts.get(name) if isinstance(artifacts, Mapping) else None]
+    if name in release:
+        outcome = release[name]
+        records.append(outcome)
+        status = outcome.get("status") if isinstance(outcome, Mapping) else None
+        if status != "available":
+            raise LineageReviewError(
+                f"{RELEASE_MANIFEST} gives its {DIAGNOSTICS} the status {status!r}."
+            )
+    for record in records:
+        recorded = record.get("sha256") if isinstance(record, Mapping) else None
+        if recorded != found:
+            raise LineageReviewError(
+                f"{DIAGNOSTICS} has sha256 {found}; "
+                f"{RELEASE_MANIFEST} records {recorded}."
+            )
 
 
 def read_build_folder(folder: Path, h5: Path | None = None) -> dict[str, Any]:
@@ -287,13 +304,8 @@ def read_build_folder(folder: Path, h5: Path | None = None) -> dict[str, Any]:
     if not diagnostics_path.is_file():
         raise LineageReviewError(f"{folder} has no {DIAGNOSTICS}.")
     diagnostics_sha256 = _sha256_of(diagnostics_path)
-    if release:
-        recorded = _recorded_diagnostics_sha256(release)
-        if recorded != diagnostics_sha256:
-            raise LineageReviewError(
-                f"{DIAGNOSTICS} has sha256 {diagnostics_sha256}; "
-                f"{RELEASE_MANIFEST} records {recorded}."
-            )
+    if release_path.is_file():
+        _require_recorded_diagnostics(release, diagnostics_sha256)
     code = build.get("code") if isinstance(build.get("code"), Mapping) else {}
     return {
         "release": _one_value(
@@ -901,9 +913,9 @@ def draft_reasons(
             "units carry tips against SOI's "
             f"{_millions(tips['soi_tip_returns'])} Form W-2 Box 7 returns "
             f"({_percent(tips['relative_difference'])}){amount_clause}. Donor "
-            "rows enter this artifact as they are. ACS tips come from the SIPP "
-            "in a step of their own (microcosm#1720), so this count doesn't "
-            "cover them."
+            "rows keep their tips, but pooling and calibration change their "
+            "weights. ACS tips come from the SIPP in a step of their own "
+            "(microcosm#1720), so this count doesn't describe the whole file."
         )
 
     selection = limitations["donor_sparse_selection_training_set"]

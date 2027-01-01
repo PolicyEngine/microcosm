@@ -11501,9 +11501,10 @@ REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                     "The donor under-carries tip-return counts: 1.38M weighted "
                     "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
                     "returns (-77.2%), while the tips amount is calibrated "
-                    "($28.29B against $28.28B). Donor rows enter this artifact "
-                    "as they are. ACS tips come from the SIPP in a step of their "
-                    "own (microcosm#1720), so this count doesn't cover them."
+                    "($28.29B against $28.28B). Donor rows keep their tips, but "
+                    "pooling and calibration change their weights. ACS tips come "
+                    "from the SIPP in a step of their own (microcosm#1720), so "
+                    "this count doesn't describe the whole file."
                 ),
             }
         ),
@@ -11521,9 +11522,10 @@ REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                     "The donor under-carries tip-return counts: 1.69M weighted "
                     "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
                     "returns (-72.1%), while the tips amount is calibrated "
-                    "($34.27B against $34.29B). Donor rows enter this artifact "
-                    "as they are. ACS tips come from the SIPP in a step of their "
-                    "own (microcosm#1720), so this count doesn't cover them."
+                    "($34.27B against $34.29B). Donor rows keep their tips, but "
+                    "pooling and calibration change their weights. ACS tips come "
+                    "from the SIPP in a step of their own (microcosm#1720), so "
+                    "this count doesn't describe the whole file."
                 ),
             }
         ),
@@ -11817,9 +11819,10 @@ def finalize_reviewed_limitations(
             "reason": (
                 "The certified Build O sparse donor under-carries tip-return "
                 "counts (-50.25% against its ledger target, recorded in its "
-                "own release evidence). Donor rows enter this artifact as they "
-                "are. ACS tips come from the SIPP in a step of their own "
-                "(microcosm#1720), so this count doesn't cover them."
+                "own release evidence). Donor rows keep their tips, but pooling "
+                "and calibration change their weights. ACS tips come from the "
+                "SIPP in a step of their own (microcosm#1720), so this count "
+                "doesn't describe the whole file."
             ),
             "calibration_blocker": False,
         },

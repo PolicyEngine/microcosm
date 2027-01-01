@@ -2124,6 +2124,12 @@ def test_the_published_national_keeps_only_what_its_review_found_to_hold() -> No
     for entry in module.REVIEWED_DONOR_LINEAGES.values():
         assert set(entry) <= set(module.BUILD_O_LINEAGE_LIMITATIONS)
         assert all(isinstance(reason, str) and reason for reason in entry.values())
+        tips = entry.get("tips_return_count_carrier_deficit_inherited")
+        assert tips is None or tips.endswith(
+            "Donor rows keep their tips, but pooling and calibration change their "
+            "weights. ACS tips come from the SIPP in a step of their own "
+            "(microcosm#1720), so this count doesn't describe the whole file."
+        )
     staging_summary = {
         "base": {
             "donor_release": {

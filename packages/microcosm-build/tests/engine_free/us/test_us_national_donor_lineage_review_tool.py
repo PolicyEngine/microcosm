@@ -240,10 +240,12 @@ def _write_folder(
     return folder
 
 
-def _record_diagnostics(folder: Path, sha256: str | None) -> None:
+def _record_diagnostics(folder: Path, digest: str | None, **outcome: object) -> None:
     path = folder / "release_manifest.json"
     manifest = json.loads(path.read_text(encoding="utf-8"))
-    manifest["artifacts"]["calibration_diagnostics"]["sha256"] = sha256
+    manifest["artifacts"]["calibration_diagnostics"]["sha256"] = digest
+    if outcome:
+        manifest["calibration_diagnostics"] = outcome
     path.write_text(json.dumps(manifest), encoding="utf-8")
 
 
@@ -552,8 +554,9 @@ def test_the_two_held_drafts_keep_the_first_reviewed_donors_wording(review) -> N
         "The donor under-carries tip-return counts: 1.25M weighted tax units "
         "carry tips against SOI's 5.00M Form W-2 Box 7 returns (-75.0%), while "
         "the tips amount is calibrated ($20.40B against $20.00B). Donor rows "
-        "enter this artifact as they are. ACS tips come from the SIPP in a step "
-        "of their own (microcosm#1720), so this count doesn't cover them."
+        "keep their tips, but pooling and calibration change their weights. ACS "
+        "tips come from the SIPP in a step of their own (microcosm#1720), so "
+        "this count doesn't describe the whole file."
     )
     assert drafts[_SSI] is None and drafts[_SPARSE] is None
     # Without support roles the erasure draft speaks of the whole build.
@@ -604,6 +607,19 @@ def test_another_builds_diagnostics_are_refused(review, tmp_path, feed) -> None:
     # A manifest that says nothing about the file doesn't vouch for it.
     (ours / name).write_bytes(own)
     _record_diagnostics(ours, None)
+    with pytest.raises(review.LineageReviewError, match="records None"):
+        _report(review, ours, feed)
+    # The manifest's two records must agree, and both must say the file is good.
+    _record_diagnostics(ours, digest, status="available", sha256=digest)
+    assert _report(review, ours, feed)["donor"]["diagnostics"] == found
+    _record_diagnostics(ours, digest, status="failed")
+    with pytest.raises(review.LineageReviewError, match="the status 'failed'"):
+        _report(review, ours, feed)
+    _record_diagnostics(ours, digest, status="available", sha256="f" * 64)
+    with pytest.raises(review.LineageReviewError, match="records ffff"):
+        _report(review, ours, feed)
+    # An empty release manifest isn't a missing one.
+    (ours / "release_manifest.json").write_text("{}", encoding="utf-8")
     with pytest.raises(review.LineageReviewError, match="records None"):
         _report(review, ours, feed)
 
