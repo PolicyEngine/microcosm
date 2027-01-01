@@ -1170,7 +1170,12 @@ the engine.
   gives the quantity (26 measures, 1,326 state rows on the pinned feed);
 - a `known_gaps` entry of the family, the levels, the role and, where it
   names them, the measures. A gap may give a date by which it is reviewed
-  (`review_by`): a test fails after that date, and the compile does not.
+  (`review_by`): a test fails after that date, and the compile does not;
+- an `independent_of` entry on a partition: with
+  `--national-agi-class-targets`, a member of `historic_table_2_state_agi_bands`
+  under a member of `pub_1304_national_agi_classes`. Each takes its level from
+  the all-returns row of its own file, so neither controls the other. A row
+  that is no member of its partition is refused as before.
 
 A local route says that no row above binds, so it ties no row that has
 one. The route of the SSA state rows said so of the SSI payments, which bind

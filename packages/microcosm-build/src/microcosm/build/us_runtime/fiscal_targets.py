@@ -4086,6 +4086,12 @@ def _national_class_fact(fact: object) -> bool:
     )
 
 
+def _is_suppressed_cell(fact: object) -> bool:
+    """Whether a row is there and its value is empty. Without one it is broken."""
+    present = "value" in fact if isinstance(fact, dict) else hasattr(fact, "value")
+    return present and _at(fact, "value") is None
+
+
 def _national_class_rows(facts, target_period):
     """Choose a complete table before selecting any individual cells."""
     years = {}
@@ -4109,12 +4115,12 @@ def _national_class_rows(facts, target_period):
         complete = {}
         edges = set()
         for key, candidates in groups.items():
-            # A suppressed cell leaves a gap. A present but malformed
-            # amount still goes through the tiling check and raises.
+            # A suppressed cell leaves a gap. A malformed amount, or a row
+            # without one, still goes through the tiling check and raises.
             rows = [
                 (fact, (*_charity_bounds(fact), _parsed_value_or_none(fact)))
                 for fact in candidates
-                if _at(fact, "value") is not None
+                if not _is_suppressed_cell(fact)
             ]
             # A cumulative selection such as $100k+ can accompany the
             # individual classes beginning at that same edge.

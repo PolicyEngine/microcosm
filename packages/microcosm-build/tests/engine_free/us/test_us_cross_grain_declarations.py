@@ -419,6 +419,13 @@ def _scaled(payload: dict) -> dict:
     return entry
 
 
+def _independent(payload: dict) -> dict:
+    """The relation of the one partition that declares one."""
+
+    (entry,) = [p for p in payload["partitions"] if "independent_of" in p]
+    return entry["independent_of"]
+
+
 def _pair(payload: dict, measure: str) -> dict:
     """The pair of the national pass with lower measure ``measure``."""
 
@@ -721,6 +728,18 @@ def test_the_national_pass_declares_each_pair_one_time_with_its_concept() -> Non
             "names follower_record_set_families",
         ),
         (lambda d: _scaled(d).update(reason=""), "is scaled"),
+        # One partition is independent of another by name and for a reason.
+        (lambda d: _independent(d).update(reason=" "), "partition id and a reason"),
+        (
+            lambda d: _independent(d).update(partition_id="no_such_partition"),
+            "partition id and a reason",
+        ),
+        (
+            lambda d: _independent(d).update(
+                partition_id=declarations.NATIONAL_AGI_CLASSES
+            ),
+            "above its lower grain",
+        ),
     ],
 )
 def test_a_malformed_declaration_is_refused_when_the_file_loads(

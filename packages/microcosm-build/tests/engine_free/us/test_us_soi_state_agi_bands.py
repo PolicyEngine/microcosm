@@ -1730,11 +1730,14 @@ def test_national_vintage_suppression_moves_both_measures():
     assert _classes(_national_registry(old + new)) == _classes(_national_registry(old))
 
 
-def test_national_vintage_names_table_for_invalid_amount():
+@pytest.mark.parametrize("value", ["broken", "missing"])
+def test_national_vintage_names_table_for_invalid_amount(value):
     rows = list(_national_table(2023))
-    rows[4]["value"] = "broken"
+    rows[4]["value"] = value
+    if value == "missing":
+        del rows[4]["value"]
     with pytest.raises(ValueError, match="National Table 1.1 AGI band"):
-        _national_registry(rows)
+        _national_registry([*_national_table(2022), *rows])
 
 
 def test_separate_agi_partition_receipts():
