@@ -1,0 +1,53 @@
+name: US donor review trial (test copy)
+
+# Test-only branches named us-read-donor-*: two ways of reviewing one public
+# national file. Never merged.
+on:
+  push:
+    branches: ["us-read-donor-*"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [hand, measured]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: matrix.way == 'measured'
+        uses: actions/checkout@v4
+        with:
+          ref: "c08ba28b6ba13afdf0a3f4add03f7b452effd309"
+          path: main-copy
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.14"
+      - run: |
+          if [ "${{ matrix.way }}" = measured ]; then mv main-copy "$RUNNER_TEMP/code"; else ln -s "$PWD" "$RUNNER_TEMP/code"; fi
+          cd "$RUNNER_TEMP/code" && uv sync --all-packages --locked
+      - uses: actions/download-artifact@v4
+        with:
+          name: us-chronicle_feed
+          path: ${{ runner.temp }}/feed
+          run-id: "51790894915"
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          f=$RUNNER_TEMP/feed/consumer_facts.jsonl
+          echo "3b10aa4571220e634cd3b11f5096094eb8cd6a06775ed71c89525ce44b4b433e  $f" | sha256sum -c -
+          d=$RUNNER_TEMP/donor/populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z; mkdir -p "$d"
+          for n in microcosm_us_2024.h5 release_manifest.json build_manifest.json calibration_diagnostics.json; do
+            curl -sSfL --retry 3 -A "microcosm-research/1.0" -o "$d/$n" "https://huggingface.co/datasets/policyengine/populace-us/resolve/03f441158180d89646a2c0c20df16aa959bd8284/releases/microcosm-us-2024-national/${d##*/}/$n"
+          done
+          echo "e3d0758ca178f67e19a642eb7b132966ed17eb28373ad2a7652b52ea8daa0864  $d/microcosm_us_2024.h5" | sha256sum -c -
+          c=$PWD/.github/us-read; cd "$RUNNER_TEMP/code"
+          /usr/bin/time -v uv run --no-sync python "$c/${{ matrix.way }}.py" "$d" "$f" "$RUNNER_TEMP/${{ matrix.way }}.json"
