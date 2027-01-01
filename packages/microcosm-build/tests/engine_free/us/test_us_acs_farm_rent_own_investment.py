@@ -24,7 +24,7 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 _FARM, _INTEREST, _RENT = "farm_rent_income", "taxable_interest_income", "rental_income"
 
 
-def _returns(rows) -> Frame:
+def _returns(rows, weights=1.0) -> Frame:
     """Couples: each row holds the head's and the spouse's (answer, draws)."""
 
     n = len(rows)
@@ -52,7 +52,7 @@ def _returns(rows) -> Frame:
     return Frame(
         {"person": person, **tables},
         US_SCHEMA,
-        {"household": Weights(np.ones(n), WeightKind.DESIGN)},
+        {"household": Weights(np.broadcast_to(weights, n) * 1.0, WeightKind.DESIGN)},
     )
 
 
@@ -119,25 +119,39 @@ def test_both_rules_hold_on_the_finished_file() -> None:
     pd.testing.assert_frame_equal(people[others], original[others])
 
 
+def _entry(people: pd.DataFrame, column: str, sign: int) -> dict:
+    """One sign of a column, counted without the code under test."""
+
+    held = people[sign * people[column] > 0]
+    return {
+        "people": len(held),
+        "weighted_people": held["weight"].sum(),
+        "dollars": held[column].sum(),
+        "weighted_dollars": (held[column] * held["weight"]).sum(),
+    }
+
+
 def test_the_receipt_goes_from_the_draws_to_the_finished_split() -> None:
-    before = _returns(ROWS)
+    weights = np.arange(1, len(ROWS) + 1)
+    before = _returns(ROWS, weights)
     after, own, _ = with_own_investment_and_farm_rent_holders(before, _donor())
     json.dumps(own, allow_nan=False)
-    once = with_own_investment(before)[1]
-    assert own.keys() == once.keys() and own["states"].keys() == {"06", "36"}
-    for column in PARTS:
-        assert own["all"][column]["before"] == once["all"][column]["before"]
-        for name, frame in (("before", before), ("after", after)):
-            values = frame.person[column]
-            entry = own["all"][column][name]
-            assert entry["positive"]["weighted_dollars"] == values.clip(0).sum()
-            assert entry["negative"]["weighted_dollars"] == values.clip(upper=0).sum()
-            assert entry["positive"]["weighted_dollars"] == pytest.approx(
-                sum(
-                    state[column][name]["positive"]["weighted_dollars"]
-                    for state in own["states"].values()
-                )
-            )
+    assert own.keys() == with_own_investment(before)[1].keys()
+    assert own["states"].keys() == {"06", "36"}
+    for name, frame in (("before", before), ("after", after)):
+        home = frame.person["person_household_id"]
+        people = frame.person.assign(
+            weight=weights[home - 1], state=np.where(home % 2, "06", "36")
+        )
+        groups = {"all": people, **dict(tuple(people.groupby("state")))}
+        for place, group in groups.items():
+            receipt = own["all"] if place == "all" else own["states"][place]
+            assert receipt.keys() == set(PARTS)
+            for column in PARTS:
+                for leg, sign in (("positive", 1), ("negative", -1)):
+                    assert receipt[column][name][leg] == pytest.approx(
+                        _entry(group, column, sign)
+                    ), (place, column, name, leg)
 
 
 def test_neither_rule_alone_holds_after_the_other() -> None:

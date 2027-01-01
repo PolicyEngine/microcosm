@@ -260,7 +260,8 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   export. A small sample can fail it because no filer in it holds one of the
   three kinds of income. R2 refuses a staging run made without this step.
 - R1 then takes farm rent (`farm_rent_income`) off ACS returns until gains and
-  losses are each as common as on the donor's returns, by weight. The national
+  losses are each no more common than on the donor's returns, by weight. A share
+  that is already lower stays, because the step never adds a holder. The national
   base does the same with its tax-file copies
   ([US PUF donor aging](us-puf-donor-aging.md#rent-royalties-and-farm-rent-in-the-national-base)),
   but the tax draw gives farm rent to too many ACS people again, and no target
@@ -271,7 +272,7 @@ sys.exit(0 if share == float(sys.argv[2]) else f"ACS share {share}, expected {sy
   R1. Only with `--own-investment`, which this build leaves off, do the other
   investment amounts make up for it ([state rental targets](acs-local-rental.md)).
   The return that crosses the donor's share stays, so a small sample can end
-  a little above it.
+  a little above it. A sign that no donor return has goes to nobody.
   Check `acs_local_farm_rent_holders` and `acs_local_farm_rent_holders_gate` in
   the summary: the first gives the holders and their share by sign for the
   donor's returns and for the ACS returns before and after. The gate counts them
