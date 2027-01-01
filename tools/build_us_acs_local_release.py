@@ -8783,8 +8783,9 @@ def do_calibrate(args, *, code: dict | None = None) -> None:
             raise SystemExit(
                 f"The unfinished solve started at {solved_by['commit']} "
                 f"(dirty={solved_by['dirty']}) and is now at {code['commit']} "
-                f"(dirty={code['dirty']}). Restore the original checkout and "
-                "its local changes to continue with --resume."
+                f"(dirty={code['dirty']}). To continue with --resume, go back "
+                "to the commit it started at, with the local changes of then "
+                "if it started dirty and without any if it started clean."
             )
         if len(warm) != n_households:
             raise SystemExit(
@@ -10929,10 +10930,14 @@ def _check_output_paths(args, code: dict | None) -> None:
         if not resolved.is_relative_to(root):
             continue
         if code is None:
-            # Stages without calibration have no initial solver identity.
+            # Stages without calibration have no initial solver identity and
+            # need no git. Where git can't answer, they run unchecked.
             if not (root / ".git").exists():
                 return
-            code = _repo_code_identity(allow_dirty=True)
+            try:
+                code = _repo_code_identity(allow_dirty=True)
+            except (subprocess.CalledProcessError, FileNotFoundError):
+                return
             if code["dirty"]:
                 return
         relative = str(resolved.relative_to(root))
@@ -10942,6 +10947,11 @@ def _check_output_paths(args, code: dict | None) -> None:
         result = subprocess.run(
             ["git", "-C", str(root), "check-ignore", "-q", "--", relative]
         )
+        if result.returncode not in (0, 1):
+            raise SystemExit(
+                f"Git can't say whether it ignores output {path}. Choose a "
+                "folder outside the checkout."
+            )
         if result.returncode:
             raise SystemExit(
                 f"Output {path} could dirty the checkout. Choose a folder "

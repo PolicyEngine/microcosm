@@ -16477,7 +16477,8 @@ def test_resume_requires_a_known_solver_and_same_code_to_continue(
         "Missing or invalid solver identity.*Recalibrate without --resume"
         if legacy
         else r"started at a{40} \(dirty=False\).*now at b{40} \(dirty=False\).*"
-        "Restore the original checkout.*continue with --resume"
+        "To continue with --resume, go back to the commit it started at, with "
+        "the local changes of then if it started dirty and without any"
     )
     with pytest.raises(SystemExit, match=match):
         module.do_calibrate(args)
@@ -16526,6 +16527,59 @@ def test_output_paths_checked_before_materialize(tmp_path, monkeypatch, output):
         module.main([])
     assert events == ["git"]
     assert not (root / "untracked").exists()
+
+
+@pytest.mark.parametrize("stage", ["materialize", "qa", "finalize", "package"])
+@pytest.mark.parametrize(
+    "state,refused",
+    [
+        ("clean", "could dirty the checkout"),
+        ("through a link", "could dirty the checkout"),
+        ("git without an answer on the path", "Git can't say"),
+        ("ignored", None),
+        ("outside", None),
+        ("dirty from the start", None),
+        ("a copy inside another repository", None),
+        ("git refuses the checkout", None),
+        ("git missing", None),
+    ],
+)
+def test_output_path_check_of_a_run_without_calibrate(
+    tmp_path, monkeypatch, stage, state, refused
+):
+    module = _load_tool_module()
+    root = tmp_path / "checkout"
+    root.mkdir()
+    repository = tmp_path if state == "a copy inside another repository" else root
+    (repository / ".gitignore").write_text("ignored/\n")
+    name = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
+    for command in (
+        ["init", "-q"],
+        ["add", ".gitignore"],
+        [*name, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "start"],
+    ):
+        subprocess.run(["git", "-C", str(repository), *command], check=True)
+    monkeypatch.setattr(module, "_REPO_ROOT", root)
+    folder = root / ("ignored" if state == "ignored" else "new") / "checkpoint"
+    if state == "outside":
+        folder = tmp_path / "checkpoint"
+    elif state == "through a link":
+        (tmp_path / "link").symlink_to(root, target_is_directory=True)
+        folder = tmp_path / "link/checkpoint"
+    elif state == "git without an answer on the path":
+        folder = root / ":(nonsense)checkpoint"
+    elif state == "dirty from the start":
+        (root / "edit").write_text("")
+    elif state == "git refuses the checkout":
+        (root / ".git/HEAD").write_text("")
+    elif state == "git missing":
+        monkeypatch.setenv("PATH", str(tmp_path))
+    args = SimpleNamespace(checkpoint_dir=folder, stages=[stage])
+    if refused:
+        with pytest.raises(SystemExit, match=refused):
+            module._check_output_paths(args, None)
+    else:
+        module._check_output_paths(args, None)
 
 
 @requires_pytables
