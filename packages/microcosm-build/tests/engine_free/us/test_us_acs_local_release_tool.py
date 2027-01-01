@@ -15878,6 +15878,9 @@ def test_package_names_the_rental_and_investment_options_once(
     args = _package_evidence_args(
         module, tmp_path, monkeypatch, hours_report=_PASSING_HOURS_REPORT
     )
+    # Package takes the options that the checkpoint records, and no others.
+    args.own_investment, args.bounded_rent = own, rent
+    args.target_loss_cap = 2.0
     path = args.checkpoint_dir / "run_identity.json"
     identity = json.loads(path.read_text())
     if own:
@@ -15885,12 +15888,15 @@ def test_package_names_the_rental_and_investment_options_once(
     if rent:
         identity["bounded_rent"] = {"target_loss_cap": 2.0}
     path.write_text(json.dumps(identity))
-    settings = {"target_loss_cap": 2.0} if recorded else {}
+    path = args.checkpoint_dir / "calibration_summary.json"
+    summary = json.loads(path.read_text())
+    settings = summary["solver_settings"] = {}
+    if recorded:
+        settings["target_loss_cap"] = 2.0
     if county:
         profile = {"target_loss_cap": 3.0, "max_weight_ratio": 4.0}
         settings["county_solver_profile"] = profile
-    path = args.checkpoint_dir / "calibration_summary.json"
-    summary = json.loads(path.read_text()) | {"solver_settings": settings}
+        summary["target_loss_cap"] = 2.0
     path.write_text(json.dumps(summary))
 
     release_dir = Path(module.do_package(args)["release_dir"])
@@ -15904,11 +15910,12 @@ def test_package_names_the_rental_and_investment_options_once(
     assert release.count("--own-investment") == own
     assert "--bounded-rent" not in staging
     assert release.count("--bounded-rent") == rent
-    assert release.count("--target-loss-cap") == (rent or recorded)
+    capped = rent or recorded or county
+    assert release.count("--target-loss-cap") == capped
     assert release.count("--county-target-loss-cap") == county
     parsed = module._parse_args(release)
     assert (parsed.own_investment, parsed.bounded_rent) == (own, rent)
-    if rent or recorded:
+    if capped:
         assert parsed.target_loss_cap == 2.0
     if county:
         assert parsed.county_target_loss_cap == 3.0
