@@ -74,13 +74,16 @@ A person and a donor match on five traits that both surveys measure.
 | Fair or poor health | `RTHLTH53`, or an earlier round | `HEA` |
 
 The CPS values come from the pinned Census ASEC files by exact `PERIDNUM`, and
-the join checks household, person, line number and age. The release itself has
-no health status, employer, direct-purchase, CHIP or VA coverage for the calendar
-year. A person with none of this coverage is uninsured by each survey's own flag
-too (`UNINS24`, `COV_CYR`).
+the join checks household, person, line number and age. The release itself lacks
+health status and calendar-year employer, direct-purchase, CHIP, VA and other
+public coverage. A person with none of the coverage listed is in the no-coverage
+class. Apart from newborns, that class is exactly the people each survey's own
+flag calls uninsured all year (`UNINS24`, `COV_CYR`).
 
 - A child born after the calendar year has no answer for that year and takes
   coverage at interview.
+- Military coverage comes before other public programs: someone with both is in
+  the TRICARE, CHAMPVA or VA class.
 - Under 19, Medicare does not define a class: 24 MEPS children report it.
   Alone it counts as Medicaid; beside any other coverage it is ignored.
 - The CPS asks about difficulties and SSI only from age 15, so MEPS's answers for
@@ -99,17 +102,30 @@ A person draws from the donors in the same cell, in proportion to MEPS weights.
 The draw is keyed on `(source_year, PERIDNUM)`, so copies of one CPS respondent
 agree and row order does not matter.
 
-A cell with fewer than 20 donors pools with other small cells, first across age
-bands, then across disability and SSI, then across health. Small cells pool with
-each other and not with the full cells beside them, because they hold mostly sick
-people whose spending a larger healthy group would dilute. Coverage never gives
-way, and 92.5% of the release's population matches on every trait.
+Cells with fewer than 20 donors are handled in two passes:
 
-Pooling still moves some spending between groups. With MEPS matched to itself, the
-total comes back 0.5% low and Medicaid 0.2% high, and totals by age group come
-back within 3% below age 85 and 10% low above it. Smaller groups move more: at 85
-and over, Medicaid comes back at 62% of its MEPS total and private insurance at
-78%. `meps_medical_spending_tables.md` has every payer by age.
+1. **Small cells pool with each other**, first across age bands, then across
+   disability and SSI, then across health. The full cells beside them stay out,
+   because small cells hold mostly sick people whose spending a larger healthy
+   group would dilute.
+2. **Anyone still short of 20 donors falls back to the full cells**, healthy
+   people included, loosening the same traits in the same order. The last step
+   takes everyone with the same coverage, whatever their age.
+
+Coverage never gives way. In the release, 92.5% of people match on every trait,
+5.6% draw from pooled small cells and 1.9% fall back to full cells.
+
+Matching MEPS to itself shows what this costs. The first pass keeps each payer's
+total for the people it serves, so the whole difference comes from the fallback:
+total spending comes back 0.5% low and Medicaid 0.2% high. Both passes also move
+spending between ages. Totals by age group come back within 3% below age 85 and
+10% low above it, and single payers move more: at 85 and over, Medicaid comes back
+at 62% of its MEPS total and private insurance at 78%.
+`meps_medical_spending_tables.md` has every payer by age.
+
+The other-public-program class is the thinnest: 83 donors, eight of them under 19.
+Its children always reach the last step, where adults hold 92% of the weight, so
+**do not use its amounts by age.**
 
 ## Holdout
 
@@ -131,6 +147,11 @@ themselves.
 | Total, disabled | 0.64 (0.03) | 0.99 (0.04) | 0.98 (0.04) | 1.01 (0.05) |
 | Total, SSI | 0.72 (0.07) | 0.92 (0.08) | 0.94 (0.08) | 1.01 (0.11) |
 | Total, 85 and over | 0.90 (0.08) | 0.91 (0.08) | 0.87 (0.08) | 0.94 (0.09) |
+| Total, no coverage | 0.99 (0.11) | 0.99 (0.11) | 0.98 (0.11) | 1.02 (0.13) |
+| Total, TRICARE, CHAMPVA or VA | 0.91 (0.16) | 1.03 (0.17) | 0.91 (0.15) | 1.02 (0.18) |
+| Total, other public program | 1.07 (0.34) | 0.74 (0.24) | 0.66 (0.21) | 0.93 (0.22) |
+| Total, other public program, under 19 | 3.91 (3.06) | 3.91 (3.06) | 3.91 (3.06) | 1.67 (1.64) |
+| Total, other public program, 19 and over | 1.00 (0.32) | 0.66 (0.21) | 0.58 (0.18) | 0.91 (0.22) |
 | Medicaid, enrolled under 19 | 0.97 (0.28) | 0.96 (0.27) | 0.96 (0.27) | 0.96 (0.29) |
 | Score for total spending (lower is better) | 1 | 0.987 (0.003) | 0.978 (0.004) | 1.120 (0.009) |
 
@@ -140,10 +161,14 @@ usually gives a person far fewer donors (a median of 31, against 354 for the sta
 and its score is worse. The chosen cells beat coverage, age and sex by only 2% on
 that score: **use the output for groups, not for individuals.**
 
+The other-public-program rows rest on few people, as their standard errors show.
+
 The holdout stays inside MEPS, so it cannot show whether the CPS measures a trait
 the same way. The two surveys disagree on how many people have several of them,
-and each difference moves the imputed totals. Millions of people by matching trait
-(Medicaid or CHIP includes children whose only coverage is Medicare):
+and each difference moves the imputed totals. The table counts millions of people
+by matching class, which is not each survey's own coverage count: the rules under
+"Predictors" decide the class, and 0.09 million of the release's no-coverage class
+are newborns classed by coverage at interview.
 
 | | MEPS | Release |
 |---|---:|---:|
@@ -151,9 +176,9 @@ and each difference moves the imputed totals. Millions of people by matching tra
 | Medicaid or CHIP | 78.2 | 68.3 |
 | Medicare | 69.7 | 64.8 |
 | Private | 213.8 | 210.1 |
-| TRICARE, CHAMPVA or VA only | 4.2 | 6.8 |
-| Other public program only | 1.3 | 0.7 |
-| Uninsured all year | 22.0 | 27.8 |
+| TRICARE, CHAMPVA or VA | 4.2 | 6.8 |
+| Other public program | 1.3 | 0.7 |
+| No coverage | 22.0 | 27.8 |
 | Fair or poor health | 37.4 | 40.5 |
 | Disabled, 15 and over | 46.5 | 39.5 |
 | SSI | 6.6 | 8.2 |
@@ -161,7 +186,7 @@ and each difference moves the imputed totals. Millions of people by matching tra
 ## Imputed totals against published totals
 
 Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`, microcosm
-`041abea2c4d4`, run 1 January 2027. Billions of dollars, 2024.
+`03fb66e189ec`, run 1 January 2027. Billions of dollars, 2024.
 
 | | MEPS | MEPS matched to itself | Imputed, mean | Imputed, drawn | Accounts in MEPS scope | Accounts as published | Drawn / in scope | Drawn / published |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -174,14 +199,14 @@ Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`, microcos
 
 Reading across separates four steps:
 
-- **MEPS to MEPS matched to itself** is what pooling small cells does, described
-  under "Draw".
+- **MEPS to MEPS matched to itself** is the cost of falling back to full cells,
+  described under "Draw".
 - **That to the imputed mean** is the difference between the two populations as
   each survey measures them, shown above.
 - **Mean to drawn** is chance from drawing one donor per person. Over 100 seeds
-  the draws average to the mean, with a standard deviation of $27 billion for
-  the total, $18 billion for private insurance and $15 billion for Medicaid
-  (`seeds.json`). The draw shown is the default seed, 0.
+  each payer's draws average within $1.5 billion of the mean. Their standard
+  deviation is $27 billion for the total, $18 billion for private insurance and
+  $15 billion for Medicaid (`seeds.json`). The draw shown is the default seed, 0.
 - **MEPS to the accounts** is the survey's shortfall, and the largest of the four.
 
 "Accounts" are CMS's National Health Expenditure Accounts, personal health care,
@@ -195,7 +220,8 @@ shares have not moved.
 Each cell is imputed / accounts (ratio). The accounts side is constructed: CMS last
 published spending by age for 2020, so each published 2024 payer total is spread by
 its 2020 age shares, with all of CHIP in ages 0-18. It is not adjusted to MEPS
-scope, and nursing home care explains much of the gap at older ages.
+scope, so it includes nursing home and other care that MEPS leaves out. These
+ratios cannot separate that from MEPS's undercount.
 
 | | 0-18 | 19-44 | 45-64 | 65-84 | 85+ |
 |---|---:|---:|---:|---:|---:|

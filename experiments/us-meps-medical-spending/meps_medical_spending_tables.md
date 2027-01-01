@@ -1,6 +1,4 @@
-# MEPS medical spending on the December 2026 US release
-
-Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`; donors MEPS HC-256; microcosm `041abea2c4d4`; run 2027-01-01T20:59:12+00:00.
+Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`; donors MEPS HC-256; microcosm `03fb66e189ec`; run 2027-01-01T22:54:03+00:00.
 
 ## By payer, $ billions, 2024
 
@@ -47,9 +45,9 @@ The accounts side is constructed: each payer's published 2024 total, spread by i
 | Aged | 34.2 | 23.8 | 203.9 | 0.12 |
 | All | 363.4 | 376.7 | 888.6 | 0.42 |
 
-## People by matching trait, millions
+## People by matching class, millions
 
-Medicaid or CHIP includes children whose only coverage is Medicare.
+These are the classes the stage matches on, not each survey's own coverage counts. Under 19, Medicare alone counts as Medicaid and beside other coverage is ignored. The last three coverage rows hold people with none of the coverage above them, each in the first row that applies. A newborn with no answer for the year is classed by coverage at interview.
 
 | | MEPS respondents | Dataset |
 |---|---:|---:|
@@ -57,10 +55,9 @@ Medicaid or CHIP includes children whose only coverage is Medicare.
 | Medicaid or CHIP | 78.2 | 68.3 |
 | Medicare | 69.7 | 64.8 |
 | Private | 213.8 | 210.1 |
-| TRICARE, CHAMPVA or VA only | 4.2 | 6.8 |
-| Other public program only | 1.3 | 0.7 |
-| Uninsured all year | 22.0 | 27.8 |
+| TRICARE, CHAMPVA or VA | 4.2 | 6.8 |
+| Other public program | 1.3 | 0.7 |
+| No coverage | 22.0 | 27.8 |
 | Fair or poor health | 37.4 | 40.5 |
 | Disabled, 15 and over | 46.5 | 39.5 |
 | SSI | 6.6 | 8.2 |
-

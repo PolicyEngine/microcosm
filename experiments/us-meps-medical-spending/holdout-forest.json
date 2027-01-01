@@ -1,6 +1,6 @@
 {
- "generated": "2027-01-01T20:59:11+00:00",
- "microcosm_commit": "041abea2c4d4f1fc2f9fc17a097cef9e0537acf1",
+ "generated": "2027-01-01T22:54:02+00:00",
+ "microcosm_commit": "03fb66e189ece5dc929f22ad8182487f297b5fb8",
  "donor_file": "HC-256",
  "donor_member_sha256": "b87ef02472bc9118d8efd6b59adfb51f73496ca0b475d8cf224203d48966d151",
  "respondents": 18683,
@@ -68,6 +68,26 @@
     "total, 85 and over": [
      0.8986,
      0.082
+    ],
+    "total, TRICARE, CHAMPVA or VA": [
+     0.9133,
+     0.1587
+    ],
+    "total, other public program": [
+     1.0696,
+     0.3443
+    ],
+    "total, other public program under 19": [
+     3.9099,
+     3.0609
+    ],
+    "total, other public program 19 and over": [
+     1.0048,
+     0.3246
+    ],
+    "total, no coverage": [
+     0.9886,
+     0.1097
     ],
     "Medicaid, enrolled under 19": [
      0.9694,
@@ -151,6 +171,26 @@
     "total, 85 and over": [
      0.9397,
      0.0908
+    ],
+    "total, TRICARE, CHAMPVA or VA": [
+     1.0168,
+     0.1782
+    ],
+    "total, other public program": [
+     0.9294,
+     0.2194
+    ],
+    "total, other public program under 19": [
+     1.6654,
+     1.6392
+    ],
+    "total, other public program 19 and over": [
+     0.9126,
+     0.2176
+    ],
+    "total, no coverage": [
+     1.0187,
+     0.132
     ],
     "Medicaid, enrolled under 19": [
      0.9614,
