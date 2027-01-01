@@ -2797,3 +2797,11 @@ def test_ungraded_preview_preserves_preflight_exit_and_failures(
     assert preview["summary"].startswith("Graded 0 of 1 positive targets")
     assert "[SKIPPED] zero_support_preview" in report.human_table()
     assert preview["summary"] in report.human_table()
+
+
+def test_runbook_explains_zero_support_preview_coverage() -> None:
+    runbook = _TEST_PATHS.repository / "docs" / "national-build-runbook.md"
+    assert any(
+        all(term in paragraph for term in ("zero_support_preview", "graded", "SKIPPED"))
+        for paragraph in runbook.read_text().split("\n\n")
+    )

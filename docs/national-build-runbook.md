@@ -545,8 +545,11 @@ git fetch origin && git checkout --detach <the COMMIT SHA>
    (`tools/dry_run_us_release_gates.py`), and stops with `release.STOPPED`
    before the build. The base's checks are the ones `us/checks.json`
    declares for its `base` part: a check that blocks stops the base before
-   it writes, and their results are in `base-out/check_results.json`. The
-   dry run grades every data-dependent
+   it writes, and their results are in `base-out/check_results.json`.
+   In the preflight and dry run, check how many positive targets
+   `zero_support_preview` graded even on a pass, since the overall status
+   can still be `PASS` when the preview graded none and reports `SKIPPED`.
+   The dry run grades every data-dependent
    register at base weights: exit 0 (clean) or 2 (at risk only) passes, and
    exit 1, a certain failure, stops the run with `ROUTE_A_FAILED`. The
    build's checks before the solve are the ones `us/checks.json` declares for
