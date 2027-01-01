@@ -73,6 +73,7 @@ from microcosm.build.us_runtime.cross_grain_declarations import (
     us_derived_closure_rtol,
     us_district_soi_nesting,
     us_national_soi_nesting,
+    us_partition_relation,
     us_pass_grains,
     us_population_nesting,
     us_state_agi_band_partition,
@@ -1213,6 +1214,7 @@ def us_level_relation(
       independent measurements);
     - a ``same_measurement`` entry: one file at two levels, where a row above
       is of the row's own record set family;
+    - two members of partitions declared independent of each other;
     - a ``known_gaps`` entry of the family, the two levels, the role and, if
       it names them, the measures.
 
@@ -1264,7 +1266,7 @@ def us_level_relation(
             )
         ):
             return str(gap["id"])
-    return None
+    return us_partition_relation(spec, higher, declared)
 
 
 def _dropped_by_solve_filters(spec: TargetSpec) -> tuple[bool]:

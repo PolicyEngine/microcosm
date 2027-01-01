@@ -474,6 +474,10 @@
       "member_record_set_prefix": "irs_soi.table_1_1",
       "measures": ["return_count", "adjusted_gross_income"],
       "binding_lower_bound": 100000.0,
+      "independent_of": {
+        "partition_id": "historic_table_2_state_agi_bands",
+        "reason": "Each state band divides its own state's total and each national class divides the national total. Table 1.1 also counts returns from Puerto Rico and other areas, so the states' sum can fall below the national class and is not scaled to it."
+      },
       "reason": "When enabled, Table 1.1 classes divide each national all-returns target in the proportions of one complete tax year. Classes below the floor enter only the denominator (microcosm#958)."
     }
   ],

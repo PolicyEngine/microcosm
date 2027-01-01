@@ -235,3 +235,36 @@ def test_the_compile_refuses_a_nested_block_that_does_not_add_up(
         require_us_target_invariants(block(60.0, 80.0))
     assert [violation.invariant for violation in raised.value.violations] == [BLOCK]
     require_us_target_invariants(block(40.0, 60.0))
+
+
+@pytest.mark.parametrize(
+    ("level", "measure", "members", "allowed"),
+    [
+        ("state", "return_count", True, True),
+        ("state", "adjusted_gross_income", True, True),
+        ("state", "return_count", False, False),
+        ("state", "wages", True, False),
+        ("congressional_district", "return_count", True, False),
+    ],
+)
+def test_agi_partition_relation_is_only_for_members(level, measure, members, allowed):
+    from dataclasses import replace
+
+    def row(grain, partition):
+        spec = _row(grain, "irs_soi", _SOI, grain, measure=measure)
+        metadata = dict(spec.metadata)
+        if grain == "congressional_district":
+            metadata["congressional_district_geoid"] = "0601"
+        if members:
+            metadata["cross_grain_control"] = f"{partition}#0"
+            metadata["agi_lower_bound"] = "100000"
+            metadata["agi_upper_bound"] = "200000"
+        return replace(spec, metadata=metadata)
+
+    country = row("country", declarations.NATIONAL_AGI_CLASSES)
+    lower = row(level, declarations.STATE_AGI_BANDS)
+    if allowed:
+        require_us_target_invariants([country, lower])
+    else:
+        with pytest.raises(TargetInvariantError, match="I2 levels"):
+            require_us_target_invariants([country, lower])

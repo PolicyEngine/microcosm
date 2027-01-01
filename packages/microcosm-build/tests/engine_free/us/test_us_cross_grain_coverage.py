@@ -416,3 +416,27 @@ def test_national_partition_coverage_follows_the_compiled_classes():
     ]
     member.metadata["cross_grain_control"] = f"{declarations.NATIONAL_AGI_CLASSES}#0"
     assert declarations.us_cross_grain_coverage_violations(on) == []
+
+
+def test_agi_partition_relation_needs_state_members_only_when_enabled():
+    off = [
+        spec for spec in _covered_specs() if "cross_grain_control" not in spec.metadata
+    ]
+    missing = declarations.us_cross_grain_coverage_violations(off)
+    assert [item["kind"] for item in missing] == ["partition_without_members"]
+    national = _spec(
+        "irs_soi",
+        "country",
+        requires_national_agi_class_rebase="true",
+        cross_grain_control=f"{declarations.NATIONAL_AGI_CLASSES}#0",
+        source_measure_id="return_count",
+    )
+    assert declarations.us_cross_grain_coverage_violations([*off, national]) == [
+        *missing,
+        {
+            "kind": "stale_declaration",
+            "family": "irs_soi",
+            "level": "state",
+            "where": declarations.STATE_AGI_BANDS,
+        },
+    ]

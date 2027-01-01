@@ -237,6 +237,18 @@ def _validate(payload: Mapping[str, Any]) -> None:
     for partition in payload["partitions"]:
         _validate_partition(partition, grains)
         pass_ids.append(str(partition["partition_id"]))
+        if "independent_of" in partition:
+            relation = partition["independent_of"]
+            if (
+                not isinstance(relation, Mapping)
+                or not str(relation.get("reason", "")).strip()
+                or relation.get("partition_id") not in US_PARTITIONS
+            ):
+                raise ValueError(
+                    "An independent partition needs a partition id and a reason."
+                )
+            lower = _partition_by_id(payload, relation["partition_id"])
+            nests(partition["partition_id"], partition["grain"], lower["grain"])
     if len(set(pass_ids)) != len(pass_ids):
         raise ValueError(f"US cross-grain pass ids repeat: {sorted(pass_ids)}.")
     for relation in payload["relations"]:
@@ -396,6 +408,43 @@ def _validate_partition(partition: Mapping[str, Any], grains: tuple[str, ...]) -
                 f"US cross-grain partition {partition_id!r} must name its "
                 "measures one time each and a finite binding_lower_bound."
             )
+
+
+def _partition_by_id(
+    declared: Mapping[str, Any], partition_id: str
+) -> Mapping[str, Any]:
+    for entry in declared["partitions"]:
+        if entry["partition_id"] == partition_id:
+            return entry
+    raise ValueError(f"Unknown US cross-grain partition {partition_id!r}.")
+
+
+def us_partition_relation(
+    spec: Any, higher: Iterable[Any], declared: Mapping[str, Any]
+) -> str | None:
+    """Two partitions can divide their own totals independently in one column."""
+
+    measure = spec.metadata.get("source_measure_id")
+
+    def member(row: Any, partition: Mapping[str, Any]) -> bool:
+        return (
+            row.family == partition["family"]
+            and row.metadata.get("ledger_geography_level") == partition["grain"]
+            and measure in partition["measures"]
+            and row.metadata.get("source_measure_id") == measure
+            and str(row.metadata.get("cross_grain_control", "")).startswith(
+                f"{partition['partition_id']}#"
+            )
+        )
+
+    for upper in declared["partitions"]:
+        relation = upper.get("independent_of")
+        if not relation:
+            continue
+        lower = _partition_by_id(declared, relation["partition_id"])
+        if member(spec, lower) and any(member(row, upper) for row in higher):
+            return f"independent: {lower['partition_id']} / {upper['partition_id']}"
+    return None
 
 
 def _relation_target(target: str, grains: tuple[str, ...]) -> tuple[str, str, str]:
@@ -901,6 +950,7 @@ def us_cross_grain_coverage_violations(
         covered.add((family, level))
         if (family, level) not in rows:
             stale(family, level, str(target))
+    active_partitions = set()
     for partition in declared["partitions"]:
         key = (str(partition["family"]), str(partition["grain"]))
         # A registry without the opt-in classes has no national partition
@@ -924,6 +974,14 @@ def us_cross_grain_coverage_violations(
                     "where": str(partition["partition_id"]),
                 }
             )
+        else:
+            active_partitions.add(partition["partition_id"])
+    for partition in declared["partitions"]:
+        relation = partition.get("independent_of")
+        if relation and partition["partition_id"] in active_partitions:
+            lower = _partition_by_id(declared, relation["partition_id"])
+            if lower["partition_id"] not in active_partitions:
+                stale(lower["family"], lower["grain"], lower["partition_id"])
     for entry in declared["known_gaps"]:
         for role in entry.get("roles", ()):
             related.add((str(entry["family"]), str(role)))
