@@ -36,6 +36,7 @@ from microcosm.build.us_runtime.meps_medical_spending import (
     SPENDING_COLUMNS,
     TOTAL_COLUMN,
     donor_cells,
+    expected_medical_spending,
     fetch_meps_public_file,
     load_meps_medical_spending_donors,
 )
@@ -161,6 +162,15 @@ def out_of_pocket_thirds(donors: pd.DataFrame) -> dict[float, np.ndarray]:
     return {rho: np.minimum((value * 3).astype(int), 2) for rho, value in ranks.items()}
 
 
+def ratios_when_matched_to_themselves(donors: pd.DataFrame) -> dict[str, float]:
+    """Predicted over actual totals with every donor also a recipient."""
+
+    columns = list(SPENDING_COLUMNS)
+    predicted = expected_medical_spending(donors, donors).mul(donors.weight, axis=0)
+    actual = donors[columns].mul(donors.weight, axis=0)
+    return (predicted.sum() / actual.sum()).round(4).to_dict()
+
+
 def groups_of(donors: pd.DataFrame) -> dict[str, tuple[pd.Series, str]]:
     everyone = pd.Series(True, index=donors.index)
     medicaid = donors.coverage.isin((4, 5, 6, 7))
@@ -265,6 +275,7 @@ def main() -> None:
         "bootstrap_replicates": REPLICATES,
         "minimum_donors": MINIMUM_DONORS,
         "stage_predictors": list(PREDICTORS),
+        "matched_to_themselves": ratios_when_matched_to_themselves(donors),
         "values": "[ratio, standard error]",
         "methods": table,
     }

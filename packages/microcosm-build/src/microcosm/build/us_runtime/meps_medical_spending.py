@@ -20,7 +20,7 @@ MEPS level: MEPS undercounts the national accounts, and
 **Predictors.** Coverage during the calendar year, age, disability, SSI
 receipt and fair or poor health are measured in both surveys. Recipients read
 them from the pinned Census ASEC person files by exact ``PERIDNUM``, because a
-build carries calendar-year coverage for some pooled years only.
+build does not carry health status or every calendar-year coverage item.
 
 **Draw.** A recipient draws from the MEPS respondents in its cell with
 probability proportional to the MEPS weight. Cells with fewer than
