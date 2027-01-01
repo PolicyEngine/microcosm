@@ -1630,7 +1630,8 @@ def _require_donor_snap_origin(
             f"{summary}: expected base.sha256 for {path}, found {expected!r}. "
             "Rerun staging and materialize."
         )
-    report = path.resolve()
+    # Don't follow links: a download cache stores the files themselves elsewhere.
+    report = Path(os.path.abspath(path))
     root = next(
         (folder.parent for folder in report.parents if folder.name == "releases"),
         report.parent,

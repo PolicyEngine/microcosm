@@ -15901,6 +15901,35 @@ def test_donor_record_layout(tmp_path, layout):
         assert str(sibling) in str(exc.value)
 
 
+def test_donor_record_found_through_links(tmp_path, monkeypatch):
+    """huggingface_hub's snapshot folder holds links into a folder of blobs."""
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as national
+
+    payload = {"state": "06"}
+    staged = (tmp_path / "summary.json", {"sha256": "a" * 64})
+    blobs, snapshot = tmp_path / "blobs", tmp_path / "snapshots" / "revision"
+    folder = snapshot / "releases" / "national" / "toy"
+    blobs.mkdir()
+    folder.mkdir(parents=True)
+    stored = national._write_us_build_record(
+        blobs,
+        {
+            "kind": national.US_BUILD_RECORD_KIND,
+            "build": "toy",
+            "files": {"dataset": staged[1]},
+            "take_up": {"snap_state": payload},
+        },
+    ).rename(blobs / "record")
+    (blobs / "report").write_text(json.dumps(payload))
+    (snapshot / national.US_BUILD_RECORD_FILENAME).symlink_to(stored)
+    report = folder / "us_snap_state_take_up.json"
+    report.symlink_to(blobs / "report")
+    module._require_donor_snap_origin(report, payload, staged)
+    monkeypatch.chdir(folder)
+    module._require_donor_snap_origin(Path(report.name), payload, staged)
+
+
 def test_unversioned_core_dependency_requires_one_locked_core(tmp_path, monkeypatch):
     from microcosm.build.us_runtime import local_engine
 

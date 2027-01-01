@@ -66,7 +66,7 @@ export PYTHONUNBUFFERED=1
 - `us_snap_state_take_up.json` is the donor's SNAP take-up report, which
   certification writes in the same release folder. Keep the national
   `build_record.json` directly above the nearest `releases/` folder on the
-  report's resolved path. If a second record sits beside the report, the
+  path you give for the report. If a second record sits beside the report, the
   two records must agree. For a report copied outside `releases/`, keep
   the record beside the copy.
   Materialize checks the dataset digest, the full SNAP record and the
