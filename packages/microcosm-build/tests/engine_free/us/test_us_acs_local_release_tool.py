@@ -15880,7 +15880,7 @@ def test_package_names_the_rental_and_investment_options_once(
     )
     # Package takes the options that the checkpoint records, and no others.
     args.own_investment, args.bounded_rent = own, rent
-    args.target_loss_cap = 2.0
+    args.target_loss_cap = args._requested_target_loss_cap = 2.0
     path = args.checkpoint_dir / "run_identity.json"
     identity = json.loads(path.read_text())
     if own:
@@ -15894,8 +15894,12 @@ def test_package_names_the_rental_and_investment_options_once(
     if recorded:
         settings["target_loss_cap"] = 2.0
     if county:
-        profile = {"target_loss_cap": 3.0, "max_weight_ratio": 4.0}
-        settings["county_solver_profile"] = profile
+        # Only under this scope do the county rows have a cap of their own.
+        settings["county_solver_profile"] = {
+            "scope": module.COUNTY_CAP_SCOPE_COUNTY_ROWS,
+            "target_loss_cap": 3.0,
+            "max_weight_ratio": 4.0,
+        }
         summary["target_loss_cap"] = 2.0
     path.write_text(json.dumps(summary))
 
