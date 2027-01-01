@@ -85,7 +85,7 @@
           "detail": {
             "issue": "microcosm#1022",
             "register": "acs_local_reviewed_fill_consumers.yaml",
-            "register_sha256": "170ce098a4792ee5c711d50a5d9ddc99f0074eb227f2d2503a7b1502a2440eef",
+            "register_sha256": "73e212fb81f5edc75ab3a758884182d4a192ece989f30e958e278fb19c42b7cf",
             "manifests": {
               "reviewed_null_fills.json": 0,
               "consumer_reviewed_null_fills.json": 0
@@ -95,11 +95,12 @@
             "reviewed_against": {
               "policyengine_us": "2.247.2"
             },
-            "register_entries": 36,
+            "register_entries": 37,
             "engine_matches_review": true,
             "fills": {},
             "known_bias": {},
             "unused_entries": [
+              "household.bedrooms",
               "household.block_geoid",
               "household.cbsa_code",
               "household.household_vehicles_owned",
@@ -138,7 +139,7 @@
               "tax_unit.second_home_mortgage_origination_year"
             ],
             "warnings": [
-              "36 register entries describe a fill this release did not apply (reported, not failed)."
+              "37 register entries describe a fill this release did not apply (reported, not failed)."
             ]
           },
           "artifact_sha256": "028b897dcb93446dc0fb04432289a094326fa85130689354dec47f4ab86d45b4"
@@ -555,8 +556,8 @@
           "id": "acs_reviewed_default_fill_consumers",
           "status": "reviewed_modeling_decision",
           "register": "acs_local_reviewed_fill_consumers.yaml",
-          "register_sha256": "170ce098a4792ee5c711d50a5d9ddc99f0074eb227f2d2503a7b1502a2440eef",
-          "reason": "The engine inputs the lane still fills with their policyengine-us defaults are listed in acs_local_reviewed_fill_consumers.yaml (36 entries, reviewed against policyengine-us 2.247.2; microcosm#1022), each with the means-tested programs that read it in the engine's static dependency graph and, for every one of them, a note that the default is harmless there (and why) or biases it in a stated direction. Known biases: person.attends_eligible_educational_institution_for_american_opportunity_credit (ctc); person.educational_assistance (general_assistance, snap, wic); person.has_american_opportunity_credit_1098_t_or_exception (ctc); person.has_american_opportunity_credit_institution_ein (ctc); person.is_enrolled_at_least_half_time_for_american_opportunity_credit (ctc); person.is_pursuing_credential_for_american_opportunity_credit (ctc); person.pre_subsidy_rent (aca_ptc, general_assistance, head_start, lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic); person.s_corp_income (aca_ptc, chip, ctc, eitc, head_start, housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, state_benefits, tanf, wic); household.household_vehicles_owned (general_assistance, snap); household.household_vehicles_value (aca_ptc, chip, general_assistance, head_start, lifeline, medicaid, msp, part_d_lis, school_meals, snap, state_benefits, tanf, wic); spm_unit.spm_unit_energy_subsidy (liheap).",
+          "register_sha256": "73e212fb81f5edc75ab3a758884182d4a192ece989f30e958e278fb19c42b7cf",
+          "reason": "The engine inputs the lane still fills with their policyengine-us defaults are listed in acs_local_reviewed_fill_consumers.yaml (37 entries, reviewed against policyengine-us 2.247.2; microcosm#1022), each with the means-tested programs that read it in the engine's static dependency graph and, for every one of them, a note that the default is harmless there (and why) or biases it in a stated direction. Known biases: person.attends_eligible_educational_institution_for_american_opportunity_credit (ctc); person.educational_assistance (general_assistance, snap, wic); person.has_american_opportunity_credit_1098_t_or_exception (ctc); person.has_american_opportunity_credit_institution_ein (ctc); person.is_enrolled_at_least_half_time_for_american_opportunity_credit (ctc); person.is_pursuing_credential_for_american_opportunity_credit (ctc); person.pre_subsidy_rent (aca_ptc, general_assistance, head_start, lifeline, medicaid, school_meals, snap, state_benefits, tanf, wic); person.s_corp_income (aca_ptc, chip, ctc, eitc, head_start, housing_assistance, lifeline, medicaid, msp, part_d_lis, school_meals, snap, state_benefits, tanf, wic); household.bedrooms (aca_ptc, general_assistance, head_start, housing_assistance, lifeline, medicaid, school_meals, snap, state_benefits, wic); household.household_vehicles_owned (general_assistance, snap); household.household_vehicles_value (aca_ptc, chip, general_assistance, head_start, lifeline, medicaid, msp, part_d_lis, school_meals, snap, state_benefits, tanf, wic); spm_unit.spm_unit_energy_subsidy (liheap).",
           "treatment": "Gated by acs_local_reviewed_fill_consumers at finalize and package: a fill either engine pass applied without an entry, an entry whose fill value or spines differ from the fill manifests, a declared consumer without a note, a Medicaid, CHIP, SSI or TANF known bias that leaves the PTC or SNAP harmless, and a policyengine-us other than the one the register was reviewed against fail; an entry the release did not use is reported. The engine-tier test recomputes every entry's consumers from the installed engine.",
           "known_bias": {
             "person.attends_eligible_educational_institution_for_american_opportunity_credit": [
@@ -606,6 +607,18 @@
               "snap",
               "state_benefits",
               "tanf",
+              "wic"
+            ],
+            "household.bedrooms": [
+              "aca_ptc",
+              "general_assistance",
+              "head_start",
+              "housing_assistance",
+              "lifeline",
+              "medicaid",
+              "school_meals",
+              "snap",
+              "state_benefits",
               "wic"
             ],
             "household.household_vehicles_owned": [
@@ -760,7 +773,7 @@
           "detail": {
             "issue": "microcosm#1022",
             "register": "acs_local_reviewed_fill_consumers.yaml",
-            "register_sha256": "170ce098a4792ee5c711d50a5d9ddc99f0074eb227f2d2503a7b1502a2440eef",
+            "register_sha256": "73e212fb81f5edc75ab3a758884182d4a192ece989f30e958e278fb19c42b7cf",
             "manifests": {
               "reviewed_null_fills.json": 0,
               "consumer_reviewed_null_fills.json": 0
@@ -770,11 +783,12 @@
             "reviewed_against": {
               "policyengine_us": "2.247.2"
             },
-            "register_entries": 36,
+            "register_entries": 37,
             "engine_matches_review": true,
             "fills": {},
             "known_bias": {},
             "unused_entries": [
+              "household.bedrooms",
               "household.block_geoid",
               "household.cbsa_code",
               "household.household_vehicles_owned",
@@ -813,7 +827,7 @@
               "tax_unit.second_home_mortgage_origination_year"
             ],
             "warnings": [
-              "36 register entries describe a fill this release did not apply (reported, not failed)."
+              "37 register entries describe a fill this release did not apply (reported, not failed)."
             ]
           },
           "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
@@ -901,7 +915,7 @@
           "passed": true,
           "failures": [],
           "engine": "policyengine-us 2.2.1",
-          "register_sha256": "0b8efdfd3dd6da45d6c0b0a072e9839a3e81b1eeacbd04d7f4c04a9544c11cd7",
+          "register_sha256": "33402f48d759829fb3e4f2174b2ceae56bcf6a7a3bdd133ba70100174ffb3522",
           "registered_non_variables": [],
           "artifact_sha256": "c7c5c1d70c5dec4416ab6158afd0b223ef40c29b1dc1f97ed9428b94d4cadb1c",
           "checked_at_stage": "package"

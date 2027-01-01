@@ -11502,9 +11502,8 @@ REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                     "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
                     "returns (-77.2%), while the tips amount is calibrated "
                     "($28.29B against $28.28B). Donor rows enter this artifact "
-                    "as they are. ACS tips come from the SIPP in a step of "
-                    "their own (microcosm#1720), so this count doesn't cover "
-                    "them."
+                    "as they are. ACS tips come from the SIPP in a step of their "
+                    "own (microcosm#1720), so this count doesn't cover them."
                 ),
             }
         ),
@@ -11523,9 +11522,8 @@ REVIEWED_DONOR_LINEAGES: Mapping[str, Mapping[str, str]] = MappingProxyType(
                     "tax units carry tips against SOI's 6.04M Form W-2 Box 7 "
                     "returns (-72.1%), while the tips amount is calibrated "
                     "($34.27B against $34.29B). Donor rows enter this artifact "
-                    "as they are. ACS tips come from the SIPP in a step of "
-                    "their own (microcosm#1720), so this count doesn't cover "
-                    "them."
+                    "as they are. ACS tips come from the SIPP in a step of their "
+                    "own (microcosm#1720), so this count doesn't cover them."
                 ),
             }
         ),
