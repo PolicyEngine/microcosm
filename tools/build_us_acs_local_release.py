@@ -1705,7 +1705,8 @@ def _require_donor_snap_origin(
         raise SystemExit(
             f"{path}: expected matching national build record {source} with "
             "files.dataset.sha256 and take_up.snap_state, found invalid evidence "
-            f"({exc}). Restore the donor's report and record and rerun materialize."
+            f"({exc}). Restore the donor's report and record, as copies in one "
+            "folder, and rerun materialize."
         ) from exc
 
 
