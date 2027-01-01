@@ -29,6 +29,7 @@ def link_subfamilies(
     """Consume SFN/SFR and fill only absent pointers on the sorted source rows.
 
     A linked parent coded 29 also has the reference person as a child.
+    A parent-in-law (31) counts the resident spouse (21 or 23) instead.
     RELSHIPP 28 includes half- and step-siblings, so siblings outside the
     subfamily cannot be assigned to that parent. Flag the count as a lower
     bound in those homes without changing the reference person's pointers.
@@ -81,7 +82,10 @@ def link_subfamilies(
     person.loc[second.index[second], "PEPAR2"] = last[second].astype(int)
 
     reference_parent = parent & rows.RELSHIPP.eq(29)
+    parent_in_law = parent & rows.RELSHIPP.eq(31)
+    spouse_homes = person.loc[person.RELSHIPP.isin([21, 23]), "household_id"]
     own = count(child) + reference_parent
+    own += parent_in_law & rows.household_id.isin(spouse_homes)
     siblings = person.loc[person.RELSHIPP.eq(28), "household_id"].value_counts()
     outside = rows.household_id.map(siblings).fillna(0) > count(rows.RELSHIPP.eq(28))
     members = own.where(parent).loc[linked].to_frame("own_children")

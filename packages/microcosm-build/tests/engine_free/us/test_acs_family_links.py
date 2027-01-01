@@ -547,3 +547,58 @@ def test_student_parent_counts_final_before_wic(tmp_path, monkeypatch):
         wic_take_up=True,
     )
     assert result.frame.table("person")[column].tolist() == [7] * 4
+
+
+SPOUSES = [_member(20, 32, married=True), _member(21, 30, married=True, sex=2)]
+IN_LAWS = [_member(31, 65, 1), _member(31, 62, 1, sex=2)]
+MOTHER_IN_LAW = [_member(31, 53, 3, sex=2), _member(33, 13, 5)]
+
+
+def _assert_in_law_counts(tmp_path, home, draw, expected):
+    from microcosm.build.us_runtime.acs_multispine import _with_linked_own_children
+
+    tables = {}
+    frame, _ = build_acs_pums_unit_frame(
+        _archive(tmp_path, home), family_links=True, family_link_tables=tables
+    )
+    people = frame.table("person")
+    couple = people.RELSHIPP.isin([20, 21, 23])
+    assert people.loc[couple, ["PEPAR1", "PEPAR2"]].eq(0).all().all()
+    frame = frame.with_columns("person", own_children_in_household=draw)
+    result = _with_linked_own_children(frame, tables["members"])
+    for entity in frame.entities:
+        before = frame.table(entity)
+        if entity == "person":
+            before = before.assign(own_children_in_household=expected)
+        pd.testing.assert_frame_equal(result.table(entity), before)
+
+
+@pytest.mark.parametrize(
+    "home,expected",
+    [
+        ([*SPOUSES, *IN_LAWS], [3, 3, 1, 1]),
+        ([SPOUSES[0], _member(23, 30, married=True), *IN_LAWS], [3, 3, 1, 1]),
+        ([REF, *IN_LAWS], [3, 0, 0]),
+        ([*SPOUSES, *MOTHER_IN_LAW], [3, 3, 2, 3]),
+        (
+            [*SPOUSES, *MOTHER_IN_LAW, _member(29, 55, 3, 2), _member(28, 14, 5, 2)],
+            [3, 3, 2, 3, 2, 3],
+        ),
+    ],
+)
+def test_in_law_counts_resident_spouse(tmp_path, home, expected):
+    _assert_in_law_counts(tmp_path, home, 3, expected)
+
+
+def test_in_law_links_off(tmp_path):
+    home = [*SPOUSES, *IN_LAWS]
+    tables = {}
+    off, _ = build_acs_pums_unit_frame(
+        _archive(tmp_path, home), family_links=False, family_link_tables=tables
+    )
+    assert tables == {}
+    legacy, _ = build_acs_pums_unit_frame(
+        _archive(tmp_path, home, missing=("SFN", "SFR"))
+    )
+    for entity in off.entities:
+        pd.testing.assert_frame_equal(off.table(entity), legacy.table(entity))
