@@ -1015,6 +1015,9 @@ def test_main_clears_the_coverage_cache_after_the_start_up_check(builder) -> Non
     )
     assert statements[check + 1] == "clear_installed_list_parameter_baseline_cache()"
     assert statements.count("clear_installed_list_parameter_baseline_cache()") == 1
+    # Clear the cache before the first source stage starts reading ASEC.
+    (first_source,) = _calls_named(main, "load_asec_2023_weeks_unemployed_source")
+    assert main.body[check + 1].lineno < first_source.lineno
     # Nothing in the build fills the cache again: neither _main's later
     # statements nor any tool function or class they name, followed through
     # the definitions those name. The reform-coverage smoke, the cache's next
