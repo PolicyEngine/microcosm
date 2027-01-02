@@ -1236,6 +1236,8 @@ def _json_ready(value: Any) -> Any:
                     "ACS multispine provenance mapping keys must be strings; "
                     f"got {type(key).__name__}."
                 )
+            if key == "disability_summary" and item is None:
+                continue
             if key == "target_regimes" and not item:
                 # The opt-in stacked audit field did not exist on legacy ACS
                 # multispine pattern provenance. Keep default callers' JSON

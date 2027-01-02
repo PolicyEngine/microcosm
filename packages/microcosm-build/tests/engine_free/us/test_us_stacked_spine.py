@@ -10306,7 +10306,10 @@ def test_exempt_stacked_calibration_tracks_disability():
     person["tax_exempt_disability_benefits"] = np.where(reference, 100.0000, 0.0)
     frame = _with_person(frame, person)
     assigned, summary = assign_acs_disability(
-        frame, frame, 7, rows=stacked_spine_module.stacked_disability_rows(frame)
+        frame,
+        frame,
+        7,
+        rows=(reference.to_numpy(), person.person_support_channel.eq("acs").to_numpy()),
     )
     assert summary["survey"]["s"] == 1
     before = person.copy()

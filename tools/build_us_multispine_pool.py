@@ -4505,7 +4505,9 @@ def _impute_pool(
     transferred = transfer_acs_inputs(
         source_completion.frame,
         source_completion.frame,
-        disability_rows=stacked_disability_rows(source_completion.frame),
+        disability_rows=stacked_disability_rows(
+            source_completion.frame, transfer_families
+        ),
         target_families=transfer_families,
         donor_channel=ACS_DONOR_CHANNEL_AUTO,
         seed=POOL_RANDOM_SEED,
