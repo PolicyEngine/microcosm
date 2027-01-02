@@ -367,6 +367,23 @@ known fault left for its own opt-in step. With the same rule and floor, that
 step would reach about 1.005 to 1.007 on paper, not 1.000; the rest needs the
 R&D draw to take account of profit.
 
+R&D credit netting (opt-in; step RDX; off by default). `rd_credit_netting=True`
+on `build_uk_firm_dataset` applies the stratum's rule to the base without the
+stratum: right after the R&D draw, `firm_taxable_trading_profit` becomes
+`max(T - 0.2 x firm_qualifying_rd_expenditure, 0)` on every row. It needs
+`profit_dir` and `rd_tax_credits_dir` and is refused with `large_firm_stratum`,
+which already nets the credit. It is not refused with other options, but only
+T5-ph's recipe was judged. The receipt gains `uk_firm_rd_credit_netting` (the
+same fields as the stratum's record, with its own rule text naming the step's
+sealed note, which is not in the repo) and `config.rd_credit_netting`. It is a
+half fix: on T5-ph's recipe, corporation tax before credits goes from 1.012 to
+1.014 of HMRC's figure to 1.005 to 1.007, and 37% to 51% of the credit stays
+taxed under the floor. The headline corporation tax total barely moves, because
+most of the tax removed was already cancelled by the credit; the credit paid out
+above firms' tax rises by about as much. The rest needs the R&D draw to take
+account of profit. Tables built with the option on are a different base from
+T5-ph, so byte checks against T5-ph do not apply to them.
+
 The VAT formula that the steps' saved builds use was written in steps 2 and 3.
 Those lines are kept, word for word, in
 `uk_runtime/firm_vat_liability_formula.py`.
