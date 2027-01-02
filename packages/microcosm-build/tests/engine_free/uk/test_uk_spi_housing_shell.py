@@ -15,6 +15,7 @@ import functools
 import inspect
 import json
 import re
+import warnings
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -100,6 +101,7 @@ from test_support.microcosm_build.uk_council_tax_fixtures import (
 from test_support.microcosm_build.uk_geographic_clones import with_geographic_clones
 from test_support.microcosm_build.uk_spi_housing_shell import housing_shell_tables
 from test_support.paths import paths_for
+from test_support.warning_filters import empty_the_warning_filters_after
 
 _NORTHERN_IRELAND = "NORTHERN_IRELAND"
 _SPI = "spi"
@@ -375,6 +377,31 @@ def test_frs_rows_are_untouched_and_the_invariants_hold() -> None:
     pd.testing.assert_frame_equal(household.loc[frs], household_out.loc[frs])
     assert receipt["training_households"] == int(frs.sum())
     assert receipt["recipient_households"] == int((~frs).sum())
+
+
+def test_the_housing_classifiers_keep_the_callers_warning_filters(monkeypatch) -> None:
+    from sklearn.ensemble import HistGradientBoostingClassifier
+
+    person, _, household, weights = housing_shell_tables(n_frs=100, n_spi=20)
+    predictors = household_housing_predictors(person, household)
+    targets = household_housing_targets(person, household)
+    training = household["household_support_channel"].eq("frs").to_numpy()
+    ids = household.loc[training, "household_id"]
+    calls = empty_the_warning_filters_after(
+        monkeypatch, (HistGradientBoostingClassifier, ("fit",))
+    )
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="the caller's own filter")
+        filters = list(warnings.filters)
+        fit_housing_model(
+            predictors.loc[ids],
+            targets.loc[ids],
+            np.asarray(weights)[training],
+            seed=0,
+            n_estimators=2,
+        )
+        assert list(warnings.filters) == filters
+    assert calls
 
 
 def test_spi_housing_follows_the_recipients_own_income() -> None:

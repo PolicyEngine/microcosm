@@ -651,9 +651,12 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # The SSI screen in ssi_disability_criteria reading policyengine-us's own
     # current-law system (tracker task 6.2 · 3) moves it again: its bytes
     # change, and no draw does.
+    # Putting the caller's warning filters back after a fit or draw on several
+    # threads, in microcosm.fit.qrf and microcosm.fit.categorical, moves it again:
+    # the seed protocol hashes those modules' source. No imputed value changes.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "6240599346f61b3529a76a584a220e3b21d99b1e53898b94ac17ecb72706e5b4"
+        == "a6a5c7b690331e88a1012beef6ecb926d262dd9ef489b1698ac4699a4af97dc7"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

@@ -18,6 +18,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from test_support.microcosm_build.processes import process_running
+
 ROOT = Path(__file__).resolve().parents[5]
 
 
@@ -785,27 +787,6 @@ def test_a_volume_that_fails_the_check_starts_no_build(monkeypatch, tmp_path, ca
 # --------------------------------------------------------------------------- #
 
 
-def _still_running(pid):
-    """Whether process ``pid`` runs: neither gone nor ended and unreaped."""
-
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    proc_stat = Path(f"/proc/{pid}/stat")
-    if proc_stat.exists():
-        try:
-            return proc_stat.read_text().rsplit(")", 1)[1].split()[0] != "Z"
-        except (FileNotFoundError, ProcessLookupError):
-            # The process ended and was reaped after the checks above: Linux
-            # removes its /proc entry, or refuses the read of one being removed.
-            return False
-    listed = subprocess.run(
-        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
-    )
-    return bool(listed.stdout.strip()) and not listed.stdout.strip().startswith("Z")
-
-
 def _build_state(work, commit, label, steps):
     """The state file ``tools/run_uk_cut.py`` keeps, with these ``steps``."""
 
@@ -840,9 +821,9 @@ def test_a_build_that_reaches_the_time_limit_is_stopped_and_says_how_to_go_on(
     assert time.monotonic() - started < 25
     helper = int((container.checkout / "tools" / "helper.pid").read_text())
     deadline = time.monotonic() + 10
-    while _still_running(helper) and time.monotonic() < deadline:
+    while process_running(helper) and time.monotonic() < deadline:
         time.sleep(0.1)
-    assert not _still_running(helper), "the build's process group still runs"
+    assert not process_running(helper), "the build's process group still runs"
     assert module.volume.commit.called
     printed = capfd.readouterr().out
     # The whole launch: the reference its stand-in leaves marked running from
