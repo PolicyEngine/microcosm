@@ -322,13 +322,13 @@ def normalize_acs_disability_donor(donor: Frame) -> Frame:
     return donor
 
 
-def survey_disability_dollars(donor: Frame):
+def survey_disability_dollars(donor: Frame, mask: np.ndarray | None = None):
     person = normalize_acs_disability_donor(donor).table("person")
-    mask = np.ones(len(person), dtype=bool)
-    if "person_support_channel" in person:
-        mask &= person.person_support_channel.eq("asec").to_numpy(dtype=bool)
-    if "person_support_clone_index" in person:
-        mask &= person.person_support_clone_index.eq(0).to_numpy(dtype=bool)
+    if mask is None:
+        mask = np.ones(len(person), dtype=bool)
+        if has_support_role_metadata(person, entity="person"):
+            roles = support_role_series(person, entity="person")
+            mask = roles.eq(_BASE_ASEC_SUPPORT_CHANNEL).to_numpy(dtype=bool)
     if not mask.any():
         raise ValueError("Disability transfer needs survey observations")
     return disability_dollars(
@@ -336,13 +336,17 @@ def survey_disability_dollars(donor: Frame):
     )
 
 
-def assign_acs_disability(frame: Frame, donor: Frame, seed: int):
+def assign_acs_disability(
+    frame: Frame,
+    donor: Frame,
+    seed: int,
+    *,
+    rows: tuple[np.ndarray, np.ndarray] | None = None,
+):
     """Classify final interpolated amounts while preserving both ASEC roles."""
     person = frame.table("person")
-    survey = survey_disability_dollars(donor)
-    mask = np.ones(len(person), dtype=bool)
-    if "person_support_channel" in person:
-        mask &= person.person_support_channel.eq("acs").to_numpy(dtype=bool)
+    survey = survey_disability_dollars(donor, None if rows is None else rows[0])
+    mask = np.ones(len(person), dtype=bool) if rows is None else rows[1]
     total = person[_OUTPUT].to_numpy(dtype=float)
     exempt = (
         person[_EXEMPT].to_numpy(dtype=float, copy=True)

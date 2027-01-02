@@ -272,6 +272,7 @@ from microcosm.build.us_runtime.stacked_spine import (
     run_stacked_late_producer_dag,
     run_stacked_puf_pass,
     stacked_completeness_gate,  # noqa: F401
+    stacked_disability_rows,
     stacked_gap_fill_plan,
     stacked_gap_fill_producer_schedule_receipt,
     stacked_late_primary_checkpoint_input_binding,
@@ -4504,6 +4505,7 @@ def _impute_pool(
     transferred = transfer_acs_inputs(
         source_completion.frame,
         source_completion.frame,
+        disability_rows=stacked_disability_rows(source_completion.frame),
         target_families=transfer_families,
         donor_channel=ACS_DONOR_CHANNEL_AUTO,
         seed=POOL_RANDOM_SEED,

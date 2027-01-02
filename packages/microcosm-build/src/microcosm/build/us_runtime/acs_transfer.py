@@ -1972,6 +1972,7 @@ def transfer_acs_inputs(
     derive_schedule_d: bool = True,
     execution_contract: Mapping[str, object] | None = None,
     regime_evidence_targets: Iterable[tuple[str, str]] = (),
+    disability_rows: tuple[np.ndarray, np.ndarray] | None = None,
     person_predictor_extensions: Sequence[AcsPersonPredictorExtension] | None = None,
     semp_covers_partnership_income: bool = False,
 ) -> AcsTransferResult:
@@ -2065,9 +2066,7 @@ def transfer_acs_inputs(
         )
     # Late stacked fits project only clone 1. The full recipient still
     # contains the original survey observations needed for the dollar ratio.
-    reference = (
-        recipient if "person_spine_source_id" in recipient.table("person") else donor
-    )
+    reference = recipient if disability_rows is not None else donor
     if _PUBLIC_PENSION in requested_names or _FEDERAL_PENSION in requested_names:
         donor = normalize_acs_pension_donor(donor)
     if _PUBLIC_PENSION in requested_names and _FEDERAL_PENSION not in requested_names:
@@ -2224,7 +2223,9 @@ def transfer_acs_inputs(
     if not active:
         summary = None
         if "disability_benefits" in all_targets:
-            recipient, summary = assign_acs_disability(recipient, reference, seed)
+            recipient, summary = assign_acs_disability(
+                recipient, reference, seed, rows=disability_rows
+            )
         if _FEDERAL_PENSION in all_targets:
             person = recipient.table(recipient.schema.person_entity)
             validate_federal_pension(
@@ -2449,7 +2450,9 @@ def transfer_acs_inputs(
     frame = recipient.replace_tables(**output_tables)
     summary = None
     if "disability_benefits" in all_targets:
-        frame, summary = assign_acs_disability(frame, reference, seed)
+        frame, summary = assign_acs_disability(
+            frame, reference, seed, rows=disability_rows
+        )
         provenance = [
             replace(item, disability_summary=summary)
             if item.column == "disability_benefits"

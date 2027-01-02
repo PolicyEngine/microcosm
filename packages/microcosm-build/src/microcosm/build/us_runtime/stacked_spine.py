@@ -11314,6 +11314,17 @@ def finalize_pool_retirement_transfers(
     return after.replace_tables(person=person), receipt
 
 
+def stacked_disability_rows(frame: Frame) -> tuple[np.ndarray, np.ndarray]:
+    """Select original survey reports and every ACS copy before the fit."""
+    people = frame.table("person")
+    channel = people[support_channel_column("person")]
+    native = people[support_clone_index_column("person")].eq(0)
+    return (
+        (channel.eq(BASE_ASEC_SUPPORT_CHANNEL) & native).to_numpy(dtype=bool),
+        channel.eq(ACS_STACKED_SUPPORT_CHANNEL).to_numpy(dtype=bool),
+    )
+
+
 def _transfer_stacked_post_puf_inputs_evaluate(
     frame: Frame,
     *,
@@ -11398,6 +11409,11 @@ def _transfer_stacked_post_puf_inputs_evaluate(
         frame,
         donor,
         target_families=surface,
+        disability_rows=(
+            stacked_disability_rows(frame)
+            if any("disability_benefits" in targets for targets in surface.get("person", {}).values())
+            else None
+        ),
         donor_spine=ASEC_PUF_DONOR_SPINE,
         donor_channel=None,
         seed=seed,
