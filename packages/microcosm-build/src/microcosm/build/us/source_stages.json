@@ -669,12 +669,14 @@
         }
       ],
       "outputs": [
-        "disability_benefits"
+        "disability_benefits",
+        "tax_exempt_disability_benefits"
       ],
       "nonnegative_outputs": [
-        "disability_benefits"
+        "disability_benefits",
+        "tax_exempt_disability_benefits"
       ],
-      "notes": "The retired ASEC derivation sums annual DIS_VAL1 and DIS_VAL2 only when the corresponding DIS_SC source code is not 1 (workers' compensation), keeping Social Security disability and workers' compensation in their separate leaves (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py lines 1561-1571). After PUF tax-detail imputation, the CPS-only output is replaced on the PUF support half using the archived eight predictors (extended_cps.py lines 135-194, 234-248, 639-745, and 1014-1076). The archive did not explicitly pin the QRF tree count; Microcosm pins 100 trees and typed person weights as reproducibility hardening. The archive trained on at most 5,000 ASEC people. The cap here is above any ASEC half, so every ASEC person trains: in a sample of 5,000 the few recipients set the draw (microcosm#417)."
+      "notes": "The retired ASEC derivation sums annual DIS_VAL1 and DIS_VAL2 only when the corresponding DIS_SC source code is not 1 (workers' compensation), keeping Social Security disability and workers' compensation in their separate leaves (archived commit 42ed5d45c56df80d754fbe24cce21cfeb8d05cbe, datasets/cps/cps.py lines 1561-1571). After PUF tax-detail imputation, the CPS-only output is replaced on the PUF support half using the archived eight predictors (extended_cps.py lines 135-194, 234-248, 639-745, and 1014-1076). The archive did not explicitly pin the QRF tree count; Microcosm pins 100 trees and typed person weights as reproducibility hardening. The archive trained on at most 5,000 ASEC people. The cap here is above any ASEC half, so every ASEC person trains: in a sample of 5,000 the few recipients set the draw (microcosm#417). Census CPS ASEC tax model, Lin (2022) SEHSD-WP2022-18, Table 1 (PDF p. 9), counts codes 2–5, 9 and 10. US-CBO/CPS-tax-filing-units scripts/3a_compute_incomes.do lines 207–221 and 263 exclude 1, 7 and 8 from gross income. Code 1 is already omitted. Codes 7 and 8 are exempt. The payer code cannot identify who paid premiums, so this convention does not measure the taxable share. Copies use their own reported fraction or a draw below the weighted survey exempt dollar share."
     },
     {
       "stage": "workers_compensation_input",

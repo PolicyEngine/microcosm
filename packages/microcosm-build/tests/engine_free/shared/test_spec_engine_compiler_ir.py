@@ -67,13 +67,13 @@ def test_us_compiles_exact_stage_dag_and_lossless_producer_graph(
     assert len(graph.order) == 38
     assert len(set(graph.order)) == 38
     assert len(graph.ownership_matrix) == 60
-    assert graph.compiled_output_count == 242
+    assert graph.compiled_output_count == 244
     assert graph.schedule_sha256 == US_SCHEDULE_SHA256
     assert sha256_json(graph.schedule_wire()) == US_SCHEDULE_SHA256
 
     authored = graph.authored
     assert authored is not None
-    assert sum(len(node.source["outputs"]) for node in graph.nodes) == 103
+    assert sum(len(node.source["outputs"]) for node in graph.nodes) == 105
     assert compiled_us.stage_dag.edges == graph.edges
     assert compiled_us.stage_dag.waves == graph.waves
     assert compiled_us.stage_dag.order == graph.order
@@ -140,7 +140,7 @@ def test_us_node_slices_are_transitive_and_content_attested(
 def test_ir_retains_all_typed_resolution_products(compiled_us: CompiledSpecIR) -> None:
     inventory = compiled_us.typed_inventory
     assert len(inventory["entities"]) == 8
-    assert len(inventory["columns"]) == 187
+    assert len(inventory["columns"]) == 188
     assert len(inventory["artifacts"]) == 84
     assert len(inventory["scopes"]) == 7
     assert len(inventory["references"]) == 357

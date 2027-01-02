@@ -529,7 +529,10 @@ class TestUsSources:
         assert stage.survey == "Census CPS ASEC"
         assert stage.source == "https://www.census.gov/programs-surveys/cps.html"
         assert stage.grain == "person"
-        assert stage.outputs == ("disability_benefits",)
+        assert stage.outputs == (
+            "disability_benefits",
+            "tax_exempt_disability_benefits",
+        )
         assert stage.nonnegative_outputs == stage.outputs
 
         operations = {operation.kind: operation for operation in stage.operations}
@@ -1446,3 +1449,14 @@ class TestBaseStageSourceClosure:
             "Stage source columns with no declared provider (wire an ingestion "
             f"carry, a pinned sidecar, or an upstream stage output): {unsourced}"
         )
+
+
+def test_disability_stage_declares_both_outputs_in_source_file() -> None:
+    source = ROOT / "packages/microcosm-build/src/microcosm/build/us/source_stages.json"
+    stage = next(
+        row
+        for row in json.loads(source.read_text())["stages"]
+        if row["stage"] == US_DISABILITY_BENEFITS_STAGE_NAME
+    )
+    assert stage["outputs"] == ["disability_benefits", "tax_exempt_disability_benefits"]
+    assert stage["nonnegative_outputs"] == stage["outputs"]

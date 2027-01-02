@@ -400,32 +400,6 @@ class SourceStageSpec:
         )
 
 
-def expand_source_stage(stage: Mapping[str, Any], country: str, version: int) -> dict:
-    """Expand the frozen US v1 stage for both runtime and receipt projection."""
-    result = dict(stage)
-    if (
-        country == "us"
-        and version == 1
-        and stage.get("stage") == "disability_benefits_input"
-        and list(stage.get("outputs", ())) == ["disability_benefits"]
-        and list(stage.get("nonnegative_outputs", ())) == ["disability_benefits"]
-    ):
-        for key in ("outputs", "nonnegative_outputs"):
-            result[key] = [*stage[key], "tax_exempt_disability_benefits"]
-        result["notes"] = stage.get("notes", "") + (
-            " Census CPS ASEC tax model, Lin (2022) SEHSD-WP2022-18,"
-            " Table 1 (PDF p. 9), counts codes 2–5, 9 and 10."
-            " US-CBO/CPS-tax-filing-units scripts/3a_compute_incomes.do"
-            " lines 207–221 and 263 exclude 1, 7 and 8 from gross income."
-            " Code 1 is already omitted. Codes 7 and 8 are exempt."
-            " The payer code cannot identify who paid premiums, so"
-            " this convention does not measure the taxable share."
-            " Copies use their own reported fraction or a draw below"
-            " the weighted survey exempt dollar share."
-        )
-    return result
-
-
 @dataclass(frozen=True)
 class SourceManifest:
     """A country source manifest loaded from packaged JSON."""
@@ -446,10 +420,9 @@ class SourceManifest:
             raise ValueError("source manifest requires positive integer 'version'.")
         if not isinstance(policy, str) or not policy:
             raise ValueError("source manifest requires a non-empty 'policy'.")
-        declarations = _require_mapping_sequence(raw.get("stages", ()))
         stages = tuple(
-            SourceStageSpec.from_mapping(expand_source_stage(stage, country, version))
-            for stage in declarations
+            SourceStageSpec.from_mapping(stage)
+            for stage in _require_mapping_sequence(raw.get("stages", ()))
         )
         names = [stage.stage for stage in stages]
         duplicates = sorted({name for name in names if names.count(name) > 1})
