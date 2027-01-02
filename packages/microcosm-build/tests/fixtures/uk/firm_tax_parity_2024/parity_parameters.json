@@ -135,6 +135,34 @@
     "type": "builtins.int",
     "value": 100000
   },
+  "previous_year.national_insurance.class_1.employer_scale.components[1].rate": {
+    "type": "builtins.float",
+    "value": 0.138
+  },
+  "previous_year.national_insurance.class_1.employer_scale.components[1].threshold": {
+    "type": "builtins.int",
+    "value": 175
+  },
+  "vat.partial_exemption.de_minimis.input_tax_share": {
+    "type": "builtins.float",
+    "value": 0.5
+  },
+  "vat.partial_exemption.de_minimis.monthly_limit": {
+    "type": "builtins.int",
+    "value": 625
+  },
+  "vat.partial_exemption.de_minimis.simplified.exempt_supplies_share": {
+    "type": "builtins.float",
+    "value": 0.5
+  },
+  "vat.partial_exemption.de_minimis.simplified.in_effect": {
+    "type": "builtins.bool",
+    "value": true
+  },
+  "vat.partial_exemption.de_minimis.simplified.monthly_limit": {
+    "type": "builtins.int",
+    "value": 625
+  },
   "vat.partial_exemption.rounding_threshold": {
     "type": "builtins.int",
     "value": 400000
