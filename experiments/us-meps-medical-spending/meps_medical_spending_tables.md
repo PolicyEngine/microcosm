@@ -1,8 +1,8 @@
-Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`; donors MEPS HC-256; microcosm `66afab00491c`; run 2027-01-02T01:57:01+00:00.
+Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`; donors MEPS HC-256; microcosm `96988b9c0b15`; run 2027-01-02T02:19:18+00:00.
 
-"Too few" marks a cell resting on fewer than 60 MEPS respondents with a positive amount. AHRQ asks for at least that many sample persons behind a published MEPS estimate. Totals include the cell.
+"Too few" marks a cell resting on fewer than 60 MEPS respondents with a positive amount. AHRQ asks for at least that many sample persons behind a published MEPS estimate. Totals include the cell. The mean over donors is hidden wherever the draw is, even if enough respondents stand behind the mean itself.
 
-AHRQ also asks for a warning where a standard error is 30% to 50% of the estimate. These tables carry no standard errors, so they mark no such figure: `docs/us-meps-medical-spending.md` lists them, and `holdout.json` has the standard errors.
+AHRQ also asks for a warning where a standard error is 30% to 50% of the estimate. These tables carry no standard errors, so they mark no such figure. `holdout.json` has the relative standard errors of the MEPS totals by payer and age and of Medicaid by eligibility group, not of the all-age totals, the imputed figures or the ratios. `docs/us-meps-medical-spending.md` lists those that need the warning.
 
 ## By payer, $ billions, 2024
 
