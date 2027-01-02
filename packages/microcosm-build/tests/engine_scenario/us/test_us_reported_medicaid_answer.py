@@ -24,7 +24,6 @@ PARENT, CHILD, SINGLE, POOR_PARENT, POOR_CHILD = range(5)
 @pytest.fixture(scope="module")
 def values():
     """Each measure by person, with the answer on the frame and without it."""
-    pytest.importorskip("policyengine_us", reason="requires the [us] extra")
     path = (
         paths_for("microcosm-build").repository
         / "tools"
