@@ -11411,7 +11411,10 @@ def _transfer_stacked_post_puf_inputs_evaluate(
         target_families=surface,
         disability_rows=(
             stacked_disability_rows(frame)
-            if any("disability_benefits" in targets for targets in surface.get("person", {}).values())
+            if any(
+                "disability_benefits" in targets
+                for targets in surface.get("person", {}).values()
+            )
             else None
         ),
         donor_spine=ASEC_PUF_DONOR_SPINE,

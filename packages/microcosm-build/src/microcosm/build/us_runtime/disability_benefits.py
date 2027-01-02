@@ -92,8 +92,9 @@ DISABILITY_BENEFITS_ARCHIVED_PUF_IMPUTATION_URL = (
 )
 
 US_DISABILITY_BENEFITS_STAGE_NAME = "disability_benefits_input"
+_OUTPUT = "disability_benefits"
 _EXEMPT = "tax_exempt_disability_benefits"
-US_DISABILITY_BENEFITS_OUTPUT_COLUMNS = ("disability_benefits", _EXEMPT)
+US_DISABILITY_BENEFITS_OUTPUT_COLUMNS = (_OUTPUT, _EXEMPT)
 US_DISABILITY_BENEFITS_NONCONSTANT_PERSON_COLUMNS = ("disability_benefits",)
 US_DISABILITY_BENEFITS_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
     "DIS_VAL1",
@@ -102,7 +103,6 @@ US_DISABILITY_BENEFITS_REQUIRED_SOURCE_COLUMNS: tuple[str, ...] = (
     "DIS_SC2",
 )
 
-_OUTPUT = US_DISABILITY_BENEFITS_OUTPUT_COLUMNS[0]
 _PERSON_WEIGHT_COLUMN = "person_weight"
 _BASE_ASEC_SUPPORT_CHANNEL = "asec"
 _PUF_TAX_DETAIL_SUPPORT_CHANNEL = "puf_tax_detail"
@@ -290,10 +290,8 @@ def disability_dollars(person, weights):
     weights = np.asarray(weights, dtype=float)
     if not np.isfinite(weights).all() or (weights < 0).any():
         raise SourceRuntimeError("Invalid disability person weights")
-    total, exempt = (
-        float((person[column].to_numpy(dtype=float) * weights).sum())
-        for column in US_DISABILITY_BENEFITS_OUTPUT_COLUMNS
-    )
+    total = float((person[_OUTPUT].to_numpy(dtype=float) * weights).sum())
+    exempt = float((person[_EXEMPT].to_numpy(dtype=float) * weights).sum())
     validate_disability(total, exempt)
     return dict(
         weighted_total=total, weighted_exempt=exempt, s=exempt / total if total else 0.0
@@ -301,10 +299,17 @@ def disability_dollars(person, weights):
 
 
 def disability_draw(person, seed, s):
-    key = next(c for c in ("person_source_id", "PERIDNUM", "person_id") if c in person)
-    if person[key].isna().any():
-        raise SourceRuntimeError(f"Missing disability source identity in {key}")
-    return stable_identity_uniforms(person[key].to_numpy(), seed=seed, salt=_EXEMPT) < s
+    if "person_source_id" in person:
+        identity = person["person_source_id"]
+    elif "PERIDNUM" in person:
+        identity = person["PERIDNUM"]
+    else:
+        identity = person["person_id"]
+    if identity.isna().any():
+        raise SourceRuntimeError(
+            f"Missing disability source identity in {identity.name}"
+        )
+    return stable_identity_uniforms(identity.to_numpy(), seed=seed, salt=_EXEMPT) < s
 
 
 def normalize_acs_disability_donor(donor: Frame) -> Frame:
