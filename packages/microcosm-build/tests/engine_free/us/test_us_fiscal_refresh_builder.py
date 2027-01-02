@@ -1475,7 +1475,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
         staged_frame_sha256="staged-frame-sha",
     )
     current = builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
-    assert current >= 16  # SOI revisions (#1644, #1539) and humanitarian stocks (#767).
+    assert current >= 17  # No survey Medicaid answer on the staged frame (#2474).
     assert identity["materializer_version"] == current
     assert identity["soi_population"] == "files_return_for_aca_ptc"
     # The two preceding versions must both miss against the current version.

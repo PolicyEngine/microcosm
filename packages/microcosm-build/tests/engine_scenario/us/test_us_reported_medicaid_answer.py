@@ -1,8 +1,8 @@
 """The model decides CHIP and the Marketplace credit without the survey's answer.
 
-Microcosm #2474: a stored ``has_medicaid_health_coverage_at_interview`` bars a
-person from both programs on the locked policyengine-us, whatever its own rules
-say. These households go through the release tool's own batch engine with the
+Microcosm #2474: a stored ``has_medicaid_health_coverage_at_interview`` can
+bar a person from both programs on the locked policyengine-us, whatever its
+other rules say. These households go through the release tool's own batch engine with the
 answer on the frame and after the tool takes it off.
 """
 

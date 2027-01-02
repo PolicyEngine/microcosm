@@ -6725,8 +6725,8 @@ def _take_reported_medicaid_answer(frame: Frame) -> tuple[Frame, pd.Series]:
     """``frame`` without the survey's Medicaid answer, and the answer by person.
 
     ``has_medicaid_health_coverage_at_interview`` is an input policyengine-us
-    reads: 2.247.2 bars a person who reported Medicaid from CHIP and from the
-    premium tax credit, whatever program its own rules put the person on. The
+    reads: 2.247.2 can bar a person who reported Medicaid from CHIP and from
+    the premium tax credit, whatever its other rules say about the person. The
     build uses the answer once, as the Medicaid take-up anchor, so it leaves
     the frame before the first engine pass and never reaches the written H5
     (microcosm#2474). The Census field ``NOW_CAID`` stays on the person table.
@@ -13067,7 +13067,10 @@ def _written_stored_input_verdict_mismatch(
       "could not evaluate" does not own a stale input the bytes store.
 
     A written file that cannot be graded (its tables cannot be listed, or the
-    engine cannot be imported) is reported too, so no H5 goes on ungraded.
+    engine cannot be imported) is reported too, so no H5 goes on ungraded. So
+    is one that stores the survey's Medicaid answer, whatever its values: the
+    engine defines that input, so the comparison alone would let it pass
+    (microcosm#2474).
     Column names only; no row is read.
     """
 
@@ -13084,6 +13087,14 @@ def _written_stored_input_verdict_mismatch(
             "certified."
         )
     columns = {column for names in written.values() for column in names}
+    if US_MEDICAID_TAKE_UP_ANCHOR in columns:
+        return (
+            f"The written H5 ({dataset_path.name}) stores "
+            f"{US_MEDICAID_TAKE_UP_ANCHOR}, which the build takes off its frame "
+            "before the first engine pass so that the model never reads it "
+            "(microcosm#2474). Find the step that put it back before this H5 is "
+            "certified."
+        )
     refused = list(undefined_stored_inputs(columns, engine_variables=engine.variables))
     if refused == expected:
         return None

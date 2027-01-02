@@ -35,6 +35,7 @@ from test_support.microcosm_build.us_post_calibration_take_up_inputs import (
 from test_support.paths import paths_for
 
 N = 200
+RAW = "NOW_CAID"
 
 
 @cache
@@ -58,6 +59,8 @@ def _frame(answer: np.ndarray) -> Frame:
             "person_id": ids,
             "age": 30,
             ANSWER: answer,
+            # The Census field behind the answer, which stays: 1 is yes, 2 is no.
+            RAW: np.where(np.asarray(answer, dtype=bool), 1, 2),
             "source_year": 2023,
             "source_household_id": ids,
             "source_person_id": ids,
@@ -108,6 +111,7 @@ def test_the_answer_leaves_the_frame_and_the_given_frame_keeps_it():
     assert answer.index.tolist() == before["person_id"].tolist()
     assert answer.dtype == before[ANSWER].dtype
     assert answer.tolist() == before[ANSWER].tolist()
+    assert (taken.table("person")[RAW] == 1).tolist() == _answers().tolist()
 
 
 @pytest.mark.parametrize("dtype", ["bool", "boolean"])
@@ -119,6 +123,7 @@ def test_a_view_gives_each_remaining_person_their_own_answer(dtype):
     pd.testing.assert_series_equal(
         view.table("person")[ANSWER], frame.select(kept).table("person")[ANSWER]
     )
+    assert (view.table("person")[RAW] == 1).tolist() == _answers()[kept].tolist()
 
 
 def test_a_person_without_an_answer_on_record_is_refused():
@@ -164,6 +169,7 @@ def test_take_up_is_the_same_and_the_eligibility_pass_never_sees_the_answer(
         without.table("person"), with_answer.table("person").drop(columns=ANSWER)
     )
     assert diagnostics == expected
+    assert (without.table("person")[RAW] == 1).tolist() == _answers().tolist()
     takes_up = without.table("person")[FLAG].to_numpy()
     assert takes_up[_answers()].all()
     assert 0 < takes_up[~_answers()].sum() < (~_answers()).sum()
@@ -229,3 +235,26 @@ def test_the_release_checks_fail_if_the_answer_comes_back():
 
     assert naming_it(taken) == []
     assert len(naming_it(frame)) == 1
+
+
+@pytest.mark.parametrize("stored", [(), (RAW,), (RAW, ANSWER)])
+def test_a_written_file_that_stores_the_answer_is_refused(
+    monkeypatch, tmp_path, stored
+):
+    """By name, so an answer that is False for everybody is refused too."""
+    builder = _builder()
+    monkeypatch.setattr(
+        builder,
+        "installed_us_engine",
+        lambda: SimpleNamespace(variables={ANSWER, "age"}, label="policyengine-us"),
+    )
+    monkeypatch.setattr(
+        builder, "h5_stored_tables", lambda _path: {"person": ("age", *stored)}
+    )
+    found = builder._written_stored_input_verdict_mismatch(
+        tmp_path / "written.h5", {"evaluated": True, "refused": []}
+    )
+    if ANSWER in stored:
+        assert found is not None and f"stores {ANSWER}" in found
+    else:
+        assert found is None

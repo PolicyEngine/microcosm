@@ -137,7 +137,7 @@
   },
   "has_medicaid_health_coverage_at_interview": {
    "issue": "PolicyEngine/microcosm#2474",
-   "reason": "DELIBERATE SCOPE DECISION: the release build uses the CPS answer once, as the Medicaid take-up anchor, and then keeps it out of the model (PolicyEngine/microcosm#2474). policyengine-us 2.247.2 reads the input in CHIP eligibility, premium tax credit eligibility, the Medicaid adult group's child-coverage rule and California's Medi-Cal enrollment freeze, so a stored answer would bar a person who reported Medicaid from a program the model's own rules put the person on. policyengine-us stopped reading it for CHIP and the premium tax credit in 2.307.7 (policyengine-us#15445, policyengine-us#15462). The answer itself stays on the person table as the Census field NOW_CAID. tools/build_us_fiscal_refresh_release.py takes the input off the frame before its first engine pass.",
+   "reason": "DELIBERATE SCOPE DECISION: the release build uses the CPS answer once, as the Medicaid take-up anchor, and then keeps it out of the model (PolicyEngine/microcosm#2474). policyengine-us 2.247.2 reads the input in CHIP eligibility, premium tax credit eligibility, the Medicaid adult group's child-coverage rule and California's Medi-Cal enrollment freeze, so a stored answer can bar a person who reported Medicaid from a program that the model's other rules would allow. policyengine-us stopped reading it for CHIP and the premium tax credit in 2.307.7 (policyengine-us#15445, policyengine-us#15462). On a base that carries the Census field NOW_CAID, that field stays on the person table. tools/build_us_fiscal_refresh_release.py takes the input off the frame before its first engine pass.",
    "status": "reviewed_exclusion"
   },
   "has_never_worked": {
