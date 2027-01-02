@@ -205,8 +205,9 @@ def test_each_run_is_a_stage_the_planner_plans_when_it_starts() -> None:
 def test_the_stages_keyword_plans_the_local_area_build_s_pools() -> None:
     """Tracker task 3.1 · 2: ``stages`` is the mapping the run's stage is
     looked up in, the national input runs by default; the local-area release
-    tool plans its pools with the planner's local-area stages. The
-    build process's figure stays its footprint plus 1 GiB for the results."""
+    tool plans its pools with the planner's local-area stages, the ACA
+    step's runs too since tracker task 3.1 · 5. The build process's figure
+    stays its footprint plus 1 GiB for the results."""
     local_area_stages = pool_planner.LOCAL_AREA_STAGES
     setting = "MICROCOSM_LOCAL_MATERIALIZE_WORKERS"
     chunks = _plan(
@@ -238,8 +239,12 @@ def test_the_stages_keyword_plans_the_local_area_build_s_pools() -> None:
     )
     with pytest.raises(ValueError, match="'materialize_chunks' is not one of"):
         _plan(run="materialize_chunks")
-    with pytest.raises(ValueError, match="'aca_source_inputs' is not one of"):
-        _plan(run="aca_source_inputs", stages=local_area_stages)
+    aca = _plan(
+        run="aca_source_inputs", stages=local_area_stages, batches=9, batch=40_000
+    )
+    assert aca.stage is local_area_stages["aca_source_inputs"]
+    assert aca.stage != INPUT_RUN_STAGES["aca_source_inputs"]
+    assert (aca.workers, aca.worker_peak.bytes) == (4, 16 * GIB)
 
 
 def test_the_planner_plans_the_build_process_and_its_results() -> None:
@@ -466,6 +471,45 @@ def test_input_run_units_check_their_fields_and_name_their_batch() -> None:
         pool_module.InputRunUnit(pool_module.SNAP_ELIGIBILITY_RUN, True, 5, True)
     with pytest.raises(TypeError, match="bool"):
         pool_module.InputRunUnit(pool_module.SNAP_ELIGIBILITY_RUN, 0, 5, None)
+
+
+def test_an_input_run_unit_carries_cells_to_set_on_its_batch() -> None:
+    """Tracker task 3.1 · 4a: a unit may carry cells that the worker sets on
+    its batch before the run, by table and column, in the batch's row order;
+    the local-area Medicaid run carries the SSI take-up the step assigned.
+    A national unit carries none."""
+
+    national = pool_module.InputRunUnit(
+        pool_module.MEDICAID_ELIGIBILITY_RUN, 0, 2, True
+    )
+    assert national.columns is None
+    cells = np.asarray([True, False, True])
+    unit = pool_module.InputRunUnit(
+        run=pool_module.MEDICAID_ELIGIBILITY_RUN,
+        batch=1,
+        n_batches=2,
+        refuse_population_aggregates=True,
+        columns={"person": {"takes_up_ssi_if_eligible": cells}},
+    )
+    assert unit.columns["person"]["takes_up_ssi_if_eligible"] is cells
+    assert unit.describe() == "Medicaid eligibility household batch 2/2"
+    # The cells take no part in a unit's equality or hash: a unit carrying
+    # arrays is still a value, and the same batch of the same run.
+    same_batch = pool_module.InputRunUnit(
+        pool_module.MEDICAID_ELIGIBILITY_RUN, 1, 2, True
+    )
+    assert unit == same_batch
+    assert hash(unit) == hash(same_batch)
+    for columns in (
+        ["person"],
+        {1: {"takes_up_ssi_if_eligible": cells}},
+        {"person": ["takes_up_ssi_if_eligible"]},
+        {"person": {2: cells}},
+    ):
+        with pytest.raises(TypeError, match="columns"):
+            pool_module.InputRunUnit(
+                pool_module.MEDICAID_ELIGIBILITY_RUN, 0, 2, True, columns=columns
+            )
 
 
 def test_the_serial_runner_hands_each_batch_to_the_function_then_to_place(

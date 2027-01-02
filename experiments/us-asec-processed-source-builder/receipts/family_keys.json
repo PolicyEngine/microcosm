@@ -1,0 +1,108 @@
+{
+ "purpose": "Counts of how the loader's family key FH_SEQ * 10 + FFPOS meets the (household, family) pairs in each Census file. Counts only.",
+ "environment": {
+  "python": "3.13.9",
+  "pandas": "3.0.3",
+  "microcosm_commit": "0d8ccb355491691d5fc85031211e8ff636274ce0",
+  "microcosm_tree_dirty": false,
+  "script_sha256": "e91ab7f157a3e994e53ef42e64f7bc6b3246029b2a8197fe2ade3bbb44df9606"
+ },
+ "income_years": {
+  "2022": {
+   "archive_sha256": "d2e000250782adfbdd7f29c82b66d866591a30f0d330496698ec19f9c784ce11",
+   "key_column_dtypes": {
+    "PH_SEQ": "int64",
+    "PF_SEQ": "int64",
+    "FH_SEQ": "int64",
+    "FFPOS": "int64"
+   },
+   "builder_guard_accepts": true,
+   "family_rows": 65767,
+   "family_rows_repeating_a_pair": 0,
+   "max_ffpos": 8,
+   "max_pf_seq": 8,
+   "person_pairs": 63685,
+   "pairs_sharing_a_key": 0,
+   "shared_keys": 0,
+   "pairs_sharing_a_key_with_a_person": 0,
+   "family_rows_kept_by_key": 63685,
+   "family_rows_with_a_person": 63685,
+   "family_rows_kept_by_key_without_a_person": 0,
+   "family_rows_with_a_person_dropped_by_key": 0,
+   "person_pairs_without_a_family_row": 0,
+   "family_rows_without_a_person": 2082
+  },
+  "2023": {
+   "archive_sha256": "cdb39cdac34bef99dd0940ab28e306f692404c2eea44d85dfd634214872a0a09",
+   "key_column_dtypes": {
+    "PH_SEQ": "int64",
+    "PF_SEQ": "int64",
+    "FH_SEQ": "int64",
+    "FFPOS": "int64"
+   },
+   "builder_guard_accepts": true,
+   "family_rows": 65237,
+   "family_rows_repeating_a_pair": 0,
+   "max_ffpos": 8,
+   "max_pf_seq": 8,
+   "person_pairs": 63237,
+   "pairs_sharing_a_key": 0,
+   "shared_keys": 0,
+   "pairs_sharing_a_key_with_a_person": 0,
+   "family_rows_kept_by_key": 63237,
+   "family_rows_with_a_person": 63237,
+   "family_rows_kept_by_key_without_a_person": 0,
+   "family_rows_with_a_person_dropped_by_key": 0,
+   "person_pairs_without_a_family_row": 0,
+   "family_rows_without_a_person": 2000
+  },
+  "2024": {
+   "archive_sha256": "318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b",
+   "key_column_dtypes": {
+    "PH_SEQ": "int64",
+    "PF_SEQ": "int64",
+    "FH_SEQ": "int64",
+    "FFPOS": "int64"
+   },
+   "builder_guard_accepts": true,
+   "family_rows": 64529,
+   "family_rows_repeating_a_pair": 0,
+   "max_ffpos": 10,
+   "max_pf_seq": 10,
+   "person_pairs": 62479,
+   "pairs_sharing_a_key": 0,
+   "shared_keys": 0,
+   "pairs_sharing_a_key_with_a_person": 0,
+   "family_rows_kept_by_key": 62479,
+   "family_rows_with_a_person": 62479,
+   "family_rows_kept_by_key_without_a_person": 0,
+   "family_rows_with_a_person_dropped_by_key": 0,
+   "person_pairs_without_a_family_row": 0,
+   "family_rows_without_a_person": 2050
+  },
+  "2025": {
+   "archive_sha256": "fe819d0d2fc4470c282e76c247b8aa8b6054811619730307e9f2fe6186707d93",
+   "key_column_dtypes": {
+    "PH_SEQ": "int64",
+    "PF_SEQ": "int64",
+    "FH_SEQ": "int64",
+    "FFPOS": "int64"
+   },
+   "builder_guard_accepts": true,
+   "family_rows": 61133,
+   "family_rows_repeating_a_pair": 0,
+   "max_ffpos": 11,
+   "max_pf_seq": 11,
+   "person_pairs": 59262,
+   "pairs_sharing_a_key": 2,
+   "shared_keys": 1,
+   "pairs_sharing_a_key_with_a_person": 2,
+   "family_rows_kept_by_key": 59262,
+   "family_rows_with_a_person": 59262,
+   "family_rows_kept_by_key_without_a_person": 0,
+   "family_rows_with_a_person_dropped_by_key": 0,
+   "person_pairs_without_a_family_row": 0,
+   "family_rows_without_a_person": 1871
+  }
+ }
+}

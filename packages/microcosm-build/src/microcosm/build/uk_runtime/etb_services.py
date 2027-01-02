@@ -55,7 +55,11 @@ from microcosm.build.uk_runtime.support_clip import (
     support_clip_to_donor_with_receipt,
 )
 from microcosm.build.uk_runtime.uc_relationships import household_family_role_counts
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 ETB_SERVICES_WEEKS_IN_YEAR = 52
@@ -186,6 +190,7 @@ class UKETBServicesStageTransform:
             () if self.last_fit_weight_records is None else self.last_fit_weight_records
         )
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         config = etb_services_configuration(self.stage)
@@ -224,7 +229,7 @@ class UKETBServicesStageTransform:
             ),
         )
         draws = clip_result.clipped
-        household = frame.table("household").copy()
+        household = copy_for_pandas_writes(frame.table("household"))
         draws, pricing_receipt = etb_bus_support_pricing(
             self.stage,
             draws,
@@ -235,7 +240,7 @@ class UKETBServicesStageTransform:
         draws["rail_usage"] = draws["rail_subsidy_spending"] / config["rail_fare_index"]
         for column in UK_ETB_SERVICES_HOUSEHOLD_OUTPUT_COLUMNS:
             household[column] = draws[column].to_numpy()
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         nhs, nhs_cells = allocate_nhs_by_age_gender(
             person,
             household_weights=frame.weights_for("household").values,
@@ -248,7 +253,7 @@ class UKETBServicesStageTransform:
             person[column] = nhs[column].to_numpy()
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),

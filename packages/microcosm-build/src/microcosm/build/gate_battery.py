@@ -5,7 +5,7 @@ the frozen comparison register **and** the versioned invariant battery passes �
 "machine-checked in one batched pass, and recorded in both manifests". This
 module is the one executor that makes that sentence true the same way for
 every country (microcosm#611): a country declares *which* gates run, *when*,
-and with *what* thresholds as pure data in its ``gates.json``
+and with *what* thresholds as pure data in its ``checks.json``
 (:class:`~microcosm.build.country_spec.GatesManifest`); the battery evaluates
 each phase's gates in one batch, writes the full report **before** any
 blocking decision, and leaves the block itself to a separate call so the
@@ -25,8 +25,9 @@ Three disciplines, held by construction rather than convention:
   what was never reached.
 - **Every declared gate has exactly one outcome.** ``passed`` / ``failed`` /
   ``not_applicable`` (a reviewed reason declared in the spec) /
-  ``evidence_absent`` (no implementation or missing evidence — a named gap,
-  never a silent omission) / ``unreached`` (an earlier phase blocked first,
+  ``evidence_absent`` (no implementation or missing evidence, including a
+  check that raised :class:`EvidenceAbsent` — a named gap, never a silent
+  omission) / ``unreached`` (an earlier phase blocked first,
   or, in a phase assembled from stage-level outcomes, an earlier stage of the
   same phase blocked first; such an entry's reason names the entry that
   blocked). Conflating ``unreached`` with ``not_applicable`` is the failure
@@ -76,21 +77,21 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Protocol
 
-from microcosm.build.country_spec import CountrySpec, GateSelectionSpec, GatesManifest
-from microcosm.build.gates import (
-    GateResult,
-    column_implication_gate,
-    input_mass_parity_gate,
-    tail_concentration_gate,
-    weights_audit_gate,
+from microcosm.build.country_spec import (
+    CountrySpec,
+    GateSelectionSpec,
+    GatesManifest,
+    SizeDependence,
 )
+from microcosm.build.gates import GateResult
 from microcosm.build.trace import compute_composition_fingerprint
+from microcosm.diagnostics.check_constants import CHECK_FAIL_CLOSED_DETAIL_KEY_SET
 from microcosm.frame import Frame
 
 __all__ = [
     "BlockingMode",
-    "DEFAULT_REGISTRY",
     "EvaluatorBinding",
+    "EvidenceAbsent",
     "EvidenceContext",
     "FunctionBinding",
     "GATE_BATTERY_ATTESTATION_SCHEMA_VERSION",
@@ -109,18 +110,20 @@ __all__ = [
     "evaluate_phase",
     "gate_phase_report_from_payload",
     "gate_phase_report_payload",
+    "part_manifest",
     "reduced_build_record",
     "run_conditions",
-    "scoped_gate_manifest",
 ]
 
 #: Continues the ``terminal_gates.json`` numbering: schema 3 is the UK-only
 #: report the June release shipped (attestation 5); schema 4 is the shared
-#: battery shape with phases and the five-state outcome taxonomy. Attestation
+#: battery shape with phases and the five-state outcome taxonomy; schema 5
+#: names each phase by its ``checks.json`` stage, ``<part>.<step>``
+#: (1.1 · 4), with the report's fields unchanged. Attestation
 #: schema 7 drops the HMAC-SHA256 signature fields of schema 6: a report is
 #: tied to its build by the SHA-256 digests the release manifest and the UK
 #: certification record, so building it needs no signing key.
-GATE_BATTERY_SCHEMA_VERSION = 4
+GATE_BATTERY_SCHEMA_VERSION = 5
 GATE_BATTERY_ATTESTATION_SCHEMA_VERSION = 7
 GATE_BATTERY_PRODUCER = "microcosm.build.gate_battery"
 
@@ -203,13 +206,23 @@ def _run_policy_payload(entry: GateSelectionSpec) -> dict[str, object]:
 
 
 def _gates_manifest_payload(gates: GatesManifest) -> dict[str, object]:
-    """Project the exact evaluated manifest into canonical JSON data."""
+    """Project the exact evaluated manifest into canonical JSON data.
+
+    ``promotion_phases`` is present only when the manifest has a promotion
+    stage, so a manifest of build stages keeps the form and the digests it
+    had before stages had groups.
+    """
 
     return {
         "country": gates.country,
         "version": gates.version,
         "policy": gates.policy,
         "phases": list(gates.phases),
+        **(
+            {"promotion_phases": list(gates.promotion_phases)}
+            if gates.promotion_phases
+            else {}
+        ),
         "gates": [
             {
                 "id": entry.id,
@@ -385,16 +398,17 @@ class EvaluatorBinding:
     function's keyword arguments, this binding hands its evaluator the whole
     ``(context, parameters)`` pair, so a country runtime adapts its own
     evidence and builds its own reviewed policy objects. It also re-mints
-    names. A gate written before the battery mints its own country-flavoured
-    result name, and the executor fails any result whose name differs from
-    the declared one, so ``legacy_name`` names the one other name the
-    evaluator may return, and that result is re-minted under ``name``. Any
-    other name passes through, so the executor's name check still fails it
-    closed. Lifted unchanged from the UK's ``UKGateBinding``, which is now an
-    alias of this class (microcosm#1585 item 11).
+    names. A gate written before the battery mints its own result name, and
+    the executor fails any result whose name differs from the declared one,
+    so ``legacy_names`` names the other names the evaluator may return, and
+    such a result is re-minted under ``name``: a check renamed to its unique
+    name accepts both its old declared name and its old minted one. Any other
+    name passes through, so the executor's name check still fails it closed.
+    Lifted from the UK's ``UKGateBinding``, which is now an alias of this
+    class (microcosm#1585 item 11).
 
     Attributes:
-        name: The declared country-neutral gate name the battery expects
+        name: The declared check name the battery expects
             back.
         evaluator: Runs the country gate over ``(context, parameters)``.
             Declared parameters it does not consume pass through to the
@@ -414,10 +428,10 @@ class EvaluatorBinding:
         frame_predicate: Optional parameter-dependent override of
             ``needs_frame`` for bindings that serve more than one declared
             entry (the UK coverage gate runs frameless at preflight).
-        legacy_name: The country-flavoured name the evaluator mints, when
-            it differs from ``name``; the verdict is re-minted under the
-            declared name. Any other unexpected name passes through so the
-            executor's name check fails it closed.
+        legacy_names: The names the evaluator may mint other than
+            ``name``; such a verdict is re-minted under the declared name.
+            Any other unexpected name passes through so the executor's name
+            check fails it closed.
         evidence: Optional hook producing the entry's ``evidence_sha256``
             payload; ``None`` records no evidence hash.
     """
@@ -429,7 +443,7 @@ class EvaluatorBinding:
     artifact_selector: Callable[[Mapping[str, Any]], frozenset[str]] | None = None
     needs_frame: bool = True
     frame_predicate: Callable[[Mapping[str, Any]], bool] | None = None
-    legacy_name: str | None = None
+    legacy_names: frozenset[str] = frozenset()
     evidence: Callable[[EvidenceContext, Mapping[str, Any]], object] | None = None
 
     def required_artifacts(self, parameters: Mapping[str, Any]) -> frozenset[str]:
@@ -446,7 +460,7 @@ class EvaluatorBinding:
         self, context: EvidenceContext, parameters: Mapping[str, Any]
     ) -> GateResult:
         result = self.evaluator(context, parameters)
-        if self.legacy_name is not None and result.name == self.legacy_name:
+        if result.name in self.legacy_names:
             result = replace(result, name=self.name)
         return result
 
@@ -458,84 +472,38 @@ class EvaluatorBinding:
         return self.evidence(context, parameters)
 
 
-def _input_mass_evidence(
-    context: EvidenceContext, parameters: Mapping[str, Any]
-) -> object:
-    return {
-        "candidate_totals": _json_safe(
-            context.artifacts["candidate_input_mass_totals"]
-        ),
-        "reference_totals": _json_safe(
-            context.artifacts["reference_input_mass_totals"]
-        ),
-    }
-
-
-#: Bindings for gates whose evidence already travels as plain data. The
-#: registry grows as consumers migrate (microcosm#611 increments 2-3); a
-#: declared gate with no binding is a named ``evidence_absent`` gap in the
-#: report, never a crash, so an incomplete registry cannot manufacture a
-#: pass.
-DEFAULT_REGISTRY: Mapping[str, GateBinding] = {
-    "column_implication": FunctionBinding(
-        name="column_implication",
-        gate=column_implication_gate,
-        parameter_keys=frozenset({"numeric_column", "boolean_column", "threshold"}),
-        artifact_arguments={
-            "numeric_values": "column_implication_numeric_values",
-            "boolean_values": "column_implication_boolean_values",
-        },
-    ),
-    "weights_audit": FunctionBinding(
-        name="weights_audit",
-        gate=weights_audit_gate,
-        parameter_keys=frozenset({"allowed_unweighted"}),
-        artifact_arguments={"fit_records": "fit_weight_records"},
-    ),
-    "input_mass_parity": FunctionBinding(
-        name="input_mass_parity",
-        gate=input_mass_parity_gate,
-        parameter_keys=frozenset(
-            {
-                "candidate_name",
-                "reference_name",
-                "relative_tolerance",
-                "minimum_reference_total",
-                "reviewed_exclusions",
-            }
-        ),
-        artifact_arguments={
-            "candidate_totals": "candidate_input_mass_totals",
-            "reference_totals": "reference_input_mass_totals",
-        },
-        evidence=_input_mass_evidence,
-    ),
-    "tail_concentration": FunctionBinding(
-        name="tail_concentration",
-        gate=tail_concentration_gate,
-        parameter_keys=frozenset(
-            {
-                "top_k",
-                "max_top_share",
-                "min_nonzero_records",
-                "reviewed_exclusions",
-            }
-        ),
-        artifact_arguments={
-            "column_values": "tail_concentration_values",
-            "column_weights": "tail_concentration_weights",
-        },
-    ),
-}
-
-
 # ---------------------------------------------------------------------------
 # Outcomes
 # ---------------------------------------------------------------------------
 
 
+class EvidenceAbsent(Exception):  # noqa: N818 - named for the outcome it records
+    """Raised by a check that finds its evidence missing.
+
+    The runner records the entry ``evidence_absent`` with :attr:`reason` and
+    no result (:func:`_resolve_entry`), as it does for an entry whose binding
+    or artifacts are missing. Every other exception a check raises,
+    ``ValueError`` included, still fails the entry with ``evaluation_error``
+    (:func:`_evaluate_gate`), so only a check written to raise this one
+    records missing evidence.
+
+    Raises:
+        ValueError: ``reason`` is empty.
+    """
+
+    def __init__(self, reason: str) -> None:
+        if not reason:
+            raise ValueError("EvidenceAbsent needs a reason.")
+        super().__init__(reason)
+        self.reason = str(reason)
+
+
 class GateStatus(enum.Enum):
-    """Exactly one per declared gate entry, in every report."""
+    """Exactly one per declared gate entry, in every report.
+
+    The values are ``CHECK_OUTCOME_STATUSES`` of ``microcosm.diagnostics``, in
+    order; ``test_check_constants_consistency.py`` holds them equal.
+    """
 
     PASSED = "passed"
     FAILED = "failed"
@@ -628,27 +596,20 @@ class GateOutcome:
         }
 
 
-#: Detail keys only the battery's fail-closed paths write on a failed result:
-#: the evaluator raised (:func:`_evaluate_gate`), returned something other
-#: than a ``GateResult`` or a result under another name, or the gate's
-#: evidence could not be attested, whether the gate passed or failed
-#: (:func:`_resolve_entry`). A result carrying one is a gate that could not
-#: measure, or whose measurement cannot be attested, not a measured failure.
-#: The UK release contract, which does not import this shard, mirrors the set
-#: as ``microcosm.data.contract._UK_GATE_BATTERY_FAIL_CLOSED_DETAIL_KEYS``.
-_FAIL_CLOSED_DETAIL_KEYS = frozenset(
-    {"evaluation_error", "evidence_error", "returned_type", "returned_gate"}
-)
-
-
 def _measured_failure(outcome: GateOutcome) -> bool:
     """Whether ``outcome`` is a failure its gate measured: what a waiver may
-    excuse. A failure the battery failed closed is not one."""
+    excuse. A failure the battery failed closed is not one: its details carry
+    one of the keys only the battery's fail-closed paths write
+    (``CHECK_FAIL_CLOSED_DETAIL_KEYS`` in ``microcosm.diagnostics``), because
+    the evaluator raised (:func:`_evaluate_gate`), returned something other
+    than a ``GateResult`` or a result under another name, or the gate's
+    evidence could not be attested, whether the gate passed or failed
+    (:func:`_resolve_entry`)."""
 
     return (
         outcome.status is GateStatus.FAILED
         and outcome.result is not None
-        and not (_FAIL_CLOSED_DETAIL_KEYS & set(outcome.result.details))
+        and CHECK_FAIL_CLOSED_DETAIL_KEY_SET.isdisjoint(outcome.result.details)
     )
 
 
@@ -747,13 +708,20 @@ def reduced_build_record(
     it, so a report shows the size dependence of every failure it covers.
     """
 
-    if (
-        _require_reduced_build(reduced_build) is None
-        or outcome.entry.size_dependent is None
-        or not _measured_failure(outcome)
-    ):
+    declared = _size_dependence_on(outcome.entry, reduced_build=reduced_build)
+    if declared is None or not _measured_failure(outcome):
         return None
-    return outcome.entry.size_dependent.to_payload()
+    return declared.to_payload()
+
+
+def _size_dependence_on(
+    entry: GateSelectionSpec, *, reduced_build: ReducedBuild | None
+) -> SizeDependence | None:
+    """``entry``'s declared size dependence on a reduced run, else ``None``."""
+
+    if _require_reduced_build(reduced_build) is None:
+        return None
+    return entry.size_dependent
 
 
 def blocking_outcomes(
@@ -979,6 +947,10 @@ def _evaluate_gate(name: str, evaluator: Callable[[], GateResult]) -> GateResult
 
     try:
         result = evaluator()
+    except EvidenceAbsent:
+        # Missing evidence is no failure of the check: _resolve_entry records
+        # it as evidence_absent.
+        raise
     except Exception as exc:  # noqa: BLE001 - the batch must keep evaluating
         return GateResult(
             name=name,
@@ -1193,9 +1165,16 @@ def _resolve_entry(
             status=GateStatus.EVIDENCE_ABSENT,
             reason=f"missing evidence: {', '.join(missing)}",
         )
-    result = _evaluate_gate(
-        entry.gate, lambda: binding.evaluate(context, entry.parameters)
-    )
+    try:
+        result = _evaluate_gate(
+            entry.gate, lambda: binding.evaluate(context, entry.parameters)
+        )
+    except EvidenceAbsent as absent:
+        return GateOutcome(
+            entry=entry,
+            status=GateStatus.EVIDENCE_ABSENT,
+            reason=absent.reason,
+        )
     evidence_sha256: str | None = None
     try:
         payload = binding.evidence_payload(context, entry.parameters)
@@ -1284,7 +1263,7 @@ def evaluate_phase(
     phase: str,
     context: EvidenceContext,
     *,
-    registry: Mapping[str, GateBinding] = DEFAULT_REGISTRY,
+    registry: Mapping[str, GateBinding],
     conditions: Mapping[str, bool] | None = None,
 ) -> GatePhaseReport:
     """Evaluate every gate the manifest binds to ``phase``, in one batch.
@@ -1337,9 +1316,11 @@ def evaluate_entries(
     first, so a typo in any entry surfaces before the first gate runs.
 
     Prefer :meth:`GateBatteryRun.evaluate_entries`, which uses the run's
-    registry. ``registry`` has no default here: a stage that fell back to
-    :data:`DEFAULT_REGISTRY` would record a named gap for every gate only its
-    country binds, and a dev build would continue where the batch blocks.
+    registry. ``registry`` has no default here, as nowhere in this module: a
+    caller passes the country's bindings
+    (:func:`microcosm.build.check_registry.check_bindings`), since a registry
+    that lacked a country's checks would record a named gap for each of them,
+    and a dev build would continue where the batch blocks.
 
     Never raises on a gate failure. Whether the build stops is the caller's
     call (:func:`blocking_outcomes`), and :func:`assemble_phase_report`
@@ -1597,47 +1578,40 @@ def assemble_phase_report(
 
 
 # ---------------------------------------------------------------------------
-# Scopes
+# Parts
 # ---------------------------------------------------------------------------
 
 
-def scoped_gate_manifest(
-    gates: GatesManifest,
-    scope: Collection[str],
-    *,
-    phases: Sequence[str],
-    policy_suffix: str,
-) -> GatesManifest:
-    """Filter a gate manifest to one battery's scope.
+def part_manifest(gates: GatesManifest, part: str) -> GatesManifest:
+    """The manifest of one part of a check file.
 
-    A :class:`GateBatteryRun` runs one manifest, each phase once and in
-    order, so a country whose build tools each gate part of its spec gives
-    each tool its own scope: the entries it evaluates, the phases it runs
-    them in, and a policy suffix naming the scope. Entries keep the
-    manifest's order, and the suffix lands in ``policy``, so each scope has
-    its own ``gates_manifest_sha256``, ``policy_sha256`` and
-    ``spec_fingerprint`` to pin. Lifted unchanged from the UK's
-    ``uk_scoped_gate_manifest`` (spine build, calibration seam, release cut,
-    local candidate), which now calls it (microcosm#1585 item 11).
+    A :class:`GateBatteryRun` runs one manifest, each stage once and in
+    order, so a build tool that evaluates one part of its country's
+    ``checks.json`` runs that part's manifest: the stages the file declares
+    for the part, in declared order, and the entries naming them, in file
+    order. ``policy`` gains ``; part <part>``, so each part has its own
+    ``gates_manifest_sha256``, ``policy_sha256`` and ``spec_fingerprint`` to
+    pin. No code holds a table of a part's entry ids: the file records them.
 
     Raises:
-        RuntimeError: If the scope names an entry the manifest does not
-            declare.
+        ValueError: If no declared stage names ``part``.
     """
 
-    entries = tuple(entry for entry in gates.gates if entry.id in scope)
-    missing = sorted(set(scope) - {entry.id for entry in entries})
-    if missing:
-        raise RuntimeError(
-            f"{gates.country.upper()} gate scope names undeclared gate id(s): "
-            f"{missing}."
+    if part not in gates.parts:
+        raise ValueError(
+            f"{gates.country.upper()} checks.json declares no part {part!r}; "
+            f"its parts are {list(gates.parts)}."
         )
+    phases = tuple(stage for stage in gates.phases if stage.split(".", 1)[0] == part)
     return GatesManifest(
         country=gates.country,
         version=gates.version,
-        policy=f"{gates.policy}; {policy_suffix}",
-        phases=tuple(phases),
-        gates=entries,
+        policy=f"{gates.policy}; part {part}",
+        phases=phases,
+        gates=tuple(entry for entry in gates.gates if entry.phase in phases),
+        promotion_phases=tuple(
+            stage for stage in gates.promotion_phases if stage in phases
+        ),
     )
 
 
@@ -1712,7 +1686,8 @@ class GateBatteryRun:
         release_candidate: Whether this build may ship. Release candidates
             cannot excuse absent evidence; dev builds record it and
             continue.
-        registry: Gate bindings; defaults to :data:`DEFAULT_REGISTRY`.
+        registry: Gate bindings by check name, required: the country's
+            (:func:`microcosm.build.check_registry.check_bindings`).
         release_evidence: Digests of release inputs the gates themselves do
             not consume but the release contract links (for the UK, the
             calibration-diagnostics digest). Carried in the report and its
@@ -1752,7 +1727,7 @@ class GateBatteryRun:
         release_id: str,
         report_path: Path | str,
         release_candidate: bool,
-        registry: Mapping[str, GateBinding] = DEFAULT_REGISTRY,
+        registry: Mapping[str, GateBinding],
         release_evidence: Mapping[str, str] | None = None,
         synthetic_smoke: bool = False,
         conditions: Mapping[str, bool] | None = None,
@@ -1834,6 +1809,24 @@ class GateBatteryRun:
         """The run's reduction, or ``None`` for a full-size run."""
 
         return self._reduced_build
+
+    def size_dependence(self, entry_id: str) -> SizeDependence | None:
+        """Why this run lets a failure of ``entry_id`` through, or ``None``
+        where it blocks: the size dependence the entry declares, on a reduced
+        run.
+
+        It reads the entry, not an outcome, so a tool can ask it for what it
+        writes beside the entry's own failures. A failure the entry's gate
+        did not measure still blocks (:func:`reduced_build_record`).
+
+        Raises:
+            KeyError: The run's manifest declares no such entry.
+        """
+
+        for entry in self._gates.gates:
+            if entry.id == entry_id:
+                return _size_dependence_on(entry, reduced_build=self._reduced_build)
+        raise KeyError(f"the run's manifest declares no entry {entry_id!r}.")
 
     def blocking_outcomes(
         self, outcomes: Iterable[GateOutcome]
@@ -2020,13 +2013,12 @@ class GateBatteryRun:
         """Hold outcomes another process evaluated at their stages.
 
         A build whose stages run as separate processes carries each earlier
-        process's outcomes into the one that goes on: the US runtime reads
-        them from the file each stage process saves
-        (:meth:`~microcosm.build.us_runtime.gate_enforcement.USGateEnforcement.load_outcomes`).
-        The run then holds each as it holds an outcome its own stage
-        produced (:meth:`evaluate_entries`). It refuses to evaluate the entry
-        again or to batch its phase. :meth:`record_phase` refuses a phase that
-        marks the entry ``unreached`` or carries another outcome for it.
+        process's outcomes into the one that goes on: the US tools read them
+        from the file each stage process saves. The run then holds each as it
+        holds an outcome its own stage produced (:meth:`evaluate_entries`). It
+        refuses to evaluate the entry again or to batch its phase.
+        :meth:`record_phase` refuses a phase that marks the entry
+        ``unreached`` or carries another outcome for it.
         Until its phase is recorded, the report carries the outcome in place
         of ``unreached``, so a later block in an earlier phase cannot record a
         gate another process measured as never reached; it counts toward
@@ -2319,7 +2311,7 @@ class GateBatteryRun:
         )
 
     def report_payload(self) -> dict[str, object]:
-        """The full schema-4 report with its attestation (schema 7).
+        """The full schema-5 report with its attestation (schema 7).
 
         A reduced run's report and attestation also carry ``reduced_build``,
         and each entry the reduction lets through carries its

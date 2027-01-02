@@ -231,8 +231,7 @@ def test_multi_year_dataset_rejects_bad_inputs() -> None:
 
 
 def test_multi_year_dataset_applies_signed_scale_without_changing_base() -> None:
-    bundle = _bundle()
-    bundle.person["partnership_income"] = [200.0, -100.0, 0.0]
+    bundle = _bundle().with_columns("person", partnership_income=[200.0, -100.0, 0.0])
     dataset = multi_year_dataset(
         bundle,
         BASE_YEAR,

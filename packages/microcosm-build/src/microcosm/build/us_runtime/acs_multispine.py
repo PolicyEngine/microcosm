@@ -107,6 +107,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     ASEC_PUF_DONOR_SPINE,
     DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
     TargetFamilies,
+    normalize_acs_pension_donor,
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.base_pool import (
@@ -653,6 +654,13 @@ def build_optional_acs_multispine(
         esi_imputed_inputs = tuple(esi_transfer.imputed_inputs)
         esi_donor_channel = esi_transfer.resolved_donor_channel
         del esi_transfer, esi_donor
+    # The donor also supplies the base rows of the pool. Keep the synthetic
+    # federal zeros on both sides of the transfer, including the tax-scale call.
+    if target_families is None or any(
+        "taxable_public_pension_income" in columns
+        for columns in target_families.get("person", {}).values()
+    ):
+        base = normalize_acs_pension_donor(base)
     tax_scale_receipt = None
     if tax_scale_predictors:
         # Local lane only (microcosm#2022, tax-only): the shared plan in two

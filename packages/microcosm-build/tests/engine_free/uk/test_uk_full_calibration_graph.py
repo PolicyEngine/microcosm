@@ -339,7 +339,7 @@ def test_overlay_summaries_replay_dense_and_size_artifacts_without_solving(
         if item["node"] == "pool" and item["artifact"] == "preflight"
     )
     assert preflight["overview"]["kind"] == "uk_full_gate_report"
-    assert preflight["overview"]["phase"] == "preflight"
+    assert preflight["overview"]["stages"][0]["phase"] == "national.preflight"
     assert preflight["overview"]["enforcement"]["artifact_permitted"] is True
     assert preflight["overview"]["status_counts"]["passed"] == len(
         preflight["tables"]["gates"]

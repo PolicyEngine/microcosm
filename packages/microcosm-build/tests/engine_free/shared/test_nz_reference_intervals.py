@@ -29,9 +29,11 @@ _SPEC = paths_for("microcosm-build").package / "src/microcosm/build/nz"
 _REPOSITORY = paths_for("microcosm-build").repository
 NATIONAL = "ird_taxable_income_national_ty2024"
 COARSE = "ird_taxable_income_standin_ty2024"
+WAGE_COARSE = "ird_wage_salary_standin_ty2026"
+WFF = "ird_wff_family_scheme_income_ty2024"
 AGE = "ird_taxable_income_age_ty2024"
 IRD_STANDIN_REASON = (
-    "G8-r2c: these 24 coarse rows need composition's proof (R2C-1, R2C-15) that "
+    "G8-r2c: these 36 coarse rows need composition's proof (R2C-1, R2C-15) that "
     "exactly one node upstream of each calibration node, declaring measurement_id "
     "ird_taxable_income_ty2027_v1, writes the stand-in income and universe columns "
     "on person. Until that proof holds they stay parked and compilation refuses; "
@@ -90,7 +92,13 @@ def test_document_validates_under_the_shared_contract_with_declared_semantics():
     parsed = validate_interval_document(_document("reference_intervals.json"))
     # G8-r2c E appends the declared-only TY2026 wage table.
     # G8-r2c E appends the declared-only wage table, F the coarse stand-in table.
-    assert list(parsed) == [NATIONAL, AGE, "ird_wage_salary_national_ty2026", COARSE]
+    assert list(parsed) == [
+        NATIONAL,
+        AGE,
+        "ird_wage_salary_national_ty2026",
+        COARSE,
+        WAGE_COARSE,
+    ]
     for table in _tables().values():
         assert {
             key: table[key]
@@ -197,8 +205,13 @@ def test_coarse_table_has_12_bands_each_with_companions_and_support():
     }
     profiles = _document("reference_profiles.json")
     for profile in ("low", "central", "high"):
-        (transformation,) = profiles["dimensions"]["aging_index"]["profiles"][profile][
-            "transformations"
+        (transformation,) = [
+            row
+            for row in profiles["dimensions"]["aging_index"]["profiles"][profile][
+                "transformations"
+            ]
+            if row["operation"] == "scale_money_and_intervals"
+            and COARSE in row["interval_table_ids"]
         ]
         assert transformation["interval_table_ids"] == [COARSE]
         assert transformation["count_reference_names"] == [
@@ -319,6 +332,17 @@ def test_shared_endpoint_labels_resolve_to_the_ordered_cuts(table, rows, endpoin
     ]
 
 
+def test_wff_table_is_not_activated_while_ty2024_counts_stay_parked():
+    _, intervals, _ = resolve_reference_profiles(
+        _document("target_references.json"),
+        _document("reference_profiles.json"),
+        {"aging_index": "central"},
+        _document("reference_intervals.json"),
+        factor_context=_document("reference_aging.json"),
+    )
+    assert WFF not in validate_interval_document(intervals)
+
+
 def test_central_ageing_keeps_fractional_cent_cuts_exactly():
     """The coarse table scales exactly: the central first cut is 4,473,964 cents."""
     _, intervals, receipt = resolve_reference_profiles(
@@ -378,20 +402,32 @@ def test_resolution_is_not_activation_and_no_active_row_requests_the_proxy():
             for row in effective["target_references"]
             if row["name"].startswith("ird_taxable_income_")
         ]
-        assert len(ird) == 24
+        assert len(ird) == 62
+        parked_youth = [
+            row
+            for row in ird
+            if row["name"] == "ird_taxable_income_people_by_age_band__a15_19__i40k_60k"
+        ]
+        assert len(parked_youth) == 1
+        assert (
+            parked_youth[0]["metadata"]["activation_status"]
+            == "parked_donor_support_ratio_exceeds_weight_cap"
+        )
         assert all(
             row["metadata"]["activation_status"] == "requires_prerequisites"
             and row["metadata"]["parking_reason"] == IRD_STANDIN_REASON
             for row in ird
+            if row["name"] != "ird_taxable_income_people_by_age_band__a15_19__i40k_60k"
         )
         for row in effective["target_references"]:
             if row["metadata"].get("activation_status", "active") == "active":
                 assert row.get("filter") not in indicators
                 assert row.get("measure") not in proxy
-    # G8-r2c G binds exactly the coarse table's 12 indicators, by interval;
-    # no other table's indicator and no proxy column is a binding output.
+    # The person intervals are single bands. The family bindings pool nil
+    # with the lowest band and use the eight FTC indicators.
     bindings = _document("calibration_bindings.json")
     coarse = [band for band in _all_tables()[COARSE]["bands"]]
+    wage_coarse = [band for band in _all_tables()[WAGE_COARSE]["bands"]]
     assert [entry for entry in bindings["columns"] if "interval" in entry] == [
         {
             "entity": "person",
@@ -399,8 +435,15 @@ def test_resolution_is_not_activation_and_no_active_row_requests_the_proxy():
             "interval": {"table": COARSE, "band": band["id"]},
         }
         for band in coarse
+    ] + [
+        {
+            "entity": "person",
+            "name": band["indicator"],
+            "interval": {"table": WAGE_COARSE, "band": band["id"]},
+        }
+        for band in wage_coarse
     ]
-    others = indicators - {band["indicator"] for band in coarse}
+    others = indicators - {band["indicator"] for band in [*coarse, *wage_coarse]}
     text = json.dumps(bindings)
     assert not any(name in text for name in proxy | others)
     precal = _document("precal_references.json")["target_references"]

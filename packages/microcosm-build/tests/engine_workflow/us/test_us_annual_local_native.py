@@ -63,7 +63,7 @@ def test_projected_local_fixed_file_opens_at_its_own_year(projected_local_year):
     from policyengine_us import Microsimulation
     from policyengine_us.data import USSingleYearDataset
 
-    from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
+    from microcosm.frame.adapters.engine_release import release_engine_simulation
 
     path, year, rows, tables = projected_local_year
     native = USSingleYearDataset(file_path=str(path))

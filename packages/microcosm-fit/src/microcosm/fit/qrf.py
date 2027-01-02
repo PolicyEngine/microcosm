@@ -1341,10 +1341,16 @@ class _Forest:
         bottleneck when ``max_samples_leaf`` keeps full leaf populations — truly
         concurrently, without serializing the fitted forest to any worker.
 
+        The forest is queried with the rows sorted by their first fitted columns
+        (:meth:`_grid_predictions`), so rows that share those values, which tend
+        to reach the same leaves, are queried one after another; each value is
+        written back to its row's position.
+
         The parallel draw is **bit-identical** to a serial one: each row's value
-        depends only on that row (the forest predict is pure per row), so the
-        chunk boundaries never change a result. The tests pin this exact
-        equality rather than an approximate match.
+        depends only on that row (the forest predict is pure per row), so
+        neither the chunk boundaries nor the order the rows are queried in ever
+        change a result. The tests pin this exact equality rather than an
+        approximate match.
 
         Args:
             frame: Feature rows (must carry the fitted columns).
@@ -1360,11 +1366,11 @@ class _Forest:
         if n == 0:
             return out
 
-        def _read(start: int, stop: int, predictions: np.ndarray) -> None:
-            # Disjoint output slices: each row is written by exactly one worker,
+        def _read(positions: np.ndarray, predictions: np.ndarray) -> None:
+            # Disjoint row positions: each row is written by exactly one worker,
             # so the shared ``out`` needs no lock.
-            out[start:stop] = _interp_rows(
-                quantiles[start:stop], _QUANTILE_GRID, predictions
+            out[positions] = _interp_rows(
+                quantiles[positions], _QUANTILE_GRID, predictions
             )
 
         self._grid_predictions(features, _read)
@@ -1407,9 +1413,9 @@ class _Forest:
         if n == 0:
             return out
 
-        def _locate(start: int, stop: int, predictions: np.ndarray) -> None:
-            out[start:stop] = _locate_rows(
-                values[start:stop], placement[start:stop], _QUANTILE_GRID, predictions
+        def _locate(positions: np.ndarray, predictions: np.ndarray) -> None:
+            out[positions] = _locate_rows(
+                values[positions], placement[positions], _QUANTILE_GRID, predictions
             )
 
         self._grid_predictions(features, _locate)
@@ -1424,16 +1430,29 @@ class _Forest:
     def _grid_predictions(
         self,
         features: np.ndarray,
-        consume: Callable[[int, int, np.ndarray], None],
+        consume: Callable[[np.ndarray, np.ndarray], None],
     ) -> None:
         """Predict the quantile grid per row in bounded, parallel chunks.
 
-        ``consume(start, stop, predictions)`` receives each chunk's
-        ``(stop - start) x len(grid)`` prediction matrix; the chunks are
-        disjoint row ranges, so a consumer writing its own slice of an output
-        needs no lock. Chunk boundaries never change a row's predictions (the
-        forest predict is pure per row), so the parallel pass is bit-identical
-        to a serial one; the tests pin that exact equality.
+        The rows are queried in lexicographic order of their first
+        :data:`_SORT_KEY_COLUMNS` fitted columns: the first column is the first
+        sort key, the next ones break ties, and rows equal in all of them keep
+        their given order. Rows that share these values tend to reach the same
+        leaves, so the forest reads those leaves' stored values for one row
+        after another, while they are still in the CPU's cache. Each chunk is
+        gathered from ``features`` by
+        position, so no sorted copy of the whole table is made. Rows that are
+        not a two-dimensional table with at least one column are not sorted, so
+        the library refuses them with its own message.
+
+        ``consume(positions, predictions)`` receives each chunk's rows'
+        positions in ``features`` and its ``len(positions) x len(grid)``
+        prediction matrix, one row per position. The chunks' positions are
+        disjoint, so a consumer writing its own rows of an output needs no
+        lock. A row's predictions are the same whichever rows share its chunk
+        (the forest predict is pure per row), so neither the sort nor the chunk
+        boundaries change a value, and the parallel pass is bit-identical to a
+        serial one in the caller's order; the tests pin that exact equality.
 
         A forest whose training targets all hold one value is not queried: the
         grid is filled with that value, which is what the library predicts for
@@ -1455,10 +1474,22 @@ class _Forest:
         bounds = [(start, min(start + chunk, n)) for start in range(0, n, chunk)]
 
         only_value = self._only_training_value()
+        # ``np.lexsort`` sorts by its last key first, so the key columns are
+        # passed in reverse order; it is stable, so rows equal in every key
+        # keep their order. A forest that is never queried needs no sort, and
+        # rows that are not a table with columns are left for the library to
+        # refuse.
+        sortable = only_value is None and features.ndim == 2 and features.shape[1] > 0
+        order = (
+            np.lexsort(features[:, :_SORT_KEY_COLUMNS].T[::-1])
+            if sortable
+            else np.arange(n)
+        )
 
         def _predict_chunk(bound: tuple[int, int]) -> None:
             start, stop = bound
-            rows = features[start:stop]
+            positions = order[start:stop]
+            rows = features[positions]
             if only_value is None:
                 # quantile-forest 1.5 defaults to "averaged_inverted_cdf"; the
                 # draws read each quantile by linear interpolation between the
@@ -1472,7 +1503,7 @@ class _Forest:
                 # ``apply`` makes the checks on its input that ``predict`` makes.
                 self.model.apply(rows)
                 predictions = np.full((stop - start, len(grid)), only_value)
-            consume(start, stop, predictions)
+            consume(positions, predictions)
 
         if workers <= 1 or len(bounds) <= 1:
             for bound in bounds:
@@ -1516,6 +1547,15 @@ _QUANTILE_GRID = np.concatenate(
 #: for the parallel draw, so a chunk's prediction matrix stays bounded no matter
 #: how few workers split how many rows.
 _PREDICT_CHUNK_ROWS = 10_000
+
+#: How many leading fitted columns the draw sorts its query rows by. The sort
+#: runs on one thread before the draw's threads start, and ``np.lexsort`` makes
+#: one pass over every row per key column, so each further key column adds
+#: elapsed time that the draw's threads cannot share. At the US base build's
+#: size (421,119 rows, 32 trees), a key of every column made a draw with 55
+#: columns take longer in elapsed time than no sort, while the first 4 columns
+#: made it faster with 7, 30 and 55 columns (microcosm#2453).
+_SORT_KEY_COLUMNS = 4
 
 #: Environment override for the parallel draw's worker count. A build tool sets
 #: it to leave cores for concurrent work or to pin timing; unset defaults to

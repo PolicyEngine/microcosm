@@ -35,10 +35,13 @@ def test_committed_reconciliation_replays_exactly_from_disclosed_source_rows():
     assert report["status"] == "after_abatement_reconciliation_unavailable"
     assert len(report["source_rows"]) == 19
     dimension_audit = report["exhaustive_msd_dimension_audit"]
-    assert len(dimension_audit) == 34
+    assert len(dimension_audit) == 37
     assert {
         "msd_nzs_vp.june2026.nzs_territorial_authority",
         "msd_nzs_vp.june2026.vp_territorial_authority",
+        "msd_benefit_statistics.month2026_06.working_age_regional_by_benefit",
+        "msd_benefit_statistics.month2026_06.working_age_regional_recipient_characteristics",
+        "msd_benefit_statistics.month2026_06.working_age_ta_by_benefit",
     } <= dimension_audit.keys()
     source_keys = {row["aggregate_fact_key"] for row in report["source_rows"]}
     for comparison in report["comparisons"]:

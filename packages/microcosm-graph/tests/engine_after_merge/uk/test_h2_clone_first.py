@@ -1223,16 +1223,19 @@ def test_the_band_donors_fund_clone_zero_as_one_clone(runs) -> None:
 
 
 def test_the_draws_keep_their_k_invariant_receipt_fields(runs) -> None:
-    """frs_take_up, frs_person_draws and frs_household_draws count each
-    flag's population in true sources, and frs_person_draws' apprentice walk
-    its target, masses and supports, so these are one clone's at K = 4; the
-    flagged support too, counted in clone 0, whose walk is one clone's. Each
-    target and mass, summed over the clones' rows, is one clone's to its
-    summation order. The realized shares and mass are left to the share
-    class: the other clones flag their own employees."""
+    """frs_take_up and frs_person_draws count each flag's population in true
+    sources, and frs_person_draws' apprentice walk its target, masses and
+    supports, so these are one clone's at K = 4; the flagged support too,
+    counted in clone 0, whose walk is one clone's. Each target and mass,
+    summed over the clones' rows, is one clone's to its summation order. The
+    realized shares and mass are left to the share class: the other clones
+    flag their own employees. The two main-home purchase flags are not here:
+    property_purchases draws them from each clone's own rates
+    (microcosm#1521), so their target, the mean of those rates, moves with
+    the other clones' homes and is left to the share class too."""
 
     one, many = runs[1].evidence, runs[_CLONES].evidence
-    for stage in (_FIRST_DRAW, "frs_person_draws", "frs_household_draws"):
+    for stage in (_FIRST_DRAW, "frs_person_draws"):
         flags = {
             run: {
                 row["output"]: row for row in evidence[stage]["take_up_signal"]["flags"]

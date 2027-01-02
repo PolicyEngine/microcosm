@@ -407,6 +407,9 @@ def install_engine_stand_ins(monkeypatch, *, static_aging=None) -> list:
     import_module("microcosm.build.us_runtime.h5_io")
     fake = types.ModuleType("policyengine_us")
     fake.CountryTaxBenefitSystem = lambda: object()
+    fake.Microsimulation = types.SimpleNamespace(
+        default_tax_benefit_system_instance=object()
+    )
     monkeypatch.setitem(sys.modules, "policyengine_us", fake)
     monkeypatch.setattr(
         annual,

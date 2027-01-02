@@ -46,7 +46,7 @@ fingerprint into its implementation hash.
   so the composer strips them from a whole-document selection (a `json`
   selection with no path). A selection with a path keeps every field it
   selects, and the resource's `sha256` selection is unchanged.
-- `gates` is a `gates.json` document. The kernel hands a gate its parameters
+- `gates` is a `checks.json` document. The kernel hands a gate its parameters
   only from this document; a binding that carries values of its own binds
   them into the kernel's hash (see "Gates").
 
@@ -125,8 +125,10 @@ calibration.
 
 ## Gates
 
-`gates.battery@1` evaluates one phase with `evaluate_phase` and the binding
-registry passed to its constructor. Every artifact input is offered to the
+`gates.battery@1` evaluates one stage of the check file with `evaluate_phase`
+and the binding registry passed to its constructor. Its `phase` parameter
+holds the stage's full name (`build.end` for the countries with one stage),
+and the phases below are those stages. Every artifact input is offered to the
 battery under its alias, decoded by type where a decoder exists
 (`EVIDENCE_DECODERS`). When the node declares `entities`, its slices are
 offered as the phase frame.
@@ -258,16 +260,19 @@ that status.
 Put a gate node in a version that no calibration node's base contains: a
 structural node depends on every member of its base version, so a gate that
 is a member of the calibration base would re-key calibration on any
-`gates.json` edit. A preflight phase belongs on its own FILTER branch.
+`checks.json` edit. A preflight stage belongs on its own FILTER branch.
 
 ### Gate bindings
 
-`transport/gate_bindings.py` holds `TRANSPORT_GATE_REGISTRY`, the registry a
-transport country passes to `gates.battery@1`: `DEFAULT_REGISTRY` plus a
-`FunctionBinding` for each implemented gate below and two frozen pending
-bindings. The implemented bindings read evidence the transport graph
+`transport/gate_bindings.py` holds `SHARED_CHECK_BINDINGS`, the bindings of
+the checks the transport countries share, which
+`microcosm.build.check_registry.shared_check_bindings()` (or
+`check_bindings("<cc>")`) hands to `gates.battery@1`: the shared
+`column_implication`, `input_mass_parity` and `tail_concentration` bindings,
+a `FunctionBinding` for each implemented check below and two frozen pending
+bindings, one per check name. The implemented bindings read evidence the transport graph
 produces, under the alias of the producing output, and take their thresholds
-and declared surfaces only from the entry's `parameters` in `gates.json`.
+and declared surfaces only from the entry's `parameters` in `checks.json`.
 No tunable threshold has a Python default: an entry that omits one fails
 closed when it runs. A composer can call `validate_required_gate_parameters`
 (the converse of the battery's `validate_gate_parameters`, which the kernel
@@ -294,7 +299,7 @@ keep their fixed semantics: non-negative means at least zero, and
   entry.
 - `aggregate_admin` checks each compiled target of the surface against the
   diagnostics' final estimate, sign first. Every anchor uses `default_rtol`
-  from `gates.json`; a surface's `TargetSpec.tolerance` cannot change the gate
+  from `checks.json`; a surface's `TargetSpec.tolerance` cannot change the gate
   threshold. The diagnostics must record that surface (`build.surface_sha256`).
 - `calibration_reference_coverage` passes iff at least one reference is
   activated, the activated references, the resolved targets and the matrix
@@ -352,7 +357,7 @@ the artifact.
 
 `macro_realism` still has no transport binding and remains `not_applicable`
 until destination national-accounts metrics and reviewed bands are packaged.
-`weights_audit` keeps its `DEFAULT_REGISTRY` binding, but no transport
+`weights_audit` has its shared binding in `SHARED_CHECK_BINDINGS`, but no transport
 kernel emits its `fit_weight_records` evidence yet, so it resolves to a named
 `evidence_absent` gap that blocks New Zealand builds.
 

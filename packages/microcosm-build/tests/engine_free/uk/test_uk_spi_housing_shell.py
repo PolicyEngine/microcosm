@@ -77,6 +77,18 @@ from microcosm.build.uk_runtime.spi_housing_shell import (
     restrict_bands_to_nation,
 )
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 from test_support.microcosm_build.uk_conditioned_support_fixtures import (
     toy_conditioned_support_payloads,
     toy_conditioned_supports,
@@ -1301,3 +1313,103 @@ def test_the_fixture_builders_build_the_shell_on_the_toy_supports() -> None:
         ]
         given = {keyword.arg: ast.unparse(keyword.value) for keyword in call.keywords}
         assert given.get("supports") == "supports", name
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+#: Number columns each SPI copy holds before the stage, at values no FRS
+#: household holds, so the stage's draw changes each of them.
+_SPI_HOUSING_BEFORE_THE_STAGE = {
+    "num_bedrooms": 3,
+    "council_tax_reported": 1_000.0,
+    "rent": 1_000.0,
+    "structural_insurance_payments": 150.0,
+    "housing_service_charges": 120.0,
+    "water_and_sewerage_charges": 450.0,
+    "domestic_rates": 500.0,
+    "subrent": 200.0,
+    "council_tax_rebate": 100.0,
+}
+#: The benefits each SPI copy's reference person reports before the stage, at
+#: values no FRS person reports.
+_SPI_REFERENCE_PERSON_BENEFITS_BEFORE_THE_STAGE = {
+    "housing_benefit_reported": 2_000.0,
+    "council_tax_benefit_reported": 100.0,
+}
+
+
+def _housing_shell_frame():
+    """The fixture's tables, each SPI copy holding housing the stage replaces.
+
+    The fixture gives an SPI copy the housing its own high income implies,
+    which the stage draws again in most number columns. Here each copy holds
+    values no FRS household holds, so the stage changes every number column it
+    writes, and the columns it leaves unchanged are those it does not write.
+    """
+
+    person, benunit, household, weights = housing_shell_tables(n_frs=300, n_spi=100)
+    spi = household["household_support_channel"].eq(_SPI).to_numpy()
+    for column, value in _SPI_HOUSING_BEFORE_THE_STAGE.items():
+        household.loc[spi, column] = value
+    spi_reference_people = (
+        person["person_household_id"].isin(household.loc[spi, "household_id"])
+        & person["is_household_head"]
+    )
+    for column, value in _SPI_REFERENCE_PERSON_BENEFITS_BEFORE_THE_STAGE.items():
+        person.loc[spi_reference_people, column] = value
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=person,
+                benunit=benunit,
+                household=household,
+                time_period="2024",
+                weight_kind=WeightKind.IMPORTANCE,
+                household_weights=weights,
+            )
+        )
+    )
+
+
+def _impute_housing(frame):
+    return _transform()(frame)
+
+
+#: The stage, which also runs ``impute_spi_housing_shell`` and, inside it,
+#: ``household_housing_predictors``. It rewrites person and household columns,
+#: and inserts columns only into the copy of the person table it computes the
+#: predictors from.
+#: It fits a model, so its digest is recorded per machine.
+_SHARING_STEPS = {
+    "spi_housing_shell.UKSPIHousingShellStageTransform.__call__": SharingStep(
+        run=_impute_housing,
+        source=_housing_shell_frame,
+        digest=on_this_machine(
+            "e82d13e0b1792bb3aaf7870b658d87ae9dd1b6be56f7b086a6cb29757df8d43f"
+        ),
+        written_entities=("person",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

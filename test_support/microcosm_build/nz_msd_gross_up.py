@@ -189,7 +189,7 @@ def compare_msd_benefit_rates(
             _context(frame, node, weighted_entities=("household",))
         )
         for (entity, column), values in result.columns.items():
-            frame.table(entity)[column] = values.to_numpy()
+            frame = frame.with_columns(entity, **{column: values.to_numpy()})
         receipts[node.id] = result.receipt
     comparison = []
     for index, case in enumerate(cases):

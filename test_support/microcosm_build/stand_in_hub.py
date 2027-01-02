@@ -305,6 +305,9 @@ class StandInHub:
         self._repositories: dict[str, _Repository] = {}
         self._sequence = 0
         self._writes_refused = False
+        #: The account's role in an organisation that owns a repository, where
+        #: ``set_organisation_role`` set one other than ``write``.
+        self._organisation_roles: dict[str, str] = {}
         self._stalled_kinds: set[str] = set()
         self._stalled_count: dict[str, int] = {}
         self._release = threading.Event()
@@ -391,6 +394,18 @@ class StandInHub:
         """
         with self._lock:
             self._writes_refused = True
+
+    def set_organisation_role(self, owner: str, role: str) -> None:
+        """Report ``role`` as the account's role in organisation ``owner``.
+
+        ``whoami`` lists every repository owner as an organisation of the
+        account, with the role ``write`` unless this set another, such as
+        ``read`` for a member who may only read: the role the emitter's
+        write-access check reads (from microcosm-emitter 0.25.0). The token's
+        own role is unchanged.
+        """
+        with self._lock:
+            self._organisation_roles[owner] = role
 
     def stall(self, kind: str) -> None:
         """Hold every request of ``kind`` without answering until ``release``."""
@@ -621,12 +636,28 @@ class StandInHub:
         return entry
 
     def _whoami(self, request: HubRequest) -> _Answer:
+        """The token's role, and the account's role in each organisation that
+        owns a repository (``write`` unless ``set_organisation_role`` set
+        another): the emitter's write-access check (from microcosm-emitter
+        0.25.0) reads the organisation's role. A token whose writes are
+        refused is refused by its own role, so the organisations' roles
+        stay as set."""
         with self._lock:
             role = "read" if self._writes_refused else "write"
+            owners = sorted({name.split("/", 1)[0] for name in self._repositories})
+            organisations = [
+                {
+                    "type": "org",
+                    "name": owner,
+                    "roleInOrg": self._organisation_roles.get(owner, "write"),
+                }
+                for owner in owners
+            ]
         return _json_answer(
             {
                 "type": "user",
                 "name": "stand-in-user",
+                "orgs": organisations,
                 "auth": {
                     "type": "access_token",
                     "accessToken": {"displayName": "stand-in token", "role": role},

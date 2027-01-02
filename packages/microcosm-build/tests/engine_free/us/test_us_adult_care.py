@@ -177,20 +177,30 @@ def test_taxpayer_alone_is_never_their_own_qualifying_individual() -> None:
     person.loc[spouse_row, "person_household_id"] = 1_099
     person.loc[spouse_row, "person_spm_unit_id"] = 699
     person.loc[spouse_row, "person_family_id"] = 899
-    frame.table("tax_unit").loc[len(frame.table("tax_unit"))] = {"tax_unit_id": 299}
-    frame.table("spm_unit").loc[len(frame.table("spm_unit"))] = {
+    tax_unit = frame.table("tax_unit")
+    tax_unit.loc[len(tax_unit)] = {"tax_unit_id": 299}
+    spm_unit = frame.table("spm_unit")
+    spm_unit.loc[len(spm_unit)] = {
         "spm_unit_id": 699,
         "spm_unit_pre_subsidy_childcare_expenses": 0.0,
     }
-    frame.table("family").loc[len(frame.table("family"))] = {"family_id": 899}
+    family = frame.table("family")
+    family.loc[len(family)] = {"family_id": 899}
     households = frame.table("household")
     households.loc[len(households)] = {"household_id": 1_099, "state_fips": 6}
     rebuilt = Frame(
-        {entity: frame.table(entity) for entity in frame.entities},
+        {
+            **{entity: frame.table(entity) for entity in frame.entities},
+            "person": person,
+            "tax_unit": tax_unit,
+            "spm_unit": spm_unit,
+            "family": family,
+            "household": households,
+        },
         US_SCHEMA,
         {
             "household": Weights(
-                np.ones(len(frame.table("household")), dtype=np.float64),
+                np.ones(len(households), dtype=np.float64),
                 WeightKind.DESIGN,
             )
         },
@@ -227,6 +237,7 @@ def test_deeming_never_rescues_a_unit_whose_only_earner_is_the_disabled_spouse()
     ][0]
     person.loc[head_row, "employment_income_before_lsr"] = 0.0
     person.loc[spouse_row, "employment_income_before_lsr"] = 40_000.0
+    frame = frame.replace_tables(person=person)
 
     result = with_us_adult_care_inputs(frame, seed=7, time_period=2024)
     person_out = result.table("person")
@@ -378,27 +389,33 @@ def test_expense_assignment_is_invariant_to_person_row_order() -> None:
 
 def test_fails_closed_without_measured_sources() -> None:
     missing_flag_source = _frame()
-    missing_flag_source.table("person").drop(columns=["PEDISDRS"], inplace=True)
+    missing_flag_source = missing_flag_source.replace_tables(
+        person=missing_flag_source.table("person").drop(columns=["PEDISDRS"])
+    )
     with pytest.raises(ValueError, match="cannot heal"):
         with_us_adult_care_inputs(missing_flag_source, seed=0, time_period=2024)
 
     missing_donor = _frame()
-    missing_donor.table("spm_unit").drop(
-        columns=["spm_unit_pre_subsidy_childcare_expenses"], inplace=True
+    missing_donor = missing_donor.replace_tables(
+        spm_unit=missing_donor.table("spm_unit").drop(
+            columns=["spm_unit_pre_subsidy_childcare_expenses"]
+        )
     )
     with pytest.raises(ValueError, match="cannot heal"):
         with_us_adult_care_inputs(missing_donor, seed=0, time_period=2024)
 
     missing_student = _frame()
-    missing_student.table("person").drop(
-        columns=["is_full_time_college_student"], inplace=True
+    missing_student = missing_student.replace_tables(
+        person=missing_student.table("person").drop(
+            columns=["is_full_time_college_student"]
+        )
     )
     with pytest.raises(ValueError, match="cannot heal"):
         with_us_adult_care_inputs(missing_student, seed=0, time_period=2024)
 
     missing_channel = _frame()
-    missing_channel.table("person").drop(
-        columns=["person_support_channel"], inplace=True
+    missing_channel = missing_channel.replace_tables(
+        person=missing_channel.table("person").drop(columns=["person_support_channel"])
     )
     with pytest.raises(ValueError, match="cannot heal"):
         with_us_adult_care_inputs(missing_channel, seed=0, time_period=2024)
@@ -412,6 +429,7 @@ def test_degenerate_measured_usage_rate_fails_closed() -> None:
     spm.loc[spm["spm_unit_id"] == 604, "spm_unit_pre_subsidy_childcare_expenses"] = (
         1_000.0
     )
+    frame = frame.replace_tables(spm_unit=spm)
     with pytest.raises(SourceRuntimeError, match="degenerate"):
         with_us_adult_care_inputs(frame, seed=0, time_period=2024)
 
@@ -421,11 +439,13 @@ def test_signal_gate_rejects_missing_default_and_invented_surfaces() -> None:
     assert us_adult_care_signal_gate(valid).passed
 
     missing = with_us_adult_care_inputs(_frame(), seed=7, time_period=2024)
-    missing.table("person").drop(columns=[_EXPENSE], inplace=True)
+    missing = missing.replace_tables(
+        person=missing.table("person").drop(columns=[_EXPENSE])
+    )
     assert not us_adult_care_signal_gate(missing).passed
 
     zeroed = with_us_adult_care_inputs(_frame(), seed=7, time_period=2024)
-    zeroed.table("person")[_EXPENSE] = 0.0
+    zeroed = zeroed.with_columns("person", **{_EXPENSE: 0.0})
     gate = us_adult_care_signal_gate(zeroed)
     assert not gate.passed
     assert any("structural zero" in failure for failure in gate.failures)
@@ -434,12 +454,13 @@ def test_signal_gate_rejects_missing_default_and_invented_surfaces() -> None:
     person = unflagged_carrier.table("person")
     unflagged_row = person.index[~person[_FLAG]][0]
     person.loc[unflagged_row, _EXPENSE] = 500.0
+    unflagged_carrier = unflagged_carrier.replace_tables(person=person)
     gate = us_adult_care_signal_gate(unflagged_carrier)
     assert not gate.passed
     assert any("without the qualifying flag" in failure for failure in gate.failures)
 
     flagless = with_us_adult_care_inputs(_frame(), seed=7, time_period=2024)
-    flagless.table("person")[_FLAG] = False
+    flagless = flagless.with_columns("person", **{_FLAG: False})
     assert not us_adult_care_signal_gate(flagless).passed
 
 
@@ -449,6 +470,7 @@ def test_signal_gate_certifies_statute_structure_and_value_sanity() -> None:
     person = nan_flag.table("person")
     person[_FLAG] = person[_FLAG].astype(object)
     person.loc[person.index[0], _FLAG] = np.nan
+    nan_flag = nan_flag.replace_tables(person=person)
     gate = us_adult_care_signal_gate(nan_flag)
     assert not gate.passed
     assert any("non-boolean" in failure for failure in gate.failures)
@@ -459,6 +481,7 @@ def test_signal_gate_certifies_statute_structure_and_value_sanity() -> None:
     person = drifted.table("person")
     unflagged_row = person.index[~person[_FLAG]][0]
     person.loc[unflagged_row, _FLAG] = True
+    drifted = drifted.replace_tables(person=person)
     gate = us_adult_care_signal_gate(drifted)
     assert not gate.passed
     assert any("PEDISDRS" in failure for failure in gate.failures)
@@ -477,6 +500,7 @@ def test_signal_gate_certifies_statute_structure_and_value_sanity() -> None:
     person.loc[lone_head_row, _FLAG] = True
     person.loc[lone_head_row, _EXPENSE] = person.loc[carrier_row, _EXPENSE]
     person.loc[carrier_row, _EXPENSE] = 0.0
+    misplaced = misplaced.replace_tables(person=person)
     gate = us_adult_care_signal_gate(misplaced)
     assert not gate.passed
     assert any("qualifying persons" in failure for failure in gate.failures)
@@ -492,6 +516,7 @@ def test_signal_gate_certifies_statute_structure_and_value_sanity() -> None:
     person.loc[other_row, _FLAG] = True
     person.loc[other_row, "PEDISDRS"] = 1.0
     person.loc[other_row, _EXPENSE] = 250.0
+    doubled = doubled.replace_tables(person=person)
     gate = us_adult_care_signal_gate(doubled)
     assert not gate.passed
     assert any("more than one expense carrier" in failure for failure in gate.failures)
@@ -501,6 +526,7 @@ def test_signal_gate_certifies_statute_structure_and_value_sanity() -> None:
     person = corrupt.table("person")
     carrier_row = person.index[person[_EXPENSE] > 0.0][0]
     person.loc[carrier_row, _EXPENSE] = 1e300
+    corrupt = corrupt.replace_tables(person=person)
     gate = us_adult_care_signal_gate(corrupt)
     assert not gate.passed
     assert any("plausibility ceiling" in failure for failure in gate.failures)
@@ -508,8 +534,10 @@ def test_signal_gate_certifies_statute_structure_and_value_sanity() -> None:
     # Without the role column the structure cannot be certified, so a healed
     # surface cannot pass on bands alone.
     unstructured = with_us_adult_care_inputs(_frame(), seed=7, time_period=2024)
-    unstructured.table("person").drop(
-        columns=["tax_unit_role_input", "PEDISDRS"], inplace=True
+    unstructured = unstructured.replace_tables(
+        person=unstructured.table("person").drop(
+            columns=["tax_unit_role_input", "PEDISDRS"]
+        )
     )
     gate = us_adult_care_signal_gate(unstructured)
     assert not gate.passed
@@ -518,7 +546,9 @@ def test_signal_gate_certifies_statute_structure_and_value_sanity() -> None:
 
 def test_release_frame_without_raw_source_preserves_valid_surface() -> None:
     built = with_us_adult_care_inputs(_frame(), seed=7, time_period=2024)
-    built.table("person").drop(columns=["PEDISDRS"], inplace=True)
+    built = built.replace_tables(
+        person=built.table("person").drop(columns=["PEDISDRS"])
+    )
 
     healed = with_us_adult_care_inputs(
         built,

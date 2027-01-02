@@ -182,7 +182,7 @@ def us_domestic_production_ald_summary(
 
 
 # The gate takes ``domestic_production_ald_positive_share_band`` from its
-# entry in us/gates.json.
+# entry in us/checks.json.
 # The pinned full PUF donor has a 0.4808% weighted positive rate.  The lower
 # bound rejects an all-default export; the upper bound catches QRF smearing
 # while allowing sampling and support-channel composition differences.
