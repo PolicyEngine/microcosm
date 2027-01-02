@@ -630,9 +630,7 @@ def build_optional_acs_multispine(
             mapped_frame,
             base,
             target_families=acs_local_income_transfer_target_families(),
-            disability_draw_keys=_acs_draw_keys(
-                mapped_frame.table("household"), mapped_frame.table("person")
-            ),
+            disability_draw_keys=_acs_draw_keys,
             donor_spine=donor_spine,
             donor_channel=ACS_LOCAL_INCOME_DONOR_CHANNEL,
             seed=seed,

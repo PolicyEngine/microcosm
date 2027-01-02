@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from importlib import import_module
@@ -1976,7 +1976,8 @@ def transfer_acs_inputs(
     execution_contract: Mapping[str, object] | None = None,
     regime_evidence_targets: Iterable[tuple[str, str]] = (),
     disability_rows: tuple[np.ndarray, np.ndarray] | None = None,
-    disability_draw_keys: pd.Series | None = None,
+    disability_draw_keys: Callable[[pd.DataFrame, pd.DataFrame], pd.Series]
+    | None = None,
     person_predictor_extensions: Sequence[AcsPersonPredictorExtension] | None = None,
     semp_covers_partnership_income: bool = False,
 ) -> AcsTransferResult:
@@ -2071,6 +2072,11 @@ def transfer_acs_inputs(
     # Late stacked fits project only clone 1. The full recipient still
     # contains the original survey observations needed for the dollar ratio.
     reference = recipient if disability_rows is not None else donor
+    draw_keys = None
+    if "disability_benefits" in requested_names and disability_draw_keys is not None:
+        draw_keys = disability_draw_keys(
+            recipient.table("household"), recipient.table("person")
+        )
     if _PUBLIC_PENSION in requested_names or _FEDERAL_PENSION in requested_names:
         donor = normalize_acs_pension_donor(donor)
     if _PUBLIC_PENSION in requested_names and _FEDERAL_PENSION not in requested_names:
@@ -2232,7 +2238,7 @@ def transfer_acs_inputs(
                 reference,
                 seed,
                 rows=disability_rows,
-                draw_keys=disability_draw_keys,
+                draw_keys=draw_keys,
             )
         if _FEDERAL_PENSION in all_targets:
             person = recipient.table(recipient.schema.person_entity)
@@ -2463,7 +2469,7 @@ def transfer_acs_inputs(
             reference,
             seed,
             rows=disability_rows,
-            draw_keys=disability_draw_keys,
+            draw_keys=draw_keys,
         )
         provenance = [
             replace(item, disability_summary=summary)

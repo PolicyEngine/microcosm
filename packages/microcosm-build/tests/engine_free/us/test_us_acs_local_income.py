@@ -734,7 +734,6 @@ def _raw_acs(n: int = 24, *, children: int = 0, **person_columns: Any) -> Frame:
     person = pd.DataFrame(
         {
             "person_id": np.arange(500, 500 + n),
-            "SPORDER": 1 + np.arange(n) % 2,
             "person_household_id": households,
             "person_tax_unit_id": households,
             "person_spm_unit_id": households,
@@ -764,7 +763,6 @@ def _raw_acs(n: int = 24, *, children: int = 0, **person_columns: Any) -> Frame:
             "household": pd.DataFrame(
                 {
                     "household_id": unique,
-                    "SERIALNO": [f"HU{number:05d}" for number in unique],
                     "state_fips": np.resize([6, 36, 48], len(unique)),
                     "puma": "0600100",
                     "ADJHSG": 1_000_000,
@@ -801,6 +799,15 @@ def _multispine(
     """
 
     real_transfer = acs_multispine.transfer_acs_inputs
+    if "SPORDER" not in raw.person:
+        raw = raw.with_columns("person", SPORDER=1 + np.arange(raw.n("person")) % 2)
+    if "SERIALNO" not in raw.table("household"):
+        raw = raw.with_columns(
+            "household",
+            SERIALNO=np.array(
+                [f"HU{number:05d}" for number in raw.table("household").household_id]
+            ),
+        )
 
     def recorded(recipient, donor, **kwargs):
         calls.append(kwargs)
@@ -1165,7 +1172,7 @@ def test_local_disability_draw_uses_serial_and_order(monkeypatch, tmp_path):
         "person",
         tax_exempt_disability_benefits=donor.person.disability_benefits * 0.5,
     )
-    raw = _raw_acs()
+    raw = _raw_acs(SPORDER=np.tile([1, 2], 12))
     keys = [
         f"acs_2024_1yr:HU{household:05d}:{order}"
         for household, order in zip(
