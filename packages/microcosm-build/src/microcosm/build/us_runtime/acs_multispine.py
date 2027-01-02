@@ -58,6 +58,7 @@ from microcosm.build.us_runtime.acs_local_hours import (
 from microcosm.build.us_runtime.acs_local_income import (
     ACS_LOCAL_INCOME_DONOR_CHANNEL,
     ACS_LOCAL_INCOME_PREDICTOR_EXTENSIONS,
+    ACS_LOCAL_WORK_DISABILITY_FAMILY,
     acs_local_income_transfer_target_families,
     map_acs_local_other_income,
     record_acs_local_income_transfer,
@@ -110,6 +111,7 @@ from microcosm.build.us_runtime.acs_transfer import (
     ACS_DONOR_CHANNEL_AUTO,
     ASEC_PUF_DONOR_SPINE,
     DEFAULT_ACS_TRANSFER_MAX_TARGETS_PER_FIT,
+    AcsImputedInput,
     TargetFamilies,
     normalize_acs_pension_donor,
     transfer_acs_inputs,
@@ -638,6 +640,22 @@ def build_optional_acs_multispine(
         mapped_frame = without_acs_local_other_income(income.frame)
         income_fit_records = tuple(income.fit_records)
         income_imputed_inputs = tuple(income.imputed_inputs)
+        # Staging coverage requires a receipt for the derived output too.
+        if income.disability_summary is not None:
+            income_imputed_inputs += (
+                AcsImputedInput(
+                    column="tax_exempt_disability_benefits",
+                    entity="person",
+                    family=ACS_LOCAL_WORK_DISABILITY_FAMILY,
+                    donor_spine=donor_spine,
+                    donor_channel=ACS_LOCAL_INCOME_DONOR_CHANNEL,
+                    predictors=("disability_benefits",),
+                    seed=seed,
+                    weight_kind="deterministic",
+                    imputed_recipient_rows=acs_persons,
+                    derivation="survey_exempt_dollar_share_draw",
+                ),
+            )
         income_receipt = record_acs_local_income_transfer(
             income_donor,
             _json_ready_sequence(income_imputed_inputs),

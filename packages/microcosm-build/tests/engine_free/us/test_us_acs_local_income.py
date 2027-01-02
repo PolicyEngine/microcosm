@@ -869,8 +869,12 @@ def test_a_real_fit_fills_missing_acs_income_from_the_asec_role_only(
     assert ACS_LOCAL_OTHER_INCOME_COLUMN not in person
     imputed = result.provenance["imputed_inputs"]
     local = {item["column"]: item for item in imputed if item["column"] != _SHARED_LEAF}
+    derived = local.pop("tax_exempt_disability_benefits")
+    assert derived["derivation"] == "survey_exempt_dollar_share_draw"
+    assert derived["imputed_recipient_rows"] == len(acs)
+    assert derived["unmodeled_recipient_rows"] == 0
     assert set(local) == set(ACS_LOCAL_INCOME_TRANSFER_COLUMNS)
-    assert len(imputed) == len(ACS_LOCAL_INCOME_TRANSFER_COLUMNS) + 1
+    assert len(imputed) == len(ACS_LOCAL_INCOME_TRANSFER_COLUMNS) + 2
     for item in local.values():
         assert item["donor_channel"] == ACS_LOCAL_INCOME_DONOR_CHANNEL
     # OIP only for the child support family; the aligned RETP analog, in place
@@ -1139,3 +1143,13 @@ def test_local_income_rejects_old_donor_before_fitting():
     )
     with pytest.raises(ValueError, match="tax_exempt_disability_benefits"):
         require_acs_local_income_donor(old)
+
+
+def test_disability_plan_requires_the_exempt_subset():
+    from microcosm.build.us_runtime.acs_transfer import (
+        acs_derived_transfer_expectations,
+    )
+
+    assert acs_derived_transfer_expectations(
+        acs_local_income_transfer_target_families()
+    ) == {"tax_exempt_disability_benefits": "person"}

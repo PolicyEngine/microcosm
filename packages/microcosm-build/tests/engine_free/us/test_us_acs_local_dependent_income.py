@@ -513,3 +513,23 @@ def test_exempt_disability_scales_once_and_clears_for_children():
     # RETP 25 / (40 disability + 60 pension) = 1/4.
     for column in ("disability_benefits", "tax_exempt_disability_benefits"):
         assert result.person[column].tolist() == [0.0000, 10.0000, 0.0000]
+
+
+@pytest.mark.parametrize("bad", [-1.0000, 11.0000, np.nan, np.inf])
+def test_gate_rejects_invalid_dependent_disability_subset(bad):
+    frame = _frame(
+        _person(retirement=10.0000, disability_benefits=10.0000),
+        _person(
+            role="HEAD",
+            taxable_interest_income=1.0000,
+            taxable_private_pension_income=1.0000,
+            alimony_income=1.0000,
+        ),
+    )
+    done, receipt = income.with_acs_local_dependent_income(frame)
+    person = done.person.copy()
+    person.loc[0, "tax_exempt_disability_benefits"] = bad
+    gate = income.acs_local_dependent_income_signal_gate(
+        done.replace_tables(person=person), acs_rows=np.ones(2, bool), receipt=receipt
+    )
+    assert any("exempt disability" in failure for failure in gate.failures)

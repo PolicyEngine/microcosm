@@ -1224,9 +1224,10 @@ def test_the_passes_run_hours_income_esi_then_the_shared_transfer(
     width = len(ACS_LOCAL_INCOME_TRANSFER_COLUMNS)
     assert columns[0] == USUAL_HOURS
     assert set(columns[1 : 1 + width]) == set(ACS_LOCAL_INCOME_TRANSFER_COLUMNS)
-    assert columns[1 + width] == EMPLOYER
-    assert set(columns[2 + width :]) == set(_SHARED_TARGETS)
-    assert len(columns) == 2 + width + len(_SHARED_TARGETS)
+    assert columns[1 + width] == "tax_exempt_disability_benefits"
+    assert columns[2 + width] == EMPLOYER
+    assert set(columns[3 + width :]) == set(_SHARED_TARGETS)
+    assert len(columns) == 3 + width + len(_SHARED_TARGETS)
     assert provenance["fit_configuration"]["esi_premium_donor_channel"] == "asec"
     assert provenance["fit_configuration"]["income_donor_channel"] == (
         ACS_LOCAL_INCOME_DONOR_CHANNEL

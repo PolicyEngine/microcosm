@@ -571,6 +571,20 @@ def acs_local_dependent_income_signal_gate(
         if not holders.any():
             failures.append(f"No ACS filer retains {name} income.")
 
+    if _EXEMPT in person and _EXEMPT not in skipped:
+        exempt = _numbers(person, _EXEMPT, dep)
+        disability = (
+            _numbers(person, "disability_benefits", dep)
+            if "disability_benefits" in groups["retirement"]
+            else 0.0
+        )
+        bad = ~np.isfinite(exempt) | (exempt < 0) | (exempt > disability)
+        if bad.any():
+            failures.append(
+                f"{int(bad.sum())} ACS dependents have exempt disability "
+                "outside disability benefits."
+            )
+
     if _FEDERAL in person and _FEDERAL not in skipped:
         federal = _numbers(person, _FEDERAL, dep)
         public = (

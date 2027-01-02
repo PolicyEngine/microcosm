@@ -1014,9 +1014,12 @@ def acs_derived_transfer_expectations(
         for targets in target_families.get("person", {}).values()
         for target in targets
     }
+    expected = {}
     if {_SCHEDULE_D_CGD_SOURCE, _SCHEDULE_D_CGD_EXCLUSIVE_WITH} <= person_targets:
-        return {_SCHEDULE_D_CGD_COLUMN: "person"}
-    return {}
+        expected[_SCHEDULE_D_CGD_COLUMN] = "person"
+    if "disability_benefits" in person_targets:
+        expected["tax_exempt_disability_benefits"] = "person"
+    return expected
 
 
 _SCHEDULE_D_CGD_COLUMN = "schedule_d_capital_gain_distributions"
