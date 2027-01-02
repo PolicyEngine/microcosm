@@ -1,6 +1,8 @@
-Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`; donors MEPS HC-256; microcosm `7f71244c2a21`; run 2027-01-02T00:53:08+00:00.
+Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`; donors MEPS HC-256; microcosm `66afab00491c`; run 2027-01-02T01:57:01+00:00.
 
 "Too few" marks a cell resting on fewer than 60 MEPS respondents with a positive amount. AHRQ asks for at least that many sample persons behind a published MEPS estimate. Totals include the cell.
+
+AHRQ also asks for a warning where a standard error is 30% to 50% of the estimate. These tables carry no standard errors, so they mark no such figure: `docs/us-meps-medical-spending.md` lists them, and `holdout.json` has the standard errors.
 
 ## By payer, $ billions, 2024
 
