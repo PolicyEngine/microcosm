@@ -195,6 +195,7 @@ from microcosm.build.us_runtime import (
     US_FISCAL_TARGET_SUPPORT_EXCLUSIONS,
     US_JCT_TAX_EXPENDITURE_REFORMS,
     US_MEDICAID_ENROLLMENT_TARGET_TABLE,
+    US_MEDICAID_TAKE_UP_ANCHOR,
     US_MEDICAID_TAKE_UP_VARIABLE,
     US_RELATIONSHIP_INPUTS_OUTPUT_COLUMNS,
     US_RETIREMENT_DISTRIBUTION_OUTPUT_COLUMNS,
@@ -1045,7 +1046,10 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # immigration labels and native ASEC/ACS origin/arrival evidence
 # (microcosm#767); earlier checkpoints cannot attest those per-draw
 # calibration columns or mask semantics.
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 16
+# 17: the survey's Medicaid answer leaves the frame before the first engine
+# pass (microcosm#2474), so CHIP and premium tax credit columns of earlier
+# checkpoints hold people barred by it.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 17
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
 # The most selection solves an --l0-target-records search may spend: the
@@ -6717,6 +6721,52 @@ def _state_population_target_table(target_specs: tuple) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["state_fips", "population"])
 
 
+def _take_reported_medicaid_answer(frame: Frame) -> tuple[Frame, pd.Series]:
+    """``frame`` without the survey's Medicaid answer, and the answer by person.
+
+    ``has_medicaid_health_coverage_at_interview`` is an input policyengine-us
+    reads: 2.247.2 can bar a person who reported Medicaid from CHIP and from
+    the premium tax credit, whatever its other rules say about the person. The
+    build uses the answer once, as the Medicaid take-up anchor, so it leaves
+    the frame before the first engine pass and never reaches the written H5
+    (microcosm#2474). The Census field ``NOW_CAID`` stays on the person table.
+    """
+    person = frame.table("person")
+    if US_MEDICAID_TAKE_UP_ANCHOR not in person:
+        raise RuntimeError(
+            f"The base frame has no person.{US_MEDICAID_TAKE_UP_ANCHOR}; the "
+            "Medicaid take-up stage has no reported coverage to anchor on."
+        )
+    answer = pd.Series(
+        person[US_MEDICAID_TAKE_UP_ANCHOR].array.copy(),
+        index=pd.Index(person["person_id"].to_numpy(), name="person_id"),
+        name=US_MEDICAID_TAKE_UP_ANCHOR,
+    )
+    return (
+        frame.replace_tables(person=person.drop(columns=US_MEDICAID_TAKE_UP_ANCHOR)),
+        answer,
+    )
+
+
+def _with_reported_medicaid_answer(frame: Frame, answer: pd.Series) -> Frame:
+    """A view of ``frame`` with each person's survey answer back on it.
+
+    For the steps that read the answer itself: the Medicaid take-up stage, its
+    final diagnostics and the reported-coverage check of the export. Its
+    result is never handed to policyengine-us or written.
+    """
+    positions = answer.index.get_indexer(frame.table("person")["person_id"])
+    unknown = int((positions < 0).sum())
+    if unknown:
+        raise RuntimeError(
+            f"{unknown} person(s) have no survey Medicaid answer on record; the "
+            "base frame's answers must cover every person read later."
+        )
+    return frame.with_columns(
+        "person", **{US_MEDICAID_TAKE_UP_ANCHOR: answer.array.take(positions)}
+    )
+
+
 def _with_medicaid_take_up_outputs(
     frame: Frame,
     target_specs: tuple,
@@ -6727,6 +6777,7 @@ def _with_medicaid_take_up_outputs(
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     eligibility_recorder: Callable[[Frame, np.ndarray], None] | None = None,
     input_run_workers: _InputRunPooling | None = None,
+    reported_medicaid: pd.Series | None = None,
 ) -> tuple[Frame, dict[str, object]]:
     """Assign Medicaid take-up (microcosm #331) and return frame + diagnostics.
 
@@ -6739,6 +6790,10 @@ def _with_medicaid_take_up_outputs(
     eligibility array computed on it, before the take-up assignment.
     ``input_run_workers`` runs the eligibility batches in the shared worker
     pool when the operator's setting and the machine allow.
+    ``reported_medicaid`` is the survey answer that
+    :func:`_take_reported_medicaid_answer` took off the frame. The stage
+    anchors on it, the eligibility pass doesn't see it and the returned frame
+    doesn't hold it. Without it the anchor is the frame's own column.
     """
     target_table = _medicaid_source_target_table(target_specs)
     if target_table.empty:
@@ -6756,8 +6811,12 @@ def _with_medicaid_take_up_outputs(
     )
     if eligibility_recorder is not None:
         eligibility_recorder(frame, eligibility)
-    return with_us_medicaid_take_up(
-        frame,
+    assigned, diagnostics = with_us_medicaid_take_up(
+        (
+            frame
+            if reported_medicaid is None
+            else _with_reported_medicaid_answer(frame, reported_medicaid)
+        ),
         is_medicaid_eligible=eligibility,
         state_fips=_person_state_fips(frame),
         state_targets=target_table,
@@ -6767,6 +6826,9 @@ def _with_medicaid_take_up_outputs(
             None if state_population_targets.empty else state_population_targets
         ),
     )
+    if reported_medicaid is not None:
+        assigned, _ = _take_reported_medicaid_answer(assigned)
+    return assigned, diagnostics
 
 
 def _medicaid_claim_crossing(frame: Frame) -> str | None:
@@ -6921,12 +6983,14 @@ def _medicaid_diagnostics_for_existing_output(
     substitutions: Sequence[dict[str, object]] = (),
     maximum_microsim_batch_size: int | None = DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE,
     eligibility: np.ndarray | None = None,
+    reported_medicaid: pd.Series | None = None,
 ) -> dict[str, object]:
     """Diagnose persisted Medicaid flags on actual release weights.
 
     ``eligibility`` is the person-aligned ``is_medicaid_eligible`` of
     ``frame`` when the caller already has it (the post-calibration reuse of
-    the first pass); otherwise this runs the pass.
+    the first pass); otherwise this runs the pass. ``reported_medicaid`` is
+    the survey answer taken off the frame, as the take-up stage reads it.
     """
 
     target_table = _medicaid_source_target_table(target_specs)
@@ -6945,7 +7009,11 @@ def _medicaid_diagnostics_for_existing_output(
             f"{frame.n('person')} people, shape {np.shape(eligibility)}."
         )
     assigned = us_medicaid_source_person_table(
-        frame,
+        (
+            frame
+            if reported_medicaid is None
+            else _with_reported_medicaid_answer(frame, reported_medicaid)
+        ),
         is_medicaid_eligible=eligibility,
         state_fips=_person_state_fips(frame),
         seed=seed,
@@ -12999,7 +13067,10 @@ def _written_stored_input_verdict_mismatch(
       "could not evaluate" does not own a stale input the bytes store.
 
     A written file that cannot be graded (its tables cannot be listed, or the
-    engine cannot be imported) is reported too, so no H5 goes on ungraded.
+    engine cannot be imported) is reported too, so no H5 goes on ungraded. So
+    is one that stores the survey's Medicaid answer, whatever its values: the
+    engine defines that input, so the comparison alone would let it pass
+    (microcosm#2474).
     Column names only; no row is read.
     """
 
@@ -13016,6 +13087,14 @@ def _written_stored_input_verdict_mismatch(
             "certified."
         )
     columns = {column for names in written.values() for column in names}
+    if US_MEDICAID_TAKE_UP_ANCHOR in columns:
+        return (
+            f"The written H5 ({dataset_path.name}) stores "
+            f"{US_MEDICAID_TAKE_UP_ANCHOR}, which the build takes off its frame "
+            "before the first engine pass so that the model never reads it "
+            "(microcosm#2474). Find the step that put it back before this H5 is "
+            "certified."
+        )
     refused = list(undefined_stored_inputs(columns, engine_variables=engine.variables))
     if refused == expected:
         return None
@@ -23237,6 +23316,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         ),
     )
+    # From here on policyengine-us decides who can get Medicaid, CHIP and the
+    # Marketplace credit, so the survey's own answer leaves the frame before
+    # the first engine pass.
+    base_frame, reported_medicaid = _take_reported_medicaid_answer(base_frame)
     if telemetry is not None:
         telemetry.stage(
             "wic_claim_input",
@@ -23722,6 +23805,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         substitutions=medicaid_enrollment_substitutions,
         maximum_microsim_batch_size=args.maximum_microsim_batch_size,
         input_run_workers=first_input_run_request,
+        reported_medicaid=reported_medicaid,
         eligibility_recorder=(
             None
             if dry_run is not None
@@ -24622,6 +24706,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     seed=args.seed,
                     substitutions=medicaid_enrollment_substitutions,
                     maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+                    reported_medicaid=reported_medicaid,
                     eligibility=_reuse_household_pass(
                         record,
                         export_frame,
@@ -24699,7 +24784,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         pending_terminal_blocks = True
     reported_coverage_vintage_export = _national_waiting_check(
         "national.reported_coverage_vintage_export",
-        EvidenceContext(frame=export_frame),
+        EvidenceContext(
+            frame=_with_reported_medicaid_answer(export_frame, reported_medicaid)
+        ),
         degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
     )
     reported_coverage_vintage_gate: GateResult | None = (

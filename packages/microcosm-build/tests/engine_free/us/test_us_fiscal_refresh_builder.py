@@ -1475,7 +1475,7 @@ def test__given_stale_materializer_version_checkpoint__then_builder_rejects_it(
         staged_frame_sha256="staged-frame-sha",
     )
     current = builder.TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION
-    assert current >= 16  # SOI revisions (#1644, #1539) and humanitarian stocks (#767).
+    assert current >= 17  # No survey Medicaid answer on the staged frame (#2474).
     assert identity["materializer_version"] == current
     assert identity["soi_population"] == "files_return_for_aca_ptc"
     # The two preceding versions must both miss against the current version.
@@ -10847,6 +10847,29 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         fake_health_input_signal_gate,
     )
 
+    # The survey's Medicaid answer leaves the frame once and reaches the steps
+    # that read it: the take-up stage, its final diagnostics and the export's
+    # reported-coverage check (microcosm#2474).
+    reported_medicaid_answer = object()
+
+    def fake_take_reported_medicaid_answer(frame):
+        captured.setdefault("reported_medicaid_taken", []).append(
+            captured.get("child_probe_frame")
+        )
+        return frame, reported_medicaid_answer
+
+    def fake_with_reported_medicaid_answer(frame, answer):
+        assert answer is reported_medicaid_answer
+        captured.setdefault("reported_medicaid_views", []).append(frame)
+        return frame
+
+    monkeypatch.setattr(
+        builder, "_take_reported_medicaid_answer", fake_take_reported_medicaid_answer
+    )
+    monkeypatch.setattr(
+        builder, "_with_reported_medicaid_answer", fake_with_reported_medicaid_answer
+    )
+
     def fake_with_medicaid_outputs(
         frame,
         specs,
@@ -10856,7 +10879,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         maximum_microsim_batch_size=None,
         input_run_workers=None,
         eligibility_recorder=None,
+        reported_medicaid=None,
     ):
+        assert reported_medicaid is reported_medicaid_answer
         captured["health_stage_events"].append("medicaid")
         captured["medicaid_first_pass_frame"] = frame
         captured["medicaid_input_run_request"] = input_run_workers
@@ -11209,7 +11234,9 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         substitutions,
         maximum_microsim_batch_size=None,
         eligibility=None,
+        reported_medicaid=None,
     ):
+        assert reported_medicaid is reported_medicaid_answer
         captured["final_medicaid_diagnostics_called"] = True
         captured["final_medicaid_frame"] = frame
         captured["final_medicaid_eligibility"] = eligibility
@@ -12250,6 +12277,10 @@ def test_main_writes_diagnostics_before_post_calibration_gate_failure(
         f"claim-crossing:{id(captured['medicaid_first_pass_frame'])}"
     )
     export_frame = captured["final_ssi_frame"]
+    # Taken once, before the first engine pass; only the export's
+    # reported-coverage check reads a view made in ``_main`` itself.
+    assert captured["reported_medicaid_taken"] == [None]
+    assert captured["reported_medicaid_views"] == [export_frame]
     reuses = captured["household_pass_reuses"]
     assert reuses[0][0] == "uncapped_ssi"
     assert reuses[0][1] is export_frame
