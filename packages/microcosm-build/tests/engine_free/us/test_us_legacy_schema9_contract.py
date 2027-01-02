@@ -208,6 +208,7 @@ def test_legacy_contracts_restore_schema16_immigration_pension_and_tenure() -> N
     assert changed == {
         registry.US_LATE_PRIMARY_PUF_STAGE,
         "source:impute_us_housing_assistance_to_puf_support",
+        "source:with_us_disability_benefits",
         "source:with_us_education_inputs",
         "source:with_us_retirement_contribution_inputs",
         IMMIGRATION_SOURCE,

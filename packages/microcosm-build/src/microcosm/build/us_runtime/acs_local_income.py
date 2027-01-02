@@ -91,6 +91,10 @@ from microcosm.build.us_runtime.acs_transfer import (
     resolve_acs_donor_channel,
 )
 from microcosm.build.us_runtime.base_pool import spine_column
+from microcosm.build.us_runtime.disability_benefits import (
+    normalize_acs_disability_donor,
+    validate_disability,
+)
 from microcosm.build.us_runtime.support_provenance import BASE_ASEC_SUPPORT_CHANNEL
 from microcosm.frame import (
     US_SCHEMA,
@@ -478,6 +482,7 @@ def require_acs_local_income_donor(frame: Frame) -> dict[str, Any]:
     positive (all ages and 15+).
     """
 
+    frame = normalize_acs_disability_donor(frame)
     try:
         donor, channel = resolve_acs_donor_channel(
             frame, ACS_LOCAL_INCOME_DONOR_CHANNEL
@@ -506,6 +511,9 @@ def require_acs_local_income_donor(frame: Frame) -> dict[str, Any]:
                 "measured amounts must be complete, non-negative dollars."
             )
         columns[column] = summary
+    validate_disability(
+        person["disability_benefits"], person["tax_exempt_disability_benefits"]
+    )
     adults = None
     if "age" in person:
         age = _amounts(person, "age")

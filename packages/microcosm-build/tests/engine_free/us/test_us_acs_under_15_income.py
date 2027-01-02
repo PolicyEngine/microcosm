@@ -562,12 +562,13 @@ def test_every_planned_person_target_is_covered_or_left_out_for_a_reason() -> No
     assert len(ACS_INCOME_UNIVERSE_INPUTS) == len(covered)
     assert covered.isdisjoint(left_out)
     assert planned - covered == set(left_out)
-    # Only the two native earnings leaves are covered without being planned.
-    assert covered - planned == {
+    # The exempt subset follows the total and never has a separate fit.
+    derived = {"tax_exempt_disability_benefits"}
+    assert covered - planned == derived | {
         "employment_income_before_lsr",
         "self_employment_income_before_lsr",
     }
-    assert covered - planned <= set(ACS_NATIVE_PERSON_INPUTS)
+    assert covered - planned - derived <= set(ACS_NATIVE_PERSON_INPUTS)
 
 
 def test_the_rule_covers_every_business_column() -> None:

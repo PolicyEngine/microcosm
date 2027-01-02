@@ -93,6 +93,7 @@ def _pooled(
     )
     for column in ACS_LOCAL_INCOME_TRANSFER_COLUMNS:
         person[column] = [0.0, 1_200.0, 0.0, 900.0][:n]
+    person["tax_exempt_disability_benefits"] = 0.0000
     for column in _EXTENSION_ONLY_COMPONENTS:
         person[column] = [0.0, 300.0, 50.0, 0.0][:n]
     for column, values in (amounts or {}).items():
@@ -691,6 +692,7 @@ def _support_donor(n_asec: int = 40) -> Frame:
         ).astype(float)
         puf = np.where(asec > 0, _PUF_ROLE_AMOUNT + offset, 0.0)
         person[column] = np.concatenate([asec, puf])
+    person["tax_exempt_disability_benefits"] = 0.0000
     person[_SHARED_LEAF] = np.concatenate(
         [np.zeros(n_asec), np.where(rng.random(n_asec) < 0.5, 3_000.0, 0.0)]
     )
@@ -1128,3 +1130,12 @@ def test_exempt_local_income_follows_final_draw(monkeypatch, tmp_path):
     np.testing.assert_array_equal(
         acs.tax_exempt_disability_benefits, acs.disability_benefits
     )
+
+
+def test_local_income_rejects_old_donor_before_fitting():
+    donor = _support_donor()
+    old = donor.replace_tables(
+        person=donor.table("person").drop(columns=["tax_exempt_disability_benefits"])
+    )
+    with pytest.raises(ValueError, match="tax_exempt_disability_benefits"):
+        require_acs_local_income_donor(old)

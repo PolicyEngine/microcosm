@@ -411,6 +411,10 @@ def test_exempt_copies(monkeypatch):
         return result.tax_exempt_disability_benefits.iloc[3:]
 
     draws = run(frame)
+    uniforms = module.stable_identity_uniforms(
+        frame.person_source_id.iloc[3:], seed=0, salt="tax_exempt_disability_benefits"
+    )
+    np.testing.assert_array_equal(draws, np.where(uniforms < 0.5, 40.0000, 0.0000))
     assert set(draws) == {0.0000, 40.0000}
     assert 0.47 < draws.mean() / 40 < 0.53
     pd.testing.assert_series_equal(
@@ -530,3 +534,20 @@ def test_exempt_stacked_late_transfer(monkeypatch, prime_primary_qrf_worker_iden
         people[exempt], np.where(draws < 0.5, people[_OUTPUT], 0.0000)
     )
     assert people[exempt].gt(0).groupby(people.person_source_id).nunique().eq(1).all()
+
+
+def test_finished_gate_and_code_free_donor_need_exempt_dollars():
+    donor = with_us_disability_benefits(_frame(), seed=0, time_period=2024)
+    exempt = "tax_exempt_disability_benefits"
+    old = donor.replace_tables(
+        person=donor.table("person").drop(
+            columns=[exempt, "DIS_SC1", "DIS_SC2", "DIS_VAL1", "DIS_VAL2"]
+        )
+    )
+    gate = us_disability_benefits_signal_gate(old)
+    assert not gate.passed
+    assert gate.details["missing"] == [exempt]
+    with pytest.raises(ValueError, match=exempt):
+        module.normalize_acs_disability_donor(old)
+    empty = old.with_columns("person", disability_benefits=np.zeros(old.n("person")))
+    assert module.survey_disability_dollars(empty)["weighted_exempt"] == 0.0000

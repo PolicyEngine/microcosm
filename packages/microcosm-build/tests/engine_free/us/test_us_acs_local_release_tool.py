@@ -4181,7 +4181,11 @@ def _spm_unit_receipt(**overrides) -> dict:
 def _staging_spm_unit_summary(**overrides) -> dict:
     """A current staging run with the SPM-unit split and shared pension transfer."""
 
-    pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
+    required = [
+        "tax_exempt_disability_benefits",
+        "taxable_public_pension_income",
+        "taxable_federal_pension_income",
+    ]
     summary = _staging_receipt_anchor_summary(
         acs_local_spm_units=_spm_unit_receipt(),
         acs_local_spm_units_gate={
@@ -4191,7 +4195,7 @@ def _staging_spm_unit_summary(**overrides) -> dict:
         },
         # Every tool this module loads reports this engine.
         engine_versions={"policyengine_us": _REVIEWED_ENGINE},
-        transfer_coverage={"registered_inputs": pensions},
+        transfer_coverage={"registered_inputs": required},
         orchestration={
             "provenance": {
                 "imputed_inputs": [
@@ -4200,7 +4204,7 @@ def _staging_spm_unit_summary(**overrides) -> dict:
                         "column": column,
                         "unmodeled_recipient_rows": 0,
                     }
-                    for column in pensions
+                    for column in required
                 ]
             }
         },
@@ -4365,7 +4369,9 @@ def test_materialize_requires_federal_pension(tmp_path, monkeypatch, missing) ->
     )
     public = "taxable_public_pension_income"
     federal = "taxable_federal_pension_income"
-    module._require_local_pensions(summary, [public, federal])
+    module._require_local_pensions(
+        summary, [public, federal, "tax_exempt_disability_benefits"]
+    )
     if missing == "register":
         summary["transfer_coverage"]["registered_inputs"].remove(federal)
     elif missing == "receipt":
@@ -4385,7 +4391,9 @@ def test_materialize_requires_federal_pension(tmp_path, monkeypatch, missing) ->
         monkeypatch.setattr(module, name, lambda *a, **k: None)
     hashed = []
     monkeypatch.setattr(module, "_sha256", lambda path: hashed.append(path))
-    person = pd.DataFrame({public: [800.0], federal: [200.0]})
+    person = pd.DataFrame(
+        {public: [800.0], federal: [200.0], "tax_exempt_disability_benefits": [0.0000]}
+    )
     if missing == "schema":
         person = person.drop(columns=federal)
     frame = SimpleNamespace(table=lambda entity: person)
@@ -12094,7 +12102,11 @@ def _calibrate_through_the_write(module, tmp_path: Path, monkeypatch, reads: lis
     class StagingRead:
         def columns(self, entity):
             assert entity == "person"
-            return ["taxable_public_pension_income", "taxable_federal_pension_income"]
+            return [
+                "taxable_public_pension_income",
+                "taxable_federal_pension_income",
+                "tax_exempt_disability_benefits",
+            ]
 
         def require_unchanged(self):
             pass
@@ -16372,3 +16384,22 @@ def test_a_staging_file_that_changes_while_the_chunks_are_written_is_refused(
     assert not any(directory.exists() for directory in recorded["chunk directories"])
     runs = {run for run, _acs in _runs_by_population(stand_ins.call_log(log_directory))}
     assert stand_ins.CHUNK_ENGINE_RUN not in runs
+
+
+@pytest.mark.parametrize("missing", ["registration", "receipt", "schema"])
+def test_staging_requires_exempt_disability(missing):
+    module = _load_tool_module()
+    summary = _staging_spm_unit_summary()
+    exempt = "tax_exempt_disability_benefits"
+    columns = None
+    if missing == "registration":
+        summary["transfer_coverage"]["registered_inputs"].remove(exempt)
+    elif missing == "receipt":
+        provenance = summary["orchestration"]["provenance"]
+        provenance["imputed_inputs"] = [
+            item for item in provenance["imputed_inputs"] if item["column"] != exempt
+        ]
+    else:
+        columns = ["taxable_public_pension_income", "taxable_federal_pension_income"]
+    with pytest.raises(SystemExit, match=f"{exempt}.*Rebuild staging"):
+        module._require_local_pensions(summary, columns)

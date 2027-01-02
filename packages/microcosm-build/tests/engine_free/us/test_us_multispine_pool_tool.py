@@ -593,7 +593,7 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
         verified,
         policyengine_us_version="fixture-engine",
     )
-    assert current["materializer_version"] == 12
+    assert current["materializer_version"] == 13
     assert "late_producer_schedule" not in current["pool_code"]
 
     changed_schedule = pool_tool._json_ready(
@@ -621,7 +621,8 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
 # survey retirement contributions by fixed shares. Version 9 gave copied
 # tuition to one student. Version 10 could separate service flags and income.
 # Version 11 left owners who drew no property tax without any.
-@pytest.mark.parametrize("pre_fix_version", (3, 4, 5, 6, 7, 8, 9, 10, 11))
+# Version 12 omitted the exempt part of disability benefits.
+@pytest.mark.parametrize("pre_fix_version", (3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
     pool_tool: ModuleType,
@@ -1072,7 +1073,7 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert callable(keywords["checkpoint"])
     # The pool saves its check results before each checkpoint's write.
     checkpoint_store = keywords["checkpoint"].__wrapped__.__self__
-    assert checkpoint_store.base_identity["materializer_version"] == 12
+    assert checkpoint_store.base_identity["materializer_version"] == 13
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
     outputs = pool_tool._output_paths(output, checkpoint_root=checkpoint_root)
@@ -1083,11 +1084,11 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
-    assert manifest["stage_checkpoints"]["materializer_version"] == 12
+    assert manifest["stage_checkpoints"]["materializer_version"] == 13
     assert {
         receipt["materializer_version"]
         for receipt in manifest["stage_checkpoints"]["stages"].values()
-    } == {12}
+    } == {13}
     manifest_bytes = outputs.manifest.read_bytes().replace(
         str(tmp_path.resolve()).encode(),
         b"$TMP",
@@ -3674,7 +3675,7 @@ def test_red_outputs_preserve_receipts_and_exclude_simulation_output(
     assert "materializer_version" not in metadata
 
 
-@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6, 7, 8, 9, 10, 11, 12))
+@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13))
 @pytest.mark.parametrize("checkpointed", (False, True))
 def test_ready_reader_binds_manifest_h5_and_diagnostics_to_one_run(
     pool_tool: ModuleType,

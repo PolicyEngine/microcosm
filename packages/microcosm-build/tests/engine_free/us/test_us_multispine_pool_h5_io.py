@@ -2037,6 +2037,7 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
     # retirement-predictor inputs and carries the historical 3-component
     # transfer execution contract.
     legacy_excluded_transfer_cols = {
+        ("person", "tax_exempt_disability_benefits"),
         ("person", "taxable_public_pension_income"),
         ("person", "tax_exempt_public_pension_income"),
         ("person", clock),
@@ -2053,7 +2054,7 @@ def _restore_schema9_producer_bindings(dag: dict[str, object]) -> None:
         new_outputs = (
             EDUCATION_FACTS
             if row["producer"] == stacked_spine_module.US_LATE_PRIMARY_PUF_STAGE
-            else new_targets.values()
+            else (*new_targets.values(), "tax_exempt_disability_benefits")
         )
         row["output_surface"] = [
             output

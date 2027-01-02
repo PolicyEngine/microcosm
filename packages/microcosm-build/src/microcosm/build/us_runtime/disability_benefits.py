@@ -310,9 +310,10 @@ def disability_draw(person, seed, s):
 def normalize_acs_disability_donor(donor: Frame) -> Frame:
     person = donor.table("person")
     if _OUTPUT in person and _EXEMPT not in person:
-        if any(c in person for c in ("DIS_SC1", "DIS_SC2")):
+        has_codes = any(c in person for c in ("DIS_SC1", "DIS_SC2"))
+        if has_codes or person[_OUTPUT].gt(0).any():
             raise ValueError(f"Rebuild ACS donor with {_EXEMPT}")
-        # Like the pension donor, accept synthetic tables without source codes.
+        # A code-free donor with no positive payments has no exempt dollars.
         return donor.with_columns(
             "person",
             tax_exempt_disability_benefits=np.where(
@@ -641,11 +642,12 @@ def with_us_disability_benefits(
         column in person for column in US_DISABILITY_BENEFITS_REQUIRED_SOURCE_COLUMNS
     )
     if not source_available:
-        if allow_existing_without_source and _surface_carries_signal(frame):
-            if _EXEMPT not in person:
+        if allow_existing_without_source:
+            if _OUTPUT in person and _EXEMPT not in person:
                 raise ValueError(f"Rebuild the finished file with {_EXEMPT}")
-            validate_disability(person[_OUTPUT], person[_EXEMPT])
-            return frame
+            if _surface_carries_signal(frame):
+                validate_disability(person[_OUTPUT], person[_EXEMPT])
+                return frame
         missing = [
             column
             for column in US_DISABILITY_BENEFITS_REQUIRED_SOURCE_COLUMNS
@@ -743,12 +745,13 @@ def us_disability_benefits_signal_gate(frame: Frame) -> GateResult:
     """Require finite, nonnegative, nondefault signal on both support halves."""
 
     person = frame.table("person")
-    if _OUTPUT not in person:
+    missing = [c for c in US_DISABILITY_BENEFITS_OUTPUT_COLUMNS if c not in person]
+    if missing:
         return GateResult(
             name="disability_benefits_signal",
             passed=False,
-            failures=(f"person column missing: {_OUTPUT}.",),
-            details={"missing": [_OUTPUT]},
+            failures=tuple(f"Rebuild the finished file with {c}." for c in missing),
+            details={"missing": missing},
         )
 
     summary = us_disability_benefits_summary(frame)

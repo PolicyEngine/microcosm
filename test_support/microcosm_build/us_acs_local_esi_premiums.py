@@ -211,6 +211,7 @@ def income_donor(households: int = 320, *, seed: int = 1056) -> Frame:
         columns[column] = np.where(
             asec, repeated, np.where(repeated > 0, 5_000_000.0 + offset, 0.0)
         )
+    columns["tax_exempt_disability_benefits"] = np.zeros(len(person))
     for extension in ACS_LOCAL_INCOME_PREDICTOR_EXTENSIONS:
         for component in extension.donor_components:
             if component in columns:

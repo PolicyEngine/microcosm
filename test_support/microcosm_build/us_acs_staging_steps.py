@@ -256,6 +256,7 @@ def _donor_base() -> Frame:
                     column: 250.0 * (index % (position + 3) == 0)
                     for position, column in enumerate(ACS_LOCAL_INCOME_TRANSFER_COLUMNS)
                 },
+                "tax_exempt_disability_benefits": 0.0000,
                 **dict.fromkeys(_SELF_EMPLOYMENT_COLUMNS, 0.0),
             }
         )

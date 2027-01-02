@@ -4909,9 +4909,8 @@ def _materialize_columns() -> dict[str, tuple[str, ...]]:
         # tax units and the ESI employer premium.
         "medicaid_claiming_tax_unit_id",
         *US_ESI_PREMIUMS_OUTPUT_COLUMNS,
-        # The local pension check (_require_local_pensions).
-        "taxable_public_pension_income",
-        "taxable_federal_pension_income",
+        # Keep every column checked by _require_local_pensions.
+        *_REQUIRED_LOCAL_INCOME_COLUMNS,
         # The county validation's earnings and income (frame_for_later_steps
         # keeps them for county_surface.attach_surface).
         *county_surface.VALIDATION_PERSON_COLUMNS,
@@ -13278,10 +13277,17 @@ def _require_local_dependent_income(staging_summary: dict) -> dict:
     return staging_summary[ACS_LOCAL_DEPENDENT_INCOME_KEY]
 
 
+_REQUIRED_LOCAL_INCOME_COLUMNS = (
+    "taxable_public_pension_income",
+    "taxable_federal_pension_income",
+    "tax_exempt_disability_benefits",
+)
+
+
 def _require_local_pensions(
     staging_summary: dict, person_columns: Sequence[str] | None = None
 ) -> None:
-    """Check the shared pension transfer before loading, then the stored schema."""
+    """Check pension and disability receipts before loading, then the stored schema."""
 
     coverage = staging_summary.get("transfer_coverage")
     registered = (
@@ -13300,7 +13306,7 @@ def _require_local_pensions(
         and isinstance(entry.get("column"), str)
         and entry.get("unmodeled_recipient_rows") == 0
     }
-    for column in ("taxable_public_pension_income", "taxable_federal_pension_income"):
+    for column in _REQUIRED_LOCAL_INCOME_COLUMNS:
         if (
             not isinstance(registered, list)
             or column not in registered
