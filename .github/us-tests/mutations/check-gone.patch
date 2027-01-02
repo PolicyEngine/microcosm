@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_sparse_cd.py::test_every_later_stage_refuses_a_run_whose_irs_columns_changed
+# rule: never looks at the saved columns
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7885,7 +7885,6 @@
+             f"{identity.get('staging_sha256')}. Re-run --stage materialize "
+             "against this staging file."
+         )
+-    _refuse_registry_of_older_code(args.checkpoint_dir, identity)
+     return identity
+ 
+ 

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_sparse_cd.py::test_every_later_stage_refuses_a_run_whose_irs_columns_changed
+# rule: finalize doesn't verify the run
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -13789,7 +13789,9 @@
+             f"No calibration summary under {args.checkpoint_dir}; run "
+             "--stage calibrate first."
+         )
+-    identity = _verify_run_identity(args)
++    if False:
++        identity = _verify_run_identity(args)
++    identity = _load_json(args.checkpoint_dir / "run_identity.json")
+     _require_summary_of_staging(staging_summary, identity["staging_sha256"])
+     _require_local_dependent_income(staging_summary)
+     _require_staging_engine(staging_summary)

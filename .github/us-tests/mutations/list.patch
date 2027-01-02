@@ -1,0 +1,16 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_sparse_cd.py::test_irs_rows_that_older_code_read_from_other_columns_are_refused
+# rule: never compares a list of columns
+--- a/tools/us_acs_local_cd_surface.py
++++ b/tools/us_acs_local_cd_surface.py
+@@ -683,7 +683,10 @@
+ def _reads_other_soi_columns(metadata: Mapping) -> bool:
+     """Whether a saved IRS row names other model columns than this code reads."""
+ 
+-    if metadata.get("materializer") != SOI_MATERIALIZER:
++    if (
++        "base_variables" in metadata
++        or metadata.get("materializer") != SOI_MATERIALIZER
++    ):
+         return False
+     try:
+         current = ",".join(_soi_base_variables(metadata["source_variable"]))

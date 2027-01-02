@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_sparse_cd.py::test_every_later_stage_refuses_a_run_whose_irs_columns_changed
+# rule: takes a replaced registry
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -7843,7 +7843,6 @@
+     if "target_registry_sha256" not in identity:
+         return
+     path = checkpoint_dir / "target_registry.json"
+-    _require_recorded_bytes(path, identity["target_registry_sha256"])
+     cd_surface.refuse_targets_of_older_code(
+         [spec["metadata"] for spec in json.loads(path.read_text())["specs"]],
+         where=path.name,

@@ -1,0 +1,15 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_acs_local_sparse_cd.py::test_every_later_stage_refuses_a_run_whose_irs_columns_changed
+# rule: calibrate doesn't verify the run
+--- a/tools/build_us_acs_local_release.py
++++ b/tools/build_us_acs_local_release.py
+@@ -8697,7 +8697,9 @@
+     code = _repo_code_identity(allow_dirty=True)
+     from microcosm.calibrate import write_calibration_diagnostics
+ 
+-    identity = _verify_run_identity(args)
++    if False:
++        identity = _verify_run_identity(args)
++    identity = _load_json(args.checkpoint_dir / "run_identity.json")
+     # microcosm#2055: the records name the checkpoint's families, read before
+     # anything is solved.
+     families = checkpoint_families(args)
