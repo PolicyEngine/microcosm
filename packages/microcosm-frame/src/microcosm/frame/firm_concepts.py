@@ -18,13 +18,20 @@ the firm ``ConceptMapping`` that come later.
 Amounts follow the household convention: whole units of the frame's declared
 currency (never thousands), nominal, at the prices of the concept's period.
 
-**Industry.** ``industry_division`` uses ISIC Rev. 4 divisions. UK SIC 2007 is
-the UK version of NACE Rev. 2 and is identical to it down to the four-digit
-class (ONS, *UK SIC 2007*); NACE Rev. 2 is identical to ISIC Rev. 4 at the
-section and two-digit division levels (UN Statistical Commission background
-document on ISIC; Eurostat, NACE Rev. 2). So a UK SIC 2007 division code is
-an ISIC Rev. 4 division code with no mapping. A later revision (ISIC Rev. 5,
-NACE Rev. 2.1, UK SIC 2026) is a new concept, not a new domain for this one.
+**Industry.** ``industry_division`` uses ISIC Rev. 4 divisions: 21 sections
+and 88 two-digit divisions (UNSD, "International Standard Industrial
+Classification of All Economic Activities (ISIC) Revision 4", classification
+detail page, "Classification Structure"). UK SIC 2007 is "the national
+version of NACE Rev. 2" and "both systems are identical down to the 4 digit
+'class' level" (Government Analysis Function, "Review of UK Standard
+Industrial Classifications 2007", section "What is NACE?"). NACE Rev. 2's
+sections and two-digit divisions are each "identical to ISIC" (Eurostat,
+"Statistical Classification of Economic Activities in the European
+Community", Interoperable Europe Portal, "Long description"; the four levels
+are set by Regulation (EC) No 1893/2006, Article 2(1)). So a UK SIC 2007
+division code is an ISIC Rev. 4 division code with no mapping. A later
+revision (ISIC Rev. 5, NACE Rev. 2.1, UK SIC 2026) is a new concept, not a
+new domain for this one.
 """
 
 from __future__ import annotations

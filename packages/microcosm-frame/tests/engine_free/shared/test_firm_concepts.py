@@ -82,8 +82,15 @@ def test_isic_divisions_are_the_88_rev4_divisions() -> None:
 
 
 def test_legal_forms_follow_ons_status_codes() -> None:
-    assert len(LEGAL_FORMS) == 7
-    assert LEGAL_FORMS[0] == "company" and LEGAL_FORMS[6] == "non_profit"
+    assert LEGAL_FORMS == (
+        "company",
+        "sole_proprietor",
+        "partnership",
+        "public_corporation",
+        "central_government",
+        "local_government",
+        "non_profit",
+    )
 
 
 def _count(**change: object) -> FirmConcept:

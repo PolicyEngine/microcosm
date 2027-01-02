@@ -1,0 +1,1 @@
+`microcosm.build.firms.firm_frame` puts a firm table on a root firm `Frame` (`EntitySchema.root("firm")`), and `compile_firm_targets` compiles weighted firm totals over it with the shared matrix builder, refusing to skip a target (microcosm#2090).
