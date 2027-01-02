@@ -127,6 +127,11 @@ metric_registry:
   clone_index: 0
   metric: monetary_sign_separated
 - entity: person
+  family: derived_transfer
+  column: tax_exempt_disability_benefits
+  clone_index: 0
+  metric: monetary_sign_separated
+- entity: person
   family: housing
   column: pre_subsidy_rent
   clone_index: 0

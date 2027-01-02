@@ -2667,6 +2667,7 @@ _EXPLICIT_ORIGIN_BATTERY_METRIC_DECLARATIONS: Mapping[
                 "derived_transfer",
                 "schedule_d_capital_gain_distributions",
             ),
+            ("person", "derived_transfer", "tax_exempt_disability_benefits"),
             ("person", "housing", "pre_subsidy_rent"),
             (
                 "person",
@@ -3793,6 +3794,7 @@ def _legacy_stacked_authority_receipt() -> dict[str, object]:
         ("person", column)
         for column in (
             *_LEGACY_SCHEMA_9_EXCLUDED_PUBLIC_PENSION_COLUMNS,
+            "tax_exempt_disability_benefits",
             *US_LLC_ELIGIBILITY_OUTPUT_COLUMNS,
             US_IMMIGRATION_YEARS_SINCE_ENTRY_COLUMN,
         )
@@ -9818,8 +9820,8 @@ _canonical_full_transfer_keys = set(
     _surface_target_keys(_freeze_target_families(pool_transfer_target_families()))
 )
 if (
-    len(_canonical_surface_keys) != 147
-    or len(set(_canonical_surface_keys)) != 147
+    len(_canonical_surface_keys) != 148
+    or len(set(_canonical_surface_keys)) != 148
     or len(_canonical_early_transfer_keys) != 51
     or len(_canonical_late_transfer_keys) != 74
     or len(_canonical_late_puf_producer_keys) != 51
@@ -9853,7 +9855,7 @@ if (
     raise RuntimeError(
         "Canonical stacked authority must partition the exact 125-target "
         "transfer surface into 51 early gap-fill and 74 post-PUF targets "
-        "inside an exact 147-target terminal surface and metric registry; "
+        "inside an exact 148-target terminal surface and metric registry; "
         "the late surface must be exactly covered by 51 PUF-clone and 32 "
         "ASEC-source producer targets with their declared nine-target overlap."
     )

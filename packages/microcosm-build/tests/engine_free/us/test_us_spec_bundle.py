@@ -224,7 +224,7 @@ def test_constant_derived_domain_counts_are_complete(
         for step in local_steps
     )
     assert all(step["kernel"].startswith("kernel:") for step in take_up_steps)
-    assert len(battery["metric_registry"]) == 147
+    assert len(battery["metric_registry"]) == 148
     assert len(battery["joint_metric_registry"]) == 1
     assert "metric_counts" not in battery
     assert "declared_surface" not in battery
@@ -233,7 +233,7 @@ def test_constant_derived_domain_counts_are_complete(
     assert battery_views["metric_counts"] == {
         "boolean_incidence": 59,
         "categorical_tvd": 4,
-        "monetary_sign_separated": 84,
+        "monetary_sign_separated": 85,
     }
     assert set(calibration["targets"]) == {
         "cd_policy",

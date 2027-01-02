@@ -1169,9 +1169,14 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
         for target in targets
     }
 
-    assert len(surface_targets) == 147
+    # The exempt subset adds one derived person amount and no fit.
+    assert len(surface_targets) == 148
+    assert (
+        registry[("person", "derived_transfer", "tax_exempt_disability_benefits", 0)]
+        == "monetary_sign_separated"
+    )
     assert Counter(entity for entity, _family, _target, _clone in surface_targets) == {
-        "person": 126,
+        "person": 127,
         "tax_unit": 12,
         "spm_unit": 9,
     }
@@ -1187,7 +1192,7 @@ def test_canonical_metric_registry_covers_the_declared_target_split() -> None:
     )
     assert set(registry) == surface_targets
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 84,
+        "monetary_sign_separated": 85,
         "boolean_incidence": 59,
         "categorical_tvd": 4,
     }
@@ -1258,7 +1263,7 @@ def test_canonical_metric_registry_drives_checkpoint_round_trip(
     registry = stacked_spine_module.CANONICAL_ORIGIN_BATTERY_METRIC_REGISTRY
     nullable_booleans = _transferred_registry_boolean_targets()
     assert Counter(registry.values()) == {
-        "monetary_sign_separated": 84,
+        "monetary_sign_separated": 85,
         "boolean_incidence": 59,
         "categorical_tvd": 4,
     }
@@ -1437,7 +1442,7 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for (entity, _family, column, _clone_index), metric in registry.items()
     }
-    assert len(by_column) == len(registry) == 147
+    assert len(by_column) == len(registry) == 148
 
     representative = {
         "monetary_sign_separated": pd.Series([1.0, pd.NA], dtype="Float64"),
@@ -8660,7 +8665,7 @@ def test_completeness_receipts_bind_live_authority_per_target() -> None:
     )
     canonical = stacked_completeness_gate(frame)
     assert canonical.passed, canonical.failures
-    assert canonical.details["declared_targets"] == 147
+    assert canonical.details["declared_targets"] == 148
     authority = canonical.details["authority"]
     assert authority["authority_form"] == "CANONICAL"
     assert authority["canonical"] is True
@@ -9148,7 +9153,7 @@ def test_fresh_gate_result_cannot_graft_canonical_authority_onto_test_surface() 
 
     with pytest.raises(
         ValueError,
-        match="must declare exactly 147 targets.*manifest emission is forbidden",
+        match="must declare exactly 148 targets.*manifest emission is forbidden",
     ):
         GateReport((grafted,)).to_manifest()
 
@@ -9283,7 +9288,7 @@ def test_fresh_battery_result_cannot_forge_canonical_coverage_receipts() -> None
 
     with pytest.raises(
         ValueError,
-        match="coverage receipt must bind all 147 targets.*emission is forbidden",
+        match="coverage receipt must bind all 148 targets.*emission is forbidden",
     ):
         GateReport((forged,)).to_manifest()
 
@@ -9697,7 +9702,7 @@ def test_battery_taxable_interest_metric_cannot_be_relabelled_rare_incidence() -
     assert not result.passed
     assert result.details["tested_comparisons"] == 0
     metric_receipt = result.details["authority"]["components"]["metric_registry"]
-    assert metric_receipt["target_count"] == 147
+    assert metric_receipt["target_count"] == 148
     assert any(
         "person/puf_tax_itemization/taxable_interest_income[clone_0]" in failure
         and "authoritative metric 'monetary_sign_separated'" in failure
