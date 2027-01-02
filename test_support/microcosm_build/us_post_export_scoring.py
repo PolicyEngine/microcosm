@@ -614,7 +614,7 @@ def _scorer(
         path,
         maximum_microsim_batch_size=batch_size,
         microsimulation_cls=_fake_engine(log, variables_dir=variables_dir),
-        dataset_from_frame=lambda batch_frame: batch_frame,
+        dataset_from_frame=lambda batch_frame, *, through_year: batch_frame,
         load_frame=load_frame,
         **registered,
     )
@@ -865,16 +865,7 @@ def _called_names(tree: ast.AST) -> list[str]:
 
 def _plan_args(**overrides) -> SimpleNamespace:
     """The ``_main`` arguments the post-export plan reads."""
-    return SimpleNamespace(
-        **{
-            "skip_reform_coverage_smoke": False,
-            "skip_reform_validation": False,
-            "skip_out_of_sample_reforms": False,
-            "skip_demographics": False,
-            "maximum_microsim_batch_size": 3,
-            **overrides,
-        }
-    )
+    return SimpleNamespace(**{"maximum_microsim_batch_size": 3, **overrides})
 
 
 @pytest.fixture

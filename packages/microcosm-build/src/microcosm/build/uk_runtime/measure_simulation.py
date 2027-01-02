@@ -108,6 +108,7 @@ from microcosm.frame.adapters.engine_population import (
     PoolShare,
     validate_pool_shares,
 )
+from microcosm.frame.adapters.engine_release import release_engine_simulation
 from microcosm.frame.adapters.policyengine_uk import (
     frame_isa_income_contract,
     uk_dataset_through,
@@ -1063,7 +1064,9 @@ def _engine_scratch_frame(
             ),
         )
         weights["household"] = scaled
-    engine_frame = Frame(
+    # The scratch frame shares the columns of every table it does not
+    # trim, keep or renumber.
+    engine_frame = Frame.adopt(
         {**tables, **{name: frame.link(name) for name in frame.links}},
         frame.schema,
         weights,
@@ -1374,6 +1377,37 @@ class UKMeasureResolver:
         block = getattr(self, "_engine_pool_block", None)
         if block is not None:
             block.close()
+
+    def release(self) -> None:
+        """Release every simulation this resolver built, and let go of them.
+
+        Its simulation, each counterfactual and the annual-income simulation
+        go through
+        :func:`~microcosm.frame.adapters.engine_release.release_engine_simulation`,
+        which empties their holders: an array nothing else holds is freed
+        before any collection, although policyengine-uk simulations refer to
+        themselves. Every field that leads to one is emptied, the engine
+        block and the factory it wraps among them, so a collection frees the
+        rest even while the resolver is held.
+        ``_new_simulation`` built each one from the file, so none is shared
+        with a simulation that lives on. Call it once every measure is
+        resolved and the receipt is read: the resolver computes nothing
+        after it.
+        """
+
+        simulations = [
+            self.simulation,
+            *self._counterfactuals.values(),
+            self._annual_income_simulation_cache,
+        ]
+        self.simulation = None
+        self._counterfactuals = {}
+        self._annual_income_simulation_cache = None
+        self._engine_pool_block = None
+        self._factory = None
+        for simulation in simulations:
+            if simulation is not None:
+                release_engine_simulation(simulation)
 
     def _note_engine_request(self, variable: str) -> None:
         block = getattr(self, "_engine_pool_block", None)

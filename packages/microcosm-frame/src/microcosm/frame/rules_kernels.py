@@ -59,6 +59,7 @@ __all__ = [
 ]
 
 _PARAMS = frozenset({"engine_ref", "period", "variables"})
+_NO_AGGREGATION = object()
 
 
 class SimulateRulesByRefKernel(KernelBase):
@@ -199,8 +200,11 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
     The primary component uses ``engine_ref``, ``period`` and ``variables``.
     ``input_overrides`` is a JSON list of records with ``entity``, ``column``
     and either ``value`` or ``source_entity``/``source_column``. A source group
-    column broadcasts to persons through structural membership. An optional
-    ``mask`` record (``entity``, ``column``, ``equals``) limits an override.
+    column broadcasts to persons through structural membership. A person
+    column mapped to a group requires ``aggregation`` as below and must
+    be finite before and after the reduction. An optional ``mask`` record
+    (``entity``, ``column``, ``equals``) selects target rows
+    after mapping, leaving the original input in place elsewhere.
     Override columns must be inputs of that component's engine.
 
     ``components`` is an optional JSON list of additional components, each
@@ -208,13 +212,14 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
     arrays). Components evaluate independently on copies of the original
     frame, allowing modules with distinct input worlds to share a bridge.
 
-    ``output_coefficients`` is a JSON list of terms. Each declares an engine
-    ``variable``, numeric ``coefficient``, and target ``entity``/``column``.
-    ``engine_ref`` defaults to the primary reference. A person output mapped
+    ``output_coefficients`` is a JSON list of terms. Each declares a numeric
+    ``coefficient``, target ``entity``/``column`` and either a requested engine
+    ``variable`` (``engine_ref`` defaults to the primary reference) or an original
+    frame ``source_entity``/``source_column``. A person output mapped
     to a group must declare ``aggregation`` as ``sum``, ``max`` or ``first``;
     group outputs may broadcast to persons. ``first`` selects the member with
     the lowest structural person id. Terms may declare the same mask shape,
-    evaluated on the original frame, to select receipt or eligibility flags.
+    evaluated on the original frame before mapping, to select source rows.
     Terms targeting the same column add in their declared order.
 
     Every owned output is a produced float64 column on all rows. Parameters
@@ -394,7 +399,7 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                 )
                 if term["trial"] is not True:
                     raise ValueError("A trial coefficient requires trial: true.")
-            elif solver and {"source_entity", "source_column"} & set(term):
+            elif {"source_entity", "source_column"} & set(term):
                 _fields(
                     term,
                     {
@@ -404,7 +409,7 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                         "entity",
                         "column",
                     },
-                    set(),
+                    set() if solver else {"aggregation", "mask"},
                     "source coefficient",
                 )
                 source_entity, source_column = (
@@ -421,6 +426,13 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                 if source_column in _structural_columns(frame.schema, source_entity):
                     raise ValueError(
                         "Source coefficient cannot read a structural column."
+                    )
+                if not solver:
+                    _validate_mapping(
+                        schema,
+                        source_entity,
+                        term["entity"],
+                        term.get("aggregation", _NO_AGGREGATION),
                     )
                 _finite_source(
                     frame,
@@ -460,7 +472,93 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
             raise ValueError(
                 "Bridge outputs must be produced float64 columns on all rows."
             )
+        override_fields = {"value", "source_entity", "source_column", "mask"}
+        if not solver:
+            override_fields.add("aggregation")
+        for component in components:
+            for override in component["input_overrides"]:
+                _fields(
+                    override,
+                    {"entity", "column"},
+                    override_fields,
+                    "input override",
+                )
+                if "value" in override:
+                    if "aggregation" in override:
+                        raise ValueError("A value override cannot declare aggregation.")
+                    if "source_entity" in override or "source_column" in override:
+                        raise ValueError(
+                            "An override must declare either value or source column."
+                        )
+                elif not {"source_entity", "source_column"} <= set(override):
+                    raise ValueError(
+                        "A column override needs source_entity and source_column."
+                    )
+                elif not solver:
+                    _validate_mapping(
+                        schema,
+                        override["source_entity"],
+                        override["entity"],
+                        override.get("aggregation", _NO_AGGREGATION),
+                    )
         return components, terms, frame
+
+    def _resolve_overrides(self, frame, components, *, exact_affine):
+        """Resolve all components against the original frame before any engine runs."""
+        resolved = {}
+        for component in components:
+            ref = component["engine_ref"]
+            engine = self._delegates[ref]._engine
+            inputs = set(engine.variables())
+            validate_override = getattr(engine, "validate_input_override", None)
+            overridden = {}
+            for override in component["input_overrides"]:
+                entity, column = override["entity"], override["column"]
+                frame.schema.entity_id_column(entity)
+                if callable(validate_override):
+                    validate_override(entity, column)
+                if column not in inputs or (entity, column) in overridden:
+                    raise ValueError(
+                        "Overrides must name distinct engine input columns."
+                    )
+                if column in _structural_columns(frame.schema, entity):
+                    raise ValueError(
+                        "Input overrides cannot change structural columns."
+                    )
+                if "value" in override:
+                    value = override["value"]
+                    if not isinstance(value, bool | int | float | str) or (
+                        isinstance(value, float) and not math.isfinite(value)
+                    ):
+                        raise ValueError("Override values must be finite scalar data.")
+                    values = np.full(len(frame.table(entity)), value)
+                else:
+                    source_entity = override["source_entity"]
+                    source = frame.table(source_entity)[
+                        override["source_column"]
+                    ].to_numpy()
+                    values = _map_values(
+                        frame,
+                        source,
+                        source_entity,
+                        entity,
+                        aggregation=override.get("aggregation", _NO_AGGREGATION),
+                        override=True,
+                    )
+                if "mask" in override:
+                    if column not in frame.table(entity):
+                        raise ValueError(
+                            "A masked override requires the existing input column."
+                        )
+                    mask = _mask(
+                        frame, override["mask"], entity, refuse_missing=exact_affine
+                    )
+                    values = np.where(
+                        mask, values, frame.table(entity)[column].to_numpy()
+                    )
+                overridden[entity, column] = values
+            resolved[ref] = overridden
+        return resolved
 
     def _evaluate(
         self,
@@ -472,76 +570,24 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
         solve_input=None,
         exact_affine=False,
     ):
+        overrides = self._resolve_overrides(
+            frame, components, exact_affine=exact_affine
+        )
         materialized = {}
         for component in components:
             ref = component["engine_ref"]
             engine = self._delegates[ref]._engine
             tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-            inputs = set(engine.variables())
-            validate_override = getattr(engine, "validate_input_override", None)
-            overridden = set()
-            for override in component["input_overrides"]:
-                _fields(
-                    override,
-                    {"entity", "column"},
-                    {"value", "source_entity", "source_column", "mask"},
-                    "input override",
-                )
-                entity, column = override["entity"], override["column"]
-                frame.schema.entity_id_column(entity)
-                if callable(validate_override):
-                    validate_override(entity, column)
-                if column not in inputs or (entity, column) in overridden:
-                    raise ValueError(
-                        "Overrides must name distinct engine input columns."
-                    )
-                overridden.add((entity, column))
-                if column in _structural_columns(frame.schema, entity):
-                    raise ValueError(
-                        "Input overrides cannot change structural columns."
-                    )
-                if "value" in override:
-                    if "source_entity" in override or "source_column" in override:
-                        raise ValueError(
-                            "An override must declare either value or source column."
-                        )
-                    value = override["value"]
-                    if not isinstance(value, bool | int | float | str) or (
-                        isinstance(value, float) and not math.isfinite(value)
-                    ):
-                        raise ValueError("Override values must be finite scalar data.")
-                    values = np.full(len(tables[entity]), value)
-                else:
-                    if not {"source_entity", "source_column"} <= set(override):
-                        raise ValueError(
-                            "A column override needs source_entity and source_column."
-                        )
-                    source_entity = override["source_entity"]
-                    source = frame.table(source_entity)[
-                        override["source_column"]
-                    ].to_numpy()
-                    values = _map_values(
-                        frame, source, source_entity, entity, aggregation=None
-                    )
-                if "mask" in override:
-                    if column not in tables[entity]:
-                        raise ValueError(
-                            "A masked override requires the existing input column."
-                        )
-                    mask = _mask(
-                        frame, override["mask"], entity, refuse_missing=exact_affine
-                    )
-                    values = np.where(mask, values, tables[entity][column].to_numpy())
+            for (entity, column), values in overrides[ref].items():
                 tables[entity][column] = values
             if trial is not None and solve_input["engine_ref"] == ref:
                 entity, column = solve_input["entity"], solve_input["column"]
+                validate_override = getattr(engine, "validate_input_override", None)
                 if callable(validate_override):
                     validate_override(entity, column)
-                if column not in inputs:
+                if column not in engine.variables():
                     raise ValueError("solve_input must name an engine input column.")
-                tables[entity][column] = _map_values(
-                    frame, trial[1], trial[0], entity, aggregation=None
-                )
+                tables[entity][column] = _map_values(frame, trial[1], trial[0], entity)
             counterfactual = Frame(
                 tables,
                 frame.schema,
@@ -589,7 +635,7 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                                     "max"
                                     if metadata.entity == frame.schema.person_entity
                                     and target in frame.schema.group_entities
-                                    else None
+                                    else _NO_AGGREGATION
                                 ),
                             )
                             self._refuse_rows(
@@ -632,7 +678,7 @@ class SimulateCounterfactualKernel(SimulateRulesByRefKernel):
                 values,
                 entity,
                 term["entity"],
-                aggregation=term.get("aggregation"),
+                aggregation=term.get("aggregation", _NO_AGGREGATION),
             )
             key = term["entity"], term["column"]
             if exact_affine:
@@ -720,9 +766,10 @@ class SimulateSolveZeroKernel(SimulateCounterfactualKernel):
     so a benefit that floors at zero yields its cutout. An exact-zero residual
     does not replace a nonzero answer with zero.
 
-    Only this kernel also accepts affine source-column terms (source_entity,
-    source_column, coefficient, entity, column) and trial terms (trial: true,
-    coefficient, entity, column). They never request engine output metadata.
+    Only this kernel accepts trial terms (trial: true, coefficient, entity,
+    column). Its source-column terms require exactly source_entity,
+    source_column, coefficient, entity and column. Neither form requests
+    engine output metadata. Input overrides cannot declare aggregation.
 
     Opt-in quantization requires decimal-text ``quantum`` and
     ``quantized_residual_bound``, ``tie_rule: half_even`` and an odd
@@ -1188,42 +1235,67 @@ def _mask(frame, record, entity, *, refuse_missing=False):
         )
     else:
         values = source.to_numpy() == record["equals"]
-    return _map_values(frame, values, source_entity, entity, aggregation=None)
+    return _map_values(frame, values, source_entity, entity)
 
 
-def _map_values(frame, values, source, target, *, aggregation):
-    """Map arrays through declared partitions, retaining the target id order."""
-    schema = frame.schema
+def _require_finite_override(values):
+    try:
+        # Check the values pandas will reduce. Casting numeric text for
+        # validation alone would still let groupby sum concatenate strings.
+        if values.dtype.kind == "O":
+            finite = all(math.isfinite(value) for value in values)
+        else:
+            finite = values.dtype.kind in "biuf" and np.isfinite(values).all()
+    except (TypeError, ValueError, OverflowError):
+        finite = False
+    if not finite:
+        raise ValueError("Person-to-group override values must be finite numbers.")
+
+
+def _validate_mapping(schema, source, target, aggregation):
     schema.entity_id_column(source)
     schema.entity_id_column(target)
     if source == target:
-        if aggregation is not None:
+        if aggregation is not _NO_AGGREGATION:
             raise ValueError("Same-entity terms cannot declare aggregation.")
-        return values
-    person = schema.person_entity
-    if source in schema.group_entities and target == person:
-        if aggregation is not None:
+    elif target == schema.person_entity:
+        if aggregation is not _NO_AGGREGATION:
             raise ValueError("Broadcast terms cannot declare aggregation.")
-        index = pd.Index(frame.table(source)[schema.id_column(source)])
-        positions = index.get_indexer(
-            frame.table(person)[schema.membership_column(source)]
-        )
-        return values[positions]
-    if source == person and target in schema.group_entities:
-        if aggregation not in {"sum", "max", "first"}:
+    elif source == schema.person_entity:
+        if aggregation not in ("sum", "max", "first"):
             raise ValueError(
                 "Person-to-group terms require sum, max or first aggregation."
             )
-        persons = frame.table(person)
-        membership = schema.membership_column(target)
-        series = pd.Series(values, index=pd.Index(persons[membership]))
-        if aggregation == "first":
-            order = np.argsort(
-                persons[schema.person_id_column].to_numpy(), kind="stable"
-            )
-            series = series.iloc[order]
-        grouped = series.groupby(level=0, sort=False).agg(aggregation)
-        return grouped.reindex(frame.table(target)[schema.id_column(target)]).to_numpy()
-    raise ValueError(
-        "Bridge mapping requires the same entity or a person/group partition."
-    )
+    else:
+        raise ValueError(
+            "Bridge mapping requires the same entity or a person/group partition."
+        )
+
+
+def _map_values(
+    frame, values, source, target, *, aggregation=_NO_AGGREGATION, override=False
+):
+    """Map arrays through declared partitions, retaining the target id order."""
+    schema = frame.schema
+    _validate_mapping(schema, source, target, aggregation)
+    if source == target:
+        return values
+    if target == schema.person_entity:
+        index = pd.Index(frame.table(source)[schema.id_column(source)])
+        positions = index.get_indexer(frame.person[schema.membership_column(source)])
+        return values[positions]
+    if override:
+        # Reductions like sum and first can silently skip NaNs.
+        _require_finite_override(values)
+    persons = frame.person
+    membership = schema.membership_column(target)
+    series = pd.Series(values, index=pd.Index(persons[membership]))
+    if aggregation == "first":
+        order = np.argsort(persons[schema.person_id_column].to_numpy(), kind="stable")
+        series = series.iloc[order]
+    grouped = series.groupby(level=0, sort=False).agg(aggregation)
+    mapped = grouped.reindex(frame.table(target)[schema.id_column(target)]).to_numpy()
+    if override:
+        # Catch overflow and unmatched groups after reindexing.
+        _require_finite_override(mapped)
+    return mapped

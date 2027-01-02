@@ -16,7 +16,7 @@ from __future__ import annotations
 import gc
 import weakref
 
-from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
+from microcosm.frame.adapters.engine_release import release_engine_simulation
 
 
 def _new_york_household() -> dict[str, object]:

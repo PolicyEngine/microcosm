@@ -79,6 +79,7 @@ __all__ = [
     "toy_conditioned_supports",
     "toy_household_table",
     "toy_spine_frame",
+    "toy_survey_frame",
     "with_invented_support_channel",
 ]
 
@@ -436,25 +437,16 @@ def toy_household_table(households: Sequence[ToyHousehold]) -> pd.DataFrame:
     )
 
 
-def toy_spine_frame(
-    *, clones: int = 1, households: Sequence[ToyHousehold] = TOY_HOUSEHOLDS
-) -> Frame:
-    """``households`` as the spine holds them after its identity step.
+def toy_survey_frame(households: Sequence[ToyHousehold] = TOY_HOUSEHOLDS) -> Frame:
+    """``households`` as the spine holds them before its geographic expansion.
 
     Synthetic FRS-shaped ids (``uk_clone_first_frames.base_id_tables``, one
     to four people in one or two benefit units), the households' raw draw
     inputs, invented design weights and the FRS release's survey year as the
-    time period; then ``clones`` geographic clones through the spine's own
-    expansion, each keyed by the spine's identity step.
+    time period.
     """
 
     from microcosm.build.uk_runtime.frs_release import load_uk_frs_release
-    from microcosm.build.uk_runtime.geographic_expand import (
-        expand_uk_geographic_clones,
-    )
-    from microcosm.build.uk_runtime.geographic_identity import (
-        key_uk_households_by_clone_path,
-    )
     from microcosm.build.uk_runtime.national_frame import uk_national_frame
 
     tables = base_id_tables(len(households))
@@ -465,7 +457,7 @@ def toy_spine_frame(
         ],
         axis=1,
     )
-    frame = uk_national_frame(
+    return uk_national_frame(
         person=tables.person,
         benunit=tables.benunit,
         household=household,
@@ -474,7 +466,28 @@ def toy_spine_frame(
         ),
         time_period=str(load_uk_frs_release().survey_year),
     )
-    expanded = expand_uk_geographic_clones(frame, clones=clones).frame
+
+
+def toy_spine_frame(
+    *, clones: int = 1, households: Sequence[ToyHousehold] = TOY_HOUSEHOLDS
+) -> Frame:
+    """``households`` as the spine holds them after its identity step.
+
+    :func:`toy_survey_frame`'s households in ``clones`` geographic clones
+    through the spine's own expansion, each keyed by the spine's identity
+    step.
+    """
+
+    from microcosm.build.uk_runtime.geographic_expand import (
+        expand_uk_geographic_clones,
+    )
+    from microcosm.build.uk_runtime.geographic_identity import (
+        key_uk_households_by_clone_path,
+    )
+
+    expanded = expand_uk_geographic_clones(
+        toy_survey_frame(households), clones=clones
+    ).frame
     return key_uk_households_by_clone_path(expanded).frame
 
 

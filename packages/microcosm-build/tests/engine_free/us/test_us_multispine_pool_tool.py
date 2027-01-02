@@ -590,7 +590,7 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
         verified,
         policyengine_us_version="fixture-engine",
     )
-    assert current["materializer_version"] == 5
+    assert current["materializer_version"] == 6
     assert "late_producer_schedule" not in current["pool_code"]
 
     changed_schedule = pool_tool._json_ready(
@@ -610,7 +610,10 @@ def test_legacy_checkpoint_identity_excludes_stacked_late_producer_schedule(
     assert changed == current
 
 
-@pytest.mark.parametrize("pre_fix_version", (3, 4))
+# 3 predates the CPS Social Security fix (v4); 4 predates housing-tenure
+# conditioning (v5); 5 predates the humanitarian immigration statuses (v6,
+# microcosm#767).
+@pytest.mark.parametrize("pre_fix_version", (3, 4, 5))
 @pytest.mark.parametrize("finalized_stage", ("transferred", "simulated"))
 def test_legacy_cps_social_security_finalization_rebuilds_pre_fix_checkpoints(
     pool_tool: ModuleType,
@@ -697,6 +700,7 @@ def test_geography_assignment_receipt_rejects_divergent_clone_geography(
         household.index[0], source_column
     ]
     household.loc[household.index[1], "congressional_district_geoid"] = 602
+    assigned = assigned.replace_tables(household=household)
     receipt = _fixture_geography_assignment_receipt(pool_tool, assigned)
     receipt["target_universe"] = (
         pool_tool._target_congressional_district_universe_receipt((601, 602))
@@ -730,7 +734,7 @@ def test_geography_assignment_receipt_rejects_coherent_valid_target_rewrite(
     receipt["target_universe"] = (
         pool_tool._target_congressional_district_universe_receipt((601, 602))
     )
-    assigned.table("household")["congressional_district_geoid"] = 602
+    assigned = assigned.with_columns("household", congressional_district_geoid=602)
 
     with pytest.raises(
         ValueError,
@@ -827,9 +831,15 @@ def test_stacked_resume_rejects_noncanonical_post_puf_transfer_receipt(
     pool_tool: ModuleType,
     tmp_path: Path,
 ) -> None:
+    asec_source, acs_source = _humanitarian_weighted_source_frames(
+        asec_count=10,
+        acs_count=120,
+        sample_fraction=0.10,
+        sample_seed=578,
+    )
     stack = pool_tool.assemble_stacked_spine(
-        _many_household_source_frame(),
-        _many_household_source_frame(measured_offset=1_000.0),
+        asec_source,
+        acs_source,
         sample_fraction=0.10,
         sample_seed=578,
     )
@@ -859,13 +869,13 @@ def test_stacked_resume_rejects_noncanonical_post_puf_transfer_receipt(
             "authority is forbidden"
         ),
     ):
-        pool_tool.build_stacked_pool(
+        in_pool_check_run(pool_tool.build_stacked_pool, tool=pool_tool)(
             assigned,
             expected_stack_receipt=stack.receipt,
             geography_assignment_receipt=None,
             geography_target_districts=(601,),
             release_id=(
-                "populace-us-2024-stacked-f010-s578-asec4-acs1-"
+                "populace-us-2024-stacked-f010-s578-asec1-acs12-"
                 "20260807T000000Z-deadbeef"
             ),
             puf_donor=None,
@@ -1052,23 +1062,24 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
     assert keywords["source_native_inputs"] == {"acs": loaded.acs_native_inputs}
     assert keywords["resume"] is None
     assert callable(keywords["checkpoint"])
-    checkpoint_store = keywords["checkpoint"].__self__
-    assert checkpoint_store.base_identity["materializer_version"] == 5
+    # The pool saves its check results before each checkpoint's write.
+    checkpoint_store = keywords["checkpoint"].__wrapped__.__self__
+    assert checkpoint_store.base_identity["materializer_version"] == 6
     assert "late_producer_schedule" not in checkpoint_store.base_identity["pool_code"]
 
     outputs = pool_tool._output_paths(output, checkpoint_root=checkpoint_root)
     manifest = pool_tool._read_json_object(outputs.manifest)
     diagnostics = pool_tool._read_json_object(outputs.agreement_diagnostics)
     assert pool_tool.POOL_MANIFEST_SCHEMA_VERSION == 10
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 9
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 10
     assert manifest["schema_version"] == 4
     assert diagnostics["schema_version"] == 4
     assert "materializer_version" not in manifest["pool_h5"]
-    assert manifest["stage_checkpoints"]["materializer_version"] == 5
+    assert manifest["stage_checkpoints"]["materializer_version"] == 6
     assert {
         receipt["materializer_version"]
         for receipt in manifest["stage_checkpoints"]["stages"].values()
-    } == {5}
+    } == {6}
     manifest_bytes = outputs.manifest.read_bytes().replace(
         str(tmp_path.resolve()).encode(),
         b"$TMP",
@@ -1123,7 +1134,13 @@ def test_legacy_entrypoint_publication_matches_origin_main_golden(
         # microcosm#453 moves the identity again: it binds the take-up
         # contract, which gains the under-18 research-rate exception. pool_h5
         # and agreement remain unchanged.
-        "manifest": "efaef156839a9eef85e6125def79565042b151b94d222ebbcd36655921e97f70",
+        # microcosm#2173 moves it again: the federal pension share policy joins
+        # the ACS transfer contract and the pool engine contracts; pool_h5 and
+        # agreement are still unchanged.
+        # Legacy materializer version 6 (microcosm#767) moves it again, so
+        # checkpoints written before the humanitarian immigration statuses
+        # rebuild on resume; pool_h5 and agreement remain unchanged.
+        "manifest": "600c2d3f195a7d08cbb53c36c57f9260ce76f2f4ee4a725114ec487b3f851983",
     }
 
 
@@ -1207,6 +1224,7 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         ),
     )
     expected_destinations = {destination for pair in pairs for destination in pair} | {
+        "checks",
         "config_authority",
         "logbook_prev_row_digest",
         "clone_attachment_fraction",
@@ -1224,6 +1242,7 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         for destination in expected_destinations
         - {
             "checkpoint_root",
+            "checks",
             "config_authority",
             "logbook_prev_row_digest",
             "clone_attachment_fraction",
@@ -1252,6 +1271,10 @@ def test_parser_exposes_nine_pinned_inputs_out_and_checkpoint_root(
         "constants_adapter",
     )
     assert actions["logbook_prev_row_digest"].default is None
+    # 2.1 · 4: the pool's check run's mode; it takes no skip.
+    assert actions["checks"].option_strings == ["--checks"]
+    assert actions["checks"].default == "enforce"
+    assert tuple(actions["checks"].choices) == ("enforce", "report")
     for path_destination, sha_destination in pairs:
         assert actions[path_destination].type is Path
         assert actions[sha_destination].type is pool_tool._sha256_argument
@@ -1739,7 +1762,7 @@ def test_pool_imputation_binds_and_publishes_acs_target_bank(
     monkeypatch.setattr(pool_tool, "AcsTransferTargetBankStore", _RecordingBank)
     monkeypatch.setattr(pool_tool, "transfer_acs_inputs", fake_transfer)
 
-    result = pool_tool._impute_pool(
+    result = in_pool_check_run(pool_tool._impute_pool, legacy_two_spine=True)(
         frame,
         puf_donor=pd.DataFrame(),
         primary_qrf_checkpoint_dir=primary_qrf_dir,
@@ -1837,9 +1860,16 @@ def test_stacked_main_carries_full_bedroom_donor_through_assembled_resume(
         resumed_donors.append(donor)
         return donor
 
+    # At 1%, the fixture retains one ASEC household and one ACS household
+    # per positive stock. The bedroom donor still covers the full ACS arm.
+    positive_stocks = sum(
+        draw.target > 0
+        for draw in immigration_module.us_immigration_controls().humanitarian
+    )
+
     def build(frame, **kwargs):
-        assert frame.n("household") == 2
-        assert len(kwargs["acs_bedroom_donor"]) == 100
+        assert frame.n("household") == 1 + positive_stocks
+        assert len(kwargs["acs_bedroom_donor"]) == 100 * positive_stocks
         build_calls.append(kwargs)
         return real_build(frame, **kwargs)
 
@@ -1876,7 +1906,12 @@ def test_production_pool_wires_source_preparation_into_clone_stage(
 ) -> None:
     source = inspect.getsource(pool_tool.build_multispine_pool)
 
-    assert "prepare_multispine_source_inputs_for_clone" in source
+    # The pool calls the preparation through _prepare_pool_clone_inputs,
+    # which runs the hours-worked stage in the pool's --checks mode (2.1 · 4).
+    assert "_prepare_pool_clone_inputs" in source
+    assert "prepare_multispine_source_inputs_for_clone" in inspect.getsource(
+        pool_tool._prepare_pool_clone_inputs
+    )
     assert "prepare_clone=prepare_clone_operator" in source
 
 
@@ -2518,7 +2553,7 @@ def test_pool_checkpoint_store_round_trips_nullable_boolean_families(
         manifest = pool_tool._read_json_object(
             cold_store.checkpoint_manifest_path(stage)
         )
-        assert manifest["materializer_version"] == 9
+        assert manifest["materializer_version"] == 10
         loaded = pool_tool.load_frame_checkpoint(path).frame
         if stage == "assembled":
             assert "fixture_declared_boolean" not in loaded.person
@@ -2555,7 +2590,7 @@ def test_simulated_checkpoint_accepts_both_string_encodings_without_rewrite(
     loaded = pool_tool.load_frame_checkpoint(checkpoint_path)
     canonical_v2_bytes = checkpoint_path.read_bytes()
     canonical_identity = loaded.metadata["identity"]
-    assert loaded.metadata["materializer_version"] == 9
+    assert loaded.metadata["materializer_version"] == 10
     assert any(
         column["dtype"] == str(CANONICAL_STRING_DTYPE)
         for columns in loaded.metadata["frame_schema"]["entities"].values()
@@ -2586,7 +2621,7 @@ def test_simulated_checkpoint_accepts_both_string_encodings_without_rewrite(
     banked_v2_bytes = checkpoint_path.read_bytes()
     assert banked_v2_bytes != canonical_v2_bytes
     assert legacy_metadata["identity"] == canonical_identity
-    assert legacy_metadata["materializer_version"] == 9
+    assert legacy_metadata["materializer_version"] == 10
     assert any(
         column["dtype"] == "object"
         for columns in legacy_metadata["frame_schema"]["entities"].values()
@@ -2961,7 +2996,7 @@ def test_tail_support_contract_identity_mutation_rebuilds_pool_checkpoints(
     assert changed_store.load_deepest() is None
 
 
-@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8))
+@pytest.mark.parametrize("legacy_version", (1, 2, 3, 4, 5, 6, 7, 8, 9))
 def test_legacy_pool_materializer_artifacts_fail_closed_with_named_receipts(
     pool_tool: ModuleType,
     monkeypatch: pytest.MonkeyPatch,
@@ -2994,9 +3029,9 @@ def test_legacy_pool_materializer_artifacts_fail_closed_with_named_receipts(
             assert manifest["identity"]["materializer_version"] == legacy_version
     capsys.readouterr()
 
-    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 9
+    assert pool_tool.POOL_STAGE_CHECKPOINT_MATERIALIZER_VERSION == 10
     current_store = _checkpoint_fixture_store(pool_tool, checkpoint_root)
-    assert current_store.base_identity["materializer_version"] == 9
+    assert current_store.base_identity["materializer_version"] == 10
     assert current_store.load_deepest() is None
 
     output = capsys.readouterr().out
@@ -3348,7 +3383,7 @@ def test_wired_path_uses_real_raw_preserving_transfer_before_gate(
         person["ssi"] = person["fixture_transfer"]
         return PoolStageOutput(_replace_person(frame, person))
 
-    result = pool_tool.build_multispine_pool(
+    result = in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
         _transfer_source_frame([10.0, 20.0]),
         _transfer_source_frame([np.nan, np.nan]),
         puf_donor=pd.DataFrame(),
@@ -3602,7 +3637,7 @@ def test_red_outputs_preserve_receipts_and_exclude_simulation_output(
     assert "materializer_version" not in metadata
 
 
-@pytest.mark.parametrize("materializer_version", (3, 4, 5))
+@pytest.mark.parametrize("materializer_version", (3, 4, 5, 6))
 @pytest.mark.parametrize("checkpointed", (False, True))
 def test_ready_reader_binds_manifest_h5_and_diagnostics_to_one_run(
     pool_tool: ModuleType,
@@ -3868,7 +3903,7 @@ def test_clone_safe_id_error_surfaces_unchanged_through_tool(
         raise AssertionError("Assembly errors must precede every pool stage.")
 
     with pytest.raises(ValueError, match="Spine 'asec'.*clone-safe bound"):
-        pool_tool.build_multispine_pool(
+        in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
             invalid,
             _source_frame(),
             puf_donor=pd.DataFrame(),
@@ -3900,7 +3935,7 @@ def test_assembly_receipt_loss_surfaces_unchanged_through_tool(
         ValueError,
         match="multispine pool derive output:.*no assembly manifest",
     ):
-        pool_tool.build_multispine_pool(
+        in_pool_check_run(pool_tool.build_multispine_pool, legacy_two_spine=True)(
             _source_frame(),
             _source_frame(),
             puf_donor=pd.DataFrame(),

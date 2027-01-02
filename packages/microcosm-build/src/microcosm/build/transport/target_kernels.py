@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -74,6 +74,7 @@ from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from microcosm.build.ledger_targets import (
     LedgerTargetReference,
     compile_ledger_target_references,
+    reference_fact_selectors,
 )
 from microcosm.build.reference_profiles import (
     ALLOWED_REFERENCE_PROFILE_RESOLVER_VERSIONS,
@@ -107,6 +108,7 @@ from .artifact_types import (
     TARGET_SURFACE_TYPE,
 )
 from .compile_modules import transport_compile_modules
+from .fact_filters import fact_filter
 from .graph_inputs import (
     canonical_document_param,
     context_frame,
@@ -399,6 +401,34 @@ def decode_target_surface(payload: bytes) -> TargetSurface:
     )
 
 
+def _surface_fact_filter(
+    references: Sequence[LedgerTargetReference],
+    reference_resolution: Mapping[str, object] | None,
+) -> Callable[[object], bool] | None:
+    """The facts a surface's references and factors can read.
+
+    None, which keeps every fact, when a reference names a fact by its key or
+    source record: no selector covers those.
+    """
+
+    def selectors() -> list[Mapping[str, object]] | None:
+        if any(r.ledger_fact_key or r.ledger_source_record_id for r in references):
+            return None
+        factors = (reference_resolution or {}).get("selected_factors", {})
+        return [
+            *(s for ref in references for s in reference_fact_selectors(ref)),
+            *(
+                s
+                for entry in factors.values()
+                for s in reference_factors_module.factor_fact_selectors(
+                    entry["declaration"]
+                )
+            ),
+        ]
+
+    return fact_filter(selectors)
+
+
 def compile_target_surface(
     facts_path: Path,
     document: Mapping[str, object],
@@ -442,6 +472,7 @@ def compile_target_surface(
         lexical_floats=bool(
             reference_resolution and reference_resolution.get("selected_factors")
         ),
+        keep_fact=_surface_fact_filter(references, reference_resolution),
     )
     if reference_resolution is not None:
         for entry in reference_resolution.get("selected_factors", {}).values():
@@ -477,7 +508,7 @@ def compile_target_surface(
         facts={
             "facts_sha256": artifact.facts_sha256,
             "manifest_sha256": artifact.manifest_sha256,
-            "n_facts": len(artifact.facts),
+            "n_facts": artifact.fact_row_count,
         },
         reference_resolution=reference_resolution,
         reference_selection=reference_selection,
@@ -744,12 +775,15 @@ def _interval_tables(bindings: Mapping, intervals: Mapping | None) -> list:
     """The validated tables named by a binding's interval outputs, in order."""
     named = []
     for row in bindings.get("columns", ()):
-        if isinstance(row, Mapping) and "interval" in row:
-            if not isinstance(row["interval"], Mapping):
-                raise ValueError("An interval output names its table and band.")
-            table = row["interval"].get("table")
-            if table not in named:
-                named.append(table)
+        if not isinstance(row, Mapping):
+            continue
+        for key in ("interval", "interval_bands"):
+            if key in row:
+                if not isinstance(row[key], Mapping):
+                    raise ValueError(f"An {key} output names its table and band(s).")
+                table = row[key].get("table")
+                if table not in named:
+                    named.append(table)
     if not named:
         return []
     if intervals is None:

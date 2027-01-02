@@ -23,9 +23,14 @@ from microcosm.build.gate_battery import (
     GateBatteryRun,
     GateStatus,
 )
+from test_support.microcosm_build.xx_check_bindings import xx_check_bindings
+
+#: The bindings of the example's three checks: two of the shared checks and
+#: the fit weight audit over the fits' weight records.
+_XX_BINDINGS = xx_check_bindings()
 
 #: The country's whole gate policy, as pure data. In a real country this is
-#: ``<cc>/gates.json`` declared in ``<cc>/country_package.json`` and loaded
+#: ``<cc>/checks.json`` declared in ``<cc>/country_package.json`` and loaded
 #: via ``load_country_spec``; the example inlines it so the shape is visible
 #: in one place.
 EXAMPLE_GATES = {
@@ -35,20 +40,20 @@ EXAMPLE_GATES = {
         "Worked example for the gate-battery contract doc: one passing "
         "gate, one failing gate, one named evidence gap."
     ),
-    "phases": ["terminal"],
-    "gates": [
+    "stages": [{"name": "build.end"}],
+    "checks": [
         {
             "id": "xx_input_mass_parity",
-            "gate": "input_mass_parity",
-            "phase": "terminal",
+            "check": "input_mass_parity",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "parameters": {"relative_tolerance": 0.1},
             "notes": "Total input mass within ten percent of the reference.",
         },
         {
             "id": "xx_tail_concentration",
-            "gate": "tail_concentration",
-            "phase": "terminal",
+            "check": "tail_concentration",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "parameters": {
                 "top_k": 1,
@@ -61,8 +66,8 @@ EXAMPLE_GATES = {
         },
         {
             "id": "xx_weights_audit",
-            "gate": "weights_audit",
-            "phase": "terminal",
+            "check": "weights_audit",
+            "stage": "build.end",
             "criticality": "release_blocking",
             "parameters": {},
             "notes": "Every production fit resolves weighted.",
@@ -81,6 +86,7 @@ class TestContractWorkedExample:
             report_path=report_path,
             release_candidate=False,  # a dev build: absent evidence records
             # a named gap instead of blocking
+            registry=_XX_BINDINGS,
         )
 
         # The build tool supplies runtime evidence under the canonical
@@ -95,7 +101,7 @@ class TestContractWorkedExample:
             }
         )
 
-        phase = run.run_phase("terminal", context)
+        phase = run.run_phase("build.end", context)
         statuses = {o.entry.id: o.status for o in phase.outcomes}
         assert statuses == {
             # 5% drift within the declared 10% tolerance.
@@ -119,12 +125,12 @@ class TestContractWorkedExample:
         # Write-then-block: enforce raises only after the full report —
         # including the block itself — is on disk.
         with pytest.raises(GateBatteryBlockedError) as blocked:
-            run.enforce("terminal", mode=BlockingMode.BLOCKS_ARTIFACT)
+            run.enforce("build.end", mode=BlockingMode.BLOCKS_ARTIFACT)
         assert "xx_tail_concentration" in str(blocked.value)
 
         written = json.loads(report_path.read_text())
         assert written["schema_version"] == GATE_BATTERY_SCHEMA_VERSION
-        assert written["blocked_at_phase"] == "terminal"
+        assert written["blocked_at_phase"] == "build.end"
         assert written["shippable"] is False
         assert written["gates"]["xx_weights_audit"]["status"] == "evidence_absent"
         # The pins that move with the spec: the policy hash covers every

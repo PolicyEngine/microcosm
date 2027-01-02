@@ -275,7 +275,9 @@ def attempt_frame_construction(
             values=household["household_weight"].to_numpy(dtype="float64"),
             kind=weight_kind,
         )
-        Frame(
+        # The frame is discarded, so it takes the tables over without copying
+        # them: construction checks the same invariants either way.
+        Frame.adopt(
             tables={"person": person, "benunit": benunit, "household": household},
             schema=UK_SCHEMA,
             weights={"household": weights},

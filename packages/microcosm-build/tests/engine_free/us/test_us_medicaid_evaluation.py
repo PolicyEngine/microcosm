@@ -106,9 +106,9 @@ def _evaluate(view, route="national", size=1):
 def test_assigned_households_and_route_preparation(route, engines, monkeypatch, capsys):
     frame = _assigned()
     if route == "acs":
-        frame.person[ELIGIBLE] = False
-        frame.person[ENROLLED] = True
-        frame.person["other_input"] = np.nan
+        frame = frame.with_columns(
+            "person", other_input=np.nan, **{ELIGIBLE: False, ENROLLED: True}
+        )
     original = {entity: frame.table(entity).copy() for entity in frame.entities}
     fills = []
 
@@ -215,11 +215,11 @@ def test_calculation_failure_releases_engine(engines, monkeypatch):
 @pytest.mark.parametrize("problem", ["group", "claim", "aggregate"])
 def test_batch_refusals(route, size, problem, engines, monkeypatch):
     frame = _assigned()
-    monkeypatch.setattr(acs, "_prepass_view_contract", lambda view, **kwargs: None)
+    monkeypatch.setattr(acs, "_prepass_view_contract", lambda view, **kwargs: view)
     if problem == "group":
-        frame.person["person_family_id"] = [1, 1, 2, 2]
+        frame = frame.with_columns("person", person_family_id=[1, 1, 2, 2])
     elif problem == "claim":
-        frame.person["medicaid_claiming_tax_unit_id"] = [1, 0, 0, 0]
+        frame = frame.with_columns("person", medicaid_claiming_tax_unit_id=[1, 0, 0, 0])
     else:
         calculate = _Engine.calculate
 
@@ -261,7 +261,8 @@ def test_batch_keys_must_cover_each_person_once(ids, engines, monkeypatch):
 )
 def test_invalid_assignment_before_preparation(column, bad, engines):
     frame = _assigned()
-    frame.person[column] = bad
+    # A frame refuses some of these ids, so they go into the table it stores.
+    frame._tables["person"][column] = bad
     with pytest.raises(ValueError):
         _evaluate(frame, "acs")
     assert not engines
@@ -287,7 +288,7 @@ def test_invalid_options(options, engines):
 @pytest.mark.parametrize("column", [ELIGIBLE, ENROLLED])
 def test_national_cannot_feed_a_stored_answer(column, engines):
     frame = _assigned()
-    frame.person[column] = True
+    frame = frame.with_columns("person", **{column: True})
     with pytest.raises(ValueError, match="stored"):
         _evaluate(frame)
     assert not engines
@@ -298,7 +299,7 @@ def test_acs_cannot_overwrite_assignment(engines, monkeypatch):
     original = frame.person.copy()
 
     def overwrite(view, **kwargs):
-        view.person[FLAG] = True
+        return view.with_columns("person", **{FLAG: True})
 
     monkeypatch.setattr(acs, "_prepass_view_contract", overwrite)
     with pytest.raises(ValueError, match="assignment"):

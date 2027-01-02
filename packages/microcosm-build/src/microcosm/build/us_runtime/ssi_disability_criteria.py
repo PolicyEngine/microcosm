@@ -391,9 +391,13 @@ def _ssi_policy_screen_values(time_period: int) -> dict[str, float]:
     """Return the exact 2024-style values read by the archived source screen."""
 
     try:
-        from policyengine_us import CountryTaxBenefitSystem
+        from microcosm.frame.adapters.policyengine_us import (
+            policyengine_us_current_law_system,
+        )
 
-        parameters = CountryTaxBenefitSystem().parameters(f"{time_period}-01-01")
+        parameters = policyengine_us_current_law_system().parameters(
+            f"{time_period}-01-01"
+        )
         ssi = parameters.gov.ssa.ssi
         exclusions = ssi.income.exclusions
         return {

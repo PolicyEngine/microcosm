@@ -251,6 +251,7 @@ def test_asec_reporter_anchor_is_not_copied_to_puf_and_rows_predict_separately(
     # Give only the PUF row of source person 3 a positive model draw and signal.
     person.loc[puf & source_three, "bank_account_assets"] = 100.0
     person.loc[puf & source_three, "PEDISDRS"] = 1
+    expanded = expanded.replace_tables(person=person)
 
     result = impute_us_ssi_disability_criteria(expanded, _donor(), seed=7)
     assert len(_FakeQRF.predict_receivers) == 2
@@ -287,6 +288,7 @@ def test_support_validation_allows_puf_only_source_ids(
     person = expanded.table("person")
     puf = person["person_support_channel"].astype(str).eq("puf_tax_detail")
     person.loc[puf, "person_source_id"] += 10_000
+    expanded = expanded.replace_tables(person=person)
 
     result = impute_us_ssi_disability_criteria(expanded, _donor(), seed=0)
 
@@ -298,7 +300,9 @@ def test_support_validation_rejects_unknown_or_missing_channel(
 ) -> None:
     monkeypatch.setattr(module, "QRF", _FakeQRF)
     expanded = clone_us_frame_for_puf_support(_frame())
-    expanded.table("person").loc[0, "person_support_channel"] = "mystery"
+    person = expanded.table("person")
+    person.loc[0, "person_support_channel"] = "mystery"
+    expanded = expanded.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="unsupported support channel"):
         impute_us_ssi_disability_criteria(expanded, _donor(), seed=0)
@@ -338,6 +342,7 @@ def test_signal_gate_requires_each_channel_but_allows_clone_divergence(
     source_three = person["person_source_id"].eq(3)
     person.loc[puf & source_three, "bank_account_assets"] = 100.0
     person.loc[puf & source_three, "PEDISDRS"] = 1
+    expanded = expanded.replace_tables(person=person)
     values = impute_us_ssi_disability_criteria(expanded, _donor(), seed=0)
     valid = _replace_person(expanded, **{_OUTPUT: values.to_numpy()})
 
@@ -406,6 +411,7 @@ def test_historical_tail_copy_predicts_in_the_puf_role_stream(
     source_three = person["person_source_id"].eq(3)
     person.loc[puf & source_three, "bank_account_assets"] = 100.0
     person.loc[puf & source_three, "PEDISDRS"] = 1
+    tailed = tailed.replace_tables(person=person)
 
     result = impute_us_ssi_disability_criteria(tailed, _donor(), seed=7)
     assert [len(receiver) for receiver in _FakeQRF.predict_receivers] == [20, 22]
@@ -557,6 +563,7 @@ def test_summary_checks_harmonized_ssi_on_native_role() -> None:
     source_two = person["person_source_id"].eq(2)
     person.loc[native & source_two, "SSI_VAL"] = np.nan
     person.loc[native & source_two, "ssi_reported"] = 900.0
+    expanded = expanded.replace_tables(person=person)
     preserved_existing_anchor = (native & person["person_source_id"].eq(1)).to_numpy()
     invalid = _replace_person(
         expanded,

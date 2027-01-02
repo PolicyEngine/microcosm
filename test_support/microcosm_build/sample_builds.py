@@ -329,8 +329,9 @@ def write_sample_side(
         evidence_changes(evidence)
     (build_dir / EVIDENCE_PATH).write_text(json.dumps(evidence, indent=1))
 
-    # The release checks evaluated a second way, as us_runtime.gate_shadow
-    # writes them: the comparison record holds the report file's digest.
+    # The release checks evaluated a second way, as an earlier comparison of
+    # the release's verdicts with the shared checks' wrote them: the
+    # comparison record holds the report file's digest.
     shadow_report: dict[str, Any] = {
         "schema_version": 1,
         "release_id": release_id,

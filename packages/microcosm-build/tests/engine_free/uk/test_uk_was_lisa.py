@@ -59,6 +59,18 @@ from microcosm.build.uk_runtime.was_wealth import (
 from microcosm.build.uk_runtime.was_wealth import (
     recipient_predictors as was_household_predictors,
 )
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 from test_support.microcosm_build.uk_donor_aging import (
     install_invented_engine_indices,
     step_engine_indices,
@@ -1002,3 +1014,50 @@ def test_committed_support_bounds_match_the_stage_pins() -> None:
     assert low == 0.0
     # Outward-rounded to one significant figure: no unit-record value.
     assert high == float(f"{high:.0e}")
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _sharing_frame():
+    return with_receipts(with_platform_independent_floats(_recipient_frame()))
+
+
+def _impute_lifetime_isas(frame):
+    return _transform()(frame)
+
+
+#: The stage, which adds its columns to the person and household tables and
+#: passes the benefit unit table on. It fits an ownership model and a
+#: quantile forest, so its digest is recorded per machine.
+_SHARING_STEPS = {
+    "was_lisa.UKWASLISAStageTransform.__call__": SharingStep(
+        run=_impute_lifetime_isas,
+        source=_sharing_frame,
+        digest=on_this_machine(
+            "c4ade1919b46ded47a5b79590c2cc83b0cfec251377deefff8b6721e1123be35"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

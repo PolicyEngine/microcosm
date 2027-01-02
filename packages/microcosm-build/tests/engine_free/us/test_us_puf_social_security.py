@@ -30,6 +30,7 @@ def _recipient_frame(components: np.ndarray) -> Frame:
     person = base.table("person")
     person["SS_VAL"] = components.sum(axis=1)
     person[list(PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS)] = components
+    base = base.replace_tables(person=person)
     return clone_us_frame_for_puf_support(base)
 
 
@@ -106,7 +107,7 @@ def test_reporter_keeps_each_cps_component_and_asec_is_unchanged(
 def test_missing_cps_receipt_field_retains_existing_puf_imputation() -> None:
     original = np.asarray([[100.0, 0.0, 0.0, 0.0], [0.0, 100.0, 0.0, 0.0], [0.0] * 4])
     frame = _recipient_frame(original)
-    frame.table("person").drop(columns="SS_VAL", inplace=True)
+    frame = frame.replace_tables(person=frame.table("person").drop(columns="SS_VAL"))
 
     result = _finalize(
         frame, np.asarray([[400.0, 0.0, 0.0, 0.0], [800.0, 0.0, 0.0, 0.0]])
@@ -127,6 +128,7 @@ def test_preserve_nulls_leaves_asec_absence_untouched_and_imputes_puf_nonreporte
     person = frame.table("person")
     person["SS_VAL"] = [None, None, None, None, None, None]
     person[list(PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS)] = np.nan
+    frame = frame.replace_tables(person=person)
     asec_before = _channel_people(frame, BASE_ASEC_SUPPORT_CHANNEL).copy()
 
     result = _finalize(
@@ -172,6 +174,7 @@ def test_reporter_requires_valid_cps_components(invalid_source: str) -> None:
         # Remaining leaves cover SS_VAL; absence is still invalid, not zero.
         person.loc[reporter, "SS_VAL"] = 500.0
         person.loc[reporter, component] = np.nan
+    frame = frame.replace_tables(person=person)
 
     with pytest.raises(ValueError, match="CPS-reported Social Security preservation"):
         _finalize(frame, np.zeros((2, 4)))

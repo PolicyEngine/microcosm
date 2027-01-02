@@ -912,37 +912,6 @@
       }
     },
     {
-      "key": "first_time_buyer_rate",
-      "output": "main_residential_property_purchased_is_first_home",
-      "entity": "household",
-      "values": {
-        "2013-01-01": 0.28,
-        "2023-01-01": 0.384
-      },
-      "source": {
-        "source": "ONS first-time buyer mortgage sales and Uswitch first-time buyer statistics",
-        "agency": "ONS",
-        "citation": "38.4% of property sales were first-time buyers in 2023.",
-        "url": "https://www.ons.gov.uk/releases/firsttimebuyermortgagesalesbylocalauthorityuk2006to2023",
-        "status": "sourced_administrative"
-      }
-    },
-    {
-      "key": "property_purchase_rate",
-      "output": "property_purchased",
-      "entity": "household",
-      "values": {
-        "2023-01-01": 0.0385
-      },
-      "source": {
-        "source": "HMRC monthly property transactions and ONS families and households, 2024",
-        "agency": "HMRC / ONS",
-        "citation": "1.1m annual transactions divided by 28.6m households gives 3.85%; incumbent verification compared SDLT revenue with 2024-25 UK stamp tax statistics.",
-        "url": "https://www.gov.uk/government/statistics/monthly-property-transactions-completed-in-the-uk-with-value-40000-or-above",
-        "status": "sourced_administrative_derived"
-      }
-    },
-    {
       "key": "tax_free_childcare_spend_routed_share",
       "output": "tax_free_childcare_spend_routed_share",
       "entity": "person",

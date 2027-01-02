@@ -84,6 +84,7 @@ ACS_LOCAL_START_RECEIPT_INPUTS: tuple[str, ...] = (
     "taxable_private_pension_income",
     "tax_exempt_private_pension_income",
     "taxable_public_pension_income",
+    "taxable_federal_pension_income",
     "tax_exempt_public_pension_income",
     "taxable_ira_distributions",
     "social_security_retirement",

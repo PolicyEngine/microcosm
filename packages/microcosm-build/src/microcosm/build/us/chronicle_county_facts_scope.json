@@ -2,8 +2,8 @@
  "version": 1,
  "country": "us",
  "source_repo": "PolicyEngine/chronicle",
- "source_commit": "b3e7b412fafea1b480a7741db7e59079f85ea02f",
- "rule": "County facts for the ACS-local county rung only (microcosm#922, LWI County Files): IRS SOI county returns and AGI for tax year 2023 (the year of the SOI state rows that the county rows nest in, microcosm#1760), Census PEP county population vintage 2024, and the ACS 2020-2024 5-year county tables B01003, B11001, B19001, B19013, B19025, B19051 and B19061, each record set at its own period and built at that year. A separate pin from the main US feed: no fiscal compile reads it. Re-pinned with the main feed to Chronicle 00151520 (microcosm#1760) and b3e7b412 (microcosm#2147); the pairs are the same.",
+ "source_commit": "54378082153bd53c80a3edb230e3bab53cd5372d",
+ "rule": "County facts for the ACS-local county rung only (microcosm#922, LWI County Files): IRS SOI county returns and AGI for tax year 2023 (the year of the SOI state rows that the county rows nest in, microcosm#1760), Census PEP county population vintage 2024, and the ACS 2020-2024 5-year county tables B01003, B11001, B19001, B19013, B19025, B19051 and B19061, each record set at its own period and built at that year. A separate pin from the main US feed: no fiscal compile reads it. Re-pinned with the main feed to Chronicle 00151520 (microcosm#1760) b3e7b412 (microcosm#2147) and 54378082; the pairs are the same.",
  "pair_count": 10,
  "runs": {
   "2023": [

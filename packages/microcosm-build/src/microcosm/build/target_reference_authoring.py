@@ -11,11 +11,12 @@ from __future__ import annotations
 import json
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from microcosm.build.ledger_targets import (  # pyright: ignore[reportPrivateUsage]
+    LedgerFactIndex,
     LedgerHierarchyMetadataError,
     LedgerTargetReference,
     _assertion_allowed,
@@ -282,6 +283,69 @@ def _validated_reference_targets(
     return tuple(selected)
 
 
+def _geography_pin_and_fanout(
+    target_id: str, config: TargetReferenceAuthoringConfig
+) -> tuple[GeographyPin, GeographyFanout | None]:
+    """A target's geography pin and its roster, refusing a target with both."""
+
+    pin = config.geography_pins.get(target_id, {})
+    geography_fanout = config.geography_fanout_by_target_id.get(target_id)
+    if geography_fanout and pin:
+        raise ValueError(
+            f"target {target_id!r} declares both a geography pin "
+            f"{dict(pin)!r} and a geography fan-out; a fanned-out "
+            "target takes its geography from the roster only."
+        )
+    return pin, geography_fanout
+
+
+def authoring_fact_selectors(
+    contract: Mapping[str, Any],
+    config: TargetReferenceAuthoringConfig,
+) -> tuple[Mapping[str, Any], ...]:
+    """Every selector :func:`author_target_references` matches facts through.
+
+    A fact that none of them matches changes nothing the authoring writes, so
+    a reader of a large feed may keep only the facts these select. Built from
+    the contract and the configuration alone: a target with a reviewed
+    exclusion adds the selector its matched counts are read through; a target
+    split over a geography roster adds every selector of each cell's row; any
+    other target adds every selector of its own row, operand selectors
+    included. A fan-out by a dimension's values narrows its target's row by
+    those values, so the target's own row selects every fact its rows read.
+    """
+
+    hierarchy_catalog = contract["hierarchy"]
+    reference_targets = _validated_reference_targets(contract)
+    _validate_hierarchy_contract(contract)
+    selectors: list[Mapping[str, Any]] = []
+    for target in reference_targets:
+        target_id = str(target["target_id"])
+        pin, geography_fanout = _geography_pin_and_fanout(target_id, config)
+        if target_id in config.signed_exclusions_by_target_id:
+            selectors.append(_target_selector(target, pin, config))
+            continue
+        if geography_fanout:
+            rows: Iterable[dict[str, Any]] = _geography_fanout_rows(
+                target,
+                geography_fanout,
+                config,
+                hierarchy_catalog=hierarchy_catalog,
+            )
+        else:
+            rows = (
+                _reference_row(
+                    target,
+                    _target_selector(target, pin, config),
+                    config,
+                    hierarchy_catalog=hierarchy_catalog,
+                ),
+            )
+        for row in rows:
+            selectors.extend(reference_fact_selectors(LedgerTargetReference(**row)))
+    return tuple(selectors)
+
+
 def author_target_references(
     contract: Mapping[str, Any],
     facts: Iterable[Mapping[str, Any]],
@@ -289,10 +353,9 @@ def author_target_references(
 ) -> AuthoredTargetReferences:
     """Build active target references and a membership report."""
 
-    fact_rows = tuple(facts)
+    fact_index = LedgerFactIndex.build(facts)
     reference_targets = _validated_reference_targets(contract)
     _validate_hierarchy_contract(contract)
-    facts_by_source = _facts_by_source(fact_rows)
     _validate_contract_bindings(contract, config.binding_vocabulary)
     active_rows: list[dict[str, Any]] = []
     target_entries: dict[str, Any] = {}
@@ -302,15 +365,8 @@ def author_target_references(
 
     for target in reference_targets:
         target_id = str(target["target_id"])
-        pin = config.geography_pins.get(target_id, {})
-        geography_fanout = config.geography_fanout_by_target_id.get(target_id)
+        pin, geography_fanout = _geography_pin_and_fanout(target_id, config)
         if geography_fanout:
-            if pin:
-                raise ValueError(
-                    f"target {target_id!r} declares both a geography pin "
-                    f"{dict(pin)!r} and a geography fan-out; a fanned-out "
-                    "target takes its geography from the roster only."
-                )
             geography_pin_report[target_id] = {
                 "geography_fanout": [
                     {"geography_level": str(level), "geography_id": str(area_id)}
@@ -334,7 +390,7 @@ def author_target_references(
                 }
         else:
             geography_pin_report[target_id] = dict(pin)
-        source_facts = _source_prefilter(fact_rows, facts_by_source, target)
+        source_facts = _source_prefilter(fact_index, target)
         selector = _target_selector(target, pin, config)
         signed_exclusion = config.signed_exclusions_by_target_id.get(target_id)
         if signed_exclusion is not None:
@@ -456,7 +512,7 @@ def author_target_references(
                     for selector in operand_selectors
                     if selector.get("source_name")
                     and selector.get("source_name") != own_source
-                    for fact in facts_by_source.get(str(selector["source_name"]), ())
+                    for fact in _source_facts(fact_index, str(selector["source_name"]))
                     if _fact_matches_selector(fact, selector)
                 )
             try:
@@ -554,6 +610,79 @@ def author_target_references(
     return AuthoredTargetReferences(tuple(active_rows), report)
 
 
+def _scoped_area_ids(
+    target_id: str,
+    geography_level: str,
+    areas_by_level: Mapping[str, tuple[str, ...]],
+    config: AreaTargetReferenceAuthoringConfig,
+) -> tuple[str, ...]:
+    """The roster areas one target authors cells for at one level.
+
+    The level's roster, narrowed to the target's declared scope there.
+    """
+
+    area_ids = areas_by_level.get(geography_level)
+    if area_ids is None:
+        # A declared level the roster lacks must refuse, not drop out:
+        # skipping here yields no candidates, no references, and a
+        # membership status of not_applicable -- a whole level could
+        # leave the surface with the report agreeing nothing is wrong
+        # (PR #795 round-3 review finding 2).
+        raise ValueError(
+            f"target {target_id!r} declares geography level "
+            f"{geography_level!r}, which the area roster does not "
+            "carry."
+        )
+    scope = config.area_scope_by_target_id.get(target_id, {}).get(geography_level)
+    if scope is None:
+        return area_ids
+    unknown = sorted(set(scope) - set(area_ids))
+    if unknown:
+        raise ValueError(
+            f"target {target_id!r} area scope at {geography_level!r} "
+            f"names areas the roster does not carry: {unknown!r}."
+        )
+    scoped = tuple(area_id for area_id in area_ids if area_id in scope)
+    if not scoped:
+        raise ValueError(
+            f"target {target_id!r} area scope at {geography_level!r} "
+            "leaves no roster area."
+        )
+    return scoped
+
+
+def area_authoring_fact_selectors(
+    contract: Mapping[str, Any],
+    config: AreaTargetReferenceAuthoringConfig,
+) -> tuple[Mapping[str, Any], ...]:
+    """Every selector :func:`author_area_target_references` matches facts through.
+
+    One per target, level and area the authoring builds a cell for, naming
+    the area's alias codes beside its own. A cell compiles from the facts its
+    selector matches alone, so a fact none of these matches changes nothing
+    the authoring writes. Built from the contract and the configuration alone.
+    """
+
+    areas_by_level = config.normalized_areas()
+    selectors: list[Mapping[str, Any]] = []
+    for target in _validated_reference_targets(contract):
+        target_id = str(target["target_id"])
+        for geography_level in target.get("geography_levels", ()):
+            geography_level = str(geography_level)
+            for area_id in _scoped_area_ids(
+                target_id, geography_level, areas_by_level, config
+            ):
+                selectors.append(
+                    _area_target_selector(
+                        target,
+                        geography_level=geography_level,
+                        area_id=area_id,
+                        config=config,
+                    )
+                )
+    return tuple(selectors)
+
+
 def author_area_target_references(
     contract: Mapping[str, Any],
     facts: Iterable[Mapping[str, Any]],
@@ -561,12 +690,11 @@ def author_area_target_references(
 ) -> AuthoredTargetReferences:
     """Build area-grain target references over a declared geography roster."""
 
-    fact_rows = tuple(facts)
+    fact_index = LedgerFactIndex.build(facts)
     reference_targets = _validated_reference_targets(contract)
     _validate_hierarchy_contract(contract)
     areas_by_level = config.normalized_areas()
     signed = _area_deferral_index(config, contract, areas_by_level)
-    facts_by_area = _facts_by_geography_id(fact_rows)
     _validate_contract_bindings(contract, config.binding_vocabulary)
 
     active_rows: list[dict[str, Any]] = []
@@ -578,34 +706,9 @@ def author_area_target_references(
         level_entries: dict[str, Any] = {}
         for geography_level in target.get("geography_levels", ()):
             geography_level = str(geography_level)
-            area_ids = areas_by_level.get(geography_level)
-            if area_ids is None:
-                # A declared level the roster lacks must refuse, not drop out:
-                # skipping here yields no candidates, no references, and a
-                # membership status of not_applicable -- a whole level could
-                # leave the surface with the report agreeing nothing is wrong
-                # (PR #795 round-3 review finding 2).
-                raise ValueError(
-                    f"target {target_id!r} declares geography level "
-                    f"{geography_level!r}, which the area roster does not "
-                    "carry."
-                )
-            scope = config.area_scope_by_target_id.get(target_id, {}).get(
-                geography_level
+            area_ids = _scoped_area_ids(
+                target_id, geography_level, areas_by_level, config
             )
-            if scope is not None:
-                unknown = sorted(set(scope) - set(area_ids))
-                if unknown:
-                    raise ValueError(
-                        f"target {target_id!r} area scope at {geography_level!r} "
-                        f"names areas the roster does not carry: {unknown!r}."
-                    )
-                area_ids = tuple(area_id for area_id in area_ids if area_id in scope)
-                if not area_ids:
-                    raise ValueError(
-                        f"target {target_id!r} area scope at {geography_level!r} "
-                        "leaves no roster area."
-                    )
             candidates: list[dict[str, Any]] = []
             for area_id in area_ids:
                 key = (target_id, geography_level, area_id)
@@ -629,11 +732,11 @@ def author_area_target_references(
                     area_id, ()
                 )
                 source_facts = (
-                    *facts_by_area.get(area_id, ()),
+                    *_area_facts(fact_index, area_id),
                     *(
                         fact
                         for alias in aliases
-                        for fact in facts_by_area.get(alias, ())
+                        for fact in _area_facts(fact_index, alias)
                     ),
                 )
                 matched = [
@@ -983,7 +1086,7 @@ def _hierarchy_seed(
 
 def _candidate_rows(
     target: Mapping[str, Any],
-    facts: tuple[Mapping[str, Any], ...],
+    facts: Sequence[Mapping[str, Any]],
     geography_pin: GeographyPin,
     config: TargetReferenceAuthoringConfig,
     hierarchy_catalog: Mapping[str, Any],
@@ -1252,7 +1355,7 @@ def _area_reference_row(
 
 def _fanout_rows(
     target: Mapping[str, Any],
-    facts: tuple[Mapping[str, Any], ...],
+    facts: Sequence[Mapping[str, Any]],
     selector: Mapping[str, Any],
     config: TargetReferenceAuthoringConfig,
     hierarchy_catalog: Mapping[str, Any],
@@ -1305,50 +1408,37 @@ def _fanout_rows(
     return tuple(rows)
 
 
-def _facts_by_source(
-    facts: tuple[Mapping[str, Any], ...],
-) -> dict[str, tuple[Mapping[str, Any], ...]]:
-    buckets: dict[str, list[Mapping[str, Any]]] = {}
-    for fact in facts:
-        source = _source_name(fact)
-        if source:
-            buckets.setdefault(source, []).append(fact)
-    return {key: tuple(value) for key, value in buckets.items()}
-
-
 def _source_prefilter(
-    facts: tuple[Mapping[str, Any], ...],
-    facts_by_source: Mapping[str, tuple[Mapping[str, Any], ...]],
+    fact_index: LedgerFactIndex,
     target: Mapping[str, Any],
-) -> tuple[Mapping[str, Any], ...]:
+) -> Sequence[Mapping[str, Any]]:
+    """The facts a target's rows are matched among: its source's, in feed order."""
+
     source_name = target["ledger_selector"].get("source_name")
     if isinstance(source_name, str) and source_name:
-        return facts_by_source.get(source_name, ())
+        return _source_facts(fact_index, source_name)
     # A list matches by membership (a family whose published and derived facts
     # sit under two sources, microcosm#1095): its sources' facts, in feed order.
     if isinstance(source_name, list) and source_name:
-        names = {str(item) for item in source_name}
-        return tuple(fact for fact in facts if _source_name(fact) in names)
-    return facts
+        return fact_index.matching({"source_name": [str(item) for item in source_name]})
+    return fact_index.facts
 
 
-def _source_name(fact: Mapping[str, Any]) -> str:
-    return str(
-        fact.get("source", {}).get("source_name")
-        or fact.get("observed_measure", {}).get("source_name")
-        or ""
-    )
+def _source_facts(
+    fact_index: LedgerFactIndex, source_name: str
+) -> Sequence[Mapping[str, Any]]:
+    """One source's facts, in feed order."""
+
+    return fact_index.with_field("source_name", source_name)
 
 
-def _facts_by_geography_id(
-    facts: tuple[Mapping[str, Any], ...],
-) -> dict[str, tuple[Mapping[str, Any], ...]]:
-    buckets: dict[str, list[Mapping[str, Any]]] = {}
-    for fact in facts:
-        area_id = str(fact.get("geography", {}).get("id") or "")
-        if area_id:
-            buckets.setdefault(area_id, []).append(fact)
-    return {key: tuple(value) for key, value in buckets.items()}
+def _area_facts(
+    fact_index: LedgerFactIndex, area_id: str
+) -> Sequence[Mapping[str, Any]]:
+    """The facts stamped with one geography id, in feed order; a fact with no
+    geography id is in no area."""
+
+    return fact_index.with_field("geography_id", area_id) if area_id else ()
 
 
 def _area_deferral_index(

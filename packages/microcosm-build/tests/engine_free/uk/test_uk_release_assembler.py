@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import shlex
@@ -29,6 +30,7 @@ from microcosm.build.uk_runtime.weight_year import (
 from microcosm.data.contract import ReleaseContractError, validate_release_dir
 from microcosm.data.registry import DEFAULT_VARIANT, REGISTRY
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.uk_local_candidate import part_file_document
 from test_support.microcosm_build.uk_reform_validation import (
     write_complete_uk_reform_validation,
 )
@@ -332,6 +334,18 @@ def _build_assembler_inputs(
         "certification_path": certification_path,
     }
     compose_uk_release_certification(**compose_inputs)
+    # The build's own manifest, which registers its Orrery inputs under
+    # orrery/ beside it; this one registers none.
+    candidate_manifest_path = tmp_path / "rowwise_candidate_manifest.json"
+    candidate_manifest_path.write_text(
+        json.dumps(
+            {
+                "build_id": _ATTEMPT_ID,
+                "outputs": {"dataset": {"sha256": candidate_sha}},
+            }
+        ),
+        encoding="utf-8",
+    )
     out_dir = tmp_path / "releases"
     argv = [
         "--candidate-h5",
@@ -352,6 +366,8 @@ def _build_assembler_inputs(
         str(score_path),
         "--reform-validation-json",
         str(reform_validation_path),
+        "--candidate-manifest-json",
+        str(candidate_manifest_path),
         "--out-dir",
         str(out_dir),
         "--runtime-version",
@@ -360,6 +376,7 @@ def _build_assembler_inputs(
     return {
         "argv": argv,
         "candidate": candidate,
+        "candidate_manifest": candidate_manifest_path,
         "spine": spine,
         "diagnostics": diagnostics_path,
         "certification": certification_path,
@@ -523,6 +540,87 @@ def test_assemble_green_release_dir(assembler_inputs, capsys) -> None:
         "policyengine/populace-uk-private",
         "--promote",
     ]
+
+
+#: The UK national release's parts whose own files the assembler reads.
+_UK_NATIONAL_BUILD_MANIFEST_PARTS = (
+    "calibration",
+    "national_feed",
+    "national",
+    "national_release",
+)
+
+
+def test_uk_national_assembly_records_each_part_s_own_digest(
+    assembler_inputs, tmp_path: Path, capsys
+) -> None:
+    """Tracker task 2.1 · 6: the build manifest's ``code`` names, beside the
+    build's commit, each part's policy digest as the file ``--check-results``
+    names records it; without the option it names none, as before."""
+    digests = {
+        part: hashlib.sha256(f"the build's {part} policy".encode()).hexdigest()
+        for part in _UK_NATIONAL_BUILD_MANIFEST_PARTS
+    }
+    argv = list(assembler_inputs["argv"])
+    for part, digest in digests.items():
+        part_path = tmp_path / f"microcosm_uk_2024_25.{part}.check_results.json"
+        part_path.write_text(
+            json.dumps(part_file_document(part, policy_sha256=digest)),
+            encoding="utf-8",
+        )
+        argv += ["--check-results", str(part_path)]
+    without = list(assembler_inputs["argv"])
+    without[without.index("--out-dir") + 1] = str(tmp_path / "without")
+    driver = _load_driver_module()
+
+    assert driver.main(argv) == 0
+    # The weights file each assembly writes beside the candidate.
+    assembler_inputs["candidate"].with_name(
+        "microcosm_uk_2024_25_calibration.npz"
+    ).unlink()
+    assert driver.main(without) == 0
+    capsys.readouterr()
+
+    def manifest_code(out_dir: Path) -> dict:
+        manifest_path = out_dir / UK_NATIONAL_RELEASE_ID / "build_manifest.json"
+        return json.loads(manifest_path.read_text())["code"]
+
+    code = manifest_code(assembler_inputs["out_dir"])
+    assert code["git_commit"] == _CODE_PIN
+    assert code["check_parts"] == digests
+    assert "check_parts" not in manifest_code(tmp_path / "without")
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        pytest.param(
+            lambda document: document["parts"][0].update(finished=False),
+            "is not finished",
+            id="unfinished",
+        ),
+        pytest.param(
+            lambda document: document["parts"].append(
+                {**document["parts"][0], "part": "spine"}
+            ),
+            "holds 2 parts",
+            id="two_parts",
+        ),
+    ],
+)
+def test_uk_national_assembly_refuses_a_part_file_that_is_not_one_finished_part(
+    assembler_inputs, tmp_path: Path, change, message: str
+) -> None:
+    document = part_file_document("national")
+    change(document)
+    part_path = tmp_path / "microcosm_uk_2024_25.national.check_results.json"
+    part_path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises((SystemExit, ValueError), match=message):
+        _load_driver_module().main(
+            [*assembler_inputs["argv"], "--check-results", str(part_path)]
+        )
+    assert not (assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID).exists()
 
 
 def test_an_assembled_national_build_publishes_through_the_emitter(
@@ -743,6 +841,170 @@ def test_assembled_release_has_the_release_contract_golden_shape(
         sorted(path.name for path in release_dir.iterdir())
         == inventory["release_directory_files"]
     )
+
+
+#: The file the graph step registers under orrery/ that is not an input the
+#: collector takes: the execution evidence index.
+_ORRERY_EVIDENCE_INDEX = "execution.evidence.json"
+
+
+def _orrery_input_key(name: str) -> str:
+    """The release manifest's key for the Orrery input in file ``name``."""
+
+    if name == "graph.schema.json":
+        return "orrery_schema"
+    if name == "graph.execution.json":
+        return "orrery_execution_overlay"
+    return "orrery_upstream_" + name.removeprefix("upstream-").removesuffix(".json")
+
+
+def _register_orrery_inputs(assembler_inputs) -> dict[str, bytes]:
+    """Write a finished build's Orrery files beside its candidate manifest
+    and register each under orrery/, as the graph step does
+    (``orrery_inputs.finalize_graph``); return each file's bytes by name."""
+
+    manifest_path = assembler_inputs["candidate_manifest"]
+    upstream = [b'{"upstream": "first"}\n', b'{"upstream": "second"}\n']
+    files = {
+        "graph.schema.json": b'{"schema": "graph"}\n',
+        "graph.execution.json": b'{"overlay": "execution"}\n',
+        **{
+            f"upstream-{hashlib.sha256(body).hexdigest()}.json": body
+            for body in upstream
+        },
+        _ORRERY_EVIDENCE_INDEX: b'{"runs": []}\n',
+    }
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for name, body in files.items():
+        (manifest_path.parent / name).write_bytes(body)
+        manifest["outputs"][f"orrery/{name}"] = {
+            "path": f"/published/build/{name}",
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "bytes": len(body),
+        }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    return files
+
+
+def test_a_finished_build_lists_its_orrery_inputs(
+    assembler_inputs, tmp_path: Path, capsys
+) -> None:
+    """Tracker task 3.1 · 6: a finished national attempt no longer stages its
+    own bundle, so the release manifest lists the build's Orrery inputs (its
+    graph schema, its execution overlay and each upstream file), with the
+    roles a staged bundle gives them, and the release folder holds them. The
+    release contract, the verifier's check of each listed file and the
+    driver's stage step take them, so the emitter submits them to the
+    collector; the evidence index is not among them."""
+    from microcosm.build import build_verification
+    from microcosm.build.staging_dataset import StagedDatasetBundle, output_role
+
+    files = _register_orrery_inputs(assembler_inputs)
+    inputs = {
+        name: body for name, body in files.items() if name != _ORRERY_EVIDENCE_INDEX
+    }
+    driver = _load_driver_module()
+
+    assert driver.main(assembler_inputs["argv"]) == 0
+    capsys.readouterr()
+
+    release_dir = assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    listed = {
+        key: entry
+        for key, entry in manifest["artifacts"].items()
+        if entry["kind"] == "orrery_input"
+    }
+    assert listed == {
+        _orrery_input_key(name): {
+            "kind": "orrery_input",
+            "path": name,
+            "repo_id": driver._REPO_ID,
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "role": output_role(f"orrery/{name}"),
+        }
+        for name, body in inputs.items()
+    }
+    assert sorted(entry["role"] for entry in listed.values()) == [
+        "execution_overlay",
+        "orrery_schema",
+        "orrery_upstream",
+        "orrery_upstream",
+    ]
+    for name, body in inputs.items():
+        assert (release_dir / name).read_bytes() == body
+    assert not (release_dir / _ORRERY_EVIDENCE_INDEX).exists()
+
+    validate_release_dir(release_dir)
+    artifact_root = assembler_inputs["candidate"].parent
+    checked = build_verification._data_files(release_dir, manifest, artifact_root)
+    assert set(inputs) <= {item["path"] for item in checked}
+    bundle = StagedDatasetBundle.from_build_folder(
+        release_dir,
+        run_id="orrery-inputs-check",
+        sidecar_dir=tmp_path / "sidecars",
+        artifact_root=artifact_root,
+    )
+    assert {item.name: item.role for item in bundle.files if item.name in inputs} == {
+        name: output_role(f"orrery/{name}") for name in inputs
+    }
+
+
+def test_a_build_without_orrery_inputs_lists_none(assembler_inputs, capsys) -> None:
+    """A build whose graph step registered nothing (its graph failed, which
+    leaves the dataset's result unchanged) assembles with no Orrery input."""
+    driver = _load_driver_module()
+
+    assert driver.main(assembler_inputs["argv"]) == 0
+    capsys.readouterr()
+
+    release_dir = assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID
+    manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    assert not [
+        entry
+        for entry in manifest["artifacts"].values()
+        if entry["kind"] == "orrery_input"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        ("another_build", "candidate manifest build_id"),
+        ("another_candidate", "candidate bytes vs the candidate manifest"),
+        ("changed_bytes", "graph.schema.json has SHA-256"),
+        ("missing_file", "graph.execution.json, which the candidate manifest"),
+        ("misnamed_upstream", "is not named for its SHA-256"),
+    ],
+)
+def test_assemble_refuses_a_candidate_manifest_that_is_not_this_build_s(
+    assembler_inputs, change: str, refusal: str
+) -> None:
+    manifest_path = assembler_inputs["candidate_manifest"]
+    _register_orrery_inputs(assembler_inputs)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if change == "another_build":
+        manifest["build_id"] = "uk-frs-calibration-attempt-another"
+    elif change == "another_candidate":
+        manifest["outputs"]["dataset"]["sha256"] = "0" * 64
+    elif change == "changed_bytes":
+        (manifest_path.parent / "graph.schema.json").write_bytes(b"{}\n")
+    elif change == "misnamed_upstream":
+        body = b'{"upstream": "misnamed"}\n'
+        name = f"upstream-{'0' * 64}.json"
+        (manifest_path.parent / name).write_bytes(body)
+        manifest["outputs"][f"orrery/{name}"] = {
+            "path": f"/published/build/{name}",
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "bytes": len(body),
+        }
+    else:
+        (manifest_path.parent / "graph.execution.json").unlink()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    with pytest.raises(SystemExit, match=refusal):
+        _load_driver_module().main(assembler_inputs["argv"])
+    assert not (assembler_inputs["out_dir"] / UK_NATIONAL_RELEASE_ID).exists()
 
 
 def test_assemble_refuses_candidate_sha_mismatch(assembler_inputs) -> None:

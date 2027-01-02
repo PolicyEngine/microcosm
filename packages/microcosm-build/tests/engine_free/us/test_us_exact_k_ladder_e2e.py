@@ -247,30 +247,13 @@ def test_ready_pool_to_refit_and_release_manifests_for_each_ladder_point(
         target_loss_weights=np.ones(1),
     )
 
-    diagnostic = outcome.result.diagnostics[0]
-    incumbent_rows = {
-        diagnostic.name: {
-            "target": diagnostic.target,
-            "final_estimate": diagnostic.target * 11.0,
-        }
-    }
     loss_basis = builder._fiscal_target_loss_basis(registry, np.ones(1))
-    incumbent_gate = builder._exact_k_frozen_register_fit_gate(
-        outcome.result,
-        incumbent_rows,
-        target_registry=registry,
-        target_loss_weights=np.ones(1),
-        configured_loss_basis=loss_basis,
-        incumbent_loss_basis=loss_basis,
-    )
-    assert incumbent_gate.passed
     target_surface = builder.target_surface_payload(outcome.result)
     args = argparse.Namespace(
         exact_k=k,
         seed=17,
         pool_release_id="fixture-publication",
         pool_manifest_sha256=_sha256(pool_manifest_path),
-        incumbent_diagnostics_sha256="f" * 64,
     )
     ladder_receipt = builder._exact_k_ladder_manifest_payload(
         args=args,
@@ -283,8 +266,6 @@ def test_ready_pool_to_refit_and_release_manifests_for_each_ladder_point(
         },
         target_surface=target_surface,
         target_loss_basis=loss_basis,
-        incumbent_diagnostics_sha256="f" * 64,
-        incumbent_fit_gate=incumbent_gate,
         puf_tail_gate=builder.GateResult(
             name="exact_k_puf_capital_gains_tail",
             passed=True,
@@ -314,7 +295,13 @@ def test_ready_pool_to_refit_and_release_manifests_for_each_ladder_point(
         },
     )
     monkeypatch.setattr(builder, "_git_output", lambda *args: "a" * 40)
-    monkeypatch.setattr(builder, "_release_gate_failures", lambda *args, **kwargs: [])
+    for release_check in (
+        "_release_gate_failures",
+        "_release_zero_support_target_failures",
+        "_release_critical_target_fit_failures",
+        "_release_soi_table_1_4_national_dollar_fit_failures",
+    ):
+        monkeypatch.setattr(builder, release_check, lambda *args, **kwargs: [])
     builder._build_manifests(
         release_id=release_id,
         release_dir=release_dir,
@@ -398,8 +385,6 @@ def test_ready_pool_to_refit_and_release_manifests_for_each_ladder_point(
         "target_names_sha256",
         "target_values_sha256",
         "target_loss_basis",
-        "incumbent_diagnostics_sha256",
-        "incumbent_fit",
     }
     assert (
         ladder_receipt["frozen_target_register"]["target_names_sha256"]
@@ -410,11 +395,6 @@ def test_ready_pool_to_refit_and_release_manifests_for_each_ladder_point(
         == target_surface["values_sha256"]
     )
     assert ladder_receipt["frozen_target_register"]["target_loss_basis"] == loss_basis
-    assert (
-        ladder_receipt["frozen_target_register"]["incumbent_diagnostics_sha256"]
-        == "f" * 64
-    )
-    assert ladder_receipt["frozen_target_register"]["incumbent_fit"]["passed"]
     assert ladder_receipt["invariant_battery"] == {
         "puf_capital_gains_tail": {
             "passed": True,

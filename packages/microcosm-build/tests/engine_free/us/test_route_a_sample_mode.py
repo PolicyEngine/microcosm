@@ -95,7 +95,7 @@ def test_the_sample_mode_is_a_mode_of_its_own(tmp_path: Path) -> None:
     assert known.returncode == 64
     assert b"missing settings" in known.stderr
     both = subprocess.run(
-        ["bash", str(script), "--sample", "--certify"],
+        ["bash", str(script), "--sample", "--probe"],
         capture_output=True,
         env=env,
         timeout=20,
@@ -124,7 +124,9 @@ def test_the_sample_mode_is_a_mode_of_its_own(tmp_path: Path) -> None:
         ({"SAMPLE_SEED": "zero"}, "SAMPLE_SEED"),
         # The free memory a sample run waited for is no longer a setting.
         ({"SAMPLE_RAM_GIB": "8"}, "SAMPLE_RAM_GIB"),
-        ({"ROUTE_A_CERTIFY": "1"}, "certifies nothing"),
+        # Every run's certification follows its build mode (tracker task
+        # 3.1 · 6); a sample run stops at its build record.
+        ({"ROUTE_A_CERTIFY": "1"}, "ROUTE_A_CERTIFY is refused"),
     ],
 )
 def test_the_sample_mode_refuses_settings_it_cannot_use(
@@ -137,6 +139,22 @@ def test_the_sample_mode_refuses_settings_it_cannot_use(
     result = run_driver_settings(tmp_path, overrides, "\necho PASSED\n", ("--sample",))
     assert result.returncode == 64, result.stdout.decode() + result.stderr.decode()
     assert message in result.stderr.decode()
+    assert b"PASSED" not in result.stdout
+    assert not (tmp_path / "run_root").exists()
+
+
+def test_the_sample_mode_refuses_a_base_from_another_run(tmp_path: Path) -> None:
+    """A sample draws its base from SAMPLE_BASE_H5, so a release on another
+    run's accepted base (BASE_FROM_RUN, microcosm#1928) is refused with it,
+    before the run root is made."""
+    run = tmp_path / "earlier" / "run-123456789abc"
+    (run / "base-sup").mkdir(parents=True)
+    (run / "base-sup" / "ACCEPTED").write_text("returncode=0\n")
+    (run / "base.sha256").write_text(f"{'a' * 64}  base.h5\n")
+    overrides = {**SAMPLE_SETTINGS, "BASE_FROM_RUN": str(run)}
+    result = run_driver_settings(tmp_path, overrides, "\necho PASSED\n", ("--sample",))
+    assert result.returncode == 64, result.stdout.decode() + result.stderr.decode()
+    assert "BASE_FROM_RUN does not combine with --sample" in result.stderr.decode()
     assert b"PASSED" not in result.stdout
     assert not (tmp_path / "run_root").exists()
 
@@ -291,7 +309,6 @@ def test_the_release_reads_the_sample_with_its_receipt(mode: str) -> None:
         "SAMPLE_RECEIPT": "/fixture/run/sample/sample_receipt.json",
         "FEED": "/fixture/feed.jsonl",
         "FEED_SHA": "a" * 64,
-        "TAIL": "",
         "SSI": "/fixture/ssi.json",
         "SSI_SHA": "b" * 64,
         "SCF": "/fixture/scf.dta",
@@ -415,12 +432,14 @@ def test_the_commit_check_needs_the_sampler_and_the_release_s_receipt_flag(
     # run_driver_settings runs a copy of the driver from tmp_path, its
     # SCRIPT_DIR, so the flag checker goes beside it.
     shutil.copy(ROUTE_A_TOOLS / "check_flags.py", tmp_path / "check_flags.py")
+    # --l0-target-records is the sparse release's household count, which a
+    # full build passes (tracker task 3.1 · 5).
     release_flags = (
         "--base-h5 --ledger-facts --ledger-facts-sha256 "
-        "--qrf-tail-concentration-exclusions --ssi-take-up-prior-weight-basis "
+        "--ssi-take-up-prior-weight-basis "
         "--ssi-take-up-prior-weight-basis-sha256 --scf-summary-extract "
-        "--export-input-mass-reference-record --out "
-        "--release-id --checkpoint-root --seed --no-staging"
+        "--export-input-mass-reference-record --checks --out "
+        "--release-id --checkpoint-root --seed --no-staging --l0-target-records"
     ).split()
 
     def parser(flags: list[str]) -> str:
@@ -715,10 +734,7 @@ def _after_the_sample_release(
         "SAMPLE_RECEIPT": str(receipt),
         "PF_BLOCKED": "0",
         "BUILT_FAILED_GATES_RC": "3",
-        "ROUTE_A_CERTIFY": "0",
         "ROUTE_A_DRY_RUN": dry_run,
-        "ROUTE_A_CERTIFY_TIER": "certified",
-        "ROUTE_A_EVIDENCE_FAILURE_OWNERS": "",
         "LOG": str(run_root / "route_a.log"),
     }
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()
@@ -821,6 +837,9 @@ def _release_start(
         "LOG": str(run.parent / "route_a.log"),
         "RELEASE_PENDING": pending,
         "ROUTE_A_DRY_RUN": dry_run,
+        # The build mode the driver reads from ROUTE_A_CHECKS before this
+        # section runs (tracker task 3.1 · 6).
+        "ROUTE_A_BUILD_CHECKS": "enforce",
         "BUILT_FAILED_GATES_RC": "3",
     }
     script = "set -u\n" + _shell_settings(settings) + _driver_helpers()

@@ -51,6 +51,7 @@ from microcosm.calibrate.geography_constants import US_STATE_FIPS_TO_NAME
 from test_support.microcosm_build import us_population_tier
 from test_support.microcosm_build.us_acs_local_release_tool import (
     passing_self_employment_identity,
+    serve_staging_frame,
 )
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
@@ -59,7 +60,7 @@ from test_support.microcosm_build.us_fiscal_targets import (
     _dynamic_ledger_fact,
     packaged_reference_facts,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
@@ -827,6 +828,8 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
         "_require_local_ssi_disability",
         "_require_local_receipt_anchors",
         "_require_local_spm_units",
+        # This state age fixture has no pension columns.
+        "_require_local_pensions",
         # The fixture's staging summary records no engine, which materialize
         # refuses (microcosm#1661); the release-tool tests cover that refusal.
         "_require_staging_engine",
@@ -838,7 +841,9 @@ def test_materialize_binds_the_age_groups_and_their_state_totals(
         "_require_acs_self_employment_identity",
         passing_self_employment_identity,
     )
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
+    # Materialize reads the staging H5 in parts (tracker task 3.1 · 7); this
+    # fixture's frame stands for each.
+    serve_staging_frame(module, monkeypatch, frame)
     monkeypatch.setattr(
         module,
         "_with_local_take_up",

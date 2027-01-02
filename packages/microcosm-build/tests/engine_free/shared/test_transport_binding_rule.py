@@ -48,16 +48,17 @@ from types import FunctionType, MappingProxyType, MethodType, ModuleType
 import pytest
 
 import microcosm.build.transport as transport_package
-from microcosm.build import graph_atomic_geography
+from microcosm.build import check_registry, graph_atomic_geography
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.transport import (
     binding_identity,
     evidence_kernels,
     gate_kernels,
     population_kernels,
+    quantile_kernels,
     registry,
     target_kernels,
 )
-from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 from microcosm.build.transport.gate_kernels import GateBatteryKernel
 from microcosm.build.transport.registry import build_transport_registry
 from microcosm.calibrate import artifacts as calibrate_artifacts
@@ -87,6 +88,9 @@ from test_support.microcosm_build.transport_composed import (
 )
 from test_support.microcosm_build.transport_kernels import transport_kernels
 from test_support.microcosm_build.transport_population import UNIT_RULE
+
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
 
 #: What catches an edit to the Frame, whose three modules share it.
 _FRAME_REASON = (
@@ -283,11 +287,11 @@ HANDED_CLASSES: dict[str, tuple[tuple[str, str], str]] = {
 #: walk follows from their definitions, and why.
 HANDED_VALUES: dict[str, tuple[tuple[str, str], str]] = {
     "gates.battery@1": (
-        ("microcosm.build.transport.gate_bindings", "TRANSPORT_GATE_REGISTRY"),
-        "build_transport_registry builds the battery with the transport gate "
-        "registry (register_gate_kernel; checked), which the battery's code "
-        "never names: it evaluates each declared gate through the registry's "
-        "binding",
+        ("microcosm.build.transport.gate_bindings", "SHARED_CHECK_BINDINGS"),
+        "build_transport_registry builds the battery with the shared checks' "
+        "bindings (register_gate_kernel over shared_check_bindings(), which "
+        "maps these by name; checked), which the battery's code never names: "
+        "it evaluates each declared check through its binding",
     ),
 }
 
@@ -469,6 +473,23 @@ def test_every_transport_kernel_hashes_each_helper_it_computes_through() -> None
     assert found.met == listed, sorted(found.met ^ listed)
 
 
+@pytest.mark.parametrize(
+    ("ref", "helpers"),
+    [
+        ("takeup.draw@1", {"receipt_contract", "concepts"}),
+        ("measure.prorate@1", set()),
+        ("pensions.boundary@1", set()),
+    ],
+)
+def test_each_pension_kernel_hashes_the_modules_its_code_calls(ref, helpers) -> None:
+    """The draw's numbers depend on the key's spelling and on the hash of a seed."""
+    found = {
+        module.rpartition(".")[2] for module in hashed_modules(transport_kernels()[ref])
+    }
+    assert found >= {"pension_kernels", "column_kernels", "graph_inputs", *helpers}
+    assert found.isdisjoint({"receipt_contract", "concepts"} - helpers)
+
+
 def test_the_core_modules_are_on_every_nodes_path() -> None:
     """Each listed core module is on every node's path, as its reason says:
     the walk from run_graph, which keys, runs and patches every node, meets
@@ -518,9 +539,9 @@ def test_the_refusal_only_helpers_return_and_write_nothing() -> None:
 
 
 def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
-    """The compile list is met only through the first quantile map's class,
-    which the second quantile map's run names, and every reference to it in
-    the transport package sits inside an implementation hash."""
+    """The compile list is met only through the first two quantile maps'
+    classes, which the next quantile map's run names, and every reference to it
+    in the transport package sits inside an implementation hash."""
     namers: dict[tuple[str, str], set] = {}
     for walks in _transport_rule_walks().values():
         for walk, _ in walks.values():
@@ -529,7 +550,10 @@ def test_the_kernel_rule_stops_only_where_its_reasons_hold() -> None:
                     namers.setdefault(stop, set()).update(by)
     compile_list = (target_kernels.__name__, "_COMPILE_MODULES")
     assert namers == {
-        compile_list: {(population_kernels.__name__, "TransportQuantileMapKernel")}
+        compile_list: {
+            (population_kernels.__name__, "TransportQuantileMapKernel"),
+            (quantile_kernels.__name__, "TransportQuantileMapV2Kernel"),
+        }
     }
     for module, path in _package_sources(transport_package):
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -647,11 +671,15 @@ def test_the_registry_hands_the_kernels_what_the_tables_list(toy_registry) -> No
         if callee == (gate_kernels.__name__, "register_gate_kernel")
     ]
     value = battery.args[1]
-    assert isinstance(value, ast.Name)
-    assert (
-        _RULE.resolve(registry.__name__, value.id)
-        == HANDED_VALUES["gates.battery@1"][0]
+    assert isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+    assert not value.args and not value.keywords
+    assert _RULE.resolve(registry.__name__, value.func.id) == (
+        check_registry.__name__,
+        "shared_check_bindings",
     )
+    module, name = HANDED_VALUES["gates.battery@1"][0]
+    handed = getattr(importlib.import_module(module), name)
+    assert list(map(id, shared_check_bindings().values())) == list(map(id, handed))
 
 
 def test_the_battery_key_binds_its_bindings_sources(monkeypatch) -> None:
@@ -662,7 +690,7 @@ def test_the_battery_key_binds_its_bindings_sources(monkeypatch) -> None:
     sources, _ = KEYS_BEYOND_SOURCE_HASH["gates.battery@1"]
     beyond = sorted(sources(kernel) - hashed_modules(kernel))
     assert beyond
-    before = GateBatteryKernel(TRANSPORT_GATE_REGISTRY).implementation_hash()
+    before = GateBatteryKernel(SHARED_BINDINGS).implementation_hash()
     describe = binding_identity.describe
 
     def edited(binding, *, path: str = "binding"):
@@ -673,4 +701,4 @@ def test_the_battery_key_binds_its_bindings_sources(monkeypatch) -> None:
         }
 
     monkeypatch.setattr(binding_identity, "describe", edited)
-    assert GateBatteryKernel(TRANSPORT_GATE_REGISTRY).implementation_hash() != before
+    assert GateBatteryKernel(SHARED_BINDINGS).implementation_hash() != before

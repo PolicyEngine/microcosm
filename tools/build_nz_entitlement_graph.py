@@ -686,7 +686,7 @@ def documents(nz=NZ):
                 {
                     "name": f"scenario_{variant.lower()}",
                     "scenario": variant,
-                    "phase": "terminal",
+                    "phase": "build.end",
                 }
                 for variant in ("VSI", "VEX", "VPT")
             ],

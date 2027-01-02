@@ -20,11 +20,12 @@ from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build import us_population_tier
 from test_support.microcosm_build.us_acs_local_release_tool import (
     passing_self_employment_identity,
+    serve_staging_frame,
 )
 from test_support.microcosm_build.us_acs_local_reviewed_nulls import (
     load_tool_module,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 
@@ -349,7 +350,9 @@ def test_no_county_materialization_matches_pre_county_surface(
             layer_vintages={"county": "2020_census", "puma": "2020_puma"},
         ),
     )
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_, **__: frame)
+    # Materialize reads the staging H5 in parts (tracker task 3.1 · 7); this
+    # fixture's frame stands for each.
+    serve_staging_frame(module, monkeypatch, frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_: None)
     monkeypatch.setattr(
         module,
@@ -372,6 +375,8 @@ def test_no_county_materialization_matches_pre_county_surface(
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_: None)
+    # This geography fixture has no pension columns.
+    monkeypatch.setattr(module, "_require_local_pensions", lambda *_: None)
     # Nor does it record the staging's engine, which materialize refuses
     # (microcosm#1661); the release-tool tests cover that refusal.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)

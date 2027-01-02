@@ -1038,17 +1038,17 @@
     {
       "name": "scenario_vsi",
       "scenario": "VSI",
-      "phase": "terminal"
+      "phase": "build.end"
     },
     {
       "name": "scenario_vex",
       "scenario": "VEX",
-      "phase": "terminal"
+      "phase": "build.end"
     },
     {
       "name": "scenario_vpt",
       "scenario": "VPT",
-      "phase": "terminal"
+      "phase": "build.end"
     }
   ]
 }
