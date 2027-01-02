@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.util
 import io
@@ -745,8 +746,9 @@ def test_tool_refuses_to_write_person_rows_inside_a_repository(
     assert tool._private_directory(str(outside)) == outside.resolve()
 
 
-def test_tool_writes_person_rows_only_to_its_own_folder(tool, tmp_path, monkeypatch):
-    """A link left at the file's name must not carry the rows elsewhere."""
+@pytest.fixture
+def toy_run(tool, tmp_path, monkeypatch):
+    """The whole tool on 80 toy people, writing to ``out`` in ``tmp_path``."""
 
     pytest.importorskip("pyarrow")
     donors = _cell(80, 1e6, "m").assign(age=40, weight=1e4)
@@ -768,35 +770,66 @@ def test_tool_writes_person_rows_only_to_its_own_folder(tool, tmp_path, monkeypa
     }.items():
         monkeypatch.setattr(tool, name, lambda *_, value=value, **__: value)
     (tmp_path / "x.h5").write_bytes(b"")
-    repository, out = tmp_path / "repository", tmp_path / "out"
+    out = tmp_path / "out"
+    arguments = [f"--dataset={tmp_path / 'x.h5'}", "--build-id=b", f"--out={out}"]
+    monkeypatch.setattr("sys.argv", ["tool", *arguments, "--asec-source=2024=x.zip"])
+    return donors, persons, out
+
+
+def test_tool_writes_person_rows_only_to_its_own_folder(tool, tmp_path, toy_run):
+    """A link left at the file's name must not carry the rows elsewhere."""
+
+    donors, persons, out = toy_run
+    repository = tmp_path / "repository"
     (repository / ".git").mkdir(parents=True)
     out.mkdir()
     leaked = repository / "rows.parquet"
     leaked.write_text("before")
     file = out / "meps_medical_spending.parquet"
     file.symlink_to(leaked)
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            "tool",
-            f"--dataset={tmp_path / 'x.h5'}",
-            "--build-id=b",
-            "--asec-source=2024=x.zip",
-            f"--out={out}",
-        ],
-    )
     tool.main()
     assert leaked.read_text() == "before"
     assert not file.is_symlink()
     rows = pd.read_parquet(file)
     assert rows.person_id.tolist() == persons.person_id.tolist()
     assert set(rows.meps_person_id) <= set(donors.meps_person_id)
-    for name in (
-        "meps_medical_spending_receipt.json",
-        "meps_medical_spending_tables.md",
-    ):
+    groups = ["meps_medical_spending_receipt.json", "meps_medical_spending_tables.md"]
+    assert sorted(path.name for path in out.iterdir()) == sorted([file.name, *groups])
+    for name in groups:
         text = (out / name).read_text()
         assert not any(donor in text for donor in donors.meps_person_id)
+
+
+def test_a_failed_write_leaves_the_old_person_file(tool, toy_run, monkeypatch):
+    _donors, _persons, out = toy_run
+    out.mkdir()
+    file = out / "meps_medical_spending.parquet"
+    file.write_bytes(b"old")
+
+    def fail(_rows, path, **_):
+        path.write_bytes(b"half")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", fail)
+    with pytest.raises(OSError, match="disk full"):
+        tool.main()
+    assert [path.name for path in out.iterdir()] == [file.name]
+    assert file.read_bytes() == b"old"
+
+
+def test_a_repository_that_appears_during_the_run_gets_no_rows(
+    tool, toy_run, monkeypatch
+):
+    donors, _persons, out = toy_run
+
+    def load(_path):
+        (out / ".git").mkdir(parents=True)
+        return donors
+
+    monkeypatch.setattr(tool, "load_meps_medical_spending_donors", load)
+    with pytest.raises(argparse.ArgumentTypeError, match="must stay out of"):
+        tool.main()
+    assert [path.name for path in out.iterdir()] == [".git"]
 
 
 def test_tool_reads_household_weights_and_refuses_other_years(tool, tmp_path):

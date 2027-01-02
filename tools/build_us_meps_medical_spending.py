@@ -20,7 +20,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -91,10 +93,14 @@ def _private_directory(text: str) -> Path:
 
 
 def _write_person_file(rows: pd.DataFrame, path: Path) -> None:
-    """Write a new file at ``path``: a link there could lead into a repository."""
+    """Write beside ``path``, then move it there: a link at that name is replaced,
+    never followed, and a failed write leaves the old file."""
 
-    path.unlink(missing_ok=True)
-    rows.to_parquet(path, index=False)
+    _private_directory(str(path.parent))  # A repository may have appeared since.
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".meps-") as folder:
+        new = Path(folder) / path.name
+        rows.to_parquet(new, index=False)
+        os.replace(new, path)
 
 
 def read_persons(dataset: Path) -> pd.DataFrame:
@@ -293,11 +299,14 @@ def render(tables: dict[str, pd.DataFrame], stamp: str) -> str:
             f'"{TOO_FEW.capitalize()}" marks a cell resting on fewer than '
             f"{MINIMUM_REPORTED_RESPONDENTS} MEPS respondents with a positive amount. "
             "AHRQ asks for at least that many sample persons behind a published MEPS "
-            "estimate. Totals include the cell.",
+            "estimate. Totals include the cell. The mean over donors is hidden wherever "
+            "the draw is, even if enough respondents stand behind the mean itself.",
             "AHRQ also asks for a warning where a standard error is 30% to 50% of the "
             "estimate. These tables carry no standard errors, so they mark no such "
-            "figure: `docs/us-meps-medical-spending.md` lists them, and `holdout.json` "
-            "has the standard errors.",
+            "figure. `holdout.json` has the relative standard errors of the MEPS totals "
+            "by payer and age and of Medicaid by eligibility group, not of the all-age "
+            "totals, the imputed figures or the ratios. "
+            "`docs/us-meps-medical-spending.md` lists those that need the warning.",
             "## By payer, $ billions, 2024",
             markdown(tables["payer"]),
             "## By payer and age, $ billions, 2024: imputed / accounts (ratio)",

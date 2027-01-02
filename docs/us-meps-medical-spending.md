@@ -253,7 +253,7 @@ tool's tables carry no standard errors:
   Medicaid (38%) and other payers (31%), and to Medicaid for the child eligibility
   group (31%). The imputed figures at 85 and over rest mostly on the same
   respondents, so they need the same caution. `holdout.json` has the figure for
-  every payer by age.
+  the MEPS totals by payer and age and for Medicaid by eligibility group only.
 
 ### Medicaid by eligibility group
 
