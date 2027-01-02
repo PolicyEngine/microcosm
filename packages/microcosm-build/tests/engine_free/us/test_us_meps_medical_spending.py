@@ -727,10 +727,10 @@ def test_tool_refuses_to_write_person_rows_inside_a_repository(
     """A clone has a ``.git`` folder; a linked worktree has a ``.git`` file."""
 
     repository = tmp_path / "repository"
-    repository.mkdir()
+    (repository / "inner").mkdir(parents=True)
     marker = repository / ".git"
     marker.write_text("gitdir: elsewhere") if worktree else marker.mkdir()
-    (tmp_path / "link").symlink_to(repository)
+    (tmp_path / "link").symlink_to(repository / "inner")
     monkeypatch.setattr(
         tool, "fetch_meps_public_file", lambda **_: pytest.fail("the tool ran")
     )
