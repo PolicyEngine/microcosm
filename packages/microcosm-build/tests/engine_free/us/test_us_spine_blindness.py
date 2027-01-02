@@ -543,6 +543,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "medicaid_take_up.py",
         # Reviewed held-out Medicare IRMAA diagnostic; no population treatment.
         "medicare_irmaa_holdout.py",
+        # Imputes MEPS spending for a written H5 into a separate companion file;
+        # writes no release column, so it treats no release population. Reads
+        # source_year only to pick each person's pinned Census ASEC file.
+        "meps_medical_spending.py",
         "misc_itemized.py",
         "nonzero_shares.py",
         "operator_boundary.py",  # Raw-stage validator; no population treatment.

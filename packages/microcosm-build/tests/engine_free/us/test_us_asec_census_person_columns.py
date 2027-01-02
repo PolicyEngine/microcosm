@@ -623,7 +623,13 @@ def test_columns_left_unrestored_for_want_of_a_reader_still_have_none():
         if path.resolve() != _MODULE.resolve()
         and pattern.search(text := _scanned_text(path))
     }
-    assert readers == {}
+    # The MEPS stage reads these from the pinned Census files themselves, for
+    # children born after the calendar year. A build holds them for only some
+    # source years, and the stage never looks for them there.
+    assert readers == {
+        "packages/microcosm-build/src/microcosm/build/us_runtime/"
+        "meps_medical_spending.py": ["NOW_DIR", "NOW_MCARE", "NOW_PCHIP"],
+    }
 
 
 def test_other_unrestored_columns_keep_their_recorded_reasons():
