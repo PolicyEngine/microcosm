@@ -2,9 +2,12 @@
 
 The release tool's pre-pass runs the fiscal lane's batched ACA tax-unit
 table under materialize's engine-pass contract, first on the donor
-households, then on the ACS households, and the stage runs the fiscal lane's
-``aca_marketplace_inputs`` manifest stage on the ACS tax units against what
-the donor rows leave of each state count. From policyengine-us 2.180.7
+households, then on the ACS households, in the take-up steps' context
+(``_TakeUpEngineRuns``, tracker task 3.1 · 5), from the household batch files
+its first run writes from the staging H5 (tracker task 3.1 · 7; here the
+staged frame written as one), and the stage runs the fiscal
+lane's ``aca_marketplace_inputs`` manifest stage on the ACS tax units against
+what the donor rows leave of each state count. From policyengine-us 2.180.7
 (microcosm#1985) the stage assigns seven inputs, unsubsidized take-up and
 the price-response inputs included. Engine-free tests cover the accounting
 on invented values; these tests check that the real engine's values flow
@@ -28,9 +31,10 @@ from test_support.microcosm_build.us_acs_local_esi_premiums import (
     raw_acs,
 )
 from test_support.microcosm_build.us_acs_local_release_tool import (
-    armed_local_gate_battery,
     load_staging_builder_module,
     load_tool_module,
+    open_local_check_run,
+    take_up_engine_runs,
 )
 
 TAKE_UP = "takes_up_aca_if_eligible"
@@ -125,15 +129,22 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
     # unit takes up, which measures each state's donor contribution and ACS
     # capacity with the engine.
     huge = _tables(staged, {CMS: 1e9, UNSUBSIDIZED_TABLE: 1e9})
-    # Materialize arms the gate battery the stage's grade goes through
-    # (microcosm#1585 item 11); each run here arms its own.
-    with armed_local_gate_battery(tool, tmp_path / "saturated"):
-        _saturated, measured = tool._with_local_aca_take_up(
+    # Materialize opens the check run the stage's grade goes through
+    # (microcosm#2172); each run here opens its own. Each run's context
+    # writes the staged frame as its staging H5 and its batch directories
+    # beside it.
+    with (
+        open_local_check_run(tool, tmp_path / "saturated"),
+        take_up_engine_runs(
+            tool,
             staged,
-            seed=3,
-            targets={"target_tables": huge},
+            tmp_path / "saturated-staging",
             summary_path=summary,
             hh_chunk=60,
+        ) as engine,
+    ):
+        _saturated, measured = tool._with_local_aca_take_up(
+            staged, seed=3, targets={"target_tables": huge}, engine=engine
         )
     assert measured["engine_prepass"]["acs_eligible_tax_units"] > 0
     assert measured["engine_prepass"]["donor"]["eligible_tax_units"] > 0
@@ -156,13 +167,18 @@ def test_the_stage_runs_on_the_real_engine_and_meets_the_cms_residuals(
         for name, by_state in rows.items()
     }
     # One batch this time: the donor contributions must not depend on it.
-    with armed_local_gate_battery(tool, tmp_path / "measured"):
-        result, receipt = tool._with_local_aca_take_up(
+    with (
+        open_local_check_run(tool, tmp_path / "measured"),
+        take_up_engine_runs(
+            tool,
             staged,
-            seed=3,
-            targets={"target_tables": tables},
+            tmp_path / "measured-staging",
             summary_path=summary,
             hh_chunk=1_000,
+        ) as engine,
+    ):
+        result, receipt = tool._with_local_aca_take_up(
+            staged, seed=3, targets={"target_tables": tables}, engine=engine
         )
 
     assert receipt["binding_table"] == CMS

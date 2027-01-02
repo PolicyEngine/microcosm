@@ -543,3 +543,83 @@ def test_the_compiles_unsupported_report_crosses_the_surface_to_the_parity_gate(
     )
     assert not refused.passed
     assert "changed kind" in refused.failures[0]
+
+
+def test_the_problem_step_builds_its_local_rows_once(
+    target_inputs, toy_ladder, tmp_path, monkeypatch
+):
+    """The problem step compiles its local-area rows from the local-area
+    matrix it builds, and evaluates no local-area target's full-length row;
+    its problem file holds the bytes a full compile of its prepared targets
+    gives."""
+    import hashlib
+
+    from microcosm.build.uk_runtime import full_problem
+    from microcosm.calibrate.artifacts import encode_problem
+    from microcosm.calibrate.matrix import build_constraint_matrix
+    from microcosm.calibrate.target import Target
+
+    matrix_builds = []
+    full_length_local_rows = []
+    prepared_solves = []
+    problem_step_running = False
+    real_problem_step = graph_targets.UKFullProblemKernel.run
+    real_matrix_builder = full_problem.build_uk_rowwise_local_surface_matrix
+    real_constraint_row = Target.constraint_row
+    real_prepare = graph_targets.prepare_uk_full_solve
+
+    def problem_step(self, context):
+        nonlocal problem_step_running
+        problem_step_running = True
+        try:
+            return real_problem_step(self, context)
+        finally:
+            problem_step_running = False
+
+    def counted_matrix_builder(*args, **kwargs):
+        if problem_step_running:
+            matrix_builds.append(kwargs.get("area_codes_by_grain"))
+        return real_matrix_builder(*args, **kwargs)
+
+    def counted_constraint_row(self, frame):
+        if problem_step_running and "area_code" in self.metadata:
+            full_length_local_rows.append(self.row_name)
+        return real_constraint_row(self, frame)
+
+    def recorded_prepare(*args, **kwargs):
+        prepared = real_prepare(*args, **kwargs)
+        prepared_solves.append(prepared)
+        return prepared
+
+    monkeypatch.setattr(graph_targets.UKFullProblemKernel, "run", problem_step)
+    monkeypatch.setattr(graph_targets, "prepare_uk_full_solve", recorded_prepare)
+    monkeypatch.setattr(
+        full_problem, "build_uk_rowwise_local_surface_matrix", counted_matrix_builder
+    )
+    monkeypatch.setattr(Target, "constraint_row", counted_constraint_row)
+    _, ladder_path = toy_ladder
+
+    _, manifest, problem = build(tmp_path, ladder_path, None, n_clones=10)
+
+    assert "uk.full.problem" in manifest.nodes
+    assert any(
+        metadata["materialization"] == "uk_local_surface"
+        for metadata in problem.target_metadata
+    )
+    assert len(matrix_builds) == 1
+    assert full_length_local_rows == []
+    (prepared,) = prepared_solves
+    # The national rows are stored rows, read as the local-area rows are.
+    national_targets = prepared.target_set.targets[prepared.problem.matrix.shape[0] :]
+    assert national_targets
+    assert all(hasattr(target.measure, "sparse_entries") for target in national_targets)
+    # The problem file a full compile of the prepared targets gives, with the
+    # step's own metadata and bindings, is the file the step wrote.
+    expected = build_constraint_matrix(prepared.frame, prepared.target_set, "household")
+    expected_payload = encode_problem(
+        expected,
+        entity_ids=problem.entity_ids,
+        target_metadata=problem.target_metadata,
+        bindings=problem.bindings,
+    )
+    assert hashlib.sha256(expected_payload).hexdigest() == problem.sha256

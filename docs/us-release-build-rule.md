@@ -18,20 +18,37 @@ Since a build and its certification are two steps
 ([Build, then certify](#build-then-certify)), a receipt and the standing check
 need both halves: the build from raw sources, its certification, and the two
 preflights on the certified build, the release-gate preflight on its release
-manifest and the publisher's `--preflight-only` check. A Route A run without
-`--certify` stops at `ROUTE_A_BUILT.json`, before the post-export checks and
-those two preflights, so it shows the build half only. The same run continued
-with `route_a.sh --certify` on its `RUN_ROOT` makes the receipt.
+manifest and the upload's own checks. Every Route A run whose build mode is
+not `skip` makes the receipt: it certifies its build, runs the release-gate
+preflight, then verifies, stages and uploads the build (tracker task
+3.1 · 6). A run at build mode `skip` stops at `ROUTE_A_BUILT.json`, before
+the post-export checks, so it shows the build half only.
 
-A dataset earns default status separately, by beating the incumbent. The rule
-main enforces is microcosm#578's: the candidate beats the incumbent on the
-frozen comparison register, both rescored on it, with strict improvement
-(`_exact_k_frozen_register_fit_gate` in
-`tools/build_us_fiscal_refresh_release.py`). That gate runs on the `--exact-k`
-arm only, and that arm takes a pool manifest, which the release tool refuses
-to combine with `--base-h5`. A `--base-h5` release runs no improvement gate.
+A Route A run makes two release builds on one base: the dense build, which
+keeps every household and is the run's household file, then the sparse
+build of `SPARSE_HOUSEHOLDS` households on the same base and compiled
+targets (stages `sparse-release-dry-run` and `sparse-release`, the L0+refit
+arm with `--l0-target-records`). The receipt is the sparse build's: the run
+probes, certifies and preflights the sparse build, and never certifies the
+dense one. `SPARSE_MAX_WEIGHT_RATIO` and `SPARSE_TARGET_LOSS_MULTIPLIERS` set
+the sparse build's weight cap and per-target loss weights. Another sparse
+build from a finished run is a rerun on the same `RUN_ROOT` with another
+`SPARSE_HOUSEHOLDS` in `route_a.env`, which builds only the sparse stages
+again; the separate
+script that did this before (microcosm#1928) is retired
+([tools/route_a/README.md](../tools/route_a/README.md), "The sparse national
+build").
+
+A dataset earns default status separately, when it is promoted. No build is
+compared with the national release's current build while it builds: an
+exact-k build (`--exact-k`) is compared with the current build at promotion,
+on both builds' stored per-target results, and the release tool reads no
+earlier release's diagnostics file. Every build's critical targets are held
+to their own tolerances in the critical-target register, with no allowance
+for improving on an earlier release (2.1 · 5). The exact-k arm takes a pool
+manifest, which the release tool refuses to combine with `--base-h5`.
 Main has no held-out test that compares a US national candidate with the
-incumbent. Among the packages and tools, only the UK runtime
+current build. Among the packages and tools, only the UK runtime
 (`uk_runtime/local_rowwise.py`) runs the rotated folds in
 `microcosm.build.holdout`; an ACS local-area experiment
 (`experiments/us-acs-local-l2-basis-20260928/prepare.py`) also uses them. US
@@ -44,9 +61,9 @@ a pro-rata baseline; the scores are marked report-only and refuse nothing.
 households for the support-mix bake-off. The national builder imports neither
 helper. Its four
 `*_holdout.json` reports compare one build with outside benchmarks and never
-refuse a release. So a US national release says it beats the incumbent on the
-frozen register, and says it beats it on held-out cells only once a national
-holdout exists and has run.
+refuse a release. So a comparison of a US national build with the current
+build is made on the builds' own calibration targets, and says the build is
+better on held-out cells only once a national holdout exists and has run.
 
 Publication stays a human step. Since the US repository's switch to
 `releases.json`, each build is published into its own folder of a release.
@@ -54,9 +71,31 @@ The release tool builds into `<out>/build/` and stops; the certification step
 below places the build in `<out>/releases/microcosm-us-2024-national/` (or, at
 the evidence tier, `microcosm-us-2024-evidence/`), writes the manifests and
 prints two commands: `microcosm-publish-release-build` publishes the build
-into its own folder of that release without making it current, and the same
-command with `--promote` makes it the release's current build. Only that
-promotion, in the national release, makes a build the certified default.
+into its own folder of that release, and makes it the release's current build
+in the same commit when its verification report allows it
+([automatic promotion](automatic-promotion.md)); otherwise the same command
+with `--promote`, given `--forced-reason "<why>"` where the report does not
+allow it, makes it current. Only a build made current in the national release
+is the certified default.
+
+The SSI take-up delivery gate holds the 18-64 and 65+ recipient bands within
+5% of their targets. The dense arm (`--dense-default-dataset`) fences both bands
+(microcosm#566/#567); the L0+refit and `--exact-k` arms never do. A fenced
+band's miss ships in the SSI scorecard and does not fail the build. The
+L0+refit arm had a fence option, `--fence-ssi-adult-bands`, decided on 7
+December 2026 for the sparse selection from build 12693b9db (microcosm#1928,
+the sparse build Route A now makes in every run), for builds without the child disability stage
+(microcosm#453): such a build cannot deliver most under-18 recipients, and a
+solve that hits the 51 state SSI recipient totals, which count children, fills
+that gap with adult recipients. The option went in 2.1 · 4. An L0+refit run
+that should go on past those bands runs with `--checks report`, which records
+their failure and leaves the build uncertified. The current default,
+`populace-us-2024-spm-20260915`, carries the same child gap; the child
+disability stage reached main on 18 December 2026 (microcosm#2166). `--l0-target-records` sets the L0+refit arm's
+household count: the L0 penalty is searched, in at most 10 selection solves,
+until the selection keeps that many households within 5%. The release takes
+the count the search ends at; the 5% band is where the search stops early,
+not a gate.
 
 ## Build, then certify
 
@@ -71,6 +110,29 @@ A US national build and its certification are two steps (microcosm#1585 item
   publishable: its own directory, `<out>/build/`, holds the calibration
   diagnostics and the gate evidence, but no manifest, and the H5 and the
   calibration weights are in `<out>/artifacts/`.
+- **Its checks** run in the mode `--checks` names (2.1 · 4).
+  - `enforce`, the default, stops the build at the first check that blocks,
+    or at `national.end` for the checks decided there (exit 1, or 3 with the
+    H5 and record written).
+  - `report` runs every stage and writes every file, records each failed
+    check where an enforcing build would have stopped, and exits 3 when one
+    failed. A check that crashes where the build cannot go on stops it, as
+    under `enforce`, once its check results are written. The certified tier
+    refuses such a build for those failures, as for any recorded failure; the
+    evidence tier takes it only with an owner for each failure, those
+    included.
+  - `skip` runs no check, writes every file, exits 0 and records
+    `settings.checks: skip` in the build record. No tier certifies it.
+
+  Two settings waive one check each and keep the build's result:
+  `--allow-unpinned-feed` (the committed Chronicle feed pin and the ESI anchor
+  feed) and `--allow-unaged-dollar-targets` (dollar targets compiled at a
+  build period other than their fact period without aging). Each records its
+  check as failed and waived. The QRF tail
+  check reads the receipts that the committed list
+  `us/qrf_tail_reviewed_exclusions.json` holds for the build's base dataset;
+  there is no per-run list. Every other option that skipped or relaxed one
+  check went in 2.1 · 4, and the build refuses it.
 - **Certification** (`tools/certify_build.py <out>`) runs from the
   record: the reform-coverage smoke, reform validation, demographics and the
   holdouts on the written H5, then source coverage and take-up participation,
@@ -87,13 +149,17 @@ A US national build and its certification are two steps (microcosm#1585 item
   calibration, but not FSA's student loan targets, which only a
   `--scf-education-debt` build compiles: the scoring tool takes no option that
   adds or removes targets. It reports each build's weighted loss and how many
-  targets each fits more closely.
+  targets each fits more closely. That loss counts any miss past its 100% cap
+  as 100%, so the scorecard also counts the targets each build leaves past the
+  cap and lists the ones only one build does, with both builds' uncapped
+  misses (`comparison.past_cap_census`, microcosm#492).
   - **Where it runs.** On the shared worker pool with the post-export checks'
     worker count, per-worker memory cap and replacement interval. A worker
     holds one household slice at a time, read from a file in the post-export
     batch directory, never the whole build, and scores the targets of at most
-    one JCT tax-expenditure reform at a time, so it builds at most one
-    reformed tax-benefit system, as a post-export reform unit does. Workers
+    one JCT tax-expenditure reform at a time, in a branch of the slice's
+    simulation (before microcosm#2429 each reform built a reformed
+    tax-benefit system, so this kept a worker to one). Workers
     are handed certification's policyengine-us lock check, and certification
     releases each build's frame once its slice files are written. A unit
     over the cap runs once more in a new worker, then stops certification.
@@ -110,9 +176,12 @@ A US national build and its certification are two steps (microcosm#1585 item
     every 0.1 seconds. Peaks: 2.87 GiB for a chunk of 8,192 targets and no
     reform; 3.68 GiB for 7,161 targets and the SALT deduction reform; 3.53
     GiB for one target and the child and dependent care reform. All are
-    under the 6 GiB cap at batches of up to 2,000 households. On macOS the
+    under the planned cap at batches of up to 2,000 households, which is never
+    below 4.0 GiB: 4.7 GiB on a 32 GiB machine and 5.3 GiB on the 128 GiB
+    build Mac. On macOS the
     pool reads the process's physical footprint; on Linux it reads resident
-    plus swapped memory, so a Linux worker's reading can differ. A candidate
+    plus swapped memory, which can be higher (see "Worker counts on Linux"
+    under "Post-export scoring"). A candidate
     build with more columns than this build has not been measured.
   - **Running time.** Scoring adds hours to certification. Each chunk runs a
     baseline simulation of every slice of both builds, and a chunk that
@@ -175,7 +244,8 @@ A US national build and its certification are two steps (microcosm#1585 item
     pattern matches anywhere in the line. The digest certification records
     for each owners file is of the bytes it decided ownership from. At
     least one failure
-    must exist, a QRF tail-concentration register mismatch is never owned, and
+    must exist, a mismatch between the QRF tail list's receipts and the
+    concentrated columns is never owned, and
     an `--exact-k` build, a build of the national release, is never evidence.
     The recorded failures are owner-checked before any scoring, so an unowned
     one is refused in seconds.
@@ -275,12 +345,13 @@ A US national build and its certification are two steps (microcosm#1585 item
   dashboard, and a failed certification marks that run failed. The build
   manifest's `staging` block is certification's, with the build's inside it
   under `build`. Certification refuses a build whose own uploads never arrived
-  before it places it, and a build made with `--skip-reform-validation` or
-  `--skip-out-of-sample-reforms` before it scores it, unless
-  `--allow-missing-staging` or `--allow-incomplete-reform-validation` says to
-  go on; the build manifest records each override. The publisher reads both
-  blocks only for a build without the record of its checks, and takes the
-  same flags for it.
+  before it places it, unless `--allow-missing-staging` says to go on; the
+  build manifest records the override. Every build since 2.1 · 4 writes a
+  complete reform validation, since no option skips it; the publisher refuses
+  an older build made with `--skip-reform-validation` or
+  `--skip-out-of-sample-reforms` unless `--allow-incomplete-reform-validation`
+  says to go on. The publisher reads both blocks only for a build without the
+  record of its checks, and takes the same flags for it.
   A build that did not stage is
   certified without staging, and `--no-staging` opts certification out where
   the build staged too, as a build may opt out; the block's reason then says
@@ -288,17 +359,16 @@ A US national build and its certification are two steps (microcosm#1585 item
   build or its staging run, whose files a reopened run would start afresh.
 - **A failed release gate.** A build whose terminal gates fail still writes
   its H5, its calibration weights, its #568 weight evidence and its record,
-  so it can be evaluated, and exits with the gate battery's message (each
-  blocked entry's id and lines, and the battery report's path) followed by
+  so it can be evaluated, and exits with the check run's message (each
+  blocked entry's id and lines, and the check results' path) followed by
   the "Release gates failed" line, once its record is written, with exit
   status 3, so a driver can tell it from
   a refusal or a crash and keep it. Certification at the certified tier
   refuses a record that carries release-gate failures and any build whose
   directory holds the #568 weight evidence, which only a failed build writes;
   the evidence tier certifies it once each failure has an owner. Until then
-  no gate judges against it: a later build refuses any file under its
-  `--out` as its `--incumbent-diagnostics`,
-  and the post-export probe refuses its directories as the reference. A
+  no gate judges against it: the post-export probe refuses its directories
+  as the reference. A
   record that does not read counts as a failed build's, both there and for
   the `--out` refusal. Its files may still start a later build, as its base,
   selection source or warm start, since that build's own gates judge the
@@ -347,7 +417,13 @@ A US national build and its certification are two steps (microcosm#1585 item
   `one_worker_peak` (tracker task 3.1 · 2). They also record the tree's
   CPU time during the stage (`tree_cpu_user_seconds`,
   `tree_cpu_system_seconds`), the number of footprint readings
-  (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). The
+  (`footprint_readings`) and the stage's elapsed time (`wall_seconds`). Each
+  stage's figures also carry `linux_threads_left_out`, always `true`, which
+  says that the Linux process list left out the threads that gVisor, which
+  runs Modal's containers, lists as children (tracker task 5.2 · 3). The list
+  has left them out since commit `ac7dd7c76`; figures recorded before then
+  count each such worker once for each of its threads, and figures without
+  the key may be such figures. The
   event that ends each stage carries these figures, and a running stage sends
   them so far every 60 seconds. The tool ends each stage itself to attach
   them, so the emitter records every stage end's `stage_span.closed_by` as
@@ -373,13 +449,16 @@ A US national build and its certification are two steps (microcosm#1585 item
   `stage_resource_use` left out.
   `microcosm.build.stage_resource_use` says how each figure is read on macOS
   and Linux.
-- **Drivers.** Route A (`tools/route_a/route_a.sh`) stops after the build with
-  `ROUTE_A_BUILT.json`; `route_a.sh --certify` on the same `RUN_ROOT` certifies
-  that build at the tier `ROUTE_A_CERTIFY_TIER` chooses (`certified` or
-  `evidence`, with `ROUTE_A_EVIDENCE_FAILURE_OWNERS`), without hashing its raw
-  inputs again, and runs the release-gate and publisher preflights. Its release
-  stage accepts a build that failed its release gates (exit 3), which only the
-  evidence tier certifies. The exact-k ladder launcher's receipt carries the
+- **Drivers.** Route A (`tools/route_a/route_a.sh`) certifies every build
+  whose build mode is not `skip` into the national release, runs the
+  release-gate preflight, verifies, stages and uploads it, with the builder's
+  own token (tracker task 3.1 · 6); a rerun on the same `RUN_ROOT` keeps the
+  accepted build and does not hash its raw inputs again. Its release stage
+  accepts a build that failed its release gates (exit 3), which it certifies
+  with `--checks report`, so the build is staged with a failed verification
+  report and not uploaded. It no longer certifies at the evidence tier:
+  `--certify`, `ROUTE_A_CERTIFY`, `ROUTE_A_CERTIFY_TIER=evidence` and
+  `ROUTE_A_EVIDENCE_FAILURE_OWNERS` are refused. The exact-k ladder launcher's receipt carries the
   command that certifies its build into the national release.
 
 ## Infant support (microcosm#1888)
@@ -432,9 +511,9 @@ build's (`populace-us-2024-3b3de63-12693b9db03d-20261127T193416Z`, 7,540
 age-0 records) is 1,476.
 
 A failure joins the release-gate failures, so only the evidence tier, with an
-owner for the line, certifies such a build. A sample build records the signal
-as information, since it fits the count with about a twentieth of the full
-file's age-0 records. The dry run lists it among the gates it cannot preview.
+owner for the line, certifies such a build. A sample build records the failure
+and goes on, since it fits the count with about a twentieth of the full file's
+age-0 records. The dry run lists it among the gates it cannot preview.
 
 ## What stands between main and that build
 
@@ -582,6 +661,23 @@ whole base. With `--release-manifest`, it also requires that release to record
 level for a build in a build folder, or in its `build` object for a build that
 keeps only its tag.
 
+**24 December 2026:** the preflight's check run takes its `--checks` mode
+(2.1 · 4). `enforce`, the default, grades every check, then stops its one
+stage when a `release_blocking` entry fails; `report` grades every check and
+stops at none. Both give the same report and exit code. `skip` grades every
+check `SKIPPED`, exits 0, and writes `<report stem>.check_results.json` with
+its part finished and no stages.
+
+**22 December 2026:** the preflight's seven checks are entries of
+`us/checks.json`, in its `release_check_preflight` part, and the preflight
+decides them through a check run that records them without stopping
+(microcosm#1585 item 11). Its exit codes, statuses and report are unchanged.
+With `--json-out`, it also writes the checks' results beside its report, as
+`<report stem>.check_results.json`. The capital-gains own-tail check is graded
+on every run, and is listed in the report on a new-lineage run only, as
+before; with a selection source its failure also fails the selection
+carryover check.
+
 **23 September 2026:** without a selection source the release runs its stages
 on every support copy the base carries, including the capital-gains own-tail
 copy (clone index 2) of each tail household. That copy keeps its source IDs and
@@ -658,15 +754,17 @@ six-role receipt and does not change until a real build re-cuts it.
 
 ## Target compilation in the worker pool
 
-The release build compiles its targets with one base pass of policyengine-us
-over the staged frame's household batches, which computes one household
-column per target, and one pass per JCT tax-expenditure reform the reform
-cache does not hold, which computes household `income_tax` with the reform's
-variable set to zero (11 reforms, so 12 passes). The build, and its export
-audit (`--audit-export-targets`), run these passes in the shared worker pool
-(`microcosm.build.worker_pool`, tracker task 2.3 · 1) when the machine has
-room; every other caller of `_materialize_target_frame_and_rows` runs them
-in its own process, as before.
+The release build compiles its targets with one policyengine-us simulation
+per household batch of the staged frame (`_batch_target_columns`). The
+simulation computes one household column per target; then, for each JCT
+tax-expenditure reform the reform cache does not hold (11 in a national
+build), a temporary branch of it with the reform's variable set to zero
+computes household `income_tax` (`_jct_branch_income_tax`, microcosm#2429).
+The build, and its export audit (`--audit-export-targets`), run the batches
+in the shared worker pool (`microcosm.build.worker_pool`, tracker task
+2.3 · 1) when the machine has room; every other caller of
+`_materialize_target_frame_and_rows` runs them in its own process, as
+before.
 
 - The build process writes each household batch once to its own file, with
   the SHA-256 of its bytes (`microcosm.build.us_runtime.household_batch_files`,
@@ -675,27 +773,25 @@ in its own process, as before.
   directory when compilation ends or raises, or when the interpreter exits.
   The next compilation in the same `--out` removes a directory that an
   attempt that was killed left there, and nothing else.
-- The units are each base batch, then each run of 8 consecutive batches of
-  one reform (`target_compilation_units` in
-  `microcosm.build.us_runtime.target_compilation_pool`). A worker reads each
+- A unit is one batch, with every reform the cache does not hold
+  (`target_compilation_units` in
+  `microcosm.build.us_runtime.target_compilation_pool`). A worker reads the
   batch from its file and runs the serial loop's own per-batch code on it.
-  It builds policyengine-us's baseline system once, and keeps the rules of
-  the last reform it built until it gets a unit of another reform. It checks
-  a reform's behavioral-response parameters where it builds the reform's
-  rules, as the serial pass does.
+  It reads policyengine-us's own current-law system, which policyengine-us
+  builds when it is imported, and builds no system: each reform's branch
+  shares the batch simulation's.
 - The build process takes each unit's values in unit order, as the serial
-  loop does: it adds a base unit's household columns to the target rows,
+  loop does: it adds the unit's household columns to the target rows,
   keeping only the base `income_tax` for every household (tracker task
-  2.4 · 4), and places a reform unit's `income_tax` at its households'
-  positions. It writes a reform's values to the reform cache when the
-  reform's last unit is placed. Reform values the
-  cache holds run no unit. A unit that fails on every attempt stops the pool
-  at once, so a reform whose last units finished but were not yet placed is
-  not written to the cache, where the serial loop would have written every
-  reform before the failing one; the next attempt compiles it again. The
-  target frame, the target rows, the registry and the
+  2.4 · 4), and places each reform's `income_tax` at the batch's households'
+  positions. Once every unit is placed it writes each reform's values to the
+  reform cache, as the serial loop does once its last batch is done, so a
+  compilation stopped before then writes no reform to the cache, and the
+  next attempt compiles every one again. Reform values the cache holds make
+  no branch. The target frame, the target rows, the registry and the
   compilation record are byte-identical to the serial loop's, apart from the
-  record's `target_compilation_workers` block.
+  record's `target_compilation_workers` block, whose `units` is
+  `{"batches": n}`.
 - An exception in a unit is returned to the build process with the unit's
   result. The build process raises the first one in unit order with the
   serial loop's exception class and message, chained to the worker's
@@ -711,8 +807,7 @@ in its own process, as before.
   (`plan_target_compilation_workers`, Anthony's decisions of 5 December
   2026). Since task 2.6 · 5 (Anthony, 9 December 2026) the pooled-stage
   planner (`microcosm.build.pool_planner`) plans the pool when compilation
-  starts, as stage `pooled_target_compilation`; with no measurement of that
-  stage in the cost model its plan is the formula's below. The same
+  starts, as stage `pooled_target_compilation`, by the formula below. The same
   variable sizes the input runs' pools (next section), each also planned by
   the planner when it starts:
   - Unset, blank or `auto`: when compilation starts, room is the memory
@@ -727,17 +822,21 @@ in its own process, as before.
     fit in that 1 GiB), at least one, with W the largest worker peak the
     cost model holds for the stage at the run's batch size plus 25% (a
     sample build reads its own fraction's entry first, then the full-size
-    one), or, until a pooled build has reported one, post-export scoring's
-    figure: 6 GiB for batches of up to 2,000 households and 8 GiB for larger
-    ones.
-    A base unit's result is targets × the batch's households × 8 bytes,
-    about 98 MB for 6,102 targets at 2,000 households, so at most 10 units
-    run or wait with a result at once at that batch size (4 at 5,000), and
-    no more workers start than that. The build process frees each unit's
-    result before it asks the pool for the next, so the results it holds
-    are only those waiting. A batch whose one result is over 1 GiB (above
-    about 22,000 households at 6,102 targets) still runs one unit at a time,
-    and that result is held beyond the 1 GiB. With no room for one worker,
+    one). For batches of up to 2,000 households that is 6.4 GiB, from the
+    5.11 GiB measured on 16 December 2026; for larger ones, which no build has
+    measured, it is post-export scoring's interim figure, 8 GiB. At 2,000 a
+    32 GiB machine runs 1 worker: compilation starts with about 11.9 GiB
+    taken by the build process and the columns and rows above, which leaves
+    12.1 GiB of the 24 GiB budget.
+    A unit's result is (targets + requested JCT reforms) × the batch's
+    households × 8 bytes, about 98 MB for 6,102 targets and 11 reforms at
+    2,000 households, so at most 10 units run or wait with a result at once
+    at that batch size (4 at 5,000), and no more workers start than that.
+    The build process frees each unit's result before it asks the pool for
+    the next, so the results it holds are only those waiting. A batch whose
+    one result is over 1 GiB (above about 22,000 households at 6,102 targets
+    and 11 reforms) still runs one unit at a time, and that result is held
+    beyond the 1 GiB. With no room for one worker,
     or a footprint that cannot be read, compilation runs in the build
     process, as before, and the build prints why.
   - A positive whole number: up to that many workers, whatever the planner
@@ -819,16 +918,17 @@ them) run the batches in their own process, as before.
   pooled-stage planner plans each run's pool when the run starts, as a
   stage named after the run (`december_ssi_amounts`, `aca_source_inputs`,
   `medicaid_eligibility`, `snap_eligibility`,
-  `other_health_insurance_premiums`; a rerun after calibration as its run);
-  with no measurement of the run in the cost model its plan is the
-  formula's below:
+  `other_health_insurance_premiums`; a rerun after calibration as its run),
+  by the formula below:
   - Unset, blank or `auto`: when the run starts, room is the memory budget
     less the build process's memory footprint and 1 GiB for the run's
     results. Workers are min(cores − 1, ⌊room ÷ W⌋, the run's batches), at
     least one, with W the largest worker peak the cost model holds for the
-    run at its batch size plus 25%, or, until a pooled build has reported
-    one, post-export scoring's figure: 6 GiB for batches of up to 2,000
-    households and 8 GiB for larger ones. With one batch, no room for one
+    run at its batch size plus 25%. For batches of up to 2,000 households
+    that is 1.6 GiB (December SSI) to 2.9 GiB (the other-health-insurance
+    premiums), from the 16 December 2026 release; for larger ones, which no
+    build has measured, it is post-export scoring's interim figure, 8 GiB.
+    With one batch, no room for one
     worker, or a footprint that cannot be read, the run stays in the build
     process and the build prints why.
   - A positive whole number: up to that many workers, at most one per
@@ -913,8 +1013,8 @@ stops certification.
     validation's plan, the largest one held before (about 1.4 times). Each of
     its batch engines also computes every stage's keys (97 on the fixture,
     against at most 75 before), so it caches more intermediate values.
-  - The shared pass runs when the first stage starts: the smoke, unless
-    `--skip-reform-coverage-smoke` is set. The build telemetry's time for that
+  - The shared pass runs when the first stage starts: the smoke. The build
+    telemetry's time for that
     stage now includes every stage's baseline work, and the later stages'
     times include none.
   - A shared pass that fails costs the time it ran in addition to every
@@ -948,16 +1048,24 @@ stops certification.
   (`--maximum-microsim-batch-size`, read from its scoring plan): batches of
   up to 2,000 households, which Route A's builds use, or larger batches, a
   whole-file batch or a size not recorded. The planner plans a measured
-  figure 25% above it (Anthony, 7 December). A figure no run has measured
-  is the stage's interim figure, tracker decision 1.4 · 6's with the memory
-  figures Anthony set on 30 November and 1 December: P is 6 GiB, and W is
-  6 GiB for batches of up to 2,000 households and 8 GiB for larger ones.
-  No certification has reported pooled scoring yet, so every plan uses the
-  interim figures for now.
+  figure 25% above it (Anthony, 7 December). For batches of up to 2,000
+  households, P is 5.4 GiB and W is 4.0 GiB, from the 4.30 GiB and 3.21 GiB
+  that the certification of 16 December 2026 of a dense build, of 345,942
+  households, measured. A sparse build's certification reads the same
+  entry, since the model keeps its entries apart by batch size, not by
+  household count, and is planned with them. No full-size
+  certification has run larger batches, so those keep the stage's interim
+  figures, tracker decision 1.4 · 6's with the memory figures Anthony set on
+  30 November and 1 December: P is 6 GiB and W is 8 GiB.
   - `MICROCOSM_POST_EXPORT_WORKERS` unset, blank or `auto`: at most
-    min(cores − 1, ⌊(budget − P) ÷ W⌋) workers, at least one. With the
-    interim figures, at 2,000 that is 3 workers on a 32 GiB machine and 15
-    on the 128 GiB build Mac; at the release tool's default 5,000, 2 and 11.
+    min(cores − 1, ⌊(budget − P) ÷ W⌋) workers, held to the room beside the
+    comparison's two processes (microcosm#2355):
+    ⌊(budget − 10.5 GiB) ÷ W′⌋, where 10.5 GiB is the two processes'
+    planned peak and W′ is a comparison worker's 5.3 GiB, or W where W is
+    larger; at least one. "Workers for the comparison" below gives the
+    figures. At 2,000 that is 2 workers on a 32 GiB machine and 16 on the
+    18-core, 128 GiB build Mac; at the release tool's default 5,000, with
+    the interim figures, 1 and 10.
     Cores are the CPUs the process may run on, limited by a cgroup CPU
     quota and by `--max-cores` (`MICROCOSM_MAX_CORES`); the budget is
     `--memory-budget` (`MICROCOSM_MEMORY_BUDGET`), 0.75 of memory by
@@ -965,9 +1073,15 @@ stops certification.
     cgroup memory limit, or a Modal stage container's request
     (`microcosm.build.host_resources`, tracker task 1.8 · 1). When P and one
     worker do not fit within the budget, certification refuses before it
-    places the build or loads the H5. With the interim figures and the
-    default budget, that is a machine under 16 GiB (batches of up to 2,000
-    households) or about 18.7 GiB (larger batches).
+    places the build or loads the H5. With the default budget, that is a
+    machine under about 12.5 GiB (batches of up to 2,000 households) or
+    18.7 GiB (larger batches). The smallest machine for certification is
+    still 16 GiB. The comparison runs two large processes: the certifying
+    process, and the scoring tool's own, which loads each build. On
+    16 December the two held 9.2 GiB at the last reading before the
+    comparison's workers started. A 12.5 GiB machine's budget is 9.4 GiB, so
+    there the first worker would take certification past it, and Route A
+    would stop certification hours in.
   - A positive whole number: that many workers (`1` is one worker, a process
     of its own), whatever the planner gives, even when they do not fit
     within the budget; `serial`: every pass in the certifying process, as
@@ -975,8 +1089,11 @@ stops certification.
     whatever the setting, does a cost model entry for post-export scoring
     that is not a pooled stage's or that records a peak of 0 bytes.
   - Each worker is replaced after 2 units and capped at
-    max(W, (budget − P) ÷ workers) of memory footprint; a
-    worker over its cap is killed and its unit runs again in a fresh worker.
+    max(W′, (budget − the larger of P and 10.5 GiB) ÷ workers) of memory
+    footprint, where W′ is the larger of W and 5.3 GiB, for the planner's
+    count and for a count set by hand, since the comparison runs on the same
+    caps; a worker over its cap is killed and its unit runs again in a fresh
+    worker.
     No more workers start than a pool run has units.
   - New units and worker starts wait while the machine's free memory is
     too low (tracker task 2.6 · 3, Anthony's decisions of 7 and 8
@@ -999,10 +1116,12 @@ stops certification.
     holds, the seconds held, the lowest free-memory reading and the units
     sent while held.
   - Certification prints the plan: the workers, the batch size, P and W and
-    where each came from, the planned peak beside the budget, and each
-    worker's cap. Both manifests
+    where each came from, the planned peak beside the budget, the
+    comparison's two figures and its planned peak with the same number of
+    workers beside the budget, and each worker's cap. Both manifests
     hold the same in certification's resource plan
-    (`resource_plan.certification.post_export_workers`, with the machine,
+    (`resource_plan.certification.post_export_workers`, whose `comparison`
+    block holds the comparison's two figures, with the machine,
     the budget and the core limit beside it, tracker task 1.8 · 4), and the
     `execution` record holds what the pool did. `tools/probe_us_post_export.py`
     reads the same setting the same way, with W for its `--batch-size`, and
@@ -1123,12 +1242,87 @@ stops certification.
     if it did, and the report of every pool the scorer ran
     (worker starts, failed attempts, peak worker memory). That record is run
     metadata, outside every output comparison (decision 1.1 · 1).
-  - Where the interim figures come from: 1.4 · 6 set 5 GiB per worker and 3 GiB
-    for the certifying process from reform passes over 2,000-household
-    batches (about 3.5-4.7 GiB over two). In the export probe at the release
-    tool's default of 5,000 households per batch (28 November, a 12%
-    subsample of a published file), one reform pass, the smoke's
-    `state_income_tax@2024` reform, reached 5.93 GiB in a worker, and the
+  - Workers for the comparison: once a build's household files are written,
+    the comparison runs the post-export workers beside two large processes,
+    the certifying process and the scoring tool's. The two held about 8.4 GiB
+    together in the certification of 16 December 2026 of a dense build, of
+    345,942 households. A comparison worker needs up to 3.7 GiB on a Mac
+    (3.68 GiB is the largest measured, scoring two 2,000-household slices of
+    the national release's current build, which a sparse build's comparison
+    scores as well) and 4.4 GiB on Linux (see the next point). A sparse
+    build's two processes have not been measured. The planner plans the two
+    processes at 10.5 GiB and a comparison worker at 5.3 GiB, each 25% above
+    its measured figure, with the 0.7 GiB for Linux added as it is
+    (`POST_EXPORT_SCORING` in `microcosm.build.pool_planner`,
+    microcosm#2355), and plans no more workers than fit beside the two
+    processes. The count that fits is ⌊(budget − 8.4 GiB) ÷ w⌋, at least
+    one, where w is 3.7 GiB on a Mac and 4.4 GiB on Linux. With batches of
+    2,000 households and the default budget:
+
+    | Machine | Planned | Fits on a Mac | Fits on Linux |
+    |---|---|---|---|
+    | 16 GiB | 1 | 1 | 1, which can be 0.8 GiB over |
+    | 18 GiB | 1 | 1 | 1 |
+    | 24 GiB | 1 | 2 | 2 |
+    | 32 GiB | 2 | 4 | 3 |
+    | 64 GiB, 16 cores | 7 | 10 | 9 |
+    | 128 GiB, 18 cores | 16 | 17 | 17 |
+    | 128 GiB, 32 cores | 16 | 22 | 19 |
+
+    A build made before the planner counted the comparison's two processes
+    (microcosm#2355) is certified at its own commit, whose planner counts
+    only the certifying process beside the workers: set
+    `MICROCOSM_POST_EXPORT_WORKERS` as that commit's copy of this rule says.
+
+    The count is cautious: it puts every worker at its largest at the same
+    time. In the December comparison, 8 workers and the two processes held at
+    most 27.6 GiB, where this sum gives 37.8 GiB. But the 8.4 GiB is a Mac's
+    reading, with nothing added for Linux. A 16 GiB machine has little to
+    spare: one worker at its largest takes the comparison to about the whole
+    12 GiB budget on a Mac, and to 12.8 GiB on Linux. So can loading the
+    second build, when the scoring tool reaches 6.2 GiB beside a certifying
+    process of up to 5.7 GiB. If a 16 GiB machine runs nothing else, a larger
+    `MICROCOSM_MEMORY_BUDGET`, such as 13GiB, leaves room.
+  - Worker counts on Linux: the measured figures come from a Mac. On Linux
+    a worker's memory is read differently (resident plus swapped memory),
+    and may be about 0.7 GiB higher (an estimate). A unit whose worker goes
+    over its cap twice stops certification or the build. So on Linux a worker
+    needs a cap of its measured figure plus 0.7 GiB. Check a count set by hand
+    as well, if it was chosen for a build commit without the December 2026
+    figures: there each worker's cap was at least 6 GiB at batches of 2,000
+    households, and it now follows the measured figures, such as 5.36 GiB for
+    7 certification workers on 64 GiB.
+    - Certification needs about 4.4 GiB per worker, because its largest
+      measured worker is the comparison's, 3.68 GiB (a reform pass reached
+      3.21 GiB in December). The planner caps each certification worker at no
+      less than 5.3 GiB, the comparison worker's planned figure.
+    - Target compilation's cap is never below 6.4 GiB, above the 5.8 GiB it
+      needs.
+    - An input run can get too little on a machine with many cores for its
+      memory: SNAP eligibility's 8 workers at about 2.0 GiB on 32 GiB with
+      16 cores, where each needs about 2.3 GiB. With the default budget this
+      starts at about 7 usable cores on 32 GiB, 12 on 48 GiB, 18 on 64 GiB,
+      28 on 96 GiB and 30 on 128 GiB. From there, set
+      `MICROCOSM_BUILD_ENGINE_WORKERS`. It sets target compilation's workers
+      too, and a count set by hand is not held to the budget: 5 workers would
+      suit SNAP eligibility on 32 GiB, and would plan target compilation at
+      43.8 GiB against a 24 GiB budget. So set the count that target
+      compilation gets by itself, at most 10 and about
+      ⌊(budget − 11.9 GiB) ÷ 6.4 GiB⌋: 1 on 32 GiB and 5 on 64 GiB. The input
+      runs then take longer. The measured figures are in
+      [`docs/stage-cost-model.md`](stage-cost-model.md).
+    - A base or release build on 24 GiB needs a larger budget than the default
+      18 GiB, whatever its worker counts: steps without a pool reached about
+      19 GiB in December. On a machine that runs nothing else, set
+      `MICROCOSM_MEMORY_BUDGET=20GiB`; the count above is then 1.
+  - Where post-export scoring's interim figures come from (of these, only
+    those for batches of more than 2,000 households are still used): 1.4 · 6
+    set 5 GiB per worker and 3 GiB for the certifying process from reform
+    passes over 2,000-household batches in November (about 3.5-4.7 GiB over
+    two; the December certification's largest was 3.21 GiB). In the export
+    probe at the release tool's default of 5,000 households per batch (28
+    November, a 12% subsample of a published file), one reform pass, the
+    smoke's `state_income_tax@2024` reform, reached 5.93 GiB in a worker, and the
     certifying process's footprint was 4.05 GiB when the workers started;
     Anthony raised the figures to 8 GiB and 6 GiB. That probe measured 24 of
     the 108 reform units; reform validation's did not run, because its
@@ -1138,26 +1332,40 @@ stops certification.
     batches of up to 2,000 households, about 1.3 GiB above 1.4 · 6's
     largest reading at that size. The reform pass that reached 5.93 GiB at
     5,000 has not been measured alone at 2,000.
-  - The certifying process's interim 6 GiB applies while workers run, after
+  - The certifying process's interim 6 GiB, for larger batches, applies
+    while workers run, after
     its baseline engines are released; its peak during the baseline passes
     is the serial scorer's, with no worker running. Freed memory is not
     always returned to the system. The execution record reports the
     process's footprint when the workers start, so a run shows how it
-    compares with the 6 GiB. Once a certification reports pooled scoring and
-    the cost model is refreshed, P is that process's largest peak over the
+    compares with the planned figure. A measured P, as for batches of up to
+    2,000 households, is that process's largest peak over the
     post-export stages, its baseline passes included, plus 25%. That can be
     above its footprint while the workers run, so the planner may plan fewer
     workers than fit, never more; Anthony kept that figure on 8 December
     2026, and the printed plan and a refusal say what it covers. Reporting
     the process's peak while the workers run is microcosm#1968.
-- Each batch engine keeps policyengine-us's projection of the release year to
-  its last CPI-U year (2035), because the plans request keys in later years
-  (reform validation reaches past 2025). The build's own simulations hold
-  `PERIOD` alone instead: the six in-build sites (target frame, JCT reforms,
-  ACA source inputs, Medicaid, SNAP and December SSI) ask
-  `_dataset_from_frame(..., period_only=True)`. By default it keeps the
-  projection, so a new caller that reads a later year gets the engine's own
-  projected inputs.
+- Each batch engine's dataset holds the release year through the last year
+  its pass's keys read (`_score_post_export_batches` passes it as
+  `through_year`), at most 2027 in today's plans. Reform validation and the
+  reform-coverage check read up to 2027. The holdouts and demographics read
+  2024 alone, but the merged baseline pass scores their keys with the other
+  consumers', so its datasets run through 2027; their own baseline passes
+  (after the merged pass fails, or for a consumer opened again) hold 2024
+  alone.
+  policyengine-us builds each later year from the year before, so while a
+  pass's last year is no later than policyengine-us's last CPI-U year (2036
+  in policyengine-us 2.180.7), each year kept holds the same inputs as that
+  year of the projection to the last CPI-U year. The scored values are the
+  same as long as no formula a pass computes reads a year after its last key
+  year: `test_forward_reads_match_the_reviewed_engine_sources` lists the
+  policyengine-us formulas that read a later period, and the engine test
+  compares the scored bytes with the projection's. The
+  build's own simulations hold `PERIOD` alone: the five in-build sites
+  (target frame, whose batch simulations' branches score the JCT reforms, ACA
+  source inputs, Medicaid, SNAP and December SSI) ask
+  `_dataset_from_frame(..., through_year=PERIOD)`. `through_year` has no
+  default, so every caller names the last year it reads.
 - Each reform builds one tax-benefit system and scores its measures batch by
   batch: one pass per measure, or one pass for the measures a stage asks for
   together (`prefetch`). Reform validation asks the pre-OBBBA state (every
@@ -1188,16 +1396,35 @@ known violations at run time:
   those responses score 0. A whole-file engine also scores 0 at the engine's
   zero default elasticities.
 
-Target compilation's JCT tax-expenditure reform batches
-(`_reform_household_income_tax`) also give each batch engine the reform's
-system alone, built once per reform; unlike the scorer's, they pass no `spm=`
-selection. They refuse the same two things: a reform system that moves the
-behavioral-response parameters, before its first batch engine, and a batch
-engine that computed a baseline-branch reader, at every batch count.
+Target compilation's JCT tax-expenditure reforms (`_jct_branch_income_tax`,
+microcosm#2429) build no reform system: each is a temporary branch of the
+batch's current-law simulation, made after the batch's base target columns,
+with `set_input` of zeros for the reform's variable. The branch keeps the
+values the simulation stored before it first stored that variable, or first
+read its default, and calculates the others again, so it scores what a new
+simulation given a reform that replaces the variable's formula with zero
+scores; the function's
+docstring gives the reasons, read from policyengine-core 3.43.0 and
+policyengine-us 2.180.7. The branch shares current law's
+behavioral-response parameters, and has no `baseline`. It refuses, at every
+batch count, a baseline-branch reader it calculated itself; one the batch
+simulation calculated before the branch, and the branch kept, is current
+law's, as a `baseline` gives it. In the engine tests the branch keeps none:
+calculating the Medicaid relative cost index stores `salt_deduction` first,
+so a branch for the SALT reform drops the index the batch simulation held,
+and is refused when it calculates the index again. The batch refuses to branch for a reform
+whose variable the simulation has not calculated, because policyengine-us
+2.180.7's IRA formulas count a value set on a branch as supplied: they agree
+with the reform only when the simulation calculated
+`traditional_ira_contributions` first. The base columns calculate household
+`income_tax`, which calculates every reform's variable, so a build never
+meets that refusal; the engine tests compare each shipped reform with a
+simulation given the zero-formula reform, byte for byte, on a fixture with a
+dependent's IRA deduction.
 
 Tests pin the watched lists against the installed engine's formula sources,
 exercise each guard on a real engine, and compare the shipped baseline plans
-(20 smoke keys, 75 validation keys and 1 demographics key), served from the
+(22 smoke keys, 75 validation keys and 1 demographics key), served from the
 shared pass, against whole-file values on a small written H5 in three
 batches. On the same H5 another test checks that the shared baseline pass and
 the shared pre-OBBBA pass give the same bytes (values, weights and dtypes) as
@@ -1427,16 +1654,20 @@ It differs from a full build in these ways:
   full build's default and a third of the sampled households, so every
   batched step runs in at least three batches. An explicit value above that
   third, or `0`, is refused.
-- Checks. 35 checks are recorded as information instead of failing the
-  build: the 25 whose verdict can change with about twenty times fewer
-  households, and the 10 whose dependence on the household count the code
-  does not settle (the full-file value that decides them is not recorded).
-  `US_SAMPLE_INFORMATIONAL_CHECKS` in the release tool lists them, each with
-  its reason. Every other check fails a sample build as it fails a full one.
-  Each recorded check's verdict and failure lines go to the build record,
-  not to `terminal_gate_failures`, and a check before the solve does not stop
-  the build. The battery still evaluates every entry, and its report's
-  `waivers` names `--sample-receipt` beside each entry the receipt waives.
+- Checks. A measured failure of an entry of `us/checks.json` that declares
+  `size_dependent` is recorded and does not fail the build. 33 entries of the
+  `national` part do, each with its reason: 23 whose verdict can change with
+  about twenty times fewer households, and 10 of class `unclear`, whose
+  dependence on the household count the code does not settle (the full-file
+  value that decides them is not recorded). Every other entry fails a sample
+  build as it fails a full one, and so does a declared entry whose gate
+  crashes instead of measuring. The build evaluates every entry, and its
+  check results carry the sampled fraction (`run.reduced_build`) and, on each
+  failure the build went on past, the entry's class and reason (`reduced_build_record`);
+  none joins `terminal_gate_failures`. Two messages the tool writes itself
+  follow an entry's declaration: the line that leaves Medicaid unevaluated
+  after a failed final SSI take-up check (`us_national_ssi_take_up_final`),
+  and the QRF tail list's lines (`us_national_qrf_tail_concentration`).
 - Build ID. The default ID is `populace-us-2024-sample-<digest>-<commit>-<time>`,
   and a `--release-id` must contain `-sample-`. No build without the flag may
   use an ID containing `-sample-`. Telemetry run IDs begin
@@ -1444,47 +1675,48 @@ It differs from a full build in these ways:
 - Dry run. `--dry-run-gates-report`, which
   `tools/dry_run_us_release_gates.py` adds to the release's own arguments,
   runs on a sample build. It grades every check as for a full build, but
-  marks each group of recorded checks `SKIPPED`, keeping its failure and
-  at-risk text and its graded status (`details.sample_build`), so its exit
-  code reflects only the checks that fail a sample build. Six groups
+  marks each group whose entries all declare `size_dependent` as `SKIPPED`,
+  keeping its failure and at-risk text, and its graded status and each
+  entry's reason in `details.sample_build`, so its exit code reflects only
+  the checks that fail a sample build. Six groups
   (`qrf_tail_register`, `export_input_mass`, `degenerate_input_register`,
   `ecps_parity_register`, `input_coverage_register` and
-  `zero_support_preview`) hold only recorded checks. The recorded
+  `zero_support_preview`) are such groups. The
   reported-coverage vintage result leaves `pre_solve_battery` for
   `pre_solve_battery_recorded_on_sample`, and the
   export re-grade of the reported-coverage vintage leaves
   `export_signal_regrades` for `export_signal_regrades_recorded_on_sample`.
-  A check the dry run could not evaluate, or a QRF tail register it could
-  not read, still fails it, as either fails the build. The report's
-  `inputs.sample` names the sample and the checks the build recorded before
-  the dry run stopped, with their results; those include recorded checks no
-  group grades. Like a full build's dry run, it adds `-dry-run` to the
-  telemetry run ID its options give (the release ID, when there is one), so
-  that the release that follows has a telemetry run ID of its own.
+  A check the dry run could not evaluate, or a committed QRF tail list it
+  could not read, still fails it, as either fails the build. The report's
+  `inputs.sample` names the sample. The failures the build let through
+  before the dry run stopped are in its check results, in
+  `<report stem>.check_results.json`. Like a full build's dry run, it adds
+  `-dry-run` to the telemetry run ID its options give (the release ID, when
+  there is one), so that the release that follows has a telemetry run ID of
+  its own.
 - Options refused. `--sample-receipt` requires `--base-h5` and `--no-staging`
   (the staging contract records full runs only), and refuses
-  `--pool-manifest`, `--exact-k`, `--evidence-release` (no tier certifies a
-  sample build) and `--incumbent-diagnostics` (after the solve, an
-  incumbent's calibrated targets must equal the build's, and a sample build
-  keeps only the state targets its sample holds). A build
+  `--pool-manifest`, `--exact-k` and `--evidence-release` (no tier certifies
+  a sample build). A build
   without the flag refuses a `--base-h5` with the base sampler's receipt for
   it in the same directory, so a sample never runs as a full build.
 
 The build record's `sample` section names the receipt (path and SHA-256),
 the sampled and full bases' SHA-256, the fraction and seed, the sampled
 households and source households, the batch size, the state targets it kept
-and dropped (each dropped target with its source-household count), and the
-recorded checks: each one's verdict, failure lines and reason, the ones that
-failed, and the ones the build did not reach. A build without the flag writes
-no `sample` key, and its outputs are unchanged.
+and dropped (each dropped target with its source-household count). The
+Medicaid and QRF tail register failures a sample build lets through are
+entries of their own since 2.1 · 5, so the check results record them with
+every other entry's verdict. A build without the flag writes no `sample`
+key.
 
 No tier certifies a sample build: `tools/certify_build.py`
 refuses it with or without `--evidence-release`. Its files start no later
 build and are no check's reference, since a later build would otherwise
 calibrate a sample under an ID that claims none. The release refuses any
 file under its `--out` as `--base-h5`, `--selection-source-h5`,
-`--selection-source-manifest`, `--warm-start-calibration-npz`,
-`--ssi-take-up-prior-weight-basis` or `--incumbent-diagnostics`. The export
+`--selection-source-manifest`, `--warm-start-calibration-npz` or
+`--ssi-take-up-prior-weight-basis`. The export
 input-mass check's reference is the national line's current build, which no
 sample build is, and the probe (`tools/probe_us_post_export.py`) refuses a
 sample build's directories and files as the reference. A sample build that stopped before writing its record is known by

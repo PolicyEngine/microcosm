@@ -206,10 +206,16 @@ def test_the_planner_plans_the_build_process_its_columns_rows_and_waiting_result
     room = _room(plan)
     assert plan.room_bytes == room
     assert (plan.worker_peak.bytes, plan.worker_peak.source) == (6 * GIB, INTERIM)
-    # One base unit's result is one float64 per target and household:
-    # floor(1 GiB / that) = 10 units at once, at most twice the workers.
+    # One unit's result is one float64 per target and JCT reform and
+    # household of its batch: floor(1 GiB / that) = 10 units at once, at most
+    # twice the workers.
     assert (
-        pool_module.units_within_results(NATIONAL_TARGETS, NATIONAL_HOUSEHOLDS, 2_000)
+        pool_module.units_within_results(
+            NATIONAL_TARGETS,
+            NATIONAL_HOUSEHOLDS,
+            2_000,
+            jct_reforms=NATIONAL_JCT_REFORMS,
+        )
         == 10
     )
     # min(cores - 1, floor(room / W), the units whose results fit in 1 GiB)
@@ -239,7 +245,7 @@ def test_each_requested_jct_reform_adds_one_income_tax_column(pool_module) -> No
     more_targets = _plan(pool_module, targets=28_048)
     assert more_targets.parent_at_start == national.parent_at_start
     assert more_targets.max_units_ahead == pool_module.units_within_results(
-        28_048, NATIONAL_HOUSEHOLDS, 2_000
+        28_048, NATIONAL_HOUSEHOLDS, 2_000, jct_reforms=NATIONAL_JCT_REFORMS
     )
     assert more_targets.max_units_ahead < national.max_units_ahead
     with pytest.raises(ValueError, match="JCT reforms"):
@@ -289,7 +295,7 @@ def test_a_sample_build_plans_from_its_fraction_s_entry(pool_module) -> None:
 def test_results_waiting_limit_the_units_at_once_and_the_planner_s_workers(
     pool_module,
 ) -> None:
-    """At the release tool's default 5,000-household batches one base unit's
+    """At the release tool's default 5,000-household batches one unit's
     result is about 233 MiB, so 4 fit in the 1 GiB set aside for results
     waiting; the planner starts no worker that could never get a unit."""
 
@@ -297,7 +303,12 @@ def test_results_waiting_limit_the_units_at_once_and_the_planner_s_workers(
     assert plan.worker_peak.bytes == 8 * GIB
     assert plan.pool_settings().planned_worker_peak_bytes == 8 * GIB
     assert (
-        pool_module.units_within_results(NATIONAL_TARGETS, NATIONAL_HOUSEHOLDS, 5_000)
+        pool_module.units_within_results(
+            NATIONAL_TARGETS,
+            NATIONAL_HOUSEHOLDS,
+            5_000,
+            jct_reforms=NATIONAL_JCT_REFORMS,
+        )
         == 4
     )
     assert _room(plan) // (8 * GIB) == 9
@@ -415,7 +426,12 @@ def test_one_batch_of_every_household_runs_one_unit_at_a_time(
         batch=batch,
     )
     assert plan.worker_peak.bytes == 8 * GIB
-    assert pool_module.units_within_results(NATIONAL_TARGETS, 17_647, batch) == 1
+    assert (
+        pool_module.units_within_results(
+            NATIONAL_TARGETS, 17_647, batch, jct_reforms=NATIONAL_JCT_REFORMS
+        )
+        == 1
+    )
     assert plan.max_units_ahead == 1
     assert plan.workers == 1
 
@@ -524,7 +540,7 @@ def _formula_before_the_planner(
         - GIB
         - GIB
     )
-    units_within_results = max(1, GIB // max(1, targets * largest * 8))
+    units_within_results = max(1, GIB // max(1, (targets + jct_reforms) * largest * 8))
     if requested == "serial":
         return ("serial", None, None, None)
     if requested is None:
@@ -587,64 +603,69 @@ def test_with_no_measurement_the_plan_is_the_formula_s_before_it(pool_module) ->
     assert compared == 6 * 5 * 4 * 2 * 7 * 6
 
 
-def test_units_hold_one_base_batch_or_eight_reform_batches(pool_module) -> None:
-    units = pool_module.target_compilation_units(
-        177,
-        (("jct_salt", "salt_deduction"), ("jct_medical", "medical_expense_deduction")),
-        refuse_population_aggregates=True,
+def test_a_unit_s_result_holds_its_batch_s_targets_and_reforms(pool_module) -> None:
+    """A unit's result is one float64 per household of its batch for each
+    target and each JCT reform's income tax, so each reform adds a column to
+    what the results waiting may hold."""
+    assert pool_module.units_within_results(1, 1_000, 1_000, jct_reforms=0) == (
+        GIB // 8_000
     )
-    base = [unit for unit in units if unit.measure is None]
-    reform = [unit for unit in units if unit.measure is not None]
-    assert units[: len(base)] == tuple(base)
-    assert [(unit.batch_start, unit.batch_stop) for unit in base] == [
-        (batch, batch + 1) for batch in range(177)
-    ]
-    assert pool_module.REFORM_UNIT_BATCHES == 8
-    # 23 units per reform: 22 of 8 batches and one of 1.
-    salt = [unit for unit in reform if unit.measure == "jct_salt"]
-    assert len(salt) == 23
-    assert [(unit.batch_start, unit.batch_stop) for unit in salt] == [
-        (start, min(start + 8, 177)) for start in range(0, 177, 8)
-    ]
-    assert all(unit.neutralized_variable == "salt_deduction" for unit in salt)
-    assert [unit.measure for unit in reform] == ["jct_salt"] * 23 + ["jct_medical"] * 23
+    assert pool_module.units_within_results(1, 1_000, 1_000, jct_reforms=1) == (
+        GIB // 16_000
+    )
+    assert pool_module.units_within_results(GIB // 8, 1, None, jct_reforms=1) == 1
+
+
+def test_units_hold_one_batch_and_its_reforms(pool_module) -> None:
+    reforms = (
+        ("jct_salt", "salt_deduction"),
+        ("jct_medical", "medical_expense_deduction"),
+    )
+    units = pool_module.target_compilation_units(
+        177, reforms, refuse_population_aggregates=True
+    )
+    assert not hasattr(pool_module, "REFORM_UNIT_BATCHES")
+    assert [unit.batch for unit in units] == list(range(177))
+    assert all(unit.reforms == reforms for unit in units)
     assert all(unit.n_batches == 177 for unit in units)
     assert all(unit.refuse_population_aggregates for unit in units)
-    smaller = pool_module.target_compilation_units(
-        5,
-        (("jct_salt", "salt_deduction"),),
-        refuse_population_aggregates=False,
-        reform_unit_batches=2,
+    without_reforms = pool_module.target_compilation_units(
+        5, (), refuse_population_aggregates=False
     )
-    assert [(unit.measure, unit.batch_start, unit.batch_stop) for unit in smaller] == [
-        (None, 0, 1),
-        (None, 1, 2),
-        (None, 2, 3),
-        (None, 3, 4),
-        (None, 4, 5),
-        ("jct_salt", 0, 2),
-        ("jct_salt", 2, 4),
-        ("jct_salt", 4, 5),
+    assert [(unit.batch, unit.reforms) for unit in without_reforms] == [
+        (batch, ()) for batch in range(5)
     ]
+    assert not any(unit.refuse_population_aggregates for unit in without_reforms)
 
 
-def test_a_unit_names_its_pass_and_batches(pool_module) -> None:
+def test_a_unit_names_its_batch_and_reforms(pool_module) -> None:
     unit_class = pool_module.TargetCompilationUnit
-    base = unit_class(None, None, 2, 3, 177, True)
-    assert base.describe() == "target compilation base pass, batch 3 of 177"
-    reform = unit_class("jct_salt", "salt_deduction", 8, 16, 177, True)
-    assert reform.describe() == (
-        "target compilation JCT reform jct_salt (salt_deduction neutralized), "
-        "batches 9-16 of 177"
+    base = unit_class(2, 177, (), True)
+    assert base.describe() == ("target compilation, batch 3 of 177, with no JCT reform")
+    reforms = unit_class(
+        8,
+        177,
+        (
+            ("jct_salt", "salt_deduction"),
+            ("jct_medical", "medical_expense_deduction"),
+        ),
+        True,
     )
-    assert pickle.loads(pickle.dumps(reform)) == reform
-    for start, stop in ((0, 0), (3, 2), (-1, 2), (0, 178)):
-        with pytest.raises(ValueError, match="non-empty range"):
-            unit_class(None, None, start, stop, 177, True)
-    with pytest.raises(ValueError, match="both or neither"):
-        unit_class("jct_salt", None, 0, 1, 177, True)
+    assert (
+        reforms.describe() == "target compilation, batch 9 of 177, with 2 JCT reforms"
+    )
+    one = unit_class(0, 1, (("jct_salt", "salt_deduction"),), False)
+    assert one.describe() == "target compilation, batch 1 of 1, with 1 JCT reform"
+    assert pickle.loads(pickle.dumps(reforms)) == reforms
+    for batch in (-1, 177, 178):
+        with pytest.raises(ValueError, match="within the frame's 177 batches"):
+            unit_class(batch, 177, (), True)
     with pytest.raises(TypeError, match="integer"):
-        unit_class(None, None, 0, True, 177, True)
+        unit_class(True, 177, (), True)
+    with pytest.raises(TypeError, match="integer"):
+        unit_class(0, 1.0, (), True)
+    with pytest.raises(ValueError, match="measure and neutralized variable"):
+        unit_class(0, 1, (("jct_salt",),), True)
 
 
 class FixtureRefusalError(ValueError):

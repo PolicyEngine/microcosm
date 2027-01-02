@@ -30,6 +30,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.country_spec import GatesManifest
 from microcosm.build.gate_battery import (
     EvidenceContext,
@@ -57,6 +58,7 @@ from microcosm.build.transport.evidence_contract import (
     INPUT_CLOSURE_REF,
     INPUT_CLOSURE_TYPE,
     binding_relation_inputs,
+    binding_view_entities,
     checked_header,
     closure_partition,
     decode_donor_receipt,
@@ -70,10 +72,8 @@ from microcosm.build.transport.evidence_kernels import (
     TRANSPORT_DONOR_RECEIPT,
     TransportInputClosureKernel,
 )
-from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 from microcosm.build.transport.gate_kernels import GateBatteryKernel, _graph_evidence
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
-from microcosm.frame.adapters.axiom import axiom_concept_mapping
 from microcosm.frame.adapters.axiom_input_surface import (
     load_axiom_input_surface,
 )
@@ -92,6 +92,9 @@ from microcosm.graph.kernel import source_hash
 from test_support.microcosm_build.money_normalization import graph_declaration
 from test_support.microcosm_build.transport_composed import make_composed_fixture
 from test_support.paths import paths_for
+
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
 
 _BUILD = paths_for("microcosm-build")
 _FRAME = paths_for("microcosm-frame")
@@ -140,6 +143,12 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # calibrate calls for target rows stored before calibration.
         "microcosm.calibrate.stored_rows",
         "microcosm.diagnostics.catalogs",
+        # microcosm#2156: the microcosm.diagnostics package imports the check
+        # values (check_constants, which gate_battery also imports) and the
+        # check results and verification report models.
+        "microcosm.diagnostics.check_constants",
+        "microcosm.diagnostics.check_results",
+        "microcosm.diagnostics.verification_report",
         # microcosm#1490: microcosm.fit exports its categorical classifier,
         # held-out scores and keyed donors, so a binding that imports the
         # package reaches them.
@@ -147,7 +156,8 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         "microcosm.fit.donors",
         "microcosm.fit.held_out",
         # The pool imports the bedroom draw, which reads the donor vintage
-        # from the ACS PUMS loader.
+        # from the ACS PUMS loader. The immigration transfer also reads
+        # ACS_2024_1YR_VINTAGE from that loader (microcosm#767).
         "microcosm.build.us_runtime.acs_bedrooms",
         "microcosm.build.us_runtime.acs_pums",
         # microcosm#880: us_runtime.asec_pool carries the Census household
@@ -177,9 +187,6 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#1585: the US keyed draws call
         # stochastic_assignment.stable_identity_uniforms.
         "microcosm.build.stochastic_assignment",
-        # microcosm#1585 item 11: us_runtime.multispine_pool's shadow sites
-        # import us_runtime.gate_shadow.
-        "microcosm.build.us_runtime.gate_shadow",
         # microcosm#1676: the policyengine-us 2.145.3 frame adapter keeps the
         # static consumer index's helper reviews in their own module, which
         # microcosm.frame.adapters.policyengine_us imports.
@@ -235,9 +242,17 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # and their walker from us_engine_variables, where they moved when
         # Microcosm stopped making US compatibility recertifications.
         "microcosm.data.us_engine_variables",
+        # microcosm#2366: annual_projections, source_enrichment,
+        # stored_inputs and microcosm.frame.adapters.policyengine_us read
+        # Microcosm's list of the four Social Security name pairs.
+        "microcosm.data.us_stored_names",
         # microcosm#1683: microcosm.frame.bundle imports the shared-column
         # check, so a binding that reaches the frame bundle reaches it.
         "microcosm.frame.shared_columns",
+        # microcosm#2198: microcosm.frame.bundle and weights import the
+        # read-only views that a frame returns, which import table_copies.
+        "microcosm.frame.read_only",
+        "microcosm.frame.table_copies",
         # microcosm#2139: us_runtime.acs_inputs selects rows of a pooled
         # table's named columns with this module's selected_rows.
         "microcosm.frame.table_rows",
@@ -305,6 +320,10 @@ BINDING_MODULES_ADDED_AFTER_BASE = frozenset(
         # microcosm#2158: us_runtime.worker_identity reads the QRF thread
         # counts from the shared module the resource plan reads them from.
         "microcosm.build.qrf_thread_controls",
+        # microcosm#2454: microcosm.build.frame_checkpoint encodes and
+        # decodes text columns with microcosm.graph.text_buffers, which the
+        # graph's content store also uses.
+        "microcosm.graph.text_buffers",
     ]
 )
 BATTERY = "toy.gates.terminal"
@@ -503,12 +522,12 @@ def _entry(parameters=None):
             "country": "xx",
             "version": 1,
             "policy": "Synthetic evidence gates.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_release_input_coverage",
-                    "gate": GATE,
-                    "phase": "terminal",
+                    "check": GATE,
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "evidence_absent_blocks": True,
                     "parameters": {"allow_engine_optional": False}
@@ -521,10 +540,10 @@ def _entry(parameters=None):
     )
 
 
-def _evaluate(artifacts, frame, *, registry=TRANSPORT_GATE_REGISTRY, parameters=None):
+def _evaluate(artifacts, frame, *, registry=SHARED_BINDINGS, parameters=None):
     report = evaluate_phase(
         _entry(parameters),
-        "terminal",
+        "build.end",
         EvidenceContext(frame=frame, artifacts=artifacts),
         registry=registry,
     )
@@ -618,6 +637,9 @@ class TestImplementationHashes:
                 "microcosm.calibrate.hierarchy",
                 "microcosm.frame.schema",
                 "microcosm.frame.weights",
+                # microcosm#2198: Weights hands out read-only values.
+                "microcosm.frame.read_only",
+                "microcosm.frame.shared_columns",
                 "microcosm.graph.canonical",
                 "microcosm.build.transport.evidence_contract",
             ),
@@ -629,6 +651,7 @@ class TestImplementationHashes:
             "transport.support_bounds@1": (
                 "microcosm.build.transport.evidence_kernels",
                 "microcosm.build.transport.money_kernels",
+                "microcosm.build.transport.fact_filters",
                 "microcosm.build.money_normalization",
                 "microcosm.build.reference_factors",
                 "microcosm.build.ledger_artifact",
@@ -727,11 +750,15 @@ class TestImplementationHashes:
         # imported, and with it microcosm.build.staging_storage, which
         # nothing else in the base imports, so the base held 196;
         # microcosm#1068 adds us_runtime.pension_source, which us_runtime
-        # imports, so the base now holds 197.
+        # imports, so the base now holds 197. The functions that release a
+        # finished engine simulation then moved from
+        # us_runtime.engine_lifecycle to microcosm.frame.adapters.engine_release:
+        # the bindings reach the second instead of the first, so the base
+        # still holds 197.
         # Modules the bindings later reach without the leaf are listed in
         # BINDING_MODULES_ADDED_AFTER_BASE.
         modules = set()
-        for name, binding in TRANSPORT_GATE_REGISTRY.items():
+        for name, binding in SHARED_BINDINGS.items():
             _, digests = binding_identity.describe(binding, path=name)
             modules |= set(digests)
         assert len(modules) == (
@@ -979,7 +1006,10 @@ def _nz():
     )
     bindings = json.loads((NZ / "axiom_rules_bindings.json").read_text())
     surface = load_axiom_input_surface(NZ_SURFACE)
-    return closure, bindings, surface, axiom_concept_mapping("nz")
+    mapping = ConceptMapping.from_dict(
+        json.loads((NZ / "concept_mapping.json").read_text())
+    )
+    return closure, bindings, surface, mapping
 
 
 def _nz_partition(closure=None, bindings=None, surface=None, mapping=None, **kwargs):
@@ -1020,20 +1050,32 @@ class TestClosurePartition:
                 "knob_targeted": 2,
                 "defaulted": 20,
             },
-            "family_tax_credits": {**zero, "encoded": 2, "unreached": 15},
+            "family_tax_credits": {**zero, "encoded": 9, "defaulted": 8},
+            "family_tax_credits_best_start": {**zero, "encoded": 13, "defaulted": 8},
+            "individual_credits": {
+                **zero,
+                "encoded": 5,
+                "defaulted": 6,
+                "unreached": 36,
+            },
+            "winter_energy_payment": {**zero, "encoded": 7, "defaulted": 12},
+            "acc_earners_levy": {**zero, "encoded": 1, "unreached": 5},
             "income_tax_schedule_1": {**zero, "encoded": 1},
         }
-        assert sum(len(row["roots"]) for row in rows.values()) == 158
+        assert sum(len(row["roots"]) for row in rows.values()) == 251
+        assert all(not row["unexpected"] for row in rows.values())
         assert rows["family_tax_credits"]["unmapped_entity"] == [
             "Child.best_start_abatement_days",
             "Child.best_start_child_care_fraction",
             "Child.best_start_entitlement_days",
             "Child.best_start_family_scheme_income_for_relationship_period",
         ]
-        assert rows["family_tax_credits"]["encoded"]["graph_node"] == [
-            "Family.family_tax_credit_eldest_dependent_child_care_units",
-            "Family.family_tax_credit_subsequent_dependent_child_care_units",
-        ]
+        family = rows["family_tax_credits"]
+        child = rows["family_tax_credits_best_start"]
+        assert child["unmapped_entity"] == []
+        assert child["encoded"]["graph_node"] == sorted(
+            family["unmapped_entity"] + family["encoded"]["graph_node"]
+        )
 
     def test_the_check_equals_input_closure_check_on_the_reduced_surface(self) -> None:
         # Differential: the producer's check is InputClosure.check on the
@@ -1043,7 +1085,9 @@ class TestClosurePartition:
             surface,
             mapping,
             unreached_refs(bindings["bindings"]),
-            bindings["entity_names"].values(),
+            set(bindings["entity_names"].values()).union(
+                *(binding_view_entities(row) for row in bindings["bindings"])
+            ),
         )
         assert closure.check(reduced_mapping, reduced_surface) == ()
         assert _nz_partition()["check"] == []
@@ -1107,14 +1151,14 @@ class TestClosurePartition:
         [
             (lambda d: d.update(sha256="0" * 64), "re-verify the unreached roots"),
             (
-                lambda d: d.update(outputs=["in_work_tax_credit_before_abatement"]),
+                lambda d: d.update(
+                    outputs=["independent_earner_tax_credit_before_status"]
+                ),
                 "differ from the binding's variables",
             ),
             (lambda d: d["names"].append("not_a_live_root"), "not a live root"),
             (
-                lambda d: d["names"].append(
-                    "family_tax_credit_eldest_dependent_child_care_units"
-                ),
+                lambda d: d["names"].append("independent_earner_tax_credit_net_income"),
                 "the closure also closes",
             ),
         ],
@@ -1122,14 +1166,14 @@ class TestClosurePartition:
     def test_a_wrong_unreached_declaration_is_refused(self, edit, match) -> None:
         _, bindings, *_ = _nz()
         bindings = copy.deepcopy(bindings)
-        row = next(r for r in bindings["bindings"] if r["id"] == "family_tax_credits")
+        row = next(r for r in bindings["bindings"] if r["id"] == "individual_credits")
         edit(row["unreached_roots"])
         with pytest.raises(ValueError, match=match):
             _nz_partition(bindings=bindings)
 
     def test_a_module_with_imports_refuses_its_unreached_declaration(self) -> None:
         with pytest.raises(ValueError, match="declares imports"):
-            _nz_partition(module_imports={"family_tax_credits": True})
+            _nz_partition(module_imports={"individual_credits": True})
         assert evidence_contract.module_declares_imports(
             b"format: x\nimports:\n  - a\n"
         )
@@ -1281,6 +1325,9 @@ class TestClosurePartition:
         expected_relation: dict[str, set[str]] = {}
         expected_gap: dict[str, set[str]] = {}
         for row in rows:
+            # These synthetic programs exercise relation inputs. The
+            # registry forbids using relations and views on one binding.
+            row.pop("views", None)
             module = surface.modules[row["rulespec_path"]]
             programs: dict[str, set[str]] = {}
             for entity, names in module.inputs.items():
@@ -2077,14 +2124,14 @@ class TestGraphEvidence:
         "alias", (GRAPH_EVIDENCE, DONOR_ARTIFACT_RECEIPT, AXIOM_INPUT_CLOSURE)
     )
     def test_an_artifact_alias_is_never_a_gates_json_parameter(self, alias) -> None:
-        binding = TRANSPORT_GATE_REGISTRY[GATE]
+        binding = SHARED_BINDINGS[GATE]
         assert alias not in binding.parameter_keys
         from microcosm.build.gate_battery import validate_gate_parameters
 
         with pytest.raises(ValueError, match="does not route"):
             validate_gate_parameters(
                 _entry({"allow_engine_optional": False, alias: {}}),
-                TRANSPORT_GATE_REGISTRY,
+                SHARED_BINDINGS,
             )
 
     def test_the_battery_lists_the_leaf_in_its_hash(self) -> None:
@@ -2152,59 +2199,52 @@ class TestCompositionChecks:
                     _Graph([_create(kernel), _receipt_declaration(**updates)])
                 )
 
-    def test_a_bridge_component_requesting_an_unverified_output_is_refused(
-        self,
+    @staticmethod
+    def _individual_credits_component(spec, *, nested=False):
+        params = next(
+            node["params"]
+            for node in spec["resources"]["transport_graph"]["nodes"]
+            if node["id"] == "nz.tax.after_ietc"
+        )
+        assert params["engine_ref"]["binding"] == "individual_credits"
+        if nested:
+            # The live IETC call reuses Schedule 1 from the frame. Also check
+            # the guard on a request embedded in a second component.
+            params["components"] = [copy.deepcopy(params)]
+            return params["components"][0]
+        return params
+
+    @pytest.mark.parametrize("nested", [False, True])
+    def test_a_component_requesting_an_unverified_output_is_refused(
+        self, nested
     ) -> None:
         spec = compose.load_transport_spec("nz")
         compose._check_unreached_requests(spec)
-        # A bridge component, nested in a scenario's components, asks the
-        # family tax credits binding for an output its review never verified.
         mutant = copy.deepcopy(spec)
-        scenario = next(
-            item
-            for item in mutant["resources"]["scenarios"]["scenarios"]
-            for node in item.get("nodes", ())
-            if "components" in node.get("params", {})
-        )
-        component = next(
-            component
-            for node in scenario["nodes"]
-            for component in node.get("params", {}).get("components", ())
-            if component["engine_ref"]["binding"] == "family_tax_credits"
-        )
-        component["variables"] = ["in_work_tax_credit_before_abatement"]
-        with pytest.raises(ValueError, match="in_work_tax_credit_before_abatement"):
+        component = self._individual_credits_component(mutant, nested=nested)
+        component["variables"] = ["payroll_donation_credit"]
+        with pytest.raises(ValueError, match="payroll_donation_credit"):
             compose._check_unreached_requests(mutant)
 
     def test_a_literal_engine_reference_is_refused_too(self) -> None:
-        # C2: the component writes the prepared engine reference itself
-        # instead of {"binding": ...}; the check matches that spelling too.
-        refs = {"family_tax_credits": "synthetic:family_tax_credits"}
+        # A component that uses the prepared engine reference must stay
+        # within the same verified output set as a binding selector.
+        refs = {"individual_credits": "synthetic:individual_credits"}
         spec = compose.load_transport_spec("nz")
         compose._check_unreached_requests(spec, refs)
         mutant = copy.deepcopy(spec)
-        component = next(
-            component
-            for item in mutant["resources"]["scenarios"]["scenarios"]
-            for node in item.get("nodes", ())
-            for component in node.get("params", {}).get("components", ())
-            if component["engine_ref"]["binding"] == "family_tax_credits"
-        )
-        component["engine_ref"] = refs["family_tax_credits"]
+        component = self._individual_credits_component(mutant)
+        component["engine_ref"] = refs["individual_credits"]
         compose._check_unreached_requests(mutant, refs)
-        component["variables"] = [
-            *component["variables"],
-            "in_work_tax_credit_before_abatement",
-        ]
-        with pytest.raises(ValueError, match="in_work_tax_credit_before_abatement"):
+        component["variables"].append("payroll_donation_credit")
+        with pytest.raises(ValueError, match="payroll_donation_credit"):
             compose._check_unreached_requests(mutant, refs)
-        # A JSON-escaped spelling of the literal is the same request.
-        component["engine_ref"] = json.dumps(refs["family_tax_credits"])
-        with pytest.raises(ValueError, match="in_work_tax_credit_before_abatement"):
+        component["engine_ref"] = json.dumps(refs["individual_credits"])
+        with pytest.raises(ValueError, match="payroll_donation_credit"):
             compose._check_unreached_requests(mutant, refs)
 
     def test_composition_refuses_the_literal_spelling(self) -> None:
-        # C2 through compose_transport_graph, which runs the check before it
+        # Through compose_transport_graph, which runs the check before it
         # composes anything.
         import importlib.util
 
@@ -2214,20 +2254,10 @@ class TestCompositionChecks:
         module_spec.loader.exec_module(module)
         spec, config = module._nz_composition_spec_and_config()
         mutant = copy.deepcopy(spec)
-        literal = config.engine_refs["family_tax_credits"]
-        for item in mutant["resources"]["scenarios"]["scenarios"]:
-            for node in item.get("nodes", ()):
-                for component in node.get("params", {}).get("components", ()):
-                    if component["engine_ref"] == {
-                        **component["engine_ref"],
-                        "binding": "family_tax_credits",
-                    }:
-                        component["engine_ref"] = literal
-                        component["variables"] = [
-                            *component["variables"],
-                            "in_work_tax_credit_before_abatement",
-                        ]
-        with pytest.raises(ValueError, match="in_work_tax_credit_before_abatement"):
+        component = self._individual_credits_component(mutant)
+        component["engine_ref"] = config.engine_refs["individual_credits"]
+        component["variables"].append("payroll_donation_credit")
+        with pytest.raises(ValueError, match="payroll_donation_credit"):
             compose.compose_transport_graph(mutant, config)
 
     def _closure_graph(self, slices, relation):
@@ -2351,8 +2381,8 @@ def test_an_always_pass_stub_passes_forged_evidence(passing_stub_world) -> None:
         closure, lambda d: d["producer"].update(implementation_hash="0" * 64)
     )
     stub = {
-        **TRANSPORT_GATE_REGISTRY,
-        GATE: replace(TRANSPORT_GATE_REGISTRY[GATE], gate=_always_pass),
+        **SHARED_BINDINGS,
+        GATE: replace(SHARED_BINDINGS[GATE], gate=_always_pass),
     }
     artifacts = _decoded(receipt, forged)
     assert _evaluate(artifacts, frame, registry=stub).status is GateStatus.PASSED
@@ -2597,12 +2627,12 @@ def _weights_entry(limit=0.02):
             "country": "xx",
             "version": 1,
             "policy": "Synthetic weights audit.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_weights_audit",
-                    "gate": "weights_audit",
-                    "phase": "terminal",
+                    "check": "weights_audit",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": {"maximum_relative_mass_change": limit},
                 }
@@ -2613,11 +2643,11 @@ def _weights_entry(limit=0.02):
 
 
 def _weights_outcome(
-    audit, payloads, frame, *, limit=0.02, registry=TRANSPORT_GATE_REGISTRY, edges=None
+    audit, payloads, frame, *, limit=0.02, registry=SHARED_BINDINGS, edges=None
 ):
     report = evaluate_phase(
         _weights_entry(limit),
-        "terminal",
+        "build.end",
         EvidenceContext(
             frame=frame,
             artifacts={
@@ -2837,16 +2867,15 @@ class TestWeightsAudit:
             outcome.result.failures
         )
 
-    def test_the_default_and_uk_bindings_are_untouched(self) -> None:
-        from microcosm.build.gate_battery import DEFAULT_REGISTRY
-        from microcosm.build.gates import weights_audit_gate
+    def test_the_us_and_uk_audits_read_the_fit_records_alone(self) -> None:
+        from microcosm.build.check_registry import check_bindings
 
-        default = DEFAULT_REGISTRY["weights_audit"]
-        assert default.gate is weights_audit_gate
-        assert default.parameter_keys == {"allowed_unweighted"}
-        assert dict(default.artifact_arguments) == {"fit_records": "fit_weight_records"}
-        transport = TRANSPORT_GATE_REGISTRY["weights_audit"]
-        assert transport is not default
+        us = check_bindings("us", checks={"us_weights_audit"})["us_weights_audit"]
+        assert us.required_artifacts({}) == {"fit_weight_records"}
+        assert us.parameter_keys == {"allowed_unweighted"}
+        uk = check_bindings("uk")["uk_weights_audit"]
+        assert uk.required_artifacts({}) == {"fit_weight_records"}
+        transport = SHARED_BINDINGS["weights_audit"]
         assert dict(transport.artifact_arguments) == {
             FIT_WEIGHT_RECORDS: FIT_WEIGHT_RECORDS,
             GRAPH_EVIDENCE: GRAPH_EVIDENCE,
@@ -2911,6 +2940,7 @@ H34_STRUCTURAL = (
     ("household", "as_area"),
     ("household", "as_area_alt"),
     ("person", "region_code"),
+    ("person", "person_ta_code"),
 )
 H44_REFUSED = (
     "person.employment_income",
@@ -2937,14 +2967,36 @@ def nz_spec():
 
 def _with_structural(spec, rows):
     spec = copy.deepcopy(spec)
-    for entry in spec["resources"]["gates"]["gates"]:
-        if entry["gate"] == "support":
+    for entry in spec["resources"]["checks"]["checks"]:
+        if entry["check"] == "support":
             entry["parameters"] = {
                 "structural_columns": [
                     {"entity": e, "column": c, "reason": "Synthetic."} for e, c in rows
                 ]
             }
     return spec
+
+
+@pytest.mark.parametrize(("country", "columns"), [("be", 13), ("nz", 17)])
+def test_the_check_file_resource_keeps_the_structural_columns(country, columns) -> None:
+    """The packaged check file is the ``checks`` resource (1.1 · 4). Its
+    readers return nothing when the resource is missing, so a missed rename
+    would drop every structural column without an error."""
+    spec = compose.load_transport_spec(country)
+    assert "checks" in spec["resources"] and "gates" not in spec["resources"]
+    assert len(compose.support_structural_columns(spec)) == columns
+
+
+def test_the_nz_cell_support_contract_is_read_from_the_check_file() -> None:
+    from microcosm.build.transport import entitlement
+
+    spec = compose.load_transport_spec("nz")
+    contract = entitlement._cell_contract(spec)
+    assert contract is not None
+    entry, _, _ = contract
+    assert (entry["check"], entry["stage"]) == ("cell_support", "build.end")
+    extension = entitlement.entitlement_extension(spec)
+    assert any(edge.name == "cell_diagnostics" for _, edge in extension.gate_inputs)
 
 
 class TestSupportRoster:
@@ -2972,19 +3024,40 @@ class TestSupportRoster:
         for row in roster:
             counts[row["class"]] = counts.get(row["class"], 0) + 1
         assert counts == {
-            "closure_default": 92,
-            "derived": 326,
-            # Rule 1 (d3058): mortgage principal is pending, so no node reads
-            # it and the roster leaves it out.
-            "normalized": 10,
+            "closure_default": 118,
+            "derived": 599,
+            # Mortgage principal (rule 1, d3058) and realized capital gains are
+            # pending, so no node reads them and the roster leaves them out.
+            "normalized": 9,
             "copied": 3,
             "quantile_mapped": 2,
-            "structural": 6,
+            "structural": 5,
         }
         classes = {(row["entity"], row["column"]): row["class"] for row in roster}
         assert ("household", "mortgage_principal") not in classes
+        assert ("person", "realized_capital_gains") not in classes
         assert classes["household", "rent"] == "quantile_mapped"
         assert classes["person", "liquid_financial_assets"] == "normalized"
+        assert classes["person", "receives_any_main_benefit"] == "derived"
+        for col in (
+            "family_tax_credit_paid",
+            "in_work_tax_credit_paid",
+            "best_start_tax_credit_paid",
+        ):
+            assert classes["family", col] == "derived"
+        assert ("family", "minimum_family_tax_credit_paid") not in classes
+        assert (
+            classes["family", "in_work_tax_credit_allowed_children_count"] == "derived"
+        )
+        for credit in ("wff", "ftc", "iwtc", "bstc", "mftc"):
+            assert ("family", f"receives_{credit}") not in classes
+        assert ("family", "wff_family_scheme_income_cents") not in classes
+        assert ("family", "wff_family_scheme_income_universe_status") not in classes
+        assert classes["person", "individual_income_tax_after_ietc"] == "derived"
+        assert (
+            classes["person", "winter_energy_payment_amount_per_winter_period"]
+            == "derived"
+        )
         derived = [row for row in roster if row["class"] == "derived"]
         for row in derived:
             missing = {
@@ -3529,12 +3602,12 @@ def _support_outcome(
             "country": "xx",
             "version": 1,
             "policy": "Synthetic support.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_support",
-                    "gate": "support",
-                    "phase": "terminal",
+                    "check": "support",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": {
                         "structural_columns": [
@@ -3549,7 +3622,7 @@ def _support_outcome(
     )
     report = evaluate_phase(
         manifest,
-        "terminal",
+        "build.end",
         EvidenceContext(
             frame=frame,
             artifacts={
@@ -3559,7 +3632,7 @@ def _support_outcome(
                 ),
             },
         ),
-        registry=TRANSPORT_GATE_REGISTRY,
+        registry=SHARED_BINDINGS,
     )
     (outcome,) = report.outcomes
     return outcome

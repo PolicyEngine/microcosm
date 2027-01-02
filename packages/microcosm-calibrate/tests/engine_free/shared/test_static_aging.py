@@ -605,8 +605,7 @@ def test_projected_frame_preserves_signed_gross_totals_and_index_ratios():
     frame = _frame(n_households=20)
     values = np.where(frame.person["age"] >= 65, -100.0, 200.0).astype(np.float32)
     values[0] = 0.0
-    frame.person["business_income"] = values
-    frame.person["indexed_amount"] = values
+    frame = frame.with_columns("person", business_income=values, indexed_amount=values)
     original = frame.person.copy(deep=True)
     result = static_aging(
         frame,
@@ -641,7 +640,7 @@ def test_zero_signal_still_validates_series():
     from microcosm.calibrate.static_aging import _factors
 
     frame = _frame(n_households=2)
-    frame.person["employment_income"] = 0.0
+    frame = frame.with_columns("person", employment_income=0.0)
     mapping = {"employment_income": "income"}
     valid = SeriesProjection(totals={"income": {2024: 1000.0, 2025: 1100.0}})
     assert _factors(frame, frame, 2024, 2025, valid, mapping) == {

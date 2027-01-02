@@ -139,7 +139,7 @@ def fixture_export_probe(
     elif scorer_options is None:
         scorer_options = {
             "microsimulation_cls": float32_engine(log),
-            "dataset_from_frame": lambda batch_frame: batch_frame,
+            "dataset_from_frame": lambda batch_frame, *, through_year: batch_frame,
         }
     probe = probe_tool.ExportProbe(
         export_path,

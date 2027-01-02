@@ -21,7 +21,7 @@ would be stale under the proposed values.
 It reads ratios and prints ratios: a drift table holds no totals, and a
 column whose country withholds its figures (drift ``null``) sets nothing. It
 checks nothing and fails nothing: the values are rulings, and a country
-declares them in its ``gates.json``.
+declares them in its ``checks.json``.
 """
 
 from __future__ import annotations

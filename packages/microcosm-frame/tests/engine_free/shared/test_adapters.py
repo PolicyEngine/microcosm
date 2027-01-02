@@ -7,6 +7,9 @@ and fails with a precise error only when an engine-backed method is called.
 
 import builtins
 import json
+import sys
+import types
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -20,6 +23,7 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
+from microcosm.frame.adapters import policyengine_us as policyengine_us_adapter
 from microcosm.frame.adapters.policyengine_us import PolicyEngineUSEngine
 
 
@@ -74,6 +78,55 @@ class TestLazyImport:
         adapter = PolicyEngineUSEngine()
         with pytest.raises(ImportError, match=r"microcosm-frame\[policyengine\]"):
             adapter.variable_metadata("employment_income")
+
+    def test_the_current_law_system_names_the_extra_when_missing(
+        self, monkeypatch
+    ) -> None:
+        real_import = builtins.__import__
+
+        def import_without_policyengine_us(name, *args, **kwargs):
+            if name == "policyengine_us":
+                raise ModuleNotFoundError(name)
+            return real_import(name, *args, **kwargs)
+
+        current_law_system = getattr(
+            policyengine_us_adapter, "policyengine_us_current_law_system", None
+        )
+        assert current_law_system is not None, (
+            "the adapter names no reader of policyengine-us's own system"
+        )
+        monkeypatch.setattr(builtins, "__import__", import_without_policyengine_us)
+        with pytest.raises(ImportError, match=r"microcosm-frame\[policyengine\]"):
+            current_law_system()
+
+    def test_metadata_reads_the_system_policyengine_us_built(self, monkeypatch) -> None:
+        """The adapter reads variables from the system policyengine-us builds
+        when it is imported (``Microsimulation.default_tax_benefit_system_instance``)
+        and builds no ``CountryTaxBenefitSystem`` of its own."""
+
+        variables = {"employment_income": SimpleNamespace(unit="currency-USD")}
+        systems_built = []
+
+        class CountryTaxBenefitSystem:
+            def __init__(self) -> None:
+                systems_built.append(self)
+                self.variables = variables
+
+        shared_system = SimpleNamespace(variables=variables)
+        engine = types.ModuleType("policyengine_us")
+        engine.CountryTaxBenefitSystem = CountryTaxBenefitSystem
+        engine.Microsimulation = SimpleNamespace(
+            default_tax_benefit_system_instance=shared_system
+        )
+        monkeypatch.setitem(sys.modules, "policyengine_us", engine)
+
+        adapter = PolicyEngineUSEngine()
+        assert adapter.variable_unit("employment_income") == "currency-USD"
+        assert adapter._tax_benefit_system() is shared_system
+        assert systems_built == []
+        assert policyengine_us_adapter.policyengine_us_current_law_system() is (
+            shared_system
+        )
 
 
 class TestExportContract:

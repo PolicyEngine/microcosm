@@ -187,12 +187,22 @@ def _axis_array(entity_ids: tuple[int | str, ...]) -> np.ndarray:
 
 @dataclass(frozen=True)
 class _CompiledRow:
+    """One stored row of a problem's rows, bound to its ordered entity axis.
+
+    Every row of one problem shares one canonical copy of the rows (sorted
+    columns, no repeated column) and one axis array; ``row`` is this target's
+    row in them. Compiling reads the row's stored entries
+    (:meth:`sparse_entries`), so no full-length row is built and the frame's
+    entity ids are compared with the axis once per compile, not once per row.
+    """
+
     entity: str
     entity_ids: tuple[int | str, ...]
-    values: sparse.csr_array
+    rows: sparse.csr_array
+    row: int
     axis: np.ndarray | None = field(default=None, compare=False, hash=False, repr=False)
 
-    def __call__(self, frame: Frame) -> np.ndarray:
+    def _check_axis(self, frame: Frame) -> np.ndarray:
         column = frame.schema.entity_id_column(self.entity)
         actual = frame.table(self.entity)[column].to_numpy()
         axis = _axis_array(self.entity_ids) if self.axis is None else self.axis
@@ -200,9 +210,136 @@ class _CompiledRow:
             raise ValueError(
                 "Compiled contribution requires its exact ordered entity axis."
             )
-        # Keep target definitions sparse; compilation materializes one row
-        # at a time rather than retaining a targets × households dense array.
-        return self.values.toarray().ravel()
+        return axis
+
+    def _entries(self) -> tuple[np.ndarray, np.ndarray]:
+        start = int(self.rows.indptr[self.row])
+        stop = int(self.rows.indptr[self.row + 1])
+        return (
+            self.rows.indices[start:stop].astype(np.int64, copy=False),
+            self.rows.data[start:stop].astype(np.float64, copy=False),
+        )
+
+    def sparse_entries(
+        self, frame: Frame, checked_axes: dict[int, np.ndarray]
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """The row's column indices (``int64``) and values (``float64``).
+
+        Unless ``checked_axes`` already holds this row's axis, the frame's
+        entity ids are compared with it first, and the axis is recorded there,
+        so the rows of one problem compiled in one call compare them once.
+        The entries are those stored, stored zeros included.
+
+        Raises:
+            ValueError: If the frame's entity ids are not the axis, in order.
+        """
+        if self.axis is None:
+            self._check_axis(frame)
+        elif id(self.axis) not in checked_axes:
+            self._check_axis(frame)
+            # Holding the array keeps its id from naming another one.
+            checked_axes[id(self.axis)] = self.axis
+        return self._entries()
+
+    def __call__(self, frame: Frame) -> np.ndarray:
+        self._check_axis(frame)
+        # The full-length row, for a caller that evaluates one stored row on
+        # its own, and for build_constraint_matrix when the row's target has a
+        # filter or another entity; otherwise it reads sparse_entries.
+        indices, data = self._entries()
+        row = np.zeros(len(self.entity_ids), dtype=np.float64)
+        # Added to zeros, as SciPy densifies: a stored -0.0 comes out as 0.0.
+        row[indices] += data
+        return row
+
+
+def _rows_with_repeats_summed_in_order(rows: sparse.csr_array) -> sparse.csr_array:
+    """``rows`` with sorted columns and each row's repeated columns summed.
+
+    A row's entries for one column are added from zero in their stored order
+    and in ``rows``' own value type, as SciPy's ``toarray`` adds them, so each
+    summed row holds the values its full-length row has. SciPy's
+    ``sum_duplicates`` sorts without keeping that order, so its sums can
+    round differently. Stored zeros stay. A sum that overflows or adds
+    infinities of both signs gives what ``toarray`` gives, without a warning.
+    """
+    n_rows = rows.shape[0]
+    n_entries = int(rows.indptr[-1])
+    row_of_entry = np.repeat(
+        np.arange(n_rows, dtype=np.int64), np.diff(rows.indptr).astype(np.int64)
+    )
+    columns = rows.indices[:n_entries].astype(np.int64)
+    # A stable sort: one row's entries for one column keep their stored order.
+    order = np.lexsort((columns, row_of_entry))
+    row_of_entry = row_of_entry[order]
+    columns = columns[order]
+    starts_sum = np.ones(n_entries, dtype=bool)
+    starts_sum[1:] = (row_of_entry[1:] != row_of_entry[:-1]) | (
+        columns[1:] != columns[:-1]
+    )
+    summed = np.zeros(int(starts_sum.sum()), dtype=rows.dtype)
+    # np.add.at adds each entry in turn, in the sorted order.
+    with np.errstate(over="ignore", invalid="ignore"):
+        np.add.at(summed, np.cumsum(starts_sum) - 1, rows.data[:n_entries][order])
+    indptr = np.zeros(n_rows + 1, dtype=np.int64)
+    np.cumsum(np.bincount(row_of_entry[starts_sum], minlength=n_rows), out=indptr[1:])
+    return sparse.csr_array((summed, columns[starts_sum], indptr), shape=rows.shape)
+
+
+def compiled_row_targets(
+    targets: Sequence[Target],
+    matrix: sparse.csr_array | sparse.csr_matrix,
+    *,
+    entity: str,
+    entity_ids: Sequence[int | str],
+) -> TargetSet:
+    """Targets whose measures are the rows of ``matrix``, on ``entity``.
+
+    Target ``i`` becomes ``target`` on ``entity`` with no filter, measured by
+    row ``i`` of ``matrix`` over ``entity_ids``, in that order: the row
+    already holds the target's filter and any collapse onto ``entity``. All
+    rows share one array of ``entity_ids`` and one canonical copy of the rows:
+    ``matrix`` itself as a float64 CSR array, or, if its rows aren't in
+    canonical form (sorted columns, no repeated column), a copy with each
+    row's repeats summed in their stored order and in ``matrix``'s own value
+    type, as SciPy's ``toarray`` adds them, then converted to float64. Stored
+    zeros stay; compiling the rows drops them.
+
+    Raises:
+        ValueError: If ``matrix`` has a row count other than ``len(targets)``
+            or a column count other than ``len(entity_ids)``.
+    """
+    declared = tuple(targets)
+    ids = tuple(entity_ids)
+    n_rows, n_columns = matrix.shape
+    if n_rows != len(declared):
+        raise ValueError(
+            f"Stored rows have {n_rows} rows for {len(declared)} targets; "
+            "each target needs exactly one row."
+        )
+    if n_columns != len(ids):
+        raise ValueError(
+            f"Stored rows have {n_columns} columns for {len(ids)} {entity} ids; "
+            "each id needs exactly one column."
+        )
+    rows = sparse.csr_array(matrix)
+    if not rows.has_canonical_format:
+        # Summed in the matrix's own value type, then converted, as SciPy
+        # densifies a row and the compile converts it.
+        rows = _rows_with_repeats_summed_in_order(rows)
+    rows = sparse.csr_array(rows, dtype=np.float64)
+    axis = _axis_array(ids)
+    return TargetSet(
+        [
+            replace(
+                target,
+                entity=entity,
+                filter=None,
+                measure=_CompiledRow(entity, ids, rows, index, axis),
+            )
+            for index, target in enumerate(declared)
+        ]
+    )
 
 
 @dataclass(frozen=True)
@@ -221,22 +358,11 @@ class OrderedProblem:
         Contributions already include original filters and entity aggregation.
         No raw measure is recomputed; consuming a different row axis refuses.
         """
-        axis = _axis_array(self.entity_ids)
-        return TargetSet(
-            [
-                replace(
-                    target,
-                    entity=self.problem.weight_entity,
-                    filter=None,
-                    measure=_CompiledRow(
-                        self.problem.weight_entity,
-                        self.entity_ids,
-                        self.problem.matrix[index : index + 1],
-                        axis,
-                    ),
-                )
-                for index, target in enumerate(self.problem.targets)
-            ]
+        return compiled_row_targets(
+            self.problem.targets,
+            self.problem.matrix,
+            entity=self.problem.weight_entity,
+            entity_ids=self.entity_ids,
         )
 
 

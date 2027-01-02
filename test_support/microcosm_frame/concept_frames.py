@@ -23,10 +23,14 @@ from microcosm.frame.concepts import (
     ATTAINMENT_DOMAIN,
     CONCEPTS,
     ENROLLMENT_DOMAIN,
+    LABOUR_FORCE_STATUS_DOMAIN,
     MARITAL_STATUS_DOMAIN,
     RENTED_TENURES,
     SEX_DOMAIN,
     TENURE_DOMAIN,
+    US_PENSION_FIRST_AGE,
+    US_PENSION_RANKED_RECORDS,
+    US_PENSION_RECORD_DOMAIN,
     Concept,
 )
 
@@ -129,10 +133,16 @@ def concept_frames(
             )
             enrollment = draw(st.sampled_from(ENROLLMENT_DOMAIN))
             weeks = draw(st.integers(0, 53))
+            pension_record = draw(st.sampled_from(US_PENSION_RECORD_DOMAIN))
+            age = draw(st.integers(0, 130))
+            ranked = (
+                age >= US_PENSION_FIRST_AGE
+                and pension_record in US_PENSION_RANKED_RECORDS
+            )
             row: dict[str, object] = {
                 "person_id": person_id,
                 "person_household_id": household_id,
-                "age": draw(st.integers(0, 130)),
+                "age": age,
                 "sex": draw(st.sampled_from(SEX_DOMAIN)),
                 "legal_marital_status": draw(st.sampled_from(MARITAL_STATUS_DOMAIN)),
                 "partner_person_id": partner.get(person_id),
@@ -142,6 +152,16 @@ def concept_frames(
                 "usual_weekly_hours": 0.0
                 if weeks == 0
                 else draw(st.floats(min_value=0.5, max_value=168.0, allow_nan=False)),
+                "weeks_looking_for_work": draw(st.integers(0, 52)),
+                "labour_force_status": draw(
+                    st.sampled_from(LABOUR_FORCE_STATUS_DOMAIN)
+                ),
+                "us_pension_record": pension_record,
+                "us_pension_rank": draw(
+                    st.floats(min_value=0.0, max_value=1.0, exclude_min=True)
+                )
+                if ranked
+                else 0.0,
                 "has_disability": draw(st.booleans()),
                 "educational_attainment": draw(st.sampled_from(ATTAINMENT_DOMAIN)),
                 "education_enrollment": enrollment,
@@ -166,6 +186,7 @@ def concept_frames(
         person[column] = pd.array(person[column].tolist(), dtype="Int64")
     person["age"] = person["age"].astype(np.int64)
     person["weeks_worked"] = person["weeks_worked"].astype(np.int64)
+    person["weeks_looking_for_work"] = person["weeks_looking_for_work"].astype(np.int64)
     person["has_disability"] = person["has_disability"].astype(bool)
     person["enrolled_full_time"] = person["enrolled_full_time"].astype(bool)
     household = pd.DataFrame(households)

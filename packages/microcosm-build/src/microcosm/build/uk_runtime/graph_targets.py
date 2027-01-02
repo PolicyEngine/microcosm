@@ -27,7 +27,6 @@ from microcosm.calibrate.artifacts import (
     decode_problem,
     encode_problem,
 )
-from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.calibrate.target_sets import select_by_levels
 from microcosm.graph import (
     ArtifactInput,
@@ -77,7 +76,11 @@ from .ledger_targets import (
     uk_off_surface_cells,
     uk_small_cell_deferred_cells,
 )
-from .local_rowwise import UKRowwiseNationalRows, prepare_uk_full_solve
+from .local_rowwise import (
+    UKRowwiseNationalRows,
+    compile_uk_full_problem,
+    prepare_uk_full_solve,
+)
 from .solve_scope import uk_solve_fingerprint
 
 TARGET_SURFACE_TYPE = ArtifactType("microcosm.uk.full-target-surface", 1)
@@ -798,7 +801,9 @@ class UKFullProblemKernel(_TargetKernel):
             # review date, not the wall clock (microcosm#1278).
             now=date.fromisoformat(str(context.params["review_date"])),
         )
-        problem = build_constraint_matrix(frame, prepared.target_set, "household")
+        # The local-area rows compile from the local-area matrix built above,
+        # not again from their declarative targets.
+        problem = compile_uk_full_problem(prepared)
         if problem.skipped:
             raise ValueError("Selected full-build constraints failed to compile.")
         by_key = {spec.key: spec for spec in selected}

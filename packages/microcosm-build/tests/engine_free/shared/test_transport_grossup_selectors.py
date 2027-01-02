@@ -101,7 +101,7 @@ def test_only_the_skeleton_selector_needs_a_text_binding_id(binding):
 def test_only_the_new_nonstructural_kernels_enter_the_skeleton():
     assert {
         "simulate.solve_zero@1",
+        "simulate.counterfactual@1",
         "money.minor_units@1",
         "money.annual_transfers@1",
     } <= SKELETON_KERNELS
-    assert "simulate.counterfactual@1" not in SKELETON_KERNELS

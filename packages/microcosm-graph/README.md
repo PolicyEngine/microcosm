@@ -24,7 +24,8 @@ Module map:
 | `kernel.py` | `Kernel` protocol, `KernelContext`, `KernelResult`, `Capabilities`, `KernelRegistry`, `source_hash` — **frozen interface** |
 | `canonical.py` | Canonical JSON of the normative projection; domain-separated SHA-256 |
 | `keys.py` | Node key and artifact key derivation |
-| `store.py` | `ContentStore`: atomic content-addressed artifacts, codecs, resume policy |
+| `store.py` | `ContentStore`: atomic content-addressed artifacts, each payload file stored once, codecs, resume policy |
+| `store_convert.py` | `python -m microcosm.graph.store_convert ROOT`: converts a store of the earlier format, `microcosm-graph-content-store-v1`, in place (`--to-v1` converts it back) |
 | `population.py` | Immutable population versions: `Frame` + owner map + weight lineage + mass ledger |
 | `executor.py` | `run_graph`: projection, patching, ownership enforcement, receipts |
 | `manifest.py` | `RunManifest`, `NodeReceipt`, human decision records |

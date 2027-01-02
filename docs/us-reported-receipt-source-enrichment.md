@@ -194,7 +194,8 @@ lineage and by the national release's dataset-file check.
 
 ## Steps
 
-Every step up to the preflight is local and never contacts the Hub.
+Every step up to the preflight is local and never contacts the Hub, unless
+step 2 is given the wheels.
 
 1. **Qualify the parent** from a clean checkout. Pass the parent under its
    published name, `populace_us_2024.h5`, so that the child is named
@@ -230,6 +231,21 @@ Every step up to the preflight is local and never contacts the Hub.
    atomically (`build_candidate` in
    `tools/build_us_receipt_enrichment_release.py`). Compatibility is
    `pending`.
+
+   Given the four exact wheels (`--compatibility-wheel`, as in step 4), the
+   tool goes on to certify, check, verify, stage and upload the build in one
+   run, in place of steps 3 to 6, as [the native SPM role
+   runbook](us-native-spm-role-source-enrichment.md#one-run-certify-verify-stage-and-upload)
+   describes: the certified folder is
+   `candidate/certified/releases/microcosm-us-2024-receipt-donor/`, the
+   qualification receipt entry runs in place of the SPM role evidence entry,
+   and the build uploads to `policyengine/populace-us` and stages to the US
+   staging repository, as a national build does. Run the tool where the four
+   wheels are installed, as certification requires, and give them only once
+   root has authorized publication. A person makes the uploaded build the
+   donor release's current build with `microcosm-promote-release-build
+   --forced-reason "<why>"`, which records the reason, or with the
+   `--promote` command of step 6.
 
 3. **Validate** the pending candidate:
 

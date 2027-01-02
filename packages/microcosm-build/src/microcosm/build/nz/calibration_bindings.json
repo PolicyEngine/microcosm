@@ -2,9 +2,14 @@
   "schema_version": 1,
   "country": "nz",
   "required_inputs": {
+    "family": [
+      "family_id"
+    ],
     "person": [
       "age",
+      "sex",
       "region_code",
+      "person_ta_code",
       "person_id",
       "person_household_id",
       "partner_person_id",
@@ -53,6 +58,11 @@
     }
   ],
   "input_domains": {
+    "family": {
+      "family_id": {
+        "kind": "identity"
+      }
+    },
     "person": {
       "person_id": {
         "kind": "identity"
@@ -71,6 +81,12 @@
       },
       "age": {
         "kind": "nonnegative_integer"
+      },
+      "sex": {
+        "values": [
+          "female",
+          "male"
+        ]
       },
       "region_code": {
         "values": [
@@ -91,6 +107,77 @@
           "17",
           "18",
           "99"
+        ]
+      },
+      "person_ta_code": {
+        "values": [
+          "001",
+          "002",
+          "003",
+          "011",
+          "012",
+          "013",
+          "015",
+          "016",
+          "017",
+          "018",
+          "019",
+          "020",
+          "021",
+          "022",
+          "023",
+          "024",
+          "025",
+          "026",
+          "027",
+          "028",
+          "029",
+          "030",
+          "031",
+          "032",
+          "033",
+          "034",
+          "035",
+          "036",
+          "037",
+          "038",
+          "039",
+          "040",
+          "041",
+          "042",
+          "043",
+          "044",
+          "045",
+          "046",
+          "047",
+          "048",
+          "049",
+          "050",
+          "051",
+          "052",
+          "053",
+          "054",
+          "055",
+          "056",
+          "057",
+          "058",
+          "059",
+          "060",
+          "062",
+          "063",
+          "064",
+          "065",
+          "066",
+          "067",
+          "068",
+          "069",
+          "070",
+          "071",
+          "072",
+          "073",
+          "074",
+          "075",
+          "076"
         ]
       }
     },
@@ -1550,6 +1637,22 @@
     },
     {
       "entity": "household",
+      "name": "household_region_01_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "01"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "entity": "household",
       "name": "household_region_01_owned_indicator",
       "predicates": [
         {
@@ -1724,6 +1827,22 @@
           "column": "household_size",
           "operator": "ge",
           "value": 8
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_region_02_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "02"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
         }
       ]
     },
@@ -1908,6 +2027,22 @@
     },
     {
       "entity": "household",
+      "name": "household_region_03_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "03"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "entity": "household",
       "name": "household_region_03_owned_indicator",
       "predicates": [
         {
@@ -2082,6 +2217,22 @@
           "column": "household_size",
           "operator": "ge",
           "value": 8
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_region_04_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "04"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
         }
       ]
     },
@@ -2266,6 +2417,22 @@
     },
     {
       "entity": "household",
+      "name": "household_region_05_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "05"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "entity": "household",
       "name": "household_region_05_owned_indicator",
       "predicates": [
         {
@@ -2440,6 +2607,22 @@
           "column": "household_size",
           "operator": "ge",
           "value": 8
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_region_06_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "06"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
         }
       ]
     },
@@ -2624,6 +2807,22 @@
     },
     {
       "entity": "household",
+      "name": "household_region_07_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "07"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "entity": "household",
       "name": "household_region_07_owned_indicator",
       "predicates": [
         {
@@ -2798,6 +2997,22 @@
           "column": "household_size",
           "operator": "ge",
           "value": 8
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_region_08_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "08"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
         }
       ]
     },
@@ -2982,6 +3197,22 @@
     },
     {
       "entity": "household",
+      "name": "household_region_09_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "09"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "entity": "household",
       "name": "household_region_09_owned_indicator",
       "predicates": [
         {
@@ -3156,6 +3387,22 @@
           "column": "household_size",
           "operator": "ge",
           "value": 8
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_region_12_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "12"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
         }
       ]
     },
@@ -3340,6 +3587,22 @@
     },
     {
       "entity": "household",
+      "name": "household_region_13_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "13"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "entity": "household",
       "name": "household_region_13_owned_indicator",
       "predicates": [
         {
@@ -3514,6 +3777,22 @@
           "column": "household_size",
           "operator": "ge",
           "value": 8
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_region_14_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "14"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
         }
       ]
     },
@@ -3698,6 +3977,22 @@
     },
     {
       "entity": "household",
+      "name": "household_region_15_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "15"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "entity": "household",
       "name": "household_region_15_owned_indicator",
       "predicates": [
         {
@@ -3872,6 +4167,22 @@
           "column": "household_size",
           "operator": "ge",
           "value": 8
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_region_16_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "16"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
         }
       ]
     },
@@ -4056,6 +4367,22 @@
     },
     {
       "entity": "household",
+      "name": "household_region_17_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "17"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "entity": "household",
       "name": "household_region_17_owned_indicator",
       "predicates": [
         {
@@ -4230,6 +4557,22 @@
           "column": "household_size",
           "operator": "ge",
           "value": 8
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_region_18_size_5_plus_indicator",
+      "predicates": [
+        {
+          "column": "household_region_code",
+          "operator": "eq",
+          "value": "18"
+        },
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 5
         }
       ]
     },
@@ -4453,6 +4796,50 @@
       ]
     },
     {
+      "entity": "household",
+      "name": "household_size_5_indicator",
+      "predicates": [
+        {
+          "column": "household_size",
+          "operator": "eq",
+          "value": 5
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_size_6_indicator",
+      "predicates": [
+        {
+          "column": "household_size",
+          "operator": "eq",
+          "value": 6
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_size_7_indicator",
+      "predicates": [
+        {
+          "column": "household_size",
+          "operator": "eq",
+          "value": 7
+        }
+      ]
+    },
+    {
+      "entity": "household",
+      "name": "household_size_8_indicator",
+      "predicates": [
+        {
+          "column": "household_size",
+          "operator": "ge",
+          "value": 8
+        }
+      ]
+    },
+    {
       "entity": "person",
       "name": "ird_taxable_income_standin_band_b01_indicator",
       "interval": {
@@ -4550,6 +4937,1057 @@
     },
     {
       "entity": "person",
+      "name": "ird_wage_salary_standin_band_w01_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w01"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w02_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w02"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w03_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w03"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w04_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w04"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w05_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w05"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w06_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w06"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w07_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w07"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w08_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w08"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w09_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w09"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w10_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w10"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w11_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w11"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w12_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w12"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w13_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w13"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_wage_salary_standin_band_w14_indicator",
+      "interval": {
+        "table": "ird_wage_salary_standin_ty2026",
+        "band": "w14"
+      }
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_15_19_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 15
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 20
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_15_19_income_60k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05",
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 15
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 20
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_20_24_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 20
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_20_24_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 20
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_20_24_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 20
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_25_29_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 30
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_25_29_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 30
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_25_29_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 30
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_30_34_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 30
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 35
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_30_34_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 30
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 35
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_30_34_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 30
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 35
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_35_39_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 35
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_35_39_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 35
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_35_39_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 35
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_40_44_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 45
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_40_44_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 45
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_40_44_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 45
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_45_49_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 45
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 50
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_45_49_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 45
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 50
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_45_49_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 45
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 50
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_50_54_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 50
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_50_54_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 50
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_50_54_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 50
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_55_59_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 60
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_55_59_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 60
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_55_59_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 60
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_60_64_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 60
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_60_64_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 60
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_60_64_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 60
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_65_69_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 70
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_65_69_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 70
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_65_69_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 70
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_70_74_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 70
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 75
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_70_74_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 70
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 75
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_70_74_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 70
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 75
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_75_plus_income_40k_60k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b01",
+          "b02"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 75
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_75_plus_income_60k_100k_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b03",
+          "b04",
+          "b05"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 75
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ird_age_75_plus_income_100k_plus_indicator",
+      "interval_bands": {
+        "table": "ird_taxable_income_standin_ty2024",
+        "bands": [
+          "b06",
+          "b07",
+          "b08",
+          "b09",
+          "b10",
+          "b11",
+          "b12"
+        ]
+      },
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 75
+        }
+      ]
+    },
+    {
+      "entity": "person",
       "name": "age_18_24_indicator",
       "predicates": [
         {
@@ -4609,6 +6047,2845 @@
           "column": "age",
           "operator": "lt",
           "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_01_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "01"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_01_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "01"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_01_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "01"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_01_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "01"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_01_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "01"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_01_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "01"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_01_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "01"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_02_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "02"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_02_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "02"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_02_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "02"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_02_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "02"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_02_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "02"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_02_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "02"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_02_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "02"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_03_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "03"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_03_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "03"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_03_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "03"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_03_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "03"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_03_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "03"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_03_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "03"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_03_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "03"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_04_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "04"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_04_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "04"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_04_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "04"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_04_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "04"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_04_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "04"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_04_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "04"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_04_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "04"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_05_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "05"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_05_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "05"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_05_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "05"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_05_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "05"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_05_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "05"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_05_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "05"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_05_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "05"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_06_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "06"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_06_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "06"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_06_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "06"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_06_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "06"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_06_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "06"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_06_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "06"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_06_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "06"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_07_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "07"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_07_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "07"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_07_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "07"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_07_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "07"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_07_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "07"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_07_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "07"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_07_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "07"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_08_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "08"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_08_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "08"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_08_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "08"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_08_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "08"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_08_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "08"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_08_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "08"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_08_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "08"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_09_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "09"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_09_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "09"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_09_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "09"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_09_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "09"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_09_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "09"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_09_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "09"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_09_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "09"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_12_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "12"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_12_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "12"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_12_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "12"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_12_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "12"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_12_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "12"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_12_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "12"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_12_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "12"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_13_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "13"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_13_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "13"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_13_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "13"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_13_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "13"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_13_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "13"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_13_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "13"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_13_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "13"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_14_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "14"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_14_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "14"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_14_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "14"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_14_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "14"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_14_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "14"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_14_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "14"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_14_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "14"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_15_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "15"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_15_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "15"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_15_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "15"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_15_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "15"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_15_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "15"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_15_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "15"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_15_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "15"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_16_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "16"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_16_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "16"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_16_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "16"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_16_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "16"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_16_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "16"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_16_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "16"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_16_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "16"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_17_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "17"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_17_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "17"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_17_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "17"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_17_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "17"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_17_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "17"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_17_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "17"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_17_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "17"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_18_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "18"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_18_sex_female_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "18"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_18_sex_male_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "18"
+        },
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_18_age_18_24_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "18"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 18
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 25
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_18_age_25_39_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "18"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 25
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 40
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_18_age_40_54_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "18"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 40
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 55
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "person_region_18_age_55_64_indicator",
+      "predicates": [
+        {
+          "column": "region_code",
+          "operator": "eq",
+          "value": "18"
+        },
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 55
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 65
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_001_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "001"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_002_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "002"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_003_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "003"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_011_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "011"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_012_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "012"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_013_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "013"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_015_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "015"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_016_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "016"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_017_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "017"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_018_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "018"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_019_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "019"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_020_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "020"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_021_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "021"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_022_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "022"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_023_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "023"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_024_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "024"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_025_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "025"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_026_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "026"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_027_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "027"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_028_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "028"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_029_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "029"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_030_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "030"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_031_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "031"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_032_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "032"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_033_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "033"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_034_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "034"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_035_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "035"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_036_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "036"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_037_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "037"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_038_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "038"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_039_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "039"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_040_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "040"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_041_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "041"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_042_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "042"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_043_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "043"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_044_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "044"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_045_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "045"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_046_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "046"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_047_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "047"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_048_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "048"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_049_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "049"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_050_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "050"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_051_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "051"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_052_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "052"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_053_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "053"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_054_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "054"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_055_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "055"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_056_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "056"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_057_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "057"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_058_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "058"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_059_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "059"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_060_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "060"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_062_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "062"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_063_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "063"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_064_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "064"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_065_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "065"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_066_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "066"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_068_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "068"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_069_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "069"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_070_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "070"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_071_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "071"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_072_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "072"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_073_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "073"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_074_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "074"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_075_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "075"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "ta_076_indicator",
+      "predicates": [
+        {
+          "column": "person_ta_code",
+          "operator": "eq",
+          "value": "076"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "nzs_age_65_69_indicator",
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 65
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 70
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "nzs_age_70_74_indicator",
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 70
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 75
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "nzs_age_75_79_indicator",
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 75
+        },
+        {
+          "column": "age",
+          "operator": "lt",
+          "value": 80
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "nzs_age_80_plus_indicator",
+      "predicates": [
+        {
+          "column": "age",
+          "operator": "ge",
+          "value": 80
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "sex_female_indicator",
+      "predicates": [
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "female"
+        }
+      ]
+    },
+    {
+      "entity": "person",
+      "name": "sex_male_indicator",
+      "predicates": [
+        {
+          "column": "sex",
+          "operator": "eq",
+          "value": "male"
         }
       ]
     }

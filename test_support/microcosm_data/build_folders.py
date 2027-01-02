@@ -50,7 +50,7 @@ def uk_local_release_spec(release: str) -> DatasetSpec:
         engine_class="UKSingleYearDataset",
         engine_package="policyengine-uk",
         release=release,
-        staged_bundle_repo="policyengine/populace-uk-private",
+        staged_bundle_repo="policyengine/populace-uk-staging",
     )
 
 

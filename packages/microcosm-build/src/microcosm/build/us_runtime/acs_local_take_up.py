@@ -106,7 +106,7 @@ and Early Head Start and the rest still ship at the engine default
 
 The gate's own thresholds (the discretionary and Head Start share factors
 and the Medicare share floor at 65+) are the take-up entry's in
-``us/gates.json``, their only source (microcosm#1585 item 11). The stage
+``us/checks.json``, their only source (microcosm#1585 item 11). The stage
 takes the ones its receipt records as keywords, which the release tool reads
 from the same entry. The TANF share band is the shared take-up band
 (:data:`_SHARE_BANDS`), which the entry declares and the gate battery pins
@@ -703,7 +703,7 @@ def with_acs_local_take_up_inputs(
     value on every ACS SPM unit (microcosm#1712 part B).
 
     The three thresholds are the ones the gate grades the fills against, as
-    the take-up entry of ``us/gates.json`` declares them; the receipt records
+    the take-up entry of ``us/checks.json`` declares them; the receipt records
     them with each fill. They move no draw.
 
     Args:
@@ -1393,7 +1393,7 @@ def acs_local_take_up_signal_gate(
 
     The TANF share band is the shared take-up band in :data:`_SHARE_BANDS`,
     which the entry declares and the battery pins. The other thresholds are
-    the take-up entry's in ``us/gates.json``, their only source
+    the take-up entry's in ``us/checks.json``, their only source
     (microcosm#1585 item 11): ``discretionary_share_factors`` and
     ``head_start_share_factors`` are the multiples of the manifest exemption
     rate and of the donor spine's Head Start share that bound those shares;
