@@ -32,6 +32,10 @@ to the full cells, which are healthier on average, so some dilution returns.
 Coverage never gives way. The draw is keyed on the person's ``(source_year,
 PERIDNUM)``, so support clones of one respondent agree and row order does not
 matter.
+
+**Keep the result private.** Each row holds one MEPS respondent's amounts. The
+table, or any file with its rows, must not go into a public repository, release
+or pull request. Publish group results only.
 """
 
 from __future__ import annotations
@@ -631,7 +635,8 @@ def impute_meps_medical_spending(
     predictors draw the same donor. The result keeps the recipients' index and
     adds ``meps_person_id``, from which any other HC-256 item of the donor can
     be joined, and ``meps_match_rung``, the rung of :data:`CELL_LADDER` used
-    (plus the ladder's length on the second pass).
+    (plus the ladder's length on the second pass). Its rows must stay private: see
+    the module's note.
     """
 
     _check_matchable(recipients, donors)

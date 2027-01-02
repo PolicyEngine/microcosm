@@ -720,6 +720,31 @@ def _dataset(path, year: int = 2024, **person):
     return path
 
 
+@pytest.mark.parametrize("worktree", [False, True])
+def test_tool_refuses_to_write_person_rows_inside_a_repository(
+    tool, tmp_path, monkeypatch, capsys, worktree
+):
+    """A clone has a ``.git`` folder; a linked worktree has a ``.git`` file."""
+
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    marker = repository / ".git"
+    marker.write_text("gitdir: elsewhere") if worktree else marker.mkdir()
+    (tmp_path / "link").symlink_to(repository)
+    monkeypatch.setattr(
+        tool, "fetch_meps_public_file", lambda **_: pytest.fail("the tool ran")
+    )
+    for out in ("repository", "repository/new/folder", "link/new"):
+        arguments = ["--dataset=x.h5", "--build-id=b", "--asec-source=2024=x.zip"]
+        monkeypatch.setattr("sys.argv", ["tool", *arguments, f"--out={tmp_path / out}"])
+        with pytest.raises(SystemExit):
+            tool.main()
+        assert "must stay out of repositories" in capsys.readouterr().err
+    assert not (repository / "new").exists()
+    outside = tmp_path / "outside" / "new"
+    assert tool._private_directory(str(outside)) == outside.resolve()
+
+
 def test_tool_reads_household_weights_and_refuses_other_years(tool, tmp_path):
     pytest.importorskip("tables")
     assert tool.read_persons(_dataset(tmp_path / "a.h5")).weight.tolist() == [5.0, 7.0]

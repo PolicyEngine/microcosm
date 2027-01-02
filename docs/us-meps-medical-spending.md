@@ -52,10 +52,12 @@ over-the-counter drugs.
   and local sources, workers' compensation and other sources.
 - The total is the sum of the payers. The public file rounds each amount to whole
   dollars, so MEPS's own total differs by up to $3 a person.
-- HC-256's terms allow statistical use only and bar linking it with individually
-  identifiable records. The stage matches groups of respondents to public-use
-  CPS records on shared traits; it identifies no one. Cite AHRQ and MEPS when
-  publishing from it.
+- Source: Agency for Healthcare Research and Quality (AHRQ), MEPS HC-256. Its terms
+  of use are in [the file's
+  documentation](https://meps.ahrq.gov/data_stats/download_data/pufs/h256/h256doc.shtml)
+  and on [AHRQ's data use page](https://meps.ahrq.gov/data_stats/data_use.jsp).
+- The stage matches respondents by group, on the traits below, to public-use CPS
+  records. No step uses names or tries to identify a respondent.
 
 ## Predictors
 
@@ -280,7 +282,9 @@ billion of the $888.6 billion.
 - **They do not agree with the person's own CPS out-of-pocket report.** Do not
   combine `meps_out_of_pocket_medical_spending` with `other_medical_expenses`.
 - **They are for 2024.** The tool refuses a dataset for another year.
-- **Keep the companion file local.** It holds person-level rows.
+- **Keep the companion file private.** Each row holds one MEPS respondent's amounts,
+  so it must not go into a public repository, release or pull request. Publish
+  group results only.
 
 Other HC-256 items, such as spending by type of service, can be joined on
 `meps_person_id` without drawing again.
@@ -296,6 +300,9 @@ uv run python tools/build_us_meps_medical_spending.py \
   --out DIRECTORY
 ```
 
+`DIRECTORY` must be outside any git working copy, or the tool refuses it. Copy only
+the receipt and the tables from there.
+
 ## Open decisions
 
 1. **Should MEPS replace the CPS for out-of-pocket spending?** The release's
@@ -303,6 +310,7 @@ uv run python tools/build_us_meps_medical_spending.py \
    people get $386.7 billion here. Replacing it would move the Supplemental
    Poverty Measure, the itemized medical deduction and SNAP, so it needs its own
    proposal and impact run.
-2. **Should a release carry these columns?** Only once something reads them. That
-   change would add them to the stored-column register and run the stage behind a
-   release-tool flag that is off by default.
+2. **Should a release carry these columns?** Only once something reads them, and only
+   with separate approval, because it would publish person rows. That change would
+   add them to the stored-column register and run the stage behind a release-tool
+   flag that is off by default.

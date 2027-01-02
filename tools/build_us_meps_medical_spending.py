@@ -4,8 +4,9 @@
 Reads a US H5 and writes two kinds of file to ``--out``:
 
 - ``meps_medical_spending.parquet``: one row per person, keyed by ``person_id``,
-  with the payer amounts, the MEPS donor id and the match rung. Person-level
-  data: keep it local.
+  with the payer amounts, the MEPS donor id and the match rung. Each row holds one
+  MEPS respondent's amounts, so this file must not go into a public repository,
+  release or pull request. ``--out`` refuses a path inside a git working copy.
 - ``meps_medical_spending_receipt.json`` and ``meps_medical_spending_tables.md``:
   aggregates only, with the dataset, donor and source identities behind them.
 
@@ -74,6 +75,19 @@ def _asec_source(text: str) -> tuple[int, Path]:
     if not separator or not year.isdigit():
         raise argparse.ArgumentTypeError("use YEAR=PATH")
     return int(year), Path(path).expanduser()
+
+
+def _private_directory(text: str) -> Path:
+    """Refuse a directory that git could pick up, because person rows go there."""
+
+    path = Path(text).expanduser().resolve()
+    for folder in (path, *path.parents):
+        if (folder / ".git").exists():
+            raise argparse.ArgumentTypeError(
+                f"{path} is inside the git working copy {folder}; the person file "
+                "must stay out of repositories"
+            )
+    return path
 
 
 def read_persons(dataset: Path) -> pd.DataFrame:
@@ -321,7 +335,12 @@ def main() -> None:
     )
     parser.add_argument("--meps-source", type=Path, help="local copy of h256dta.zip")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--out",
+        type=_private_directory,
+        required=True,
+        help="directory outside any git working copy",
+    )
     args = parser.parse_args()
 
     donors = load_meps_medical_spending_donors(
