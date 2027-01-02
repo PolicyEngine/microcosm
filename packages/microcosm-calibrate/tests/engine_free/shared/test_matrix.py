@@ -258,7 +258,8 @@ def test_group_sum_target_collapses_with_unsorted_weight_entity_ids() -> None:
         EntitySchema(group_entities=("benunit", "household")),
         {"household": Weights(weights, WeightKind.DESIGN)},
     )
-    frame.table("household").sort_values(
+    # A frame refuses an unsorted table, so the one it stores is sorted.
+    frame._tables["household"].sort_values(
         "household_id",
         ascending=False,
         inplace=True,
@@ -313,3 +314,73 @@ def test_uncompilable_target_is_skipped_and_reported(feasible_frame) -> None:
     assert len(problem.skipped) == 1
     assert problem.skipped[0].target.name == "missing"
     assert "not_a_column" in problem.skipped[0].reason
+
+
+def test_people_are_found_in_their_households_once_per_compile(
+    multiperson_frame, monkeypatch
+) -> None:
+    """Person-level targets look up each person's household once per compile.
+
+    Every person-level target collapses onto household weights through the
+    same positions, so one compile computes them once and adds each target's
+    values in the same order: the matrix keeps the bytes of rows built one
+    target at a time.
+    """
+    frame, age, person_household, _ = multiperson_frame(n_households=40)
+    targets = TargetSet(
+        (
+            Target(name="total_age", entity="person", value=1.0, measure="age"),
+            Target(
+                name="age_above_forty",
+                entity="person",
+                value=1.0,
+                measure=lambda person_frame: np.maximum(
+                    person_frame.table("person")["age"].to_numpy() - 40.0, 0.0
+                ),
+            ),
+            Target(
+                name="negative_age",
+                entity="person",
+                value=-1.0,
+                measure=lambda person_frame: (
+                    -person_frame.table("person")["age"].to_numpy()
+                ),
+            ),
+        )
+    )
+    lookups = 0
+    real_group_positions = Frame._group_positions
+
+    def counted_group_positions(self, group):
+        nonlocal lookups
+        lookups += 1
+        return real_group_positions(self, group)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Frame, "_group_positions", counted_group_positions)
+        problem = build_constraint_matrix(frame, targets, "household")
+
+    assert lookups == 1
+    household_ids = frame.table("household")["household_id"].to_numpy()
+    person_household_ids = frame.table("person")["person_household_id"].to_numpy()
+    positions = np.searchsorted(household_ids, person_household_ids)
+    data_parts, index_parts, row_starts = [], [], [0]
+    for target in targets:
+        person_row = target.constraint_row(frame)
+        household_row = np.zeros(len(household_ids), dtype=np.float64)
+        np.add.at(household_row, positions, person_row)
+        held = np.flatnonzero(household_row)
+        index_parts.append(held.astype(np.int64))
+        data_parts.append(household_row[held].astype(np.float64))
+        row_starts.append(row_starts[-1] + len(held))
+    expected_data = np.concatenate(data_parts)
+    expected_indices = np.concatenate(index_parts)
+    expected_starts = np.asarray(row_starts, dtype=np.int64)
+    assert problem.skipped == ()
+    assert problem.matrix.data.dtype == expected_data.dtype
+    assert problem.matrix.data.tobytes() == expected_data.tobytes()
+    assert problem.matrix.indices.dtype == expected_indices.dtype
+    assert problem.matrix.indices.tobytes() == expected_indices.tobytes()
+    assert problem.matrix.indptr.dtype == expected_starts.dtype
+    assert problem.matrix.indptr.tobytes() == expected_starts.tobytes()
+    np.testing.assert_array_equal(person_household, positions)

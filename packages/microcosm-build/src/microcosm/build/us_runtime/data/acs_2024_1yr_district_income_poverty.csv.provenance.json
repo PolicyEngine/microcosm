@@ -1,0 +1,17 @@
+{
+  "csv_sha256": "f5762383188098ae5690c16dcf51a5afe15a877c957e78cabcbc572e84dabfa9",
+  "district_plan": "119th Congress",
+  "districts": 436,
+  "kind": "acs_district_income_poverty",
+  "sources": {
+    "B17001": {
+      "sha256": "837fae50659b4964df2a161febfdb3a835d313fe175fe560255ce6cc46329e0d",
+      "url": "https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/1YRData/acsdt1y2024-b17001.dat"
+    },
+    "B19013": {
+      "sha256": "f78748dc0221551890494e08d8239d7aecbfff9777e96a18d24f5df6a570cd86",
+      "url": "https://www2.census.gov/programs-surveys/acs/summary_file/2024/table-based-SF/data/1YRData/acsdt1y2024-b19013.dat"
+    }
+  },
+  "vintage": "ACS 2024 1-year"
+}

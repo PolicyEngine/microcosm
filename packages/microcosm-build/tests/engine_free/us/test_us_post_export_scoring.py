@@ -11,6 +11,7 @@ from microcosm.build.us_runtime.post_export_requests import (
     build_post_export_reform,
 )
 from microcosm.calibrate import DroppedConstraintMatrix
+from microcosm.frame.shared_columns import memory_owner
 from test_support.microcosm_build.us_post_export_scoring import *
 
 
@@ -85,7 +86,7 @@ def test_batched_engines_partition_release_and_order_their_work(
     validation = consumers["reform_validation"].record()
     demographics = consumers["demographics"].record()
     probes = len(us_release_reform_coverage_probes())
-    assert smoke["reform_systems"] == smoke["reform_passes"] == probes == 43
+    assert smoke["reform_systems"] == smoke["reform_passes"] == probes == 47
     assert validation["reform_systems"] == validation["reform_passes"] > 0
     assert demographics["reform_systems"] == demographics["reform_passes"] == 0
     assert all(engine.reform is None for engine in constructions)
@@ -453,12 +454,7 @@ def test_recording_dry_runs_construct_no_engine(
     monkeypatch.setitem(
         sys.modules, "policyengine_us", SimpleNamespace(Microsimulation=Refused)
     )
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=False,
-        skip_reform_validation=False,
-        skip_out_of_sample_reforms=False,
-        skip_demographics=False,
-    )
+    args = SimpleNamespace()
     plan = builder._post_export_scoring_plan(
         n_households=352_932,
         maximum_microsim_batch_size=2_000,
@@ -514,18 +510,10 @@ def test_recording_dry_runs_construct_no_engine(
         periods = [key["period"] for key in consumer["baseline_plan"]["keys"]]
         assert periods == sorted(periods)
 
-    # The skip flags drop their consumers from the plan.
-    skipped = builder._post_export_consumers(
-        SimpleNamespace(
-            skip_reform_coverage_smoke=True,
-            skip_reform_validation=False,
-            skip_out_of_sample_reforms=True,
-            skip_demographics=False,
-        ),
-        result=_empty_calibration_result(),
-        release_id="fixture",
-    )
-    assert list(skipped) == [
+    # Every consumer is in the plan: no option skips one (2.1 · 4).
+    assert list(record["consumers"]) == [
+        "reform_coverage_smoke",
+        "reform_validation",
         "demographics",
         "ssi_social_security_holdout",
         "medicare_irmaa_holdout",
@@ -579,19 +567,13 @@ def test_medicare_irmaa_holdout_measurement_error_is_report_only(
 
 
 def test_medicare_irmaa_holdout_discovery_error_does_not_fail_the_plan(
-    builder, monkeypatch
+    builder, fake_reforms, monkeypatch
 ) -> None:
     def unavailable(*args, **kwargs):
         raise KeyError("income_adjusted_part_d_premium_surcharge")
 
     monkeypatch.setattr(builder, "medicare_irmaa_holdout_from_sim", unavailable)
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=True,
-        skip_reform_validation=True,
-        skip_out_of_sample_reforms=True,
-        skip_demographics=True,
-        maximum_microsim_batch_size=3,
-    )
+    args = SimpleNamespace(maximum_microsim_batch_size=3)
     plan = builder._record_post_export_scoring_plan(
         args,
         n_households=7,
@@ -666,7 +648,7 @@ def test_snap_caseload_composition_holdout_measurement_error_is_report_only(
 
 
 def test_snap_caseload_composition_holdout_discovery_error_does_not_fail_the_plan(
-    builder, monkeypatch
+    builder, fake_reforms, monkeypatch
 ) -> None:
     def unavailable(*args, **kwargs):
         raise KeyError("snap_assets")
@@ -674,13 +656,7 @@ def test_snap_caseload_composition_holdout_discovery_error_does_not_fail_the_pla
     monkeypatch.setattr(
         builder, "snap_caseload_composition_holdout_from_sim", unavailable
     )
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=True,
-        skip_reform_validation=True,
-        skip_out_of_sample_reforms=True,
-        skip_demographics=True,
-        maximum_microsim_batch_size=3,
-    )
+    args = SimpleNamespace(maximum_microsim_batch_size=3)
     plan = builder._record_post_export_scoring_plan(
         args,
         n_households=7,
@@ -736,19 +712,13 @@ def test_ssi_social_security_holdout_measurement_error_is_report_only(
 
 
 def test_ssi_social_security_holdout_discovery_error_does_not_fail_the_plan(
-    builder, monkeypatch
+    builder, fake_reforms, monkeypatch
 ) -> None:
     def unavailable(*args, **kwargs):
         raise KeyError("social_security")
 
     monkeypatch.setattr(builder, "ssi_social_security_holdout_from_sim", unavailable)
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=True,
-        skip_reform_validation=True,
-        skip_out_of_sample_reforms=True,
-        skip_demographics=True,
-        maximum_microsim_batch_size=3,
-    )
+    args = SimpleNamespace(maximum_microsim_batch_size=3)
     plan = builder._record_post_export_scoring_plan(
         args,
         n_households=7,
@@ -814,13 +784,7 @@ def test_an_unbuildable_plan_is_recorded_and_refused_not_raised(
     """microcosm#547: building the plan never raises before the diagnostics.
     The error rides the plan record, becomes one terminal-batch line, and the
     scorer refuses the plan if a run ever reached the export."""
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=False,
-        skip_reform_validation=False,
-        skip_out_of_sample_reforms=False,
-        skip_demographics=False,
-        maximum_microsim_batch_size=3,
-    )
+    args = SimpleNamespace(maximum_microsim_batch_size=3)
     # A calibration result without its compiled problem cannot feed the
     # in-sample reform-validation rows.
     failed = builder._record_post_export_scoring_plan(
@@ -1009,10 +973,8 @@ def test_main_and_writers_never_build_a_whole_pool_simulation(builder) -> None:
     validation_keywords = {
         kw.arg: ast.unparse(kw.value) for kw in validation_call.keywords
     }
-    assert (
-        validation_keywords["simulate_out_of_sample"]
-        == "not args.skip_out_of_sample_reforms"
-    )
+    # No option skips the out-of-sample reforms (2.1 · 4).
+    assert validation_keywords["simulate_out_of_sample"] == "True"
     assert validation_keywords["planned_reform_passes"] == (
         "post_export_scoring_plan.planned_reform_passes('reform_validation')"
     )
@@ -1401,7 +1363,7 @@ def test_calibration_leaves_its_input_frame_unchanged_and_unreferenced(
         pd.testing.assert_frame_equal(
             frame.table(entity), table_before, check_exact=True
         )
-        assert result.frame.table(entity) is not frame.table(entity)
+        assert result.frame._tables[entity] is not frame._tables[entity]
         for column in table_before.columns:
             assert np.shares_memory(
                 frame.table(entity)[column].to_numpy(),
@@ -1413,7 +1375,7 @@ def test_calibration_leaves_its_input_frame_unchanged_and_unreferenced(
     assert frame.mass_log == ()
 
     # A pandas write into the calibrated frame's tables never reaches the input.
-    result.frame.table("household").loc[0, "x"] = -1.0
+    result.frame._tables["household"].loc[0, "x"] = -1.0
     pd.testing.assert_frame_equal(
         frame.table("household"), tables_before["household"], check_exact=True
     )
@@ -1424,11 +1386,10 @@ def test_calibration_leaves_its_input_frame_unchanged_and_unreferenced(
     assert frameless.frame is None
     np.testing.assert_array_equal(frameless.weights, result.weights)
     # Follow the input's income column to the array that owns its memory.
-    income_values = frame.table("person")["income"].to_numpy()
-    while isinstance(income_values.base, np.ndarray):
-        income_values = income_values.base
-    input_income_memory = weakref.ref(income_values)
-    del income_values, frame
+    input_income_memory = weakref.ref(
+        memory_owner(frame._tables["person"]["income"].to_numpy())
+    )
+    del frame
     gc.collect()
     # The calibrated frame alone keeps the input's column memory alive...
     assert input_income_memory() is not None
@@ -1786,7 +1747,7 @@ def test_scorer_refuses_a_household_count_other_than_planned(builder, tmp_path) 
             maximum_microsim_batch_size=3,
             expected_n_households=8,
             microsimulation_cls=_fake_engine(_EngineLog()),
-            dataset_from_frame=lambda batch_frame: batch_frame,
+            dataset_from_frame=lambda batch_frame, *, through_year: batch_frame,
             load_frame=lambda path, *, expected_sha256: _nested_frame(),
         )
 
@@ -1796,7 +1757,7 @@ def test_guard_sweep_records_and_scores_shipped_reform_passes(
 ) -> None:
     sweep = _load_sweep_module()
     plans, requests, counts = sweep._record_requests(builder)
-    assert counts["smoke_probes"] == len(us_release_reform_coverage_probes()) == 43
+    assert counts["smoke_probes"] == len(us_release_reform_coverage_probes()) == 47
     specs = reform_validation_module.load_default_reform_specs(period=builder.PERIOD)
     assert counts["validation_specs"] == sum(not spec.in_sample for spec in specs) == 52
     assert (
@@ -1806,8 +1767,10 @@ def test_guard_sweep_records_and_scores_shipped_reform_passes(
     )
     # The SALT refund probe scores income_tax on policyengine-us 2.145.3, so no
     # probe needs the state_income_tax baseline.
+    # The four H.R.1 probes add aca_ptc for 2026 and 2027 and
+    # medicaid_enrolled for 2027. They share snap 2026 with the Texas probe.
     assert counts["baseline_keys"] == {
-        "reform_coverage_smoke": 19,
+        "reform_coverage_smoke": 19 + 3,
         "reform_validation": 75,
         "demographics": 1,
     }
@@ -1848,7 +1811,7 @@ def test_guard_sweep_records_and_scores_shipped_reform_passes(
     assert (
         len(requests)
         == counts["smoke_probes"] + counts["validation_reform_passes"]
-        == 109
+        == 113
     )
 
     frame, log = _nested_frame(), _EngineLog()
@@ -1888,7 +1851,7 @@ def test_guard_sweep_baseline_worker_scores_its_plans_in_one_pass(
             dataset_path,
             **options,
             microsimulation_cls=_fake_engine(log),
-            dataset_from_frame=lambda batch_frame: batch_frame,
+            dataset_from_frame=lambda batch_frame, *, through_year: batch_frame,
             load_frame=lambda path, *, expected_sha256: frame,
         )
 
@@ -2061,12 +2024,7 @@ def test_a_consumer_opened_without_a_pass_count_reports_no_outer_counter(
 def test_the_scoring_plan_holds_each_consumers_reform_pass_count(
     builder, fake_reforms
 ) -> None:
-    args = SimpleNamespace(
-        skip_reform_coverage_smoke=False,
-        skip_reform_validation=False,
-        skip_out_of_sample_reforms=False,
-        skip_demographics=False,
-    )
+    args = SimpleNamespace()
     plan = builder._post_export_scoring_plan(
         n_households=352_932,
         maximum_microsim_batch_size=2_000,
@@ -2187,12 +2145,13 @@ def test_recording_the_smoke_plan_builds_no_reform_and_needs_no_engine(
     } <= {(variable, period) for variable, period, _ in keys}
 
 
-def test_scorer_dataset_keeps_the_engine_projection(
+def test_scorer_dataset_asks_for_the_years_its_pass_reads(
     builder, monkeypatch, tmp_path
 ) -> None:
-    """Consumer plans read years after PERIOD, so the scorer's default
-    dataset keeps policyengine-us's projection: it does not ask for PERIOD
-    alone, as the in-build simulations do."""
+    """The scorer's default batch dataset (``_post_export_dataset``) asks
+    ``_dataset_from_frame`` for the release year through the last year the
+    pass's keys read, not for policyengine-us's projection to its last CPI-U
+    year."""
     calls: list[dict[str, object]] = []
 
     def recording_dataset_from_frame(frame, **kwargs):
@@ -2206,10 +2165,102 @@ def test_scorer_dataset_keeps_the_engine_projection(
         microsimulation_cls=_fake_engine(_EngineLog()),
         load_frame=lambda path, *, expected_sha256: _nested_frame(),
     )
-    first_batch = scorer._batches()[0]
+    keys = (("income_tax", builder.PERIOD, None), ("income_tax", 2026, None))
 
-    assert scorer._dataset_from_frame(first_batch) is first_batch
-    assert calls == [{"assert_no_formula_owned_columns": False}]
+    scorer._score(keys, label="fixture pass through 2026")
+
+    assert (
+        calls
+        == [{"assert_no_formula_owned_columns": False, "through_year": 2026}]
+        * scorer.n_batches
+    )
+    scorer.close()
+
+
+def test_each_pass_builds_its_batch_datasets_through_its_last_key_year(
+    builder, tmp_path
+) -> None:
+    """Each pass builds every batch's dataset through the last year its keys
+    read, and never before PERIOD (6.2 · 2): the serial scorer's baseline and
+    reform passes and a pool worker's reform pass alike. So no batch dataset
+    holds a year after its pass's last key year."""
+    from microcosm.build.us_runtime.post_export_pool import (
+        PostExportPass,
+        PostExportUnit,
+    )
+    from test_support.microcosm_build.us_post_export_pool import (
+        FakeMicrosimulation,
+        build_fake_reform,
+    )
+
+    received: list[object] = []
+
+    def recording_dataset(batch_frame, **options):
+        received.append(options.get("through_year"))
+        return batch_frame
+
+    scorer = builder._HouseholdBatchedPostExportScorer(
+        _written_h5(tmp_path),
+        maximum_microsim_batch_size=3,
+        microsimulation_cls=FakeMicrosimulation,
+        dataset_from_frame=recording_dataset,
+        load_frame=lambda path, *, expected_sha256: _nested_frame(),
+    )
+    n_batches = scorer.n_batches
+    assert n_batches == 3
+    through_2027 = (
+        ("income_tax", builder.PERIOD, None),
+        ("income_tax", 2027, "household"),
+    )
+    period_alone = (("income_tax", builder.PERIOD, None),)
+    before_period = (("income_tax", builder.PERIOD - 1, None),)
+    reform = ParameterChangesReform(
+        {"gov.irs.deductions.standard.amount.SINGLE": {"2026-01-01": 0}}
+    )
+    reform_system = FakeMicrosimulation.default_tax_benefit_system(
+        reform=build_fake_reform(reform)
+    )
+
+    passes = (
+        ("baseline through 2027", through_2027, None, 2027),
+        ("baseline in PERIOD alone", period_alone, None, builder.PERIOD),
+        ("reform through 2027", through_2027, reform_system, 2027),
+        ("reform in PERIOD alone", period_alone, reform_system, builder.PERIOD),
+        ("baseline before PERIOD", before_period, None, builder.PERIOD),
+    )
+    for label, keys, system, last_year in passes:
+        received.clear()
+        scorer._score(keys, label=label, reform_system=system)
+        assert received == [last_year] * n_batches, label
+
+    worker = builder._PostExportWorker(
+        scorer._batches().files,
+        n_batches,
+        FakeMicrosimulation,
+        recording_dataset,
+        build_fake_reform,
+    )
+    unit = PostExportUnit(
+        consumer="fixture",
+        reformed_simulation=0,
+        reform=reform,
+        passes=(
+            PostExportPass(label="worker reform through 2027", keys=through_2027),
+            PostExportPass(label="worker reform in PERIOD alone", keys=period_alone),
+        ),
+        batch_start=1,
+        batch_stop=n_batches,
+        n_batches=n_batches,
+    )
+    received.clear()
+    result = worker.score(unit)
+
+    assert all(
+        not isinstance(outcome, builder.PostExportUnitFailure)
+        for outcome in result.outcomes
+    ), result.outcomes
+    assert received == [2027] * (n_batches - 1) + [builder.PERIOD] * (n_batches - 1)
+    scorer.close()
 
 
 # ---------------------------------------------------------------------------

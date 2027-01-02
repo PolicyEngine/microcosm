@@ -8,20 +8,24 @@ Two postures, both fail-closed and both printing every failure by name:
 ``--candidate-dir``  after the run: the manifest and the gate report
            say what a publishable release candidate must say — release
            posture attested, shippable, every release-blocking gate passed,
-           an exact engine population (one block, or one block per clone
-           that the build recorded exact), doctrine values
-           (and, for a sized run, the size doctrine: 150,000 households under
-           the doctrine's draw, floor and refit penalty, selected by a size
-           search in the doctrine's L0 bracket), the spine's geography
-           binding a release's (the atomic law on the conditioned supports
-           ``sources.yaml`` registers, at the doctrine's 5 clones, the
-           run's ``n_clones``; microcosm#931), the doctrine's three pooled
-           FRS years (microcosm#1765), the A15 census household
-           uprating and A17 tenure application and the
-           measure exclusions receipted, the rotated holdout either not
-           requested (an opt-in diagnostic, microcosm#1301) or measured
-           with 5 folds, Logbook row present, artifact digest recorded and
-           matching.
+           the spine's geography binding a release's (the atomic law on the
+           conditioned supports ``sources.yaml`` registers, at the doctrine's
+           5 clones, the run's ``n_clones``; microcosm#931), Logbook row
+           present, artifact digest recorded and matching. The build's four
+           part files (``calibration``, ``national``, ``local`` and
+           ``local_diagnostic``), listed in the manifest's ``outputs`` with
+           their digests, each finished as a release candidate with every
+           stage passed. The candidate's data checks are the entries of the
+           ``local_release`` part of ``uk/checks.json``, decided here on the
+           manifest and written to ``local_release.check_results.json`` in
+           the candidate directory: the doctrine values (and, for a sized
+           run, the size doctrine), an exact engine population (one block, or
+           one block per clone that the build recorded exact), the rotated
+           holdout either not requested (an opt-in diagnostic, microcosm#1301)
+           or measured, the A15 census household uprating and A17 tenure
+           application, the measure exclusions in force today, and the
+           spine's geography binding (``geography.assignment``) a release's
+           at the doctrine's clone count.
 
 Exit 0 only when nothing failed. This is the check that stops a 3-hour run
 from ending in a manifest that cannot be released for a missing pin or flag.
@@ -33,13 +37,20 @@ import argparse
 import glob
 import hashlib
 import json
-import math
 import sys
 from datetime import date
 from pathlib import Path
 
 PIN_NAMES = ("spine", "ladder", "facts", "manifest")
 RELEASE_BLOCKING = "release_blocking"
+#: The parts of ``uk/checks.json`` the local-area build runs, each written to
+#: its own part file, which the manifest lists as ``outputs.<part>_check_results``.
+BUILD_CHECK_PARTS = ("calibration", "national", "local", "local_diagnostic")
+#: The part this pre-flight runs, its one stage and its results file in the
+#: candidate directory.
+LOCAL_RELEASE_PART = "local_release"
+LOCAL_RELEASE_STAGE = "local_release.final"
+LOCAL_RELEASE_RESULTS = "local_release.check_results.json"
 
 
 def _sha256(path: Path) -> str:
@@ -92,14 +103,16 @@ def check_env(
             UK_LOCAL_SOLVE_EPOCHS,
         )
 
+        doctrine = ruled_parameters("uk_local_doctrine")
+        size = ruled_parameters("uk_local_size_doctrine")
         ruled = (
-            10.0,
-            "nation_nested_loss_family_sized_sqrt_count",
-            5,
-            2000,
-            SIZE_DOCTRINE["dataset_households"],
-            SIZE_SEARCH_BRACKET["lower"],
-            ("2022_23", "2023_24", "2024_25"),
+            float(doctrine["max_weight_ratio"]),
+            doctrine["target_weight_rule"],
+            int(doctrine["clone_count"]),
+            int(doctrine["solve_epochs"]),
+            int(size["dataset_households"]),
+            float(size["selection_search_bracket"]["lower"]),
+            tuple(doctrine["frs_vintages"]),
         )
         found = (
             float(UK_LOCAL_MAX_WEIGHT_RATIO),
@@ -117,110 +130,123 @@ def check_env(
     return failures
 
 
-#: The local size doctrine (microcosm#1124, ruling of 2026-10-13, as amended
-#: for microcosm#1301): a sized release candidate ships this many households,
-#: drawn and refit under these settings, with no selection L2 penalty
-#: (refused for every run above), selected by a size search over this L0
-#: bracket. Restated here, like the solve doctrine, so the pre-flight checks
-#: the run against the ruling rather than against the code that ran it.
-SIZE_DOCTRINE = {
-    "dataset_households": 150_000,
-    "selection_pi_hi": 0.5,
-    "baseline_pi_floor": 0.5,
-}
-REFIT_L2_DOCTRINE = {
-    "lambda": 0.0215748772773509,
-    "anchor": "uniform",
-    "basis": "chi_square",
-}
-SIZE_SEARCH_BRACKET = {"lower": 1e-10, "upper": 10.0}
+def ruled_parameters(entry_id: str) -> dict:
+    """The parameters of one ``local_release`` entry of ``uk/checks.json``:
+    the ruled values a release candidate is checked against."""
 
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.uk_runtime.local_release_checks import plain_json
 
-def _size_failures(manifest: dict, parameters: dict) -> list[str]:
-    """A sized run must carry the size doctrine; an unsized one, no refit L2."""
-
-    requested = parameters.get("dataset_households")
-    if requested is None:
-        if parameters.get("refit_l2") is not None:
-            return ["a refit L2 penalty was applied without a size request."]
-        return []
-    failures = [
-        f"parameters.{key} = {parameters.get(key)!r}, expected the size "
-        f"doctrine's {value!r}."
-        for key, value in SIZE_DOCTRINE.items()
-        if parameters.get(key) != value
+    (entry,) = [
+        entry for entry in load_country_spec("uk").gates.gates if entry.id == entry_id
     ]
-    if parameters.get("refit_l2") != REFIT_L2_DOCTRINE:
-        failures.append(
-            f"parameters.refit_l2 = {parameters.get('refit_l2')!r}, expected the "
-            f"size doctrine's {REFIT_L2_DOCTRINE!r}."
-        )
-    if parameters.get("resume_size_checkpoint") is not None:
-        failures.append(
-            "the selection was resumed from a size checkpoint; a release draws its own."
-        )
-    size = manifest.get("solve", {}).get("dataset_size")
-    if not isinstance(size, dict):
-        failures.append("solve.dataset_size is missing from a sized run.")
-    elif not (
-        size.get("requested_households") == size.get("realized_households") == requested
-    ):
-        failures.append(
-            "solve.dataset_size requested "
-            f"{size.get('requested_households')!r} / realized "
-            f"{size.get('realized_households')!r}, expected {requested!r}."
-        )
-    if isinstance(size, dict) and (
-        size.get("selection_search_bracket") != SIZE_SEARCH_BRACKET
-    ):
-        failures.append(
-            "solve.dataset_size.selection_search_bracket = "
-            f"{size.get('selection_search_bracket')!r}, expected the size "
-            f"doctrine's {SIZE_SEARCH_BRACKET!r}."
-        )
-    if manifest.get("release_posture", {}).get("size_doctrine") is not True:
-        failures.append("release_posture.size_doctrine is not true.")
+    return plain_json(entry.parameters)
+
+
+def _part_file_failures(candidate_dir: Path, manifest: dict) -> list[str]:
+    """Each build part's file is listed with its digest, and finished as a
+    release candidate with every stage passed."""
+
+    from pydantic import ValidationError
+
+    from microcosm.diagnostics.check_results import CheckResultsV1
+
+    failures: list[str] = []
+    outputs = manifest.get("outputs") or {}
+    for part in BUILD_CHECK_PARTS:
+        key = f"{part}_check_results"
+        record = outputs.get(key)
+        if not isinstance(record, dict) or not record.get("path"):
+            failures.append(
+                f"outputs.{key} is missing: the {part} part file is not listed."
+            )
+            continue
+        part_path = Path(str(record["path"]))
+        if not part_path.is_absolute():
+            part_path = candidate_dir / part_path
+        if not part_path.is_file():
+            failures.append(f"{part} part file missing: {part_path}")
+            continue
+        if record.get("sha256") != _sha256(part_path):
+            failures.append(
+                f"{part} part file digest does not match outputs.{key}.sha256."
+            )
+            continue
+        if record.get("bytes") != part_path.stat().st_size:
+            failures.append(
+                f"{part} part file size does not match outputs.{key}.bytes."
+            )
+        try:
+            document = CheckResultsV1.model_validate(json.loads(part_path.read_text()))
+        except (ValueError, ValidationError) as error:
+            failures.append(f"{part} part file is not a check results file: {error}")
+            continue
+        found = [entry for entry in document.parts if entry.part == part]
+        if document.country != "uk" or len(found) != 1:
+            failures.append(f"{part} part file holds no UK {part!r} part.")
+            continue
+        (result,) = found
+        if result.run.mode == "skip":
+            failures.append(f"{part} part's checks were skipped.")
+        if result.run.release_candidate is not True:
+            failures.append(f"{part} part did not run as a release candidate.")
+        if result.finished is not True:
+            failures.append(f"{part} part did not finish.")
+        if result.stopped_at is not None:
+            failures.append(f"{part} part stopped at stage {result.stopped_at!r}.")
+        unpassed = [stage.stage for stage in result.stages if stage.status != "passed"]
+        if unpassed:
+            failures.append(f"{part} part stage(s) {unpassed} did not pass.")
     return failures
 
 
-def _holdout_failures(manifest: dict, parameters: dict) -> list[str]:
-    """The rotated holdout is an opt-in diagnostic (microcosm#1301).
+def _local_release_failures(
+    candidate_dir: Path, manifest: dict, today: date
+) -> list[str]:
+    """Decide the ``local_release`` part on the manifest, enforcing, and
+    write its results file; each failure is named by its entry."""
 
-    A run that did not request it records the skip marker and claims no
-    out-of-sample fit; a run that did must carry the five measured folds and
-    a finite mean. The record must agree with the request either way.
-    """
+    from microcosm.build.check_registry import check_bindings
+    from microcosm.build.check_run import StageBlockedError, open_check_run
+    from microcosm.build.country_spec import load_country_spec
+    from microcosm.build.gate_battery import part_manifest
+    from microcosm.build.uk_runtime.local_release_checks import candidate_evidence
+    from microcosm.build.uk_runtime.release_identity import UK_DENSE_RELEASE_ID
 
-    holdout = (manifest.get("fit") or {}).get("rotated_holdout")
-    if not isinstance(holdout, dict):
-        return ["fit.rotated_holdout is missing: neither measured nor skipped."]
-    requested_skip = parameters.get("skip_holdout")
-    if requested_skip not in (True, False):
-        return [
-            f"parameters.skip_holdout = {requested_skip!r}; the run must record "
-            "whether the holdout was requested."
-        ]
-    if holdout.get("skipped") is True:
-        if requested_skip is not True:
-            return [
-                "the rotated holdout was requested (--rotated-holdout) but the "
-                "run recorded it as skipped."
-            ]
-        return []
-    if requested_skip is True:
-        return [
-            "the rotated holdout was not requested but the run recorded a "
-            "measured holdout."
-        ]
-    mean = holdout.get("mean_holdout_loss")
-    if (
-        holdout.get("n_folds") != 5
-        or isinstance(mean, bool)
-        or not isinstance(mean, (int, float))
-        or not math.isfinite(mean)
-    ):
-        return ["rotated holdout is not measured with 5 folds and a finite mean."]
+    with open_check_run(
+        part_manifest(load_country_spec("uk").gates, LOCAL_RELEASE_PART),
+        LOCAL_RELEASE_PART,
+        release_id=str(manifest.get("release_id") or UK_DENSE_RELEASE_ID),
+        results_path=candidate_dir / LOCAL_RELEASE_RESULTS,
+        release_candidate=True,
+        registry=check_bindings("uk"),
+        mode="enforce",
+    ) as run:
+        try:
+            run.run_stage(
+                LOCAL_RELEASE_STAGE,
+                artifacts=candidate_evidence(manifest, evaluated_on=today),
+            )
+            run.finish()
+        except StageBlockedError as blocked:
+            return _blocking_lines(blocked)
     return []
+
+
+def _blocking_lines(blocked) -> list[str]:
+    """One line per failure of each blocking outcome, or its status and
+    reason when its check did not evaluate."""
+
+    lines: list[str] = []
+    for outcome in blocked.blocking:
+        result = outcome.result
+        if result is not None and result.failures:
+            lines.extend(f"[{outcome.entry.id}] {line}" for line in result.failures)
+        else:
+            lines.append(
+                f"[{outcome.entry.id}] {outcome.status.value}: {outcome.reason}"
+            )
+    return lines
 
 
 def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> list[str]:
@@ -245,134 +271,11 @@ def check_candidate_dir(candidate_dir: Path, *, today: date | None = None) -> li
         failures.append("manifest.releasable is not true.")
     if manifest.get("blocked_at_f100"):
         failures.append(f"blocked at f100: {manifest.get('blocking_failures')}")
-    doctrine = parameters.get("doctrine", {})
-    expected = {
-        "max_weight_ratio": 10.0,
-        "target_weight_rule": "nation_nested_loss_family_sized_sqrt_count",
-        "solve_epochs": 2000,
-        "clone_count": 5,
-        "frs_vintages": ["2022_23", "2023_24", "2024_25"],
-    }
-    for key, value in expected.items():
-        if doctrine.get(key) != value:
-            failures.append(
-                f"doctrine.{key} = {doctrine.get(key)!r}, expected {value!r}."
-            )
-    if parameters.get("epochs") != 2000 or parameters.get("n_clones") != 5:
-        failures.append(
-            f"run parameters epochs={parameters.get('epochs')} n_clones={parameters.get('n_clones')} are not the doctrine's 2000 / 5."
-        )
-    if parameters.get("selection_l2") is not None:
-        failures.append("a selection L2 penalty was applied (candidate-only).")
-    failures.extend(_size_failures(manifest, parameters))
-    solve = manifest.get("solve", {})
-    resolution = solve.get("measure_resolution", {})
-    blocks = resolution.get("blocks")
-    representation = resolution.get("engine_population_representation") or {}
-    # One block per clone stands for the pool when the build recorded it exact
-    # (rowwise_cli.release_verdict): every block scaled to the pool's mass and
-    # corrected to its share denominator, with a clean guard, so the measures
-    # equal one engine over the pool to float32 rounding (exact_basis
-    # pool_share_injection_with_population_guard, microcosm#931). The build
-    # decides exact once its blocks ran, and nothing else stands in for it.
-    # The run's n_clones is its spine's K, which the build takes from the
-    # spine it binds and holds its engine blocks to (one or K), so one block
-    # per clone is 4 blocks here (microcosm#931, microcosm#1765).
-    # The check does not require exact_basis, so a receipt from before the
-    # correction, when exact meant identical copies, passes too; whether it
-    # should is open for Max's review.
-    per_clone_exact = (
-        type(blocks) is int
-        and blocks > 1
-        and blocks == parameters.get("n_clones")
-        and representation.get("blocks") == blocks
-        and representation.get("mode") == "block_weights_scaled_to_pool"
-        and representation.get("exact") is True
-    )
-    if blocks != 1 and not per_clone_exact:
-        failures.append(
-            f"engine resolved in {blocks} blocks without an exact pool "
-            "representation; release posture is one block, or one block per "
-            "clone recorded exact."
-        )
-    if solve.get("target_weight_rule_override"):
-        failures.append("a target-weight-rule override was applied.")
-    failures.extend(_holdout_failures(manifest, parameters))
-    uprating = manifest.get("census_household_uprating", {})
-    if uprating.get("applied") is not True:
-        failures.append("A15 census household uprating not applied.")
-    grains = uprating.get("grains")
-    if not isinstance(grains, dict):
-        failures.append("A15 census household uprating grains are missing.")
-    else:
-        for grain in ("constituency", "local_authority"):
-            factor = (grains.get(grain) or {}).get("factor")
-            if (
-                not isinstance(factor, (int, float))
-                or isinstance(factor, bool)
-                or not math.isfinite(factor)
-                or factor <= 0
-            ):
-                failures.append(
-                    "A15 census household uprating "
-                    f"grains.{grain}.factor is not positive and finite."
-                )
-    for label, cells in (
-        ("A15 household", uprating.get("household_cells", {})),
-        ("A17 tenure", uprating.get("tenure_cells", {})),
-    ):
-        if (
-            cells.get("applied") is not True
-            or not isinstance(cells.get("cells"), int)
-            or cells.get("cells", 0) <= 0
-        ):
-            failures.append(f"{label}-cell uprating not applied or unmeasured.")
-        holds = cells.get("holds")
-        if not isinstance(holds, list) or not holds:
-            failures.append(f"{label}-cell hold receipt is missing.")
-            continue
-        for key, field in (
-            ("cells", "applied"),
-            ("attempted_cells", "attempted"),
-            ("eligible_cells", "eligible"),
-            ("skipped_cells", "skipped"),
-        ):
-            if cells.get(key) != sum(r.get(field) is True for r in holds):
-                failures.append(f"{label}-cell {key} does not close over its holds.")
-        if cells.get("total_cells") != len(holds):
-            failures.append(f"{label}-cell total_cells does not close over its holds.")
-        if any(
-            r.get("attempted") is True and r.get("applied") is not True for r in holds
-        ):
-            failures.append(
-                f"{label} contains skipped attempted holds; "
-                "review vintage/reason evidence."
-            )
-    from microcosm.data.contract import _check_uk_measure_exclusions
-
-    exclusions = manifest.get("measure_exclusions") or {}
-    _check_uk_measure_exclusions(exclusions, failures, today=today)
+    failures.extend(_local_release_failures(candidate_dir, manifest, today))
+    failures.extend(_part_file_failures(candidate_dir, manifest))
     for name in ("spine", "ladder"):
         if manifest.get("identity", {}).get(name, {}).get("pin_verified") is not True:
             failures.append(f"identity.{name}.pin_verified is not true.")
-    # The release line's areas are the spine's (microcosm#931): the manifest
-    # records the spine's geography binding as geography.assignment, and it
-    # must be a release's, the identity-keyed atomic law on exactly the
-    # conditioned supports sources.yaml registers, whatever digests the
-    # operator pinned, on the spine's area stream at its declared seed, its
-    # pins held to that register, at the doctrine's clone count, the run's
-    # n_clones. The build's preparation holds a release candidate's spine to
-    # the same check (country_adapter.uk_spine_geography_binding_failures),
-    # which names fields only.
-    from microcosm.build.uk_runtime import country_adapter
-
-    failures.extend(
-        f"geography.assignment.{failure}."
-        for failure in country_adapter.uk_spine_geography_binding_failures(
-            (manifest.get("geography") or {}).get("assignment"),
-            clone_count=expected["clone_count"],
-        )
-    )
     dataset = manifest.get("outputs", {}).get("dataset", {})
     h5_path = Path(str(dataset.get("path", "")))
     if not h5_path.is_absolute():

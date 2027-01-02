@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Generate NZ's reusable pre-calibration gross-up node declarations.
+"""Generate NZ's reusable benefit gross-up nodes and pre-calibration stages.
 
-This generates graph data only. The pinned rules engine evaluates the tax
-schedule. The packaged NZ transport graph remains a separate wiring task.
+The packaged transport graph wires these stages to the pinned rules engine.
 """
 
 from __future__ import annotations
@@ -53,6 +52,34 @@ def _rates_selector(field):
 
 def _super_selector(field):
     return {"binding": "nz_super", "field": field}
+
+
+def _credit_stage(binding, rulespec_url, *, derived=(), exclude=()):
+    """Declare the amounts that can leave a calculation before calibration."""
+    path = binding["rulespec_path"]
+    stage = {
+        "id": f"nz.precal.{binding['id']}",
+        "rules_binding": binding["id"],
+        "rulespec_path": path,
+        "outputs": [
+            {
+                "entity": binding["entity"],
+                "column": column,
+                "purpose": "calibration_measure",
+            }
+            for column in binding["variables"]
+            if column not in exclude
+        ],
+        "citation": (
+            f"{rulespec_url}/{path} (SHA-256 {binding['sha256']}). {binding['notes']}"
+        ),
+    }
+    if derived:
+        stage["derived_outputs"] = [
+            {"entity": entity, "column": column, "purpose": "calibration_measure"}
+            for entity, column in derived
+        ]
+    return stage
 
 
 def documents(nz=NZ):
@@ -228,6 +255,9 @@ def documents(nz=NZ):
     transfer_columns = [
         f"{programme}_annual_gross_transfer_cents" for programme in programmes
     ]
+    transfer_nzd_columns = [
+        f"{programme}_annual_gross_transfer_nzd" for programme in programmes
+    ]
     transfers = {
         "entity": "person",
         "weeks_per_year": weeks,
@@ -238,9 +268,16 @@ def documents(nz=NZ):
                 "source_column": source,
                 "source_basis": "annual_gross_cents",
                 "output_column": output,
+                "unit_output_column": unit_output,
+                "unit_scale": 100,
+                "unit_exposure": "full_year_stock_equivalent",
             }
-            for flag, source, output in zip(
-                flags[:3], cents, transfer_columns[:3], strict=True
+            for flag, source, output, unit_output in zip(
+                flags[:3],
+                cents,
+                transfer_columns[:3],
+                transfer_nzd_columns[:3],
+                strict=True,
             )
         ]
         + [
@@ -250,6 +287,9 @@ def documents(nz=NZ):
                 "source_basis": "weekly_before_tax_cents",
                 "source_tax_basis": "before_tax",
                 "output_column": transfer_columns[-1],
+                "unit_output_column": transfer_nzd_columns[-1],
+                "unit_scale": 100,
+                "unit_exposure": "full_year_stock_equivalent",
             }
         ],
     }
@@ -260,7 +300,10 @@ def documents(nz=NZ):
             "population": "nz.central",
             "structural": "none",
             "inputs": [_slice([*flags, *cents, nzs_cents])],
-            "outputs": [_owned(column, "int64") for column in transfer_columns],
+            "outputs": [
+                *(_owned(column, "int64") for column in transfer_columns),
+                *(_owned(column, "float64") for column in transfer_nzd_columns),
+            ],
             "params": {"declaration": _json(transfers)},
         }
     )
@@ -317,7 +360,13 @@ def documents(nz=NZ):
                 "id": "nz.precal.benefit_gross_up",
                 "rules_binding": "income_tax_schedule_1",
                 "rulespec_path": tax["rulespec_path"],
-                "outputs": [],
+                "outputs": [
+                    {
+                        "entity": "person",
+                        "column": tax["variables"][0],
+                        "purpose": "calibration_measure",
+                    }
+                ],
                 "derived_outputs": [
                     {
                         "entity": "person",
@@ -366,6 +415,23 @@ def documents(nz=NZ):
                     "measure."
                 ),
             },
+            _credit_stage(
+                bindings["family_tax_credits_best_start"],
+                rulespec_url,
+                derived=[("family", "family_best_start_tax_credit")],
+            ),
+            _credit_stage(
+                bindings["family_tax_credits"],
+                rulespec_url,
+                exclude=["family_tax_credit_prescribed_amount"],
+                derived=[("family", "wff_total_entitlement_nzd")],
+            ),
+            _credit_stage(
+                bindings["individual_credits"],
+                rulespec_url,
+                derived=[("person", "individual_income_tax_after_ietc")],
+            ),
+            _credit_stage(bindings["winter_energy_payment"], rulespec_url),
         ],
     }
     return {"benefit_gross_up.json": gross_up, "precalibration_stages.json": stages}

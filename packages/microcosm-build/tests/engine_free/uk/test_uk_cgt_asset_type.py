@@ -62,6 +62,17 @@ from microcosm.build.uk_runtime.content_identity import uk_frame_content_identit
 from microcosm.build.uk_runtime.ledger_fact_vendoring import load_vendored_resource
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.frame import Frame
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+)
 
 PARAMETERS = UKCGTPolicyParameters(
     personal_allowance=12_570.0,
@@ -1424,3 +1435,65 @@ def test_synthetic_facts_type_check_without_the_feed() -> None:
     assert summary.evidence()["residential"]["count_target_individuals_basis"] == (
         pytest.approx(1_900.0)
     )
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+_SHARING_ROWS = 2_000
+_SHARING_HOUSEHOLD_WEIGHT = 300.0
+
+
+def _sharing_gains_and_weights() -> tuple[np.ndarray, np.ndarray]:
+    gains = _synthetic_gains(_SHARING_ROWS)
+    return gains, np.full(gains.size, _SHARING_HOUSEHOLD_WEIGHT)
+
+
+def _sharing_facts() -> HMRCCGTAssetTypeFacts:
+    return _synthetic_facts(*_sharing_gains_and_weights())
+
+
+def _asset_type_frame() -> Frame:
+    gains, weights = _sharing_gains_and_weights()
+    split = _split(_frame(gains, weights=weights), _sharing_facts())
+    return with_receipts(with_platform_independent_floats(split))
+
+
+def _assign_asset_types(frame: Frame) -> Frame:
+    result, _ = assign_uk_cgt_asset_types(
+        frame, _sharing_facts(), PARAMETERS, BADR_PARAMETERS
+    )
+    return result
+
+
+#: The function the stage calls, on the residential split's result. It adds
+#: two person columns.
+_SHARING_STEPS = {
+    "cgt_asset_type.assign_uk_cgt_asset_types": SharingStep(
+        run=_assign_asset_types,
+        source=_asset_type_frame,
+        digest="67b0c1e9417a5cb0cdd6177717373ac150c2fd42a4991e2f1a0c47ab28ad932b",
+        written_entities=("person",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

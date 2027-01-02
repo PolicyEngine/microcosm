@@ -33,7 +33,7 @@ from test_support.microcosm_build.frame_contents import (
 )
 from test_support.microcosm_build.traced_memory import traced_peak_bytes
 from test_support.microcosm_build.us_acs_local_release_tool import (
-    armed_local_gate_battery,
+    open_local_check_run,
 )
 from test_support.paths import paths_for
 
@@ -62,6 +62,8 @@ class _MaritalStatus(enum.Enum):
 _INPUTS = {
     "age": (0, int),
     "employment_income": (0.0, float),
+    "taxable_public_pension_income": (0.0, float),
+    "taxable_federal_pension_income": (0.0, float),
     "rental_income": (0.0, float),
     "own_children_in_household": (0, int),
     "has_marketplace_health_coverage": (False, bool),
@@ -108,6 +110,8 @@ def _staging_frame(
     acs_household = household_ids % 3 != 0
     acs_person = np.repeat(acs_household, members)
     spine = np.where(acs_person, "acs_2024_1yr", "asec_puf")
+    # The first person in household 2 survives the development sample.
+    pensioner = np.arange(persons) == members[0]
 
     def with_nulls(values, rate):
         values = np.asarray(values, dtype=np.float64).copy()
@@ -131,6 +135,8 @@ def _staging_frame(
         "person_spine": pd.array(spine, dtype=_STRINGS),
         "age": generator.integers(0, 90, persons),
         "employment_income": generator.normal(30_000, 9_000, persons),
+        "taxable_public_pension_income": np.where(pensioner, 800.0, 0.0),
+        "taxable_federal_pension_income": np.where(pensioner, 200.0, 0.0),
         "rental_income": with_nulls(generator.normal(500, 100, persons), 0.4),
         "own_children_in_household": with_nulls(generator.integers(0, 3, persons), 0.3),
         "has_marketplace_health_coverage": nullable_flags(0.5),
@@ -278,6 +284,7 @@ def _install_stand_ins(
 ):
     from microcosm.build.gates import GateResult
     from microcosm.data import stored_inputs
+    from microcosm.frame.adapters import policyengine_us as policyengine_us_adapter
 
     inputs = _INPUTS if inputs is None else inputs
     formula_owned = _FORMULA_OWNED if formula_owned is None else formula_owned
@@ -291,8 +298,8 @@ def _install_stand_ins(
         lambda: SimpleNamespace(variables=lambda: list(inputs)),
     )
     monkeypatch.setattr(
-        module,
-        "_default_reviewed_null_system",
+        policyengine_us_adapter,
+        "policyengine_us_current_law_system",
         lambda: SimpleNamespace(variables=variables),
     )
     monkeypatch.setattr(
@@ -318,24 +325,22 @@ def _install_stand_ins(
         "_require_local_hours",
     ):
         monkeypatch.setattr(module, name, lambda *a, **k: None)
-    # Its gate battery binding reads the passing gate the check returns.
+    # The check's binding reads the passing gate the check returns.
     monkeypatch.setattr(
         module,
         "_require_acs_self_employment_identity",
         lambda *a, **k: GateResult(name="acs_self_employment_identity", passed=True),
     )
-    # The calibrate stage arms the gate battery its write's checks go through
-    # (microcosm#1585 item 11); each write here arms its own, as each
-    # calibrate run does.
+    # The calibrate step opens the check run its write's checks go through
+    # (microcosm#2172); each write here opens its own, as each calibrate run
+    # does.
     write = module._write_calibrated_artifact
 
-    def write_under_a_gate_battery(args, *positional, **keywords):
-        with armed_local_gate_battery(module, args.checkpoint_dir):
+    def write_in_a_check_run(args, *positional, **keywords):
+        with open_local_check_run(module, args.checkpoint_dir):
             return write(args, *positional, **keywords)
 
-    monkeypatch.setattr(
-        module, "_write_calibrated_artifact", write_under_a_gate_battery
-    )
+    monkeypatch.setattr(module, "_write_calibrated_artifact", write_in_a_check_run)
     monkeypatch.setattr(
         module, "_recorded_take_up", lambda identity: {"seed": 7, "assigned_sha256": ""}
     )
@@ -389,12 +394,26 @@ def _run_inputs(
         period=module.PERIOD,
         artifact_kind=LEGACY_NULLABLE_STAGING_ARTIFACT_KIND,
     )
+    pensions = ["taxable_public_pension_income", "taxable_federal_pension_income"]
     (tmp_path / "staging.summary.json").write_text(
         json.dumps(
             {
                 "reviewed_limitations": [],
                 "reviewed_engine_input_nulls": _register(frame, registered),
-                "orchestration": {"max_households": None},
+                "transfer_coverage": {"registered_inputs": pensions},
+                "orchestration": {
+                    "max_households": None,
+                    "provenance": {
+                        "imputed_inputs": [
+                            {
+                                "entity": "person",
+                                "column": column,
+                                "unmodeled_recipient_rows": 0,
+                            }
+                            for column in pensions
+                        ]
+                    },
+                },
             }
         )
     )
@@ -450,7 +469,7 @@ def _whole_frame_reference(module, args, weights, out_path: Path, manifest: Path
         frame, identity, args.checkpoint_dir
     )
     projected, dropped = module.project_input_only(frame, period=module.PERIOD)
-    fills, _ = module.fill_reviewed_nulls(
+    projected, fills, _ = module.fill_reviewed_nulls(
         projected,
         module._staging_summary_path(args),
         manifest_path=manifest,
@@ -533,6 +552,10 @@ def test_streamed_calibrated_h5_decodes_as_the_whole_frame_write(
         pd.HDFStore(tmp_path / "reference.h5", mode="r") as reference,
     ):
         assert sorted(streamed.keys()) == sorted(reference.keys())
+        person = read_frame_table(streamed, "person")
+        pensioner = person.loc[person["person_household_id"] == 2].iloc[0]
+        assert pensioner["taxable_public_pension_income"] == 800.0
+        assert pensioner["taxable_federal_pension_income"] == 200.0
         for entity in (
             "person",
             "household",
@@ -1120,6 +1143,57 @@ def test_a_staging_file_replaced_since_materialize_hashed_it_is_refused(
     assert not Path(args.out_h5).exists()
 
 
+def test_the_calibrated_artifact_stores_the_reported_social_security_names(
+    tmp_path, monkeypatch
+) -> None:
+    """The staging H5 names the four Social Security amounts as the build
+    does; the calibrated H5 stores them under their ``_reported`` names, at the
+    end of the person table, with the staging values."""
+
+    from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
+    from microcosm.frame import Frame
+    from microcosm.frame.materialize import read_frame_table
+
+    module = _load_tool_module()
+    staged = _staging_frame()
+    person = staged.table("person")
+    generator = np.random.default_rng(5)
+    amounts = {
+        name: np.round(generator.uniform(0, 20_000, len(person)), 2)
+        for name in REPORTED_SOCIAL_SECURITY_NAMES
+    }
+    frame = Frame(
+        {
+            **{entity: staged.table(entity) for entity in staged.entities},
+            "person": person.assign(**amounts),
+        },
+        staged.schema,
+        {"household": staged.weights_for("household")},
+    )
+    inputs = {**_INPUTS, **dict.fromkeys(REPORTED_SOCIAL_SECURITY_NAMES, (0.0, float))}
+    _install_stand_ins(module, monkeypatch, inputs=inputs)
+    args, weights = _run_inputs(module, tmp_path, frame)
+
+    module._write_calibrated_artifact(
+        args,
+        weights,
+        _run_identity(module, args),
+        {},
+        code=module._repo_code_identity(allow_dirty=True),
+    )
+
+    with pd.HDFStore(args.out_h5, mode="r") as store:
+        written = read_frame_table(store, "person")
+    stored_names = list(REPORTED_SOCIAL_SECURITY_NAMES.values())
+    assert list(written.columns)[-4:] == stored_names
+    assert not set(REPORTED_SOCIAL_SECURITY_NAMES) & set(written.columns)
+    rows = written["person_id"].to_numpy() - 1
+    for build_name, stored_name in REPORTED_SOCIAL_SECURITY_NAMES.items():
+        np.testing.assert_array_equal(
+            written[stored_name].to_numpy(dtype=np.float64), amounts[build_name][rows]
+        )
+
+
 def test_the_listed_person_columns_hold_every_column_the_steps_check_by_name() -> None:
     """Steps that check a person column's presence through ``table.columns``
     are not caught by the narrow table's guard, so their columns must be
@@ -1136,6 +1210,7 @@ def test_the_listed_person_columns_hold_every_column_the_steps_check_by_name() -
         RETIRED_WIC_INPUT,
     )
     from microcosm.build.us_runtime.take_up import _SOURCE_IDENTITY_COLUMNS
+    from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
 
     module = _load_tool_module()
     listed = set(module.CALIBRATED_EXPORT_PERSON_COLUMNS)
@@ -1143,6 +1218,8 @@ def test_the_listed_person_columns_hold_every_column_the_steps_check_by_name() -
         RETIRED_WIC_INPUT,
         LIVE_WIC_INPUT,
         RETIRED_PART_B_INPUT,
+        # The rename to the stored names, after the retired-input step.
+        *REPORTED_SOCIAL_SECURITY_NAMES,
         *US_ESI_PREMIUMS_OUTPUT_COLUMNS,
         *_SOURCE_IDENTITY_COLUMNS,
         _AGE_COLUMN,
@@ -1260,6 +1337,124 @@ def test_a_fill_that_fails_on_a_copied_column_fails_before_the_manifest(
     assert not Path(args.out_h5).exists()
 
 
+#: Inputs on which the base commit's export refused or wrote unlike the
+#: whole-frame fill: the copied column's values (null on the first person
+#: only), its variable's default and type, the later registered column's
+#: variable (``None`` for none) and register entry, and what both refuse with.
+_EXPORT_REFUSALS_AS_THE_WHOLE_FILL = {
+    "infinity-in-a-range-without-nulls": (
+        np.inf,
+        False,
+        int,
+        None,
+        None,
+        OverflowError,
+    ),
+    "beyond-the-integer-range-in-a-range-without-nulls": (
+        1e19,
+        False,
+        int,
+        None,
+        None,
+        OverflowError,
+    ),
+    "a-failing-fill-before-a-column-without-a-variable": (
+        np.inf,
+        0,
+        int,
+        "no variable",
+        {"missing_rows": 1},
+        pd.errors.IntCastingNaNError,
+    ),
+    "a-failing-fill-before-a-register-entry-without-a-count": (
+        np.inf,
+        0,
+        int,
+        (0.0, float),
+        {},
+        pd.errors.IntCastingNaNError,
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_EXPORT_REFUSALS_AS_THE_WHOLE_FILL))
+def test_the_export_refuses_as_the_whole_frame_fill_does(
+    case, tmp_path, monkeypatch
+) -> None:
+    """The base commit's export converted a copied float row range without
+    nulls directly, and raised a later column's register or variable error
+    before an earlier column's failing fill. The export now decides with the
+    whole-frame fill's functions, so it refuses with the same error, before
+    the manifest and the H5."""
+
+    module = _load_tool_module()
+    stored, default, value_type, later_variable, later_entry, refusal = (
+        _EXPORT_REFUSALS_AS_THE_WHOLE_FILL[case]
+    )
+    frame = _staging_frame()
+    persons = len(frame.table("person"))
+    values = np.full(persons, 2.0)
+    values[0] = np.nan
+    values[-1] = stored
+    person = frame.table("person").assign(child_count_input=values)
+    inputs = {**_INPUTS, "child_count_input": (default, value_type)}
+    registered = (*_REGISTERED, ("person", "child_count_input"))
+    if later_entry is not None:
+        later = np.full(persons, 1.0)
+        later[1] = np.nan
+        person = person.assign(zz_count_input=later)
+        inputs["zz_count_input"] = (
+            (0.0, float) if later_variable == "no variable" else later_variable
+        )
+        registered = (*registered, ("person", "zz_count_input"))
+    frame = _with_person_table(frame, person)
+    _install_stand_ins(module, monkeypatch, inputs=inputs)
+    if later_variable == "no variable":
+        # The engine lists the input; its tax-benefit system has no variable.
+        variables = {
+            name: SimpleNamespace(default_value=default, value_type=value_type)
+            for name, (default, value_type) in inputs.items()
+            if name != "zz_count_input"
+        }
+        from microcosm.frame.adapters import (
+            policyengine_us as policyengine_us_adapter,
+        )
+
+        monkeypatch.setattr(
+            policyengine_us_adapter,
+            "policyengine_us_current_law_system",
+            lambda: SimpleNamespace(variables=variables),
+        )
+    args, weights = _run_inputs(module, tmp_path, frame, registered=registered)
+    if later_entry is not None:
+        summary_path = module._staging_summary_path(args)
+        summary = json.loads(summary_path.read_text())
+        for entry in summary["reviewed_engine_input_nulls"]:
+            if entry["column"] == "zz_count_input":
+                del entry["missing_rows"]
+                entry.update(later_entry)
+        summary_path.write_text(json.dumps(summary))
+    # One person per row range, so the last person's range holds no null.
+    monkeypatch.setattr(module, "_CALIBRATED_EXPORT_RANGE_BYTES", 1)
+
+    with pytest.raises(refusal) as whole:
+        _whole_frame_reference(
+            module, args, weights, tmp_path / "reference.h5", tmp_path / "fills.json"
+        )
+    with pytest.raises(refusal) as streamed:
+        module._write_calibrated_artifact(
+            args,
+            weights,
+            _run_identity(module, args),
+            {},
+            code=module._repo_code_identity(allow_dirty=True),
+        )
+
+    assert str(streamed.value) == str(whole.value)
+    assert not (args.checkpoint_dir / "consumer_reviewed_null_fills.json").exists()
+    assert not Path(args.out_h5).exists()
+
+
 def _list_in_person_codec(staging: Path, columns: list[str]) -> None:
     """Name number or Boolean array columns in the person table's nullable
     Boolean codec, as a foreign writer could; ``read_frame_table`` restores
@@ -1349,20 +1544,22 @@ def test_the_column_labels_name_is_kept(tmp_path, monkeypatch) -> None:
 # ---------------------------------------------------------------------------
 # Frames are built without copying every table (2.2 · 5).
 
-#: Digests of the fixture's frames and files, measured before the release
-#: tool stopped copying every table: ``frame_contents_sha256`` of the
-#: projection that drops the formula-owned columns, of the lean checkpoint
-#: load and of the staging frame the calibrated write loads, and
-#: ``h5_datasets_sha256`` of the calibrated H5 it writes. The fixture's
+#: Digests of the fixture's frames and files: ``frame_contents_sha256`` of
+#: the projection that drops the formula-owned columns, of the lean
+#: checkpoint load and of the staging frame the calibrated write loads, and
+#: ``h5_datasets_sha256`` of the calibrated H5 it writes. They were first
+#: measured before the release tool stopped copying every table, then
+#: re-measured on the current tool when microcosm#2173 added the two pension
+#: columns to the fixture, so they now pin the current output. The fixture's
 #: floats and calibrated weights are rounded with
 #: ``platform_independent_floats``, so the digests hold on macOS and Linux.
-_PROJECTED_SHA256 = "18fd6b0b3e255cc83081397a491d34f713ea802894ddb70cb3aebbd3f8067c12"
-_LEAN_FRAME_SHA256 = "f141f551e81e91888c1de56f8829610d82e67c18dc77da11898d81dee99f6a73"
+_PROJECTED_SHA256 = "395950376457a9b9ad7b0a89330cbd3a4355e0c8aa5aca3d9ad240b868e58c02"
+_LEAN_FRAME_SHA256 = "9c6eba948d5ea2a1ae4876d7bc793b99b939df30e82327300404be71c61ee96a"
 _CALIBRATED_WRITE_FRAME_SHA256 = (
-    "b662a5dbfee8b3b039c8dbc16e99d1d1d45038e952957ca48dea40dadab30ba3"
+    "8260b2d9f1d967d67cef41f00052c39ab1222c62ebc83702809881cbf79d8ac1"
 )
 _CALIBRATED_H5_DATASETS_SHA256 = (
-    "f36d3ae50408143134e3ccf3e981743b3499ce14bed0849506e7f3e0d65f16f3"
+    "b812ddf5e9c9eec44b09a4a0b86e702e32350dbd582f1fac2ae77b55c2a3ca5d"
 )
 
 

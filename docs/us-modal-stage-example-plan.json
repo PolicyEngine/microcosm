@@ -23,10 +23,15 @@
     "ladder": {
       "uri": "volume://cas/sha256/39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8/us_puma_ladder_2020.npz",
       "sha256": "39a2ab2abeab07a88362af7ab2940e0e1d50a297c919e4bbc6fb65bab51147d8"
+    },
+    "donor_snap_take_up": {
+      "uri": "volume://cas/sha256/2222222222222222222222222222222222222222222222222222222222222222/us_snap_state_take_up.json",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
     }
   },
   "options": {
     "soi_mode": "totals",
     "hh_chunk": 20000
-  }
+  },
+  "nonpreemptible": true
 }

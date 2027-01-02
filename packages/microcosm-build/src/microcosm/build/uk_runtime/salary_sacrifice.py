@@ -54,7 +54,12 @@ from microcosm.build.uk_runtime.receipt_counts import (
     support_band,
 )
 from microcosm.build.uk_runtime.spi_support import support_channel_column
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 QRF: Any | None = None
 
@@ -148,7 +153,7 @@ BONUS_SACRIFICE_BASE_YEAR = 2027
 #: The weekly upper earnings limit for Class 1 employee NICs, read where the
 #: engine reads a year's parameters (30 April) in the data year.
 BONUS_SACRIFICE_UEL_PARAMETER = (
-    "gov.hmrc.national_insurance.class_1.thresholds.upper_earnings_limit"
+    "gov.hmrc.national_insurance.class_1.employee_scale[2].threshold"
 )
 BONUS_SACRIFICE_UEL_INSTANT = f"{BONUS_SACRIFICE_DATA_YEAR}-04-30"
 #: The annual threshold the OBR's bonus-sacrifice base lies above (OBR,
@@ -613,6 +618,7 @@ class UKSalarySacrificeStageTransform:
         return {"evidence": self.last_result.evidence()}
 
 
+@fragmentation_warnings_silenced()
 def impute_salary_sacrifice(
     frame: Frame, *, bonus_anchor: Mapping[str, Any] | None = None
 ) -> UKSalarySacrificeResult:
@@ -621,8 +627,8 @@ def impute_salary_sacrifice(
     bonus-sacrifice base needs (the packaged anchor unless one is given)."""
 
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy()
-    household = frame.table("household").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
+    household = frame.table("household")
     required_person = {
         "person_id",
         "person_household_id",
@@ -945,7 +951,7 @@ def impute_salary_sacrifice(
     )
     result_frame = uk_national_frame(
         person=person,
-        benunit=frame.table("benunit").copy(),
+        benunit=frame.table("benunit"),
         household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),

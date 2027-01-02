@@ -89,6 +89,7 @@ def test_it_reads_the_raw_pums_age_when_asked():
     frame = acs_frame(_HOUSEHOLDS, typehugq=_KINDS)
     person = frame.table("person")
     person["AGEP"] = person.pop("age").astype(int)
+    frame = frame.replace_tables(person=person)
 
     result = without_acs_group_quarters_children(frame, age_column="AGEP")
 

@@ -14,10 +14,8 @@ def preflight_payload(passed=True, selection=None):
         gate_phase_report_payload,
     )
     from microcosm.build.gates import GateResult
-    from microcosm.build.uk_runtime.full_gates import (
-        classify_full_gate_outcomes,
-        uk_full_gate_manifest,
-    )
+    from microcosm.build.uk_runtime.full_gates import uk_full_gate_manifest
+    from microcosm.build.uk_runtime.graph_terminal import _full_gate_enforcement
 
     selection = (
         selection
@@ -31,7 +29,7 @@ def preflight_payload(passed=True, selection=None):
     )
     gates = uk_full_gate_manifest(selection)
     report = GatePhaseReport(
-        "preflight",
+        "national.preflight",
         tuple(
             GateOutcome(
                 entry=entry,
@@ -43,22 +41,21 @@ def preflight_payload(passed=True, selection=None):
                 ),
             )
             for entry in gates.gates
-            if entry.phase == "preflight"
+            if entry.phase == "national.preflight"
         ),
     )
-    return canonical_json(
-        {
-            "schema_version": 1,
-            "kind": "uk_full_gate_report",
-            "selection_receipt": selection,
-            "sample_fraction": 1.0,
-            "release_candidate": True,
-            "report": gate_phase_report_payload(report, gates=gates),
-            "enforcement": classify_full_gate_outcomes(
-                report, sample_fraction=1.0, release_candidate=True
-            ),
-        }
+    document = {
+        "schema_version": 2,
+        "kind": "uk_full_gate_report",
+        "selection_receipt": selection,
+        "sample_fraction": 1.0,
+        "release_candidate": True,
+        "stage_reports": [gate_phase_report_payload(report, gates=gates)],
+    }
+    document["enforcement"] = _full_gate_enforcement(
+        document, (report,), step="preflight"
     )
+    return canonical_json(document)
 
 
 __all__ = [name for name in globals() if not name.startswith("__")]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -33,6 +34,8 @@ MANIFEST = "rowwise_candidate_manifest.json"
 RUN_ID = "uk-local-candidate-f100-s7-20260917T180000Z-0badcafe"
 REPOSITORY = "policyengine/populace-uk-private"
 DATASET = "microcosm_uk_2025_local.h5"
+#: A fixed staging time; a bundle staged then expires at 2027-01-23T10:11:12Z.
+STAGED_AT = datetime(2026, 12, 24, 10, 11, 12, tzinfo=UTC)
 #: The build a described bundle names for the collector.
 PROVENANCE = CollectorProvenance(
     country_code="UK",
@@ -258,11 +261,50 @@ def test_sidecars_list_every_file_and_verify_themselves(tmp_path):
     assert payload["prefix"] == f"staged/{RUN_ID}"
     assert payload["files"] == bundle.digests()
     assert payload["manifest"]["sha256"] == _sha((run_dir / MANIFEST).read_bytes())
-    # Byte-identical on a second write: no timestamps, no absolute paths.
+    # Byte-identical on a second write of the same staging: the only time it
+    # records is the expiry, and it holds no absolute path.
+    write_sidecars(
+        bundle, repository="policyengine/populace-uk-private", staged_at=STAGED_AT
+    )
     before = staged_manifest.read_bytes()
-    write_sidecars(bundle, repository="policyengine/populace-uk-private")
+    write_sidecars(
+        bundle, repository="policyengine/populace-uk-private", staged_at=STAGED_AT
+    )
     assert staged_manifest.read_bytes() == before
     assert str(run_dir) not in staged_manifest.read_text()
+
+
+def test_the_staged_manifest_records_its_expiry(tmp_path):
+    """``expires_at`` is ``STAGED_BUNDLE_RETENTION`` (30 days) after the bundle
+    was staged, as a UTC time to the second, whatever zone the staging time
+    was given in; the schema version stays 1. Without a staging time, the
+    sidecars are written as staged now."""
+    bundle = StagedDatasetBundle.from_manifest(
+        _write_run(tmp_path), run_id=RUN_ID, manifest_name=MANIFEST
+    )
+    plus_four = timezone(timedelta(hours=4))
+
+    _sums, staged_manifest = write_sidecars(
+        bundle,
+        repository=REPOSITORY,
+        staged_at=datetime(2026, 12, 24, 14, 11, 12, 987654, tzinfo=plus_four),
+    )
+
+    payload = json.loads(staged_manifest.read_text())
+    assert staging_dataset.STAGED_BUNDLE_RETENTION == timedelta(days=30)
+    assert payload["expires_at"] == "2027-01-23T10:11:12Z"
+    assert payload["schema_version"] == 1
+    assert staging_dataset.staged_bundle_expiry(STAGED_AT) == "2027-01-23T10:11:12Z"
+    with pytest.raises(ValueError, match="time zone"):
+        staging_dataset.staged_bundle_expiry(datetime(2026, 12, 24, 10, 11, 12))
+
+    before = datetime.now(UTC).replace(microsecond=0)
+    write_sidecars(bundle, repository=REPOSITORY)
+    after = datetime.now(UTC)
+    expires = datetime.strptime(
+        json.loads(staged_manifest.read_text())["expires_at"], "%Y-%m-%dT%H:%M:%SZ"
+    ).replace(tzinfo=UTC)
+    assert before + timedelta(days=30) <= expires <= after + timedelta(days=30)
 
 
 def test_a_bundle_read_from_outputs_keeps_its_sidecars_in_its_run_dir(tmp_path):

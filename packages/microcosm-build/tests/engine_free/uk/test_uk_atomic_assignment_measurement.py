@@ -82,6 +82,7 @@ from test_support.microcosm_build.uk_conditioned_support_fixtures import (
     toy_household_table,
     toy_spine_frame,
 )
+from test_support.microcosm_build.uk_household_base import passing_household_base
 from test_support.paths import paths_for
 
 CLONE = ladder_clone_index_column("household")
@@ -1534,16 +1535,21 @@ def test_the_command_measures_a_bound_spine_into_rule_2_evidence(
 
     def bound(path, frame, *, gate_report_path=None, input_sha256=None):
         calls.append((Path(path), Path(gate_report_path), input_sha256))
-        return {
-            "geographic_clone_count": 2,
-            "sampling": {
-                "fraction": 0.1,
-                "seed": 5,
-                "rung_token": "f010",
-                "pre_household_count": 1234,
-                "post_household_count": 123,
+        # The household base's own part file, every entry passed, bound
+        # beside its sidecar (2.1 · 1).
+        return passing_household_base(
+            run,
+            {
+                "geographic_clone_count": 2,
+                "sampling": {
+                    "fraction": 0.1,
+                    "seed": 5,
+                    "rung_token": "f010",
+                    "pre_household_count": 1234,
+                    "post_household_count": 123,
+                },
             },
-        }
+        )
 
     monkeypatch.setattr(harness, "load_bound_spine_checkpoint", bound)
     evidence_out, receipt_out = run / "cells.json", run / "receipt.json"
@@ -1657,6 +1663,40 @@ def test_the_receipt_bands_minima_below_ten(harness) -> None:
     assert levels["constituency"]["min_rows"] == 12.0
     assert levels["constituency"]["min_sources"] == UK_BELOW_TEN_BAND
     assert evidence["cells"][0]["levels"]["la"]["min_rows"] == 5.0
+
+
+def test_a_household_base_that_binds_no_check_results_is_refused(
+    harness, payloads, tmp_path, monkeypatch
+) -> None:
+    """A household base whose authenticated sidecar binds no part file of
+    its own checks is refused, naming the missing record, before anything is
+    measured: the tool reads the household base's checks from that file, as
+    the builds' entry ``uk_household_base_spine_checks_passed`` does
+    (2.1 · 1)."""
+    run = tmp_path / "run"
+    run.mkdir()
+    h5 = run / "spine.h5"
+    write_uk_national_frame(toy_spine_frame(clones=2), h5)
+    supports = _write_supports(tmp_path / "supports", payloads)
+    monkeypatch.setattr(
+        harness,
+        "load_bound_spine_checkpoint",
+        lambda *args, **kwargs: {"geographic_clone_count": 2, "sampling": None},
+    )
+    with pytest.raises(ValueError) as refused:
+        harness.main(
+            [
+                *("--input-h5", str(h5)),
+                *("--supports-dir", str(supports)),
+                "--no-pin-supports",
+                *("--evidence-out", str(run / "cells.json")),
+            ]
+        )
+    assert str(refused.value).startswith(
+        "The spine checkpoint does not bind: input H5 build sidecar binds no "
+        "spine check results (spine_check_results)."
+    )
+    assert not (run / "cells.json").exists()
 
 
 def test_refusals_name_checks_not_counts(harness, payloads, tmp_path) -> None:

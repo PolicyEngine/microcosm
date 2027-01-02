@@ -27,7 +27,9 @@ from microcosm.build.uk_runtime.national_frame import (
     UK_ENERGY_PRICE_BASIS_ATTR,
     UK_NATIONAL_SCHEMA,
     UKNationalStage,
+    _read_uk_national_tables,
     load_uk_national_frame,
+    uk_household_mass_conservation_receipt,
     uk_household_weight_kind,
     uk_national_frame,
     uk_savings_income_projection,
@@ -42,12 +44,25 @@ from microcosm.build.uk_runtime.spi_support import (
     create_uk_spi_support_tables,
     replace_uk_spi_support_tables,
 )
-from microcosm.frame import CONSERVE_MASS, Frame, MassChangeRecord, WeightKind, Weights
+from microcosm.frame import (
+    CONSERVE_MASS,
+    Frame,
+    MassChange,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+)
 from microcosm.frame.adapters.policyengine_uk import (
     UK_DEFAULT_SAVINGS_INCOME_PROJECTION,
     UK_SAVINGS_INCOME_PROJECTION,
     UK_SAVINGS_INCOME_PROJECTION_ATTR,
 )
+from test_support.microcosm_build.frame_contents import (
+    frame_constructor_calls,
+    frame_contents_sha256,
+    number_columns_not_in_one_piece,
+)
+from test_support.microcosm_frame.table_layouts import block_layout, shares_memory
 
 
 def person_frame() -> pd.DataFrame:
@@ -117,6 +132,119 @@ def test_construction_accessors_and_residue_validation() -> None:
     )
     assert "household_weight" not in frame.table("household")
     validate_uk_national_frame(frame)
+
+
+def _tables_of_every_kind_of_column() -> dict[str, pd.DataFrame]:
+    """The toy tables with more columns. The household weight is the second of
+    four float columns, which share one pandas block: without it, the other
+    three are not evenly spaced, and ``DataFrame.drop`` would copy them."""
+
+    person = person_frame().assign(
+        age=np.asarray([40, 38, 9, 71], dtype="int64"),
+        hours_worked=np.asarray([37.5, 20.0, 0.0, 0.0], dtype="float32"),
+        is_student=[False, False, True, False],
+        savings=pd.array([10, None, 30, 40], dtype="Int64"),
+        has_pension=pd.array([True, None, False, True], dtype="boolean"),
+        sex=pd.Categorical(["F", "M", "F", "M"]),
+        occupation=pd.array(
+            ["a", "b", None, "d"], dtype=pd.StringDtype("python", pd.NA)
+        ),
+    )
+    benunit = benunit_frame().assign(rent=[100.0, 0.0, 250.0])
+    household = pd.DataFrame(
+        {
+            "household_id": np.asarray([11, 12, 13], dtype="int64"),
+            "main_residence_value": [1.5, 2.5, 3.5],
+            "household_weight": [10.0, 20.0, 30.0],
+            "savings_balance": [4.5, 5.5, 6.5],
+            "council_tax": [900.0, 1100.0, 1300.0],
+            "region": pd.array(
+                ["LONDON", "WALES", "SCOTLAND"], dtype=pd.StringDtype("python", pd.NA)
+            ),
+        }
+    )
+    return {"person": person, "benunit": benunit, "household": household}
+
+
+def _frame_built_by_the_constructor(frame: Frame, tables) -> Frame:
+    """``frame`` as ``Frame(...)``, which copies every table, builds it from
+    the tables it was given."""
+
+    return Frame(
+        {
+            **tables,
+            "household": tables["household"].drop(
+                columns=["household_weight"], errors="ignore"
+            ),
+        },
+        UK_NATIONAL_SCHEMA,
+        {"household": frame.weights_for("household")},
+        mass_log=frame.mass_log,
+        metadata=frame.metadata,
+    )
+
+
+@pytest.mark.parametrize("typed_weights", [False, True])
+def test_the_frame_shares_every_column_it_is_given(monkeypatch, typed_weights) -> None:
+    """No table is copied: each column the frame keeps lies in the memory the
+    caller's table holds it in, the household table's too, whose weight column
+    the frame drops from the middle of a block of floats. The frame holds what
+    the constructor, which copies, builds."""
+
+    tables = _tables_of_every_kind_of_column()
+    weights = {"household_weights": [10.0, 20.0, 30.0]} if typed_weights else {}
+    constructor_calls = frame_constructor_calls(monkeypatch)
+
+    frame = _frame(**tables, **weights)
+
+    assert constructor_calls == []
+    for entity, table in tables.items():
+        kept = frame.table(entity)
+        assert shares_memory(kept, table) == list(kept.columns), entity
+    assert "household_weight" in tables["household"]
+    assert "household_weight" not in frame.table("household")
+    assert frame_contents_sha256(frame) == frame_contents_sha256(
+        _frame_built_by_the_constructor(frame, tables)
+    )
+
+
+def test_a_pandas_write_to_a_given_table_leaves_the_frame_unchanged() -> None:
+    tables = _tables_of_every_kind_of_column()
+    frame = _frame(**tables)
+    contents = frame_contents_sha256(frame)
+
+    tables["person"].loc[0, "employment_income"] = -1.0
+    tables["person"]["age"] = 0
+    tables["household"].loc[:, "savings_balance"] = 0.0
+    del tables["benunit"]["rent"]
+
+    assert frame_contents_sha256(frame) == contents
+
+
+def test_the_mass_receipt_is_the_record_with_weights_appends() -> None:
+    """One place builds the entry for household weights that pass through
+    unchanged: the receipt is the record ``with_weights`` appends for the same
+    weights, and a blank reason is refused as ``with_weights`` refuses it."""
+
+    reason = "Toy stage: household weights pass through unchanged."
+    frame = _frame(household_weights=[0.1, 0.2, 0.7])
+
+    receipt = uk_household_mass_conservation_receipt(frame, reason)
+
+    unchanged = frame.weights_for("household")
+    appended = frame.with_weights(
+        "household", unchanged, mass=MassChange(factor=1.0, reason=reason)
+    ).mass_log[-1]
+    assert receipt == appended
+    assert receipt == MassChangeRecord(
+        entity="household",
+        old_total=unchanged.total,
+        new_total=unchanged.total,
+        declared_factor=1.0,
+        reason=reason,
+    )
+    with pytest.raises(ValueError, match="non-empty justification"):
+        uk_household_mass_conservation_receipt(frame, " ")
 
 
 def test_national_stage_runs_frame_transform() -> None:
@@ -194,17 +322,31 @@ def test_validate_rejects_mass_log_total_disagreement() -> None:
         validate_uk_national_frame(frame)
 
 
+def _set_stored_column(table_name: str, column: str, value: object):
+    """A write of ``value`` into ``column`` of a table the frame stores."""
+
+    def corrupt(stored: dict) -> None:
+        # Through a name, which pandas does not mistake for a write into a
+        # temporary copy.
+        table = stored[table_name]
+        table[column] = value
+
+    return corrupt
+
+
 @pytest.mark.parametrize(
     "corrupt",
     [
-        lambda f: f.table("person").__setitem__("person_household_id", 999),
-        lambda f: f.table("person").loc.__setitem__((0, "person_id"), 2),
-        lambda f: f.table("benunit").loc.__setitem__((0, "benunit_id"), 201),
-        lambda f: f.table("household").sort_values(
+        _set_stored_column("person", "person_household_id", 999),
+        lambda stored: stored["person"].loc.__setitem__((0, "person_id"), 2),
+        lambda stored: stored["benunit"].loc.__setitem__((0, "benunit_id"), 201),
+        lambda stored: stored["household"].sort_values(
             "household_id", ascending=False, inplace=True, ignore_index=True
         ),
-        lambda f: f.table("person").__setitem__("region", "LONDON"),
-        lambda f: f.table("person").drop(columns=["person_benunit_id"], inplace=True),
+        _set_stored_column("person", "region", "LONDON"),
+        lambda stored: stored["person"].drop(
+            columns=["person_benunit_id"], inplace=True
+        ),
     ],
     ids=[
         "dangling_household_membership",
@@ -216,12 +358,13 @@ def test_validate_rejects_mass_log_total_disagreement() -> None:
     ],
 )
 def test_validate_fails_closed_on_post_construction_corruption(corrupt) -> None:
-    """Frame.table returns stored internals; a stage mutating them in place
-    must be caught at the next seam, exactly as the retired shadow-carrier
-    validator caught it — never validated through and shipped."""
+    """A write into the tables a frame stores, which only a private attribute
+    reaches, must be caught at the next seam, exactly as the retired
+    shadow-carrier validator caught it — never validated through and
+    shipped."""
 
     frame = _frame()
-    corrupt(frame)
+    corrupt(frame._tables)
     with pytest.raises((ValueError, KeyError)):
         validate_uk_national_frame(frame)
 
@@ -286,6 +429,37 @@ def test_write_load_round_trip_with_provenance(tmp_path: Path) -> None:
     stored_kind, stored_mass_log = read_uk_single_year_weight_metadata(written)
     assert stored_kind is WeightKind.IMPORTANCE
     assert stored_mass_log == frame.mass_log
+
+
+def test_a_loaded_files_number_columns_each_lie_in_one_piece_of_memory(
+    tmp_path: Path,
+) -> None:
+    """PyTables' table format gives number columns that are spread out, and the
+    loader copies each table once, into the layout a deep copy has, so that a
+    sum of products over a loaded column keeps its last digit."""
+
+    pytest.importorskip("tables")
+    pytest.importorskip("h5py")
+    tables = _tables_of_every_kind_of_column()
+    # HDF5 stores no Int64 column, and a table holding a nullable boolean with
+    # a missing value is stored in fixed format, whose columns load in one piece.
+    tables["person"] = tables["person"].drop(columns=["savings", "has_pension"])
+    path = write_uk_national_frame(_frame(**tables), tmp_path / "staging.h5")
+
+    loaded, _provenance = load_uk_national_frame(path)
+
+    payload, _fingerprint, _path = _read_uk_national_tables(path)
+    stored = {entity: payload[entity] for entity in loaded.entities}
+    assert set(number_columns_not_in_one_piece(stored)) == set(loaded.entities)
+    loaded_tables = {entity: loaded.table(entity) for entity in loaded.entities}
+    assert number_columns_not_in_one_piece(loaded_tables) == {}
+    copied = _frame_built_by_the_constructor(loaded, stored)
+    for entity, table in loaded_tables.items():
+        # The same blocks; copy_table may list them in another order.
+        assert sorted(map(repr, block_layout(table))) == sorted(
+            map(repr, block_layout(copied.table(entity)))
+        ), entity
+    assert frame_contents_sha256(loaded) == frame_contents_sha256(copied)
 
 
 def test_frame_writer_payload_is_stable_across_generations(
@@ -404,8 +578,8 @@ def test_the_declared_energy_price_period_is_the_one_the_lcfs_gate_holds() -> No
     (microcosm#1113); the declaration must name that year, not drift from it."""
 
     gates = json.loads(
-        files("microcosm.build.uk").joinpath("gates.json").read_text("utf-8")
-    )["gates"]
+        files("microcosm.build.uk").joinpath("checks.json").read_text("utf-8")
+    )["checks"]
     (entry,) = [
         gate for gate in gates if gate["id"] == "uk_stage_lcfs_consumption_basis"
     ]

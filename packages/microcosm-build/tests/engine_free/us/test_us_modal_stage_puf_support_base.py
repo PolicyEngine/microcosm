@@ -51,6 +51,7 @@ from test_support.microcosm_build.us_modal_stage_plan_tool import (
     base_plan_data,
     load_app,
     plan_lib,
+    registered_plan_data,
 )
 
 BASE = plan_lib.US_PUF_SUPPORT_BASE
@@ -630,7 +631,7 @@ def _replace_sha(data: dict, role: str, sha256: str) -> None:
             lambda d: _replace_sha(d, "asec_education_2022_zip", "e" * 64),
             "tool pins",
         ),
-        # Options: the registration allows none; its flags are owned.
+        # These flags are owned by the runner.
         (lambda d: d.update(options={"seed": 1}), "not allowlisted"),
         (lambda d: d.update(options={"n_estimators": 64}), "not allowlisted"),
         (lambda d: d.update(options={"checkpoint_dir": "/x"}), "not allowlisted"),
@@ -712,7 +713,7 @@ def test_an_option_that_maps_to_an_owned_flag_is_refused(monkeypatch, flag) -> N
     # A registry mistake: an allowlisted option for a flag the builder sets
     # would pass it twice, and one for a withheld flag would open an escape
     # hatch (--base-h5, --allow-geography-ladder-gate-failures, ...). The
-    # plan is refused, and so is the argv, for every one of the 29 flags.
+    # plan is refused, and so is the argv, for every one of the 30 flags.
     rogue = dataclasses.replace(BASE, options={"x": plan_lib.OptionFlag(flag, str)})
     monkeypatch.setitem(plan_lib.TOOLS, BASE.name, rogue)
     with pytest.raises(plan_lib.PlanError, match=f"runner-owned flag {flag}"):
@@ -761,7 +762,7 @@ def test_an_abbreviation_of_a_withheld_flag_is_refused(monkeypatch, flag) -> Non
 
 
 def _owned_flag_parser():
-    """An argparse parser with the base's 29 owned flags, as the tool's own
+    """An argparse parser with the base's 30 owned flags, as the tool's own
     (4b57d15a2 ``_parse_args``: ``argparse.ArgumentParser()``, so
     ``allow_abbrev`` is on). Each flag takes an optional value, so a bool
     flag and a valued one both parse."""
@@ -839,19 +840,19 @@ def test_the_owned_flags_are_exactly_the_tool_s_flags() -> None:
         plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
         & plan_lib.PUF_SUPPORT_BASE_BUILDER_FLAGS
     )
-    assert len(_OWNED) == 29
+    assert len(_OWNED) == 30
     assert BASE.owned_flags == _OWNED
     assert plan_lib.TOOLS[BASE.name].owned_flags == _OWNED
     assert _tool_flags(BASE_TOOL.read_text()) == _OWNED
 
 
 def test_the_owned_flags_are_the_pinned_tool_s_flags(pinned_source: str) -> None:
-    # The location flags (#696) arrived after the pinned commit, and the
-    # plan withholds them.
-    location = plan_lib.PUF_SUPPORT_BASE_LOCATION_FLAGS
-    assert location <= plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
-    assert not _tool_flags(pinned_source) & location
-    assert _tool_flags(pinned_source) | location == _OWNED == BASE.owned_flags
+    # The location flags (#696) and --checks arrived after the pinned commit,
+    # and the plan withholds them.
+    later = plan_lib.PUF_SUPPORT_BASE_LOCATION_FLAGS | {"--checks"}
+    assert later <= plan_lib.PUF_SUPPORT_BASE_WITHHELD_FLAGS
+    assert not _tool_flags(pinned_source) & later
+    assert _tool_flags(pinned_source) | later == _OWNED == BASE.owned_flags
 
 
 def test_a_staged_input_whose_bytes_differ_is_refused() -> None:
@@ -1312,17 +1313,151 @@ def _clone_ok(**overrides) -> dict:
     }
 
 
+def _clone_with_another_crosswalk(plan, clone_root: Path) -> dict:
+    """``_git_state`` of a clone at the plan's commit whose crosswalk differs.
+
+    The keys in ``_git_state``'s order, with the real tree-file row, so the
+    state is as long as the one the runner would record.
+    """
+
+    crosswalk = plan.tool.tree_files["cd_vintage_crosswalk"].path
+    (clone_root / crosswalk).parent.mkdir(parents=True)
+    (clone_root / crosswalk).write_text("another version of the crosswalk\n")
+    tree_files = plan_lib.tree_file_rows(plan.tool, clone_root)
+    branch = plan_lib.branch_verdict(
+        plan.branch,
+        plan.commit,
+        fetch_returncode=0,
+        tip=plan.commit,
+        ancestor_returncode=0,
+    )
+    return {
+        "head": plan.commit,
+        "head_matches_plan": True,
+        "tree_clean": True,
+        "branch_checked_out": plan.branch,
+        **branch,
+        "tool_present": True,
+        "tree_files": tree_files,
+        "tree_files_verified": False,
+    }
+
+
 def test_run_stage_refuses_a_clone_whose_crosswalk_differs(
     app, tmp_path: Path, monkeypatch
 ) -> None:
-    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path))
-    monkeypatch.setattr(
-        app, "_git_state", lambda plan: _clone_ok(tree_files_verified=False)
-    )
+    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path / "runs-volume"))
+    plan = plan_lib.parse_plan(base_plan_data())
+    clone = _clone_with_another_crosswalk(plan, tmp_path / "clone")
+    assert clone["branch_verified"] is True
+    monkeypatch.setattr(app, "_git_state", lambda _plan: clone)
     with pytest.raises(plan_lib.PlanError, match="does not match the plan"):
         app._run_stage(base_plan_data())
-    # Refused before an attempt was recorded: nothing charged, nothing staged.
-    assert not (tmp_path / "runs").exists()
+    # Refused after the attempt's first record and before staging: the record
+    # is finished, so nothing is charged, and nothing was staged.
+    run_dir = tmp_path / "runs-volume" / "runs" / plan.run_id
+    records = [
+        json.loads(record_path.read_text())
+        for record_path in (run_dir / "attempts").glob("*.json")
+    ]
+    assert [(item["outcome"], item["finished"]) for item in records] == [
+        ("refused", True)
+    ]
+    # The record keeps only the first ATTEMPT_NOTE_MAX_CHARS of the refusal,
+    # so the failed check and its reason come before the clone's whole state.
+    note = records[0]["note"]
+    assert note.startswith("image clone does not match the plan")
+    assert "tree_files_verified is false" in note
+    assert "cd_vintage_crosswalk: sha256 differs from the registration" in note
+    assert not (run_dir / "state").exists()
+    assert not (run_dir / "receipts").exists()
+
+
+def test_a_refused_clone_s_note_keeps_each_pinned_file_s_reason(
+    app, tmp_path: Path, monkeypatch
+) -> None:
+    # The longest refusal a clone at the plan's commit gives (the image is
+    # built only at that commit): the branch fetch timed out, and the
+    # crosswalk and the pinned facts both differ, for a tool that pins both.
+    # The record keeps the first ATTEMPT_NOTE_MAX_CHARS of it, which must
+    # hold every failed check and each pinned file's reason.
+    path = ROOT / "docs" / "us-modal-stage-route-a-rerun-base-plan.json"
+    data = json.loads(path.read_text())
+    data["source"]["commit"] = _committed_plan().commit
+    plan = plan_lib.parse_plan(data)
+    clone_root = tmp_path / "clone"
+    crosswalk = plan.tool.tree_files["cd_vintage_crosswalk"].path
+    (clone_root / crosswalk).parent.mkdir(parents=True)
+    (clone_root / crosswalk).write_text("another version of the crosswalk\n")
+    (pinned,) = plan.tool.tree_pins
+    (clone_root / pinned.path).parent.mkdir(parents=True, exist_ok=True)
+    (clone_root / pinned.path).write_text(json.dumps({pinned.key: "a" * 64}))
+    tree_files = [
+        *plan_lib.tree_file_rows(plan.tool, clone_root),
+        *plan_lib.tree_pin_rows(plan, clone_root),
+    ]
+    _init, fetch, _rev_parse, _ancestry = plan_lib.branch_check_argvs(
+        plan.repo_url, plan.branch, plan.commit, str(tmp_path / "scratch.git")
+    )
+    timeout = subprocess.TimeoutExpired(fetch, 300)
+    clone = {
+        "head": plan.commit,
+        "head_matches_plan": True,
+        "tree_clean": True,
+        "branch_checked_out": plan.branch,
+        # What _verify_branch returns when the fetch passes its time limit.
+        "branch_verified": False,
+        "branch_tip": None,
+        "branch_check": f"{type(timeout).__name__}: {timeout}",
+        "tool_present": True,
+        "tree_files": tree_files,
+        "tree_files_verified": False,
+    }
+    monkeypatch.setattr(plan_lib, "RUNS_MOUNT", str(tmp_path / "runs-volume"))
+    monkeypatch.setattr(app, "_git_state", lambda _plan: clone)
+    with pytest.raises(plan_lib.PlanError, match="does not match the plan"):
+        app._run_stage(data)
+    run_dir = tmp_path / "runs-volume" / "runs" / plan.run_id
+    (record_path,) = (run_dir / "attempts").glob("*.json")
+    note = json.loads(record_path.read_text())["note"]
+    assert "branch_verified is false" in note
+    assert "tree_files_verified is false" in note
+    problems = [row for row in tree_files if "problem" in row]
+    assert [row["name"] for row in problems] == [
+        "cd_vintage_crosswalk",
+        "base_ledger_facts",
+    ]
+    for row in problems:
+        assert f"{row['name']}: {row['problem']}" in note
+
+
+def test_the_clone_is_unverified_when_its_commit_pins_another_facts_file(
+    app, tmp_path: Path, monkeypatch
+) -> None:
+    # The check and the run both read _git_state, so each refuses such a plan
+    # before it stages an input.
+    path = ROOT / "docs" / "us-modal-stage-route-a-rerun-base-plan.json"
+    data = json.loads(path.read_text())
+    data["source"]["commit"] = _committed_plan().commit
+    plan = plan_lib.parse_plan(data)
+    crosswalk = plan.tool.tree_files["cd_vintage_crosswalk"].path
+    (tmp_path / crosswalk).parent.mkdir(parents=True)
+    shutil.copy(ROOT / crosswalk, tmp_path / crosswalk)
+    (pinned,) = plan.tool.tree_pins
+    (tmp_path / pinned.path).parent.mkdir(parents=True)
+    monkeypatch.setattr(plan_lib, "IMAGE_REPO_ROOT", str(tmp_path))
+    monkeypatch.setattr(app, "_git", lambda *_parts: "")
+    monkeypatch.setattr(app, "_verify_branch", lambda _plan: {"branch_verified": True})
+
+    planned = plan.inputs["base_ledger_facts"].sha256
+    for digest, verified in ((planned, True), ("a" * 64, False)):
+        (tmp_path / pinned.path).write_text(json.dumps({pinned.key: digest}))
+        state = app._git_state(plan)
+        rows = {row["name"]: row.get("problem") for row in state["tree_files"]}
+        assert set(rows) == {"cd_vintage_crosswalk", "base_ledger_facts"}
+        assert rows["cd_vintage_crosswalk"] is None
+        assert (rows["base_ledger_facts"] is None) is verified
+        assert state["tree_files_verified"] is verified
 
 
 def test_run_stage_refuses_a_small_disk_before_staging(
@@ -2371,11 +2506,9 @@ def test_the_app_s_write_probe_times_a_committed_copy_and_cleans_up(
 
 RUNBOOK = ROOT / "docs" / "us-modal-stage-runbook.md"
 RUN_ID = "route-a-base-4b57d15a287c"
-#: Where the base tool writes its gate battery report, under its ``--out``
-#: (``GATE_BATTERY_DIRECTORY`` and ``GATE_BATTERY_REPORT_SUFFIX`` in
-#: ``microcosm.build.us_runtime.gate_enforcement``, for the ``us_base`` scope).
-GATE_BATTERY_DIRECTORY = "gate_battery"
-GATE_BATTERY_FILES = ("us_base.gate_battery_report.json",)
+#: The file the base tool writes its check results to, under its ``--out``
+#: (``CHECK_RESULTS_FILENAME`` in ``microcosm.build.check_run``).
+CHECK_RESULTS_FILE = "check_results.json"
 
 
 def _hand_off_block() -> str:
@@ -2394,13 +2527,13 @@ def _hand_off(
     *,
     config: dict | None = None,
     run: Path | None = None,
-    gate_battery: bool = False,
+    check_results: bool = False,
 ):
     """Run step 7 against a Modal run of the committed plan and a Route A
     run directory holding the failed local run's checkpoints.
 
-    ``gate_battery`` gives the Modal run the directory a base writes its gate
-    battery report in (microcosm#1635, #1585), which its receipt then lists.
+    ``check_results`` gives the Modal run the check results file a base
+    writes (microcosm#1635, #1585, #2172), which its receipt then lists.
     """
 
     checkout = tmp_path / "checkout"
@@ -2412,11 +2545,8 @@ def _hand_off(
     base_out.mkdir(parents=True)
     (base_out / plan_lib.PUF_SUPPORT_BASE_ARTIFACT).write_bytes(b"\x89HDF base")
     (base_out / "base_populace_us_2024_puf_support.summary.json").write_text("{}")
-    if gate_battery:
-        battery = base_out / GATE_BATTERY_DIRECTORY
-        battery.mkdir()
-        for name in GATE_BATTERY_FILES:
-            (battery / name).write_text("{}")
+    if check_results:
+        (base_out / CHECK_RESULTS_FILE).write_text("{}")
     reference = _reference()
     context = {
         "pipeline_sha256": reference["pipeline_sha256"],
@@ -2508,16 +2638,15 @@ def test_the_hand_off_runs_compare_lineage_and_keeps_its_report(
     assert len(list(run.glob("base-checkpoints.local-*"))) == 1
 
 
-def test_the_hand_off_copies_the_base_s_gate_battery_directory(
+def test_the_hand_off_copies_the_base_s_check_results(
     tmp_path: Path,
 ) -> None:
-    # The receipt lists every file under base-out, the gate battery report in
-    # its directory included, so the copy has to bring the directory: a copy
-    # of the files alone exits 1 on it and ends the block.
-    proc, run, _ = _hand_off(tmp_path, gate_battery=True)
+    # The receipt lists every file under base-out, the check results file
+    # included, so the copy has to bring it: a copy that left it out exits 1
+    # on it and ends the block.
+    proc, run, _ = _hand_off(tmp_path, check_results=True)
     assert proc.returncode == 0, proc.stderr
-    battery = run / "base-out" / GATE_BATTERY_DIRECTORY
-    assert sorted(path.name for path in battery.iterdir()) == list(GATE_BATTERY_FILES)
+    assert (run / "base-out" / CHECK_RESULTS_FILE).read_text() == "{}"
     assert (run / "base-sup" / "ACCEPTED").is_file()
 
 
@@ -2723,11 +2852,68 @@ def test_a_hand_off_guard_checks_its_paths_whatever_the_caller_declared(
     assert _entries(run) == before
 
 
+@pytest.mark.parametrize("name", sorted(plan_lib.PUF_SUPPORT_BASE_POOLS))
+@pytest.mark.parametrize("level", ["rest_of_tax_file", "whole_tax_file"])
+def test_base_gains_level_is_optional_and_restricted(name: str, level: str) -> None:
+    data = registered_plan_data(name, "all")
+    assert "--puf-gains-level" not in plan_lib.planned_argv(plan_lib.parse_plan(data))
+    data["options"] = {"puf_gains_level": level}
+    argv = plan_lib.planned_argv(plan_lib.parse_plan(data))
+    assert _option(argv, "--puf-gains-level") == level
+    data["options"]["puf_gains_level"] = "other"
+    with pytest.raises(plan_lib.PlanError, match="puf_gains_level"):
+        plan_lib.parse_plan(data)
+
+
+@pytest.mark.parametrize("knows_the_flag", [False, True])
+def test_check_refuses_a_base_parser_without_gains_level(
+    app, monkeypatch, tmp_path, knows_the_flag: bool
+) -> None:
+    # A stand-in for the plan's commit, whose base program may predate the
+    # flag. The check runs that commit's own parser on the planned argv.
+    script = tmp_path / plan_lib.TOOLS[base_plan_data()["tool"]].script
+    script.parent.mkdir(parents=True)
+    flag = 'parser.add_argument("--puf-gains-level")' if knows_the_flag else "pass"
+    script.write_text(
+        "import argparse\n\n\n"
+        "def _parse_args(argv):\n"
+        "    parser = argparse.ArgumentParser()\n"
+        f"    {flag}\n"
+        "    known, rest = parser.parse_known_args(argv)\n"
+        '    if "--puf-gains-level" in rest:\n'
+        '        parser.error("unrecognized arguments: --puf-gains-level")\n'
+        "    return known\n"
+    )
+    monkeypatch.setattr(app.plan_lib, "IMAGE_REPO_ROOT", str(tmp_path))
+
+    def check(options):
+        plan = plan_lib.parse_plan(base_plan_data(options=options))
+        argv = plan_lib.planned_argv(plan)
+        return app._parse_check(plan, [sys.executable, *argv[1:]], dict(os.environ))
+
+    assert check({})["returncode"] == 0
+    answer = check({"puf_gains_level": "rest_of_tax_file"})
+    assert answer["returncode"] == (0 if knows_the_flag else 2), answer
+    assert ("--puf-gains-level" in answer["stderr_tail"]) is not knows_the_flag
+
+
+@pytest.mark.parametrize("name", sorted(plan_lib.PUF_SUPPORT_BASE_POOLS))
+@pytest.mark.parametrize("option", ["location_rule", "location_seed"])
+def test_no_base_plan_can_choose_its_location_rule(name: str, option: str) -> None:
+    # The tool a plan names fixes the rule, so its receipt and its command
+    # cannot disagree about which base it made.
+    tool = plan_lib.TOOLS[name]
+    assert plan_lib.PUF_SUPPORT_BASE_LOCATION_FLAGS <= tool.owned_flags
+    data = registered_plan_data(name, "all", options={option: 0})
+    with pytest.raises(plan_lib.PlanError, match=f"option.*{option}"):
+        plan_lib.parse_plan(data)
+
+
 def test_the_runbook_names_every_registered_tool() -> None:
     text = RUNBOOK.read_text()
     intro = text[: text.index("Two files do the work")]
-    assert len(plan_lib.TOOLS) == 6
-    assert "Six tools are registered" in intro
+    assert len(plan_lib.TOOLS) == 13
+    assert "Thirteen tools are registered" in intro
     for name, tool in plan_lib.TOOLS.items():
         assert f"`{name}`" in intro, name
         if tool.script is not None:

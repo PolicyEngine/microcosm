@@ -42,6 +42,7 @@ from test_support.microcosm_build.spec_release import (
     HOUSEHOLD_WEIGHTS,
     demography_references,
     run_manifest,
+    with_calibrated_row,
     write_transport_build_folder,
 )
 
@@ -323,6 +324,122 @@ def test_assembly_refuses_a_build_that_left_out_an_active_reference(
     # build did not calibrate stops the assembly.
     with pytest.raises(SpecReleaseAssemblyError, match=omitted):
         assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
+
+
+def test_assembly_refuses_a_build_that_calibrated_a_diagnostic(
+    tmp_path: Path,
+) -> None:
+    build = write_transport_build_folder(tmp_path / "out")
+    diagnostics_path = build.path / "calibration-diagnostics.json"
+    diagnostics = _read(diagnostics_path)
+    diagnostics = with_calibrated_row(diagnostics, "fpb_gross_wages_and_salaries")
+    diagnostics_path.write_text(json.dumps(diagnostics))
+    status_path = build.path / "build-status.json"
+    status = _read(status_path)
+    status["produced"]["calibration_diagnostics"]["sha256"] = _sha256(diagnostics_path)
+    status_path.write_text(json.dumps(status))
+
+    with pytest.raises(SpecReleaseAssemblyError, match="fpb.household_account"):
+        assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
+
+
+@pytest.mark.parametrize("has_diagnostics", [True, False])
+def test_the_source_coverage_names_the_reference_files_the_spec_has(
+    tmp_path: Path, be_spec: dict, monkeypatch, has_diagnostics: bool
+) -> None:
+    names = {"target_references", "holdout_references"}
+    spec = be_spec
+    if has_diagnostics:
+        names.add("diagnostic_references")
+    else:
+        spec = {
+            **be_spec,
+            **{
+                part: {
+                    name: value
+                    for name, value in be_spec[part].items()
+                    if name != "diagnostic_references"
+                }
+                for part in ("resources", "resource_hashes")
+            },
+        }
+        # NZ has diagnostics under another file name. The check must not read them.
+        other = "income_diagnostic_references"
+        nz = load_transport_spec("nz")
+        for part in ("resources", "resource_hashes"):
+            spec[part][other] = nz[part][other]
+    monkeypatch.setattr(
+        spec_release_assembly, "load_transport_spec", lambda _country: spec
+    )
+    build = write_transport_build_folder(tmp_path / "out")
+    status_path = build.path / "build-status.json"
+    status = _read(status_path)
+    status["spec"]["resource_hashes"] = spec["resource_hashes"]
+    status_path.write_text(json.dumps(status))
+
+    assembled = assemble_spec_release(
+        build.path, country="be", out_dir=tmp_path / "releases", created_at=CREATED_AT
+    )
+
+    coverage = _read(assembled.release_dir / "source_coverage.json")
+    assert coverage["source_contract"]["resources"] == {
+        name: be_spec["resource_hashes"][name] for name in names
+    }
+    families = coverage["validation_only_families"]
+    assert ("fpb.household_account" in families) is has_diagnostics
+
+
+@pytest.mark.parametrize("document", [None, [], "rows"])
+def test_assembly_refuses_diagnostic_references_that_are_no_object(
+    tmp_path: Path, be_spec: dict, monkeypatch, document: object
+) -> None:
+    resources = {**be_spec["resources"], "diagnostic_references": document}
+    spec = {**be_spec, "resources": resources}
+    monkeypatch.setattr(
+        spec_release_assembly, "load_transport_spec", lambda _country: spec
+    )
+    build = write_transport_build_folder(tmp_path / "out")
+    with pytest.raises(
+        SpecReleaseAssemblyError, match="diagnostic references must be an object"
+    ):
+        assemble_spec_release(build.path, country="be", out_dir=tmp_path / "releases")
+
+
+@pytest.mark.parametrize("shape", ["empty", "other_key", "repeated_name"])
+def test_the_command_refuses_diagnostic_references_it_cannot_read(
+    tmp_path: Path, be_spec: dict, monkeypatch, capsys, shape: str
+) -> None:
+    resources = be_spec["resources"]
+    document = resources["diagnostic_references"]
+    if shape == "empty":
+        changed, refusal = {}, "must hold a non-empty target_references list"
+    elif shape == "other_key":
+        changed = {"diagnostic_references": document["target_references"]}
+        refusal = "must hold a non-empty target_references list"
+    else:
+        name = resources["target_references"]["target_references"][0]["name"]
+        changed = {
+            **document,
+            "target_references": [{**document["target_references"][0], "name": name}],
+        }
+        refusal = (
+            f"{name!r} is in both target_references.json and diagnostic_references.json"
+        )
+    spec = {**be_spec, "resources": {**resources, "diagnostic_references": changed}}
+    monkeypatch.setattr(
+        spec_release_assembly, "load_transport_spec", lambda _country: spec
+    )
+    build = write_transport_build_folder(tmp_path / "out")
+    releases = tmp_path / "releases"
+
+    exit_code = main(
+        ["--build-dir", str(build.path), "--country", "be", "--out-dir", str(releases)]
+    )
+
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert error.startswith("release assembly refused: ") and refusal in error
+    assert not releases.exists()
 
 
 def test_assembly_refuses_a_build_of_another_spec(tmp_path: Path) -> None:

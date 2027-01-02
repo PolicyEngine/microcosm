@@ -11,10 +11,10 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.country_spec import GatesManifest, load_country_spec
 from microcosm.build.gate_battery import EvidenceContext, GateStatus, evaluate_phase
 from microcosm.build.transport.gate_bindings import (
-    TRANSPORT_GATE_REGISTRY,
     weight_ess_gate,
     weight_ratio_gate,
     weight_summary,
@@ -24,6 +24,9 @@ from microcosm.build.transport.takeup_kernels import (
     source_cell_diagnostics,
 )
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+
+#: The checks Belgium, New Zealand, Armenia and Canada share, by name.
+SHARED_BINDINGS = shared_check_bindings()
 
 PROPERTY = settings(max_examples=60, deadline=None, database=None)
 _WEIGHTS = st.lists(st.integers(min_value=1, max_value=1000), min_size=2, max_size=24)
@@ -65,12 +68,12 @@ def _report(gate, parameters, *, frame=None, artifacts=None):
             "country": "xx",
             "version": 1,
             "policy": "Synthetic weight-quality gate fixtures.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "quality",
-                    "gate": gate,
-                    "phase": "terminal",
+                    "check": gate,
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": parameters,
                     "evidence_absent_blocks": True,
@@ -80,9 +83,9 @@ def _report(gate, parameters, *, frame=None, artifacts=None):
     )
     return evaluate_phase(
         manifest,
-        "terminal",
+        "build.end",
         EvidenceContext(frame=frame, artifacts=artifacts or {}),
-        registry=TRANSPORT_GATE_REGISTRY,
+        registry=SHARED_BINDINGS,
     )
 
 
@@ -458,9 +461,9 @@ def test_adopted_global_target_is_recorded_and_never_blocks():
     )
     report = evaluate_phase(
         replace(gates, gates=(entry,)),
-        "terminal",
+        "build.end",
         EvidenceContext(frame=_frame([1] * 5, list(range(5)))),
-        registry=TRANSPORT_GATE_REGISTRY,
+        registry=SHARED_BINDINGS,
     )
     outcome = report.outcomes[0]
     assert outcome.status is GateStatus.FAILED
@@ -489,9 +492,9 @@ def test_adopted_cell_targets_are_flagged_and_never_block():
         ]
     report = evaluate_phase(
         replace(gates, gates=(entry,)),
-        "terminal",
+        "build.end",
         EvidenceContext(artifacts={"cell_diagnostics": artifact}),
-        registry=TRANSPORT_GATE_REGISTRY,
+        registry=SHARED_BINDINGS,
     )
     outcome = report.outcomes[0]
     assert outcome.status is GateStatus.FAILED
@@ -508,9 +511,9 @@ def test_adopted_four_thousand_floor_rejects_cloned_row_support():
     assert weight_ess_gate(weights, minimum_effective_sample_size=4000).passed
     report = evaluate_phase(
         replace(gates, gates=(entry,)),
-        "terminal",
+        "build.end",
         EvidenceContext(frame=_frame(weights, np.tile(np.arange(3000), 2))),
-        registry=TRANSPORT_GATE_REGISTRY,
+        registry=SHARED_BINDINGS,
     )
     outcome = report.outcomes[0]
     assert outcome.status is GateStatus.FAILED

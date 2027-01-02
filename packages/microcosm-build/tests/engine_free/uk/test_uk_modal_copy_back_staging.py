@@ -2,7 +2,8 @@
 
 No UK program is registered with the Modal runner yet. The runner runs every
 tool with ``HF_HUB_OFFLINE=1``, so a UK build run there would upload nothing:
-it would verify its bundle, write the sidecars and record the bundle as
+an attempt its checks blocked, the one kind that stages its own bundle, would
+verify its bundle, write the sidecars and record the bundle as
 ``local_only``. These tests run such a build locally with that variable set
 and lay it out as ``modal volume get`` copies a run back. Then
 ``tools/stage_uk_rowwise_candidate.py --modal-receipt`` checks every output
@@ -30,35 +31,40 @@ from test_support.microcosm_build.modal_copy_back import (
     write_receipt,
 )
 from test_support.microcosm_build.uk_full_build_cli import (
+    BLOCKED_AT_AREA_SUPPORT,
     STEM,
+    UK_STAGING_REPOSITORY,
     _edit_an_output,
     _remote_hub,
     load_tool,
     run_dense_main,
     single_run_id,
     spool_rows,
+    uk_staging_paths,
 )
 
-PRIVATE_REPOSITORY = "policyengine/populace-uk-private"
 MANIFEST = "rowwise_candidate_manifest.json"
 #: The refusal of the CSV output ``_edit_an_output`` changes, by its receipt entry.
 EDITED_OUTPUT_REFUSAL = r"out/[^/\s]+\.csv is not the file the Modal stage wrote"
 
 
 def _modal_build(tmp_path, monkeypatch, *, staging=None):
-    """A dense build run as the Modal runner runs it, then copied back.
+    """A blocked dense build run as the Modal runner runs it, then copied back.
 
-    ``staging`` is the build's staging switch (none: the remote mode, which
-    ``HF_HUB_OFFLINE`` makes ``local_only``). Returns the Hub, the copied-back
-    run directory and the stage's receipt.
+    A finished build stages no bundle of its own, so the build's checks block
+    it. ``staging`` is the build's staging switch (none: the remote mode,
+    which ``HF_HUB_OFFLINE`` makes ``local_only``). Returns the Hub, the
+    copied-back run directory and the stage's receipt.
     """
     pytest.importorskip("tables")
     hub = _remote_hub(monkeypatch)
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-    status, out = run_dense_main(tmp_path, monkeypatch, staging=staging)
-    assert status == 0
+    status, out = run_dense_main(
+        tmp_path, monkeypatch, staging=staging, failed=BLOCKED_AT_AREA_SUPPORT
+    )
+    assert status == 1
     monkeypatch.delenv("HF_HUB_OFFLINE")
-    assert hub.paths(PRIVATE_REPOSITORY) == []
+    assert uk_staging_paths(hub, "staged") == []
     copied, receipt = copy_back(out, tmp_path / "modal-runs")
     return hub, copied, receipt
 
@@ -179,7 +185,7 @@ def test_copied_back_outputs_are_handed_over_as_a_local_build_is_restaged(
     # Through the re-stage command's own hand-over.
     ((bundle, options),) = handed_over
     assert bundle.run_dir == copied.resolve()
-    assert options["repository"] == PRIVATE_REPOSITORY
+    assert options["repository"] == UK_STAGING_REPOSITORY
     assert options["wait_seconds"] == 60.0
     run_id = single_run_id(copied)
     manifest = _manifest(copied)
@@ -188,7 +194,7 @@ def test_copied_back_outputs_are_handed_over_as_a_local_build_is_restaged(
     assert (staged["status"], staged["error_code"]) == ("uploaded", None)
     assert staged["revision"] == hub.sha
     assert (staged["repository"], staged["prefix"], staged["run_id"]) == (
-        PRIVATE_REPOSITORY,
+        UK_STAGING_REPOSITORY,
         f"staged/{run_id}",
         run_id,
     )
@@ -200,14 +206,14 @@ def test_copied_back_outputs_are_handed_over_as_a_local_build_is_restaged(
     }
     record = manifest["staged_dataset_handover"]
     assert record["run_dir"] == str(copied.resolve())
-    assert record["repository"] == PRIVATE_REPOSITORY
+    assert record["repository"] == UK_STAGING_REPOSITORY
     captured = capsys.readouterr()
     assert json.loads(captured.out) == staged
     # The Modal build's staging run and Logbook row keep what it recorded.
     assert "still records skipped" in captured.err
     assert "phase dataset_stage_skipped" in captured.err
     assert len(hub.commits) == 1
-    assert sorted(hub.paths(PRIVATE_REPOSITORY)) == sorted(
+    assert sorted(uk_staging_paths(hub, "staged")) == sorted(
         f"staged/{run_id}/{name}" for name in roles
     )
     for line in (copied / "sha256sums.txt").read_text().splitlines():
@@ -340,7 +346,7 @@ def test_a_copied_back_directory_that_does_not_verify_is_refused(
 
     assert started == []
     assert _files(copied) == before
-    assert hub.paths(PRIVATE_REPOSITORY) == []
+    assert uk_staging_paths(hub, "staged") == []
 
 
 def test_a_directory_outside_the_receipts_state_is_refused(tmp_path, monkeypatch):
@@ -361,7 +367,7 @@ def test_a_directory_outside_the_receipts_state_is_refused(tmp_path, monkeypatch
         stager.main(_staging_argv(copied, receipt, "--modal-state-root", str(copied)))
 
     assert started == []
-    assert hub.paths(PRIVATE_REPOSITORY) == []
+    assert uk_staging_paths(hub, "staged") == []
     # Naming the state directory itself is the default's equivalent.
     assert (
         stager.main(
@@ -489,7 +495,7 @@ def test_an_output_edited_after_a_failed_hand_over_is_refused_by_its_receipt_ent
     assert "is not the build manifest the Modal stage wrote" not in message
     assert started == []
     assert _files(copied) == before
-    assert hub.paths(PRIVATE_REPOSITORY) == []
+    assert uk_staging_paths(hub, "staged") == []
 
 
 def test_a_build_manifest_the_emitter_did_not_copy_is_still_compared(
@@ -528,7 +534,7 @@ def test_a_build_manifest_the_emitter_did_not_copy_is_still_compared(
     assert f"out/{MANIFEST} is not the build manifest the Modal stage wrote" in message
     assert started == []
     assert _files(copied) == before
-    assert hub.paths(PRIVATE_REPOSITORY) == []
+    assert uk_staging_paths(hub, "staged") == []
 
 
 def test_hf_hub_offline_on_the_workstation_stages_nothing(
@@ -565,7 +571,7 @@ def test_hf_hub_offline_on_the_workstation_stages_nothing(
         stager.main(_staging_argv(copied, receipt, "--local-only"))
 
     assert started == []
-    assert hub.paths(PRIVATE_REPOSITORY) == []
+    assert uk_staging_paths(hub, "staged") == []
 
 
 def _change_a_field(manifest, copied):
@@ -632,7 +638,7 @@ def test_a_build_manifest_edited_after_the_copy_back_is_refused(
     assert f"out/{MANIFEST} is not the build manifest the Modal stage wrote" in message
     assert started == []
     assert _files(copied) == before
-    assert hub.paths(PRIVATE_REPOSITORY) == []
+    assert uk_staging_paths(hub, "staged") == []
 
 
 @pytest.mark.parametrize(
@@ -830,7 +836,7 @@ def test_a_local_only_run_without_the_receipt_records_the_bundle_as_before(
         digest, name = line.split("  ")
         assert hashlib.sha256((copied / name).read_bytes()).hexdigest() == digest
     assert started == []
-    assert hub.paths(PRIVATE_REPOSITORY) == []
+    assert uk_staging_paths(hub, "staged") == []
 
 
 @pytest.mark.parametrize(

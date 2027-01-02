@@ -208,7 +208,11 @@ def _project_transfer_execution_identity(
             )
         )
         policy.pop("sha256", None)
-        policy["enabled"] = policy.get("target") in target_set
+        # A policy with a declared parent (the federal pension share) is
+        # enabled by a request for either leaf.
+        policy["enabled"] = bool(
+            {policy.get("target"), policy.get("parent")} & target_set
+        )
         policy["sha256"] = _canonical_sha256(policy)
         resolved_structural_policies[policy_id] = policy
     result["structural_target_policies"] = resolved_structural_policies

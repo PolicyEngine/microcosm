@@ -839,7 +839,7 @@ def _normalized_bounds(context: KernelContext, ref: str, ranges: Mapping) -> tup
     inputs = {fid: money_factor_inputs(entries[fid], declaration) for fid in factor_ids}
     try:
         facts, feed = money_kernels._authenticated_facts(
-            context, [entries[fid] for fid in factor_ids]
+            context, [entries[fid] for fid in factor_ids], declaration["rate"]
         )
     except ValueError as error:
         raise ValueError(

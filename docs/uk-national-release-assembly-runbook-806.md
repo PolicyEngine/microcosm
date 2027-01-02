@@ -11,13 +11,21 @@ the calibration attempt id; nothing is tagged.
 Do not run this sequence in PR CI. Calibration, certification, assembly, and
 publication consume licensed data and operator credentials.
 
+`tools/run_uk_cut.py all` runs this whole sequence by itself and ends every
+run in verification, staging and upload, making the build current when its
+verification report allows (tracker task 3.1 · 6; see
+[the national build runbook](national-build-runbook.md#building-a-uk-national-build)).
+It checks before any step that the token can write the UK release and
+staging repositories. This runbook is the same sequence step by step, for a
+build assembled or uploaded by hand.
+
 ## Prerequisites
 
 Before starting, export:
 
 - `HF_TOKEN` (or `HUGGINGFACE_TOKEN`, or a token saved by `hf auth login`),
   with write access to `policyengine/populace-uk-private`. The publication
-  command starts the separately installed `microcosm-emitter` (0.17.0 or
+  command starts the separately installed `microcosm-emitter` (0.25.0 or
   later) as its child process, and the emitter uses the token it inherits,
   for the release commit and for submitting the build's calibration
   diagnostics to the collector.
@@ -31,7 +39,9 @@ The publication command sends no Slack alert. The calibration diagnostics
 dashboard announces new and current builds, comparing `releases.json` before
 and after each change.
 
-Keep the spine H5, its sibling `.build.json` and `.spine_gates.json`, the
+Keep the spine H5, its sibling `.build.json`, `.spine_gates.json` and
+`.spine.check_results.json` (the part file of its own checks, which the
+`.build.json` binds), the
 Ledger consumer artifact and manifest digest, and the cut's reference
 directory together through the run.
 
@@ -179,7 +189,7 @@ changed since. Each refusal names the field, the stage, the resource or the
 artifact.
 
 The input-mass, export-surface and input-coverage gates compare the candidate
-with the reference: its totals within the relative tolerance gates.json
+with the reference: its totals within the relative tolerance `uk/checks.json`
 declares, no column losing more than its declared share of the reference's
 total (`maximum_relative_drop`), and each line's reviewed exclusions keyed
 `<release>@<build>`; its exported columns (a column only the candidate
@@ -194,12 +204,20 @@ block.
 The spine is stage evidence for the family build-state gates, so the spine's digest must be the parent the calibration recorded (`build_record.input_posture.sha256`, `source_pins.input_h5.sha256`, the diagnostics' `build.input_posture`); a spine that pins correctly but is not that parent is refused before any gate runs, and the certification records it as `parent_spine`.
 
 The certifier also requires the spine's build sidecar to be the one the build
-record names. Before any gate runs, it checks that sidecar's geography binding
-at one clone, with the helper the dense pre-flight uses. It refuses a candidate
-that carries a clone index (microcosm#931).
+record names. Before it checks its commits or reads the Ledger, it runs its own
+checks, stage `national_release.final` of `uk/checks.json`: that sidecar's
+geography binding at one clone, with the helper the dense pre-flight uses
+(`uk_national_household_base_geography`), its resource and stage artifact pins
+(`uk_national_household_base_package`), the complete reform validation
+(`uk_national_reform_validation_complete`), no clone index in the candidate
+(`uk_national_no_clone_index`, microcosm#931) and the score receipt
+(`uk_national_score_receipt`). A failing entry stops the certifier there.
 
 This writes `microcosm_uk_2024_25.release_cut_gates.json` and
 `microcosm_uk_2024_25.release_certification.json` in `<candidate-dir>/build/`,
+beside the part files of its checks,
+`microcosm_uk_2024_25.national_release.check_results.json` and
+`microcosm_uk_2024_25.national.check_results.json`,
 where the build record's `certification.expected_artifact` names the record
 (kind `microcosm_release_certification`). A build that any check refuses
 gets no record and no release directory: the certifier writes the attempt's
@@ -251,6 +269,7 @@ uv run --no-sync python tools/assemble_uk_release_dir.py \
   --release-cut-gate-json <candidate-dir>/build/microcosm_uk_2024_25.release_cut_gates.json \
   --score-receipt <candidate-dir>/build/score_vs_reference.json \
   --reform-validation-json <candidate-dir>/build/reform_validation.json \
+  --candidate-manifest-json <candidate-dir>/build/rowwise_candidate_manifest.json \
   --out-dir <candidate-dir>/releases
 ```
 
@@ -260,8 +279,10 @@ calibration NPZ lands beside the candidate, in `<candidate-dir>/artifacts/`.
 Both manifests name the release and the build (`release` and `build`), the release manifest records
 `built_at`, `built_with_model_package` and `built_with_core_package` at its
 top level and each file's `role` (`dataset`, `calibration_weights`,
-`calibration_diagnostics`, and each evidence file's key), and no artifact
-pins a revision. The JSON summary records every digest, the release and the
+`calibration_diagnostics`, each evidence file's key, and for the build's
+Orrery inputs, which the release folder holds too, `orrery_schema`,
+`execution_overlay` and `orrery_upstream`), and no artifact pins a revision.
+[UK graph inputs](orrery-publication.md) says how they reach the collector. The JSON summary records every digest, the release and the
 build, and the exact publication and promotion commands.
 
 The release manifest lists `release_certification.json`, `spine_gates.json`,
@@ -310,8 +331,14 @@ local-area checks, so a UK national build gets its whole contract), starts
 the emitter, and hands nothing over unless the emitter's write-access check
 finds a credential that can write the repository. It then hands every
 file to the emitter with its role and SHA-256. The emitter writes the build's
-folder and `releases.json` in one commit, listing the build without making
-it current. The command waits for the emitter's answer and prints its
+folder and `releases.json` in one commit, listing the build. The build's
+verification report decides whether that commit also makes it current
+([automatic promotion](automatic-promotion.md)): it does when the report
+passed, lists no waived outcome and compared the build with the release's
+current build, which `releases.json` still names; otherwise the build is
+listed without becoming current, and the printed `not_current_reason` says
+why. Upload refuses a folder without a report, one whose files changed since
+the verification, and one whose build checks failed. The command waits for the emitter's answer and prints its
 receipt: `status` is `published`, `pending` (the emitter is still trying, and
 keeps the change queued for an hour), `refused` with an `error_code`, or
 `unavailable` (no emitter answered).
@@ -321,8 +348,9 @@ different manifest is refused (`BUILD_FOLDER_EXISTS`), since a build is never
 changed after publishing. `--preflight-only` runs the checks and starts no
 emitter.
 
-The assembler also prints this `promote_command`; keep it for §6 and run it
-only after the build passes the review in §5:
+The assembler also prints this `promote_command`; keep it for §6 and run it,
+for a build that upload did not make current, only after the build passes the
+review in §5:
 
 ```bash
 uv run microcosm-publish-release-build \
@@ -348,8 +376,13 @@ The dashboard shows a build published into its own folder only once it reads
 
 ## 6. Make the reviewed build current
 
-After completing the review in §5, run the assembler's `promote_command` shown
-in §4. The emitter sets the national release's `current` in `releases.json`
+A build that upload made current (§4) needs no promotion. For one it did not,
+after completing the review in §5, run the assembler's `promote_command`
+shown in §4. Its verification report decides again: the promotion is refused
+unless the report passed, lists no waived outcome and compared the build with
+the release's current build, or `--forced-reason "<why>"` is added, which
+never passes failed build checks
+([automatic promotion](automatic-promotion.md#forced-promotion)). The emitter sets the national release's `current` in `releases.json`
 to this build. The command succeeds only when the receipt is `published` and
 names this build as `current`.
 

@@ -130,7 +130,14 @@ from microcosm.build.uk_runtime.spi_support import (
     UKSPISupportResult,
     support_channel_column,
 )
-from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+from microcosm.frame import (
+    EntitySchema,
+    Frame,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 QRF: Any | None = None
 
@@ -1065,7 +1072,7 @@ def _floor_employment_pay_at_minimum_wage(
     floored = eligible & (pay < minimum)
     uplift = np.where(floored, minimum - pay, 0.0)
     floored_pay = np.where(floored, minimum, pay)
-    result = person.copy()
+    result = copy_for_pandas_writes(person)
     result.loc[candidates.index[floored], SPI_EMPLOYMENT_PAY_FLOOR_COLUMN] = minimum[
         floored
     ]
@@ -1436,6 +1443,7 @@ def assert_frs_hmrc_auxiliary_crosswalk_available(person: pd.DataFrame) -> None:
         raise ValueError("FRS HMRC retained leaves contain negative values.")
 
 
+@fragmentation_warnings_silenced()
 def impute_uk_spi_income_support(
     support: UKSPISupportResult,
     spi_tab_path: str | Path,
@@ -1588,7 +1596,7 @@ def impute_uk_spi_income_support(
         # keep the fit auditable without double-weighting the donor.
         donor_fit_weights = np.ones(len(donor), dtype=np.float64)
 
-    person = support.person.copy()
+    person = copy_for_pandas_writes(support.person)
     household = support.household
     person_channel = support_channel_column("person")
     household_channel = support_channel_column("household")
@@ -2684,7 +2692,7 @@ def _resample_band_donor_leaves(
         )
         drawn[index] = int(pool[min(position, pool.size - 1)])
     leaves = leaf_values[drawn] * factors
-    person = person.copy()
+    person = copy_for_pandas_writes(person)
     person.loc[carriers, columns] = leaves
     realised_all = total_income[drawn]
     uppers = np.asarray([edges[position + 1] for position in range(len(lowers))])
@@ -2845,6 +2853,7 @@ def _spi_income_uprating_factors(
     }
 
 
+@fragmentation_warnings_silenced()
 def _initialize_frs_channel_columns(
     person: pd.DataFrame,
     *,
@@ -2855,7 +2864,7 @@ def _initialize_frs_channel_columns(
         raise TypeError("initialize_frs_channel_columns must be a mapping.")
     if not base_people.index.equals(person.index):
         raise ValueError("FRS base mask must align to the person table.")
-    result = person.copy()
+    result = copy_for_pandas_writes(person)
     for column, value in columns.items():
         if not isinstance(column, str) or not column:
             raise ValueError("initialize_frs_channel_columns keys must be strings.")
@@ -3442,9 +3451,10 @@ def _seed_frs_hmrc_auxiliary_leaves(
     if len(spi_people) != len(person):
         raise ValueError("SPI person mask must align to the person table.")
     assert_frs_hmrc_auxiliary_crosswalk_available(person)
-    return person.copy()
+    return copy_for_pandas_writes(person)
 
 
+@fragmentation_warnings_silenced()
 def _derive_policyengine_employment_input(
     person: pd.DataFrame,
     *,
@@ -3465,7 +3475,7 @@ def _derive_policyengine_employment_input(
     employment = leaves.sum(axis=1).to_numpy(dtype=float)
     if (employment < 0.0).any():
         raise ValueError("Derived PolicyEngine SPI employment_income is negative.")
-    result = person.copy()
+    result = copy_for_pandas_writes(person)
     if "employment_income" not in result:
         result["employment_income"] = 0.0
     result.loc[spi_people, "employment_income"] = employment
@@ -3543,6 +3553,7 @@ def _employed_income_floor_receipt(
     }
 
 
+@fragmentation_warnings_silenced()
 def derive_hmrc_income_auxiliaries(
     person: pd.DataFrame,
     *,
@@ -3612,7 +3623,7 @@ def derive_hmrc_income_auxiliaries(
     ).to_numpy(dtype=float)
     assessable = total_earned + total_investment
 
-    result = person.copy()
+    result = copy_for_pandas_writes(person)
     derived = {
         SPI_HMRC_EMPLOYED_INCOME_COLUMN: employed_income,
         SPI_HMRC_TOTAL_EARNED_INCOME_COLUMN: total_earned,

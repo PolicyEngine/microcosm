@@ -32,6 +32,7 @@ __all__ = [
     "US_COLLECTOR_COUNTRY_CODE",
     "CollectorReceipts",
     "follow_collector_submissions",
+    "releases_record_problem",
 ]
 
 #: The country code a UK build's collector provenance names. Staging
@@ -117,6 +118,11 @@ _CODE: Final = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 _KIND: Final = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 #: A submission's statuses once the collector or the emitter turned it down.
 _TURNED_DOWN: Final = frozenset({"rejected", "failed", "timed_out"})
+#: The kind of the submission that sends the collector a release's
+#: ``releases.json``, naming its current build.
+RELEASES_RECORD_KIND: Final = "releases-record"
+#: A submission's statuses once the collector has accepted it.
+_ACCEPTED: Final = frozenset({"awaiting_final_status", "succeeded"})
 
 
 class CollectorReceipts(Protocol):
@@ -288,6 +294,43 @@ def _collector_warning(
             f"machine, and an emitter running here later sends them.{file_advice}"
         )
     return None
+
+
+def releases_record_problem(receipt: Mapping[str, Any] | None) -> str | None:
+    """Why the collector has not accepted a change's ``releases-record``
+    submission, or None once it has (its status is ``awaiting_final_status``
+    or ``succeeded``).
+
+    ``receipt`` is the change's collector receipt as
+    :func:`follow_collector_submissions` returned it. No receipt, and a
+    receipt that lists no ``releases-record`` submission, are problems too:
+    the collector then has no record of the release's current build.
+    """
+    if receipt is None:
+        return "the emitter gave no collector receipt for the change"
+    raw_submissions = receipt.get("submissions")
+    records = [
+        entry
+        for entry in (raw_submissions if isinstance(raw_submissions, list) else [])
+        if isinstance(entry, Mapping) and entry.get("kind") == RELEASES_RECORD_KIND
+    ]
+    if not records:
+        status = receipt.get("status")
+        shown = status if isinstance(status, str) and _CODE.fullmatch(status) else None
+        return (
+            f"the collector receipt ({shown or 'no status'}) lists no "
+            f"{RELEASES_RECORD_KIND} submission"
+        )
+    if any(record.get("status") in _ACCEPTED for record in records):
+        return None
+    record = records[-1]
+    status = record.get("status")
+    shown = status if isinstance(status, str) and _CODE.fullmatch(status) else None
+    code = _code(record.get("error_code"))
+    return (
+        f"its {RELEASES_RECORD_KIND} submission is {shown or 'of no known status'}"
+        + (f" ({code})" if code else "")
+    )
 
 
 def follow_collector_submissions(

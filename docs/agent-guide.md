@@ -75,6 +75,11 @@ PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 `engine-uk`, `integration-uk`, `wheels`, and `installed-emitter` jobs, plus the
 `select-countries` orchestration job and the `ci` job. The same workflow's
 `engine-uk-after-merge` job runs on pushes to `main` only, after merge.
+A second workflow, `.github/workflows/us-chronicle-feed.yml`, rebuilds the US
+facts feed when a pull request changes its pin, scope or build tool. A third,
+`.github/workflows/staged-bundle-cleanup.yml`, runs every day from `main` and
+deletes expired staged bundles from the US and UK staging repositories
+([staged bundles](staged-bundles.md)).
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
 unless every other job passed, or skipped because `select-countries` succeeded
@@ -468,7 +473,11 @@ publish each build into its own folder
 through the emitter (`microcosm-publish-release-build`, from
 `microcosm.build.release_publication`), which records it in the repository's
 `releases.json`; making a published build current is a separate deliberate
-call to the same command with `--promote`, and withdrawing one is
+call to the same command with `--promote`, except that for the four releases
+whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`) the build's verification report decides at
+upload whether the build becomes current, and a promotion needs
+`--forced-reason` where the report does not allow it
+([automatic promotion](automatic-promotion.md)); withdrawing one is
 `microcosm-withdraw-release-build <repository> <release> <build>`, which sets
 its `withdrawn` flag through the same release writer. Each US builder writes its build to
 `releases/<release>/`, except the national builder, whose build has no tier:
@@ -521,16 +530,20 @@ changes on the candidate (`tools/validate_uk_reforms.py`, reforms in
 the assembled release carries. It
 fetches each input by its pin; the three conditioned atomic-area supports
 come from `policyengine/microcosm-uk-build-inputs`, under the sha256 of their
-`sources.yaml` pins. Its `dense-spine` command builds only the dense line's
-15-clone spine, with its memory profile, and prints the upload that hands the
-spine to a dense build elsewhere.
-It needs no signing key, and its `--publish` publishes the build through the
-emitter (`microcosm-publish-release-build`) without making it current. It does
-not complete a cut today: the national step refuses until the degenerate-surface
+`sources.yaml` pins. Its `dense-spine` command builds only the local-area
+build's spine, three FRS years at 5 copies of each household, records each
+step's memory and CPU figures, and prints the upload that hands the spine to
+a local-area build elsewhere.
+It needs no signing key, checks at its start that `HF_TOKEN` can write the
+UK release and staging repositories, and ends every run in verification,
+staging and upload (`microcosm-publish-release-build`, which makes the build
+current when its verification report allows,
+[automatic promotion](automatic-promotion.md)); `--publish` is refused
+(tracker task 3.1 · 6). It does not complete a cut today: the national step refuses until the degenerate-surface
 register's `household.atomic_area_basis` exclusion applies on the national
 line. Never publish or promote artifacts as a side effect of another task. A
 UK rowwise run's **staged** bundle
-(`staged/<run_id>/` in the private repository, written by the build itself)
+(`staged/<run_id>/` in the UK staging repository, written by the build itself)
 is inspection evidence, not a release: it never changes `releases/` or
 `releases.json` and is not loadable through the certified loader. The build's
 default is to upload that bundle (hundreds of megabytes of licensed microdata)
@@ -543,11 +556,11 @@ The versioned Route A driver is `tools/route_a/route_a.sh`; see its
 [runbook](../tools/route_a/README.md) for configuration, preserved admission
 and release gates, and the Modal-base hand-off. Its release stage enables
 staging telemetry by default, obtains the HF credential only in a runtime
-wrapper, and accepts `ROUTE_A_STAGING=0` as the opt-out. It certifies the
-build at the tier `ROUTE_A_CERTIFY_TIER` chooses and looks for it in that
-tier's `releases/<release>/`, runs only
-`microcosm-publish-release-build --preflight-only`, which checks the build
-offline, and leaves publication to Max.
+wrapper, and accepts `ROUTE_A_STAGING=0` as the opt-out. Every run whose
+build mode is not `skip` certifies the build into the national release's
+`releases/microcosm-us-2024-national/`, then verifies, stages and uploads it
+with the builder's own token, which the run checks at its start can write the
+repositories it stages and uploads to (tracker task 3.1 · 6).
 `route_a.sh --sample` builds no base: it draws a household sample of the base
 H5 `SAMPLE_BASE_H5` names (`SAMPLE_BASE_SHA` pins it) and builds the release
 on it with `--sample-receipt`, without staging and with every stage stopped
@@ -764,24 +777,27 @@ its ACS spine itself (microcosm#454): the staging build
 release's ASEC observations and holds it to the donor rows' premium per unit
 of household mass, and both ESI premium gates run on the staging frame and
 again in finalize on the calibrated artifact. A donor built before the
-`meps_esi_premiums` stage is refused. `--allow-esi-premium-gaps`, on the
-staging tool and the release tool, is for diagnostic builds only: it records a
-red verdict in the staging summary and the gate report instead of failing.
-Modal staging plans cannot pass it. The lane's calls to the ESI gates pass
+`meps_esi_premiums` stage is refused. Two settings are for diagnostic builds
+only: `--allow-esi-premium-gaps` on the staging tool, which records a red
+verdict in the staging summary instead of failing, and `--checks report` on the
+local-area release tool, which records every failed check in its check results
+and goes on (`--checks skip` runs none). Modal staging plans pass neither. The
+lane's calls to the ESI gates pass
 `allow_transferred_rows=True`; the base build and the fiscal-refresh release
 tool keep the default, which refuses any row without the raw ASEC coverage
 fields, so do not pass it on those paths. See
 [the ESI premium note](us-esi-employer-premiums.md#acs-local-releases).
 
 A US release or release-gate preflight that receives a multispine pool through
-`--base-h5` must authenticate its sibling terminal manifest. A current stacked
-pool whose terminal battery is red remains fail-closed unless the operator
-passes `--allow-gate-failed-base-pool`; that opt-in carries the full red verdict
-into `release_manifest.json` for a separate human publication decision. It does
-not weaken the exact-k manifest arm or authorize publication by itself.
-A sealed deny-list in `microcosm.build.us_runtime.h5_io` overrides this opt-in
-for known-excluded publications while preserving their scoring-only diagnostic
-path.
+`--base-h5` must authenticate its sibling manifest. A current stacked pool
+whose own checks failed (manifest status `gate_failed`) is refused by a run
+that enforces its checks (`--checks enforce`, the default). A run with
+`--checks report` (or `skip`) reads it and carries its full failed verdict into
+`release_manifest.json`; such a release is not certified, and nothing it
+writes authorizes publication. The exact-k `--pool-manifest` path always
+requires a simulation-ready pool. A sealed deny-list in
+`microcosm.build.us_runtime.h5_io` refuses known-excluded publications in
+every mode while preserving their scoring-only diagnostic path.
 
 `tools/build_us_acs_donor_receipt_qualification.py` is a third local,
 non-publishing lane. It takes one of two exact pinned Build P lineage parents
@@ -803,14 +819,15 @@ The ACS local-area release can build its fresh staging H5 on Modal with
 `us-acs-multispine-staging`, then consume its verified H5 and summary through
 `us-acs-local-release`; see [the Modal stage runbook](us-modal-stage-runbook.md#acs-multispine-staging).
 Its materialize also reads the donor's `us_snap_state_take_up.json`
-(`--donor-snap-take-up`, microcosm#1712), which the Modal plan does not
-stage, so materialize runs locally.
+(`--donor-snap-take-up`, microcosm#1712), which a Modal plan must give as
+`donor_snap_take_up`. Modal plans take the settings of a county or district
+build; see [County and district builds](us-modal-stage-runbook.md#county-and-district-builds).
 Its optional [county calibration rung](us-acs-local-county-rung.md) uses
 `--geographies state,cd,county --soi-mode state_county`, the separately
 pinned county facts (`--county-facts` and `--county-facts-sha256`;
 `us/chronicle_county_facts.json`, microcosm#922) beside the main feed, and
-matching county boundaries. County materialize runs are local: the Modal stage
-runner cannot pass `--county-facts`. Full runs require all 3,144
+matching county boundaries. On Modal the county facts are the plan's
+`county_facts` input. Full runs require all 3,144
 county-equivalents and write `county_reliability.json`; the base year is 2024.
 County solves use a run-level loss cap of 10 and a per-record weight cap of 5,
 configurable with `--county-target-loss-cap` and `--county-max-weight-ratio`
@@ -821,6 +838,13 @@ Each delivered County Files year also gets a household measures sidecar
 (`tools/us_household_measures.py`) and a schema manifest
 (`tools/us_release_schema_manifest.py`); see
 [the County Files schema note](us-county-files-schema.md).
+`tools/report_us_district_income_poverty.py <h5>` compares a US file's 436
+districts with ACS 2024 1-year median household income (B19013) and poverty
+(B17001), overall and for each household spine (microcosm#1673). It is a check
+outside the loss, with no threshold. No build stage runs it: run it on a local
+or published H5, with the engine installed. The H5's root attributes have to
+name the 119th Congress's plan; for a file that names none, state it with
+`--district-plan 119th_congress` once you know it.
 
 The independent US annual static-aging candidate builder lives in
 `microcosm.build.us_annual_static_aging`; it consumes a pinned published parent
@@ -893,6 +917,20 @@ A new model validator also needs an entry in
 `CALIBRATION_DIAGNOSTICS_V9_JSON_SCHEMA_GAPS` (or the schema-8 list) and a
 document in `test_json_schema_v9.py` (or `test_json_schema.py`) that the schema
 accepts and the models refuse; the diagnostics tests fail until both exist.
+
+## Check results and verification report JSON Schemas
+
+`packages/microcosm-diagnostics/src/microcosm/diagnostics/schemas/check_results.v1.schema.json`
+and `verification_report.v1.schema.json` beside it are generated from
+`CheckResultsV1` and `VerificationReportV1` in `microcosm.diagnostics`. After
+changing either model, regenerate both with
+`uv run --no-sync python tools/generate_check_results_json_schemas.py`. A new
+model validator also needs an entry in `CHECK_RESULTS_V1_JSON_SCHEMA_GAPS` (or
+`VERIFICATION_REPORT_V1_JSON_SCHEMA_GAPS`) and a document in
+`test_check_results_schema.py` (or `test_verification_report_schema.py`) that
+the schema accepts and the models refuse. The check values both files carry
+are defined once, in `microcosm.diagnostics.check_constants`; import them
+rather than spelling them again.
 
 ## Review this guide
 
@@ -973,8 +1011,14 @@ to the NZ spec or the generator, regenerate the case with
 diff. The extract changes only with its pinned oracle files or the extractor:
 rebuild it with `uv run --no-sync python tools/extract_nz_golden08_oracle.py
 --requests <requests.json> --full-responses <full-responses.json>` from local
-copies of the two pinned files, then regenerate the case. The packaged NZ spec
-remains inactive; real WFF inputs and law certification remain deferred.
+copies of the two pinned files, then regenerate the case. For calibration changes,
+regenerate the [NZ target inventory](nz-calibration-targets.md) with
+`python tools/generate_nz_target_references.py --artifact <pinned Chronicle NZ artifact>`,
+then run `python tools/build_nz_transport_graph.py` and
+`python tools/build_nz_entitlement_graph.py`. Working for Families counts use
+calculated positive entitlement. Keep Accommodation Supplement strictly held
+out of calibration. The golden case covers the AS bridge and provides no
+certification of the WFF calculations.
 
 UK size experiments use `microcosm-build-uk --release-role dense --dataset-households`
 (`tools/build_uk_full.py`; `tools/build_uk_rowwise_candidate.py` is a stub over it)

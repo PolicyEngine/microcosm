@@ -54,6 +54,7 @@ from microcosm.frame.concepts import (
     Concept,
     ConceptAlignment,
     TemporalBasis,
+    TransportRule,
     Unit,
     _exceeds_int64,
     _parsing,
@@ -61,6 +62,7 @@ from microcosm.frame.concepts import (
     _require_int64_ids,
     _text_fields,
     concept,
+    concept_for_column,
     concept_schema_sha256,
     derive_take_up_draws,
 )
@@ -945,6 +947,10 @@ _FLOW_TRANSFORMS = (Scale, Sum, ScaledSum, SignedPart, Share, Fraction)
 #: held over), so it reads exactly these two bases, once each.
 _PRODUCT_BASES = (TemporalBasis.USUAL_RATE, TemporalBasis.ANNUAL_FLOW)
 
+#: Weeks a usual rate did not hold over: nobody works their usual hours in the
+#: weeks they spent looking for work, so no product may read them.
+_WEEKS_WITHOUT_A_RATE = frozenset({"fact:person.weeks_looking_for_work"})
+
 
 def _check_transform_arity(binding: InputBinding) -> None:
     transform = binding.transform
@@ -1097,6 +1103,11 @@ def _check_product(name: str, items: list[Concept]) -> None:
             f"Binding for {name!r}: a product multiplies a usual rate by a "
             f"number of weeks, and {weeks.id} has unit {weeks.unit.value} and "
             f"dtype {weeks.dtype}."
+        )
+    if weeks.id in _WEEKS_WITHOUT_A_RATE:
+        raise ValueError(
+            f"Binding for {name!r}: a product multiplies a usual rate by the "
+            f"weeks it held over, and {weeks.id} counts other weeks."
         )
 
 
@@ -1557,6 +1568,17 @@ class ConceptMapping:
         )
 
     def _check_binding(self, binding: InputBinding) -> None:
+        rank_only = [
+            concept_id
+            for concept_id in binding.reads
+            if concept(concept_id).transport is TransportRule.RANK_ONLY
+        ]
+        if rank_only:
+            raise ValueError(
+                f"{self.engine}: {binding.engine_input!r} reads {rank_only}, "
+                "which is kept only to choose and order people; no rules input "
+                "may be bound to it."
+            )
         person = self.entity_correspondence["person"]
         household = self.entity_correspondence["household"]
         is_axiom = self.input_declaration is InputDeclaration.USAGE_INFERRED
@@ -2442,12 +2464,22 @@ def _coresident_adult_flags(context: _Context, min_age: int) -> np.ndarray:
 
 
 def _state_column(column: str) -> tuple[str, str]:
-    """``<entity>.<column>`` split, for a person or household column."""
+    """``<entity>.<column>`` split, for a person or household column.
+
+    Every state column passes here: a state binding's, a knob's replacement
+    and the one an encoding reads. So a rank-only concept is refused in all.
+    """
     entity, _, name = column.partition(".") if isinstance(column, str) else ("", "", "")
     if entity not in CONCEPT_ENTITIES or not name or "." in name:
         raise ValueError(
             f"A state column is 'person.<column>' or 'household.<column>', "
             f"not {column!r}."
+        )
+    item = concept_for_column(entity, name)
+    if item is not None and item.transport is TransportRule.RANK_ONLY:
+        raise ValueError(
+            f"State column {column!r} is kept only to choose and order people; "
+            "no rules input may read it."
         )
     return entity, name
 
