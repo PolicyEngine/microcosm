@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py::test_main_writes_diagnostics_before_post_calibration_gate_failure
+# rule: the export's coverage check reads the frame without the answer
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -24785,7 +24785,7 @@
+     reported_coverage_vintage_export = _national_waiting_check(
+         "national.reported_coverage_vintage_export",
+         EvidenceContext(
+-            frame=_with_reported_medicaid_answer(export_frame, reported_medicaid)
++            frame=export_frame
+         ),
+         degraded=bool(early_terminal_gate_failures) or pending_terminal_blocks,
+     )

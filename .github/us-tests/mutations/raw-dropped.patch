@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_reported_medicaid_answer.py
+# rule: the raw Census field goes too
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -6743,7 +6743,7 @@
+         name=US_MEDICAID_TAKE_UP_ANCHOR,
+     )
+     return (
+-        frame.replace_tables(person=person.drop(columns=US_MEDICAID_TAKE_UP_ANCHOR)),
++        frame.replace_tables(person=person.drop(columns=[US_MEDICAID_TAKE_UP_ANCHOR, "NOW_CAID"], errors="ignore")),
+         answer,
+     )
+ 

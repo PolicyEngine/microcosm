@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py
+# rule: an older target frame would be reused
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -1049,7 +1049,7 @@
+ # 17: the survey's Medicaid answer leaves the frame before the first engine
+ # pass (microcosm#2474), so CHIP and premium tax credit columns of earlier
+ # checkpoints hold people barred by it.
+-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 17
++TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 16
+ DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
+ DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
+ # The most selection solves an --l0-target-records search may spend: the

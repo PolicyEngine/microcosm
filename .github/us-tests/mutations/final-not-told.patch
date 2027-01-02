@@ -1,0 +1,12 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_fiscal_refresh_builder.py::test_main_writes_diagnostics_before_post_calibration_gate_failure
+# rule: the final diagnostics don't get the answer
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -24706,7 +24706,6 @@
+                     seed=args.seed,
+                     substitutions=medicaid_enrollment_substitutions,
+                     maximum_microsim_batch_size=args.maximum_microsim_batch_size,
+-                    reported_medicaid=reported_medicaid,
+                     eligibility=_reuse_household_pass(
+                         record,
+                         export_frame,
