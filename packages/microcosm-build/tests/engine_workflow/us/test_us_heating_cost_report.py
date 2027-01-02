@@ -108,3 +108,26 @@ def test_report_batches_and_weights(monkeypatch):
     assert totals["US"]["off_2024_benefits"] == pytest.approx(48_000_000)
     assert totals["US"]["heating_share"] == 0
     assert totals["US"]["heating_or_electricity_share"] == 1
+
+
+@pytest.mark.parametrize("fuel", [3, 7])
+@pytest.mark.parametrize("electricity", [1, 2])
+def test_no_separate_electric_bill_on_spm_units(fuel, electricity, monkeypatch):
+    frame = acs_frame()
+    h = frame.table("household")
+    frame = frame.replace_tables(
+        household=h.assign(
+            SERIALNO=h.household_id.astype(str),
+            BLD=4,
+            TEN=3,
+            FS=1,
+            ELEFP=electricity,
+            GASFP=3,
+            HFL=fuel,
+            FULFP=2,
+        )
+    )
+    monkeypatch.setattr(cost, "reference", lambda: None)
+    for mode in cost.MODES[1:]:
+        enabled = cost.with_heating_cost(frame, mode)
+        assert not enabled.table("spm_unit")[cost.FLAG].any()
