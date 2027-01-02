@@ -71,6 +71,8 @@ _TEST_PATHS = paths_for("microcosm-build")
 _REPOSITORY_ROOT = _TEST_PATHS.repository
 _US_RUNTIME = _TEST_PATHS.package / "src" / "microcosm" / "build" / "us_runtime"
 _US_RUNTIME_IMPORT_PREFIX = "microcosm.build.us_runtime"
+_CHECK_REGISTRY = _US_RUNTIME.parent / "check_registry.py"
+_CHECK_REGISTRY_IMPORT = "microcosm.build.check_registry"
 _SPINE_BLIND_BUILD_TOOLS = (_REPOSITORY_ROOT / "tools" / "build_us_multispine_pool.py",)
 _REQUIRED_POOL_RUNTIME_MODULES = frozenset(
     {
@@ -401,6 +403,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "asec_checkpoint.py",  # Bounded checkpoint I/O; no population treatment.
         "asec_household_type.py",  # Native Census code constants; no treatment.
         "asec_pool.py",
+        # Builds the processed ASEC census_cps_YYYY.h5 inputs from pinned
+        # Census archives, before any build stage runs; no population
+        # treatment. Remains subject to the all-runtime source-identity scan.
+        "asec_processed_source.py",
         # Pinned ASEC source coordinates and verified fetch; no population
         # treatment. Remains subject to the all-runtime source-identity scan.
         "asec_sources.py",
@@ -454,6 +460,14 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # read. Remains subject to the all-runtime source-identity scan.
         "cps_source_geography.py",
         "demographics.py",
+        # Reviewed held-out district income and poverty diagnostic over
+        # household rows its caller built; no population treatment.
+        "district_income_poverty_holdout.py",
+        # Read-only measures of a local-area build's national donor (tracker
+        # task 3.1 · 8): counts, weighted totals and shares over the donor
+        # H5, with support roles resolved through support_role_series and the
+        # per-record Social Security check; treats no one.
+        "donor_limitations.py",
         "education_assistance_source.py",
         # Auxiliary attainment class (microcosm#297): an exact (income year,
         # PERIDNUM) join to the pinned ASEC person member through
@@ -478,18 +492,6 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # facts into target specs and sums the stored person balances for
         # them; no population treatment.
         "fsa_student_loan_targets.py",
-        # The gate battery deciding a US tool's gates (#1585 item 11): holds
-        # one scope's battery run, stops the build where its rule blocks and
-        # carries outcomes between stage processes; no population treatment.
-        # Remains subject to the all-runtime source-identity scan.
-        "gate_enforcement.py",
-        # The four tool scopes of us/gates.json (#1585 item 11): manifests and
-        # their pinned digests only; no population treatment.
-        "gate_scopes.py",
-        # The gate battery in shadow beside today's US gates (#1585 item 11):
-        # compares verdicts and writes shadow files; no population treatment.
-        # Remains subject to the all-runtime source-identity scan.
-        "gate_shadow.py",
         "geography_ladder.py",
         "hours_worked.py",
         # Lists the engine columns a household pass reads, from the installed
@@ -525,16 +527,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # The national materializer's ledger filter rules (moved from the
         # release tool, microcosm#1728); reads spec metadata only, no frame.
         "ledger_filter_rules.py",
-        # The worker plan, chunk files and worker entry points of the ACS
-        # local release's pooled materialize chunks (microcosm#1900); writes
-        # and reads back prepared household chunks unchanged and treats no
-        # population.
+        # The chunk and result types of the ACS local release's pooled
+        # materialize chunks (microcosm#1900); holds prepared household
+        # chunks unchanged and treats no population.
         "local_materialize_pool.py",
-        # The worker plan, batch jobs and worker entry points of the ACS local
-        # release's pooled SSI and Medicaid take-up engine runs (tracker task
-        # 2.5 · 2); hands prepared household batches to workers and their
-        # values back unchanged, and treats no population.
-        "local_take_up_pool.py",
         # Names and loads the ACS local release's declared target
         # construction (us/local_target_construction.json, microcosm#1728);
         # reads no frame and treats no population.
@@ -547,11 +543,19 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "medicaid_take_up.py",
         # Reviewed held-out Medicare IRMAA diagnostic; no population treatment.
         "medicare_irmaa_holdout.py",
+        # Imputes MEPS spending for a written H5 into a separate companion file;
+        # writes no release column, so it treats no release population. Reads
+        # source_year only to pick each person's pinned Census ASEC file.
+        "meps_medical_spending.py",
         "misc_itemized.py",
         "nonzero_shares.py",
         "operator_boundary.py",  # Raw-stage validator; no population treatment.
         "org_wages.py",
         "parity_reference.py",
+        # The names the pool's records give its check verdicts (#1585 item
+        # 11); no population treatment. Remains subject to the all-runtime
+        # source-identity scan.
+        "pool_checks.py",
         # Reviewed held-out population-structure diagnostic over the written
         # H5; no population treatment.
         "population_structure_holdout.py",
@@ -586,6 +590,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "puma_county_vintage.py",
         "puma_ladder.py",
         "puma_ladder_sources.py",
+        # Reads one base dataset's receipts from the committed list of reviewed
+        # QRF tail-concentration exceptions (us/qrf_tail_reviewed_exclusions.json,
+        # microcosm#2285); reads no frame and treats no population.
+        "qrf_tail_exclusions.py",
         "reform_coverage_smoke.py",
         "reform_validation.py",
         "register_consistency.py",
@@ -626,6 +634,11 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # resolves operator roles through support_role_series and treats no one.
         "social_security_erasure_check.py",
         "source_coverage.py",
+        # The source-enrichment tools' end: runs part source_enrichment of
+        # checks.json on a candidate and its certified folder, then verifies,
+        # stages and uploads it. Reads manifests and reports, never a
+        # population or a provenance column.
+        "source_enrichment_publication.py",
         "source_runtime.py",
         # Restamped-fact period correction over compiled target specs
         # (chronicle#117); reads Ledger facts only, no population treatment.
@@ -660,6 +673,14 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         # frame to score projection methods and is never a build stage, so it
         # treats no release population.
         "static_aging_backcast.py",
+        # Readers of two stored builds' per-target results for the comparison
+        # with a release's current build (2.1 · 5): they read written files and
+        # never a build stage, so they treat no release population.
+        "stored_builds.py",
+        # The result files a US staging run carries and its content policy
+        # (3.1 · 9): names of written files and their size limits, which both
+        # US release tools stage under; it treats no population.
+        "staging_result_files.py",
         # Survey-to-survey backcast reader: reads one observed ASEC year per
         # frame for scoring projection methods; never a build stage, and it
         # treats no release population.
@@ -680,6 +701,10 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "support_provenance.py",
         "take_up.py",
         "take_up_contract.py",
+        # The view an ACS local take-up step's engine callable runs on: the
+        # masked persons' households with the handed columns set by ID.
+        # Reads no provenance tag and treats no population.
+        "take_up_engine_view.py",
         "target_aging.py",
         # The units, worker plan and worker entry points of the release's
         # target compilation in the shared worker pool; reads no frame and
@@ -3584,12 +3609,40 @@ def _imported_us_runtime_modules(source: str) -> tuple[str, ...]:
     return tuple(sorted(imported))
 
 
+def _reached_us_runtime_modules(source: str) -> tuple[str, ...]:
+    """The US runtime modules a source reaches by its own imports.
+
+    ``microcosm.build.check_registry`` lies outside ``us_runtime`` and imports
+    the US check bindings when it is asked for them, so a source that imports
+    it reaches what the registry imports too.
+    """
+
+    reached = set(_imported_us_runtime_modules(source))
+    if _imports_check_registry(source):
+        reached.update(_imported_us_runtime_modules(_CHECK_REGISTRY.read_text()))
+    return tuple(sorted(reached))
+
+
+def _imports_check_registry(source: str) -> bool:
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            if any(alias.name == _CHECK_REGISTRY_IMPORT for alias in node.names):
+                return True
+        elif isinstance(node, ast.ImportFrom) and node.module is not None:
+            if node.module == _CHECK_REGISTRY_IMPORT or any(
+                f"{node.module}.{alias.name}" == _CHECK_REGISTRY_IMPORT
+                for alias in node.names
+            ):
+                return True
+    return False
+
+
 def _us_runtime_import_graph(
     root: Path,
 ) -> tuple[tuple[Path, ...], tuple[str, ...]]:
     """Resolve the runtime portion of one tool's static import graph."""
 
-    pending = list(_imported_us_runtime_modules(root.read_text()))
+    pending = list(_reached_us_runtime_modules(root.read_text()))
     visited: set[str] = set()
     missing: set[str] = set()
     while pending:
@@ -3603,7 +3656,7 @@ def _us_runtime_import_graph(
             continue
         pending.extend(
             imported
-            for imported in _imported_us_runtime_modules(path.read_text())
+            for imported in _reached_us_runtime_modules(path.read_text())
             if imported not in visited
         )
     return (
@@ -4271,8 +4324,10 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # Schedule E line-32 and passive supplement (#1239). 83 adds
         # block_location.py and cps_source_geography.py, which the
         # --location-rule block_v1 household location reaches (#696). 86 adds
-        # battery_bindings.py, gate_scopes.py and gate_shadow.py, the gate
-        # battery the pool runs in shadow beside its gates (#1585 item 11).
+        # battery_bindings.py, gate_scopes.py and the module that ran the
+        # shared checks beside the pool's own to compare verdicts (#1585
+        # item 11);
+        # battery_bindings.py is reached through check_registry (#2177).
         # 87 adds sipp_december_person_rows.py, the shared SIPP person-file
         # read that sipp_financial_assets.py now builds its donor from.
         # 88 adds pension_source.py, the ASEC PEN_SC1/2 + PEN_VAL1/2 pension
@@ -4282,8 +4337,15 @@ def test_pool_build_tool_import_graph_is_source_spine_blind() -> None:
         # 91 adds puf_donor_aging.py, which ages the PUF donor
         # (microcosm#1248), and target_aging.py, whose projection factors the
         # donor shares with the targets.
-        assert len(runtime_graph) == 91, (
-            f"{tool.name} must reach the pinned 91-module runtime graph; "
+        # 90: gate_scopes.py went when each tool selected its part of
+        # us/checks.json, and the US runtime's own enforcement module went when
+        # the tools' checks ran one stage at a time (microcosm#2172).
+        # Still 90 when the pool's checks ran one stage at a time too: the
+        # module that compared the pool's verdicts with the shared checks'
+        # went, and pool_checks.py, which gives the stages' results the
+        # record names the pool's receipts use, came.
+        assert len(runtime_graph) == 90, (
+            f"{tool.name} must reach the pinned 90-module runtime graph; "
             f"reached {len(runtime_graph)}"
         )
         assert not missing_modules, (
@@ -4329,6 +4391,22 @@ from microcosm.build.us_runtime import puf_support
         "multispine_pool.py",
         "puf_support.py",
     )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from microcosm.build.check_registry import check_bindings",
+        "from microcosm.build import check_registry",
+        "import microcosm.build.check_registry as registry",
+    ],
+)
+def test_pool_build_import_graph_follows_the_check_registry(source) -> None:
+    """A tool that looks its checks up in the registry reaches their bindings."""
+
+    assert _imported_us_runtime_modules(source) == ()
+    assert _reached_us_runtime_modules(source) == ("battery_bindings.py",)
+    assert _reached_us_runtime_modules("from microcosm.build import gates") == ()
 
 
 def test_puf_clone_operators_resolve_clone_index_metadata() -> None:

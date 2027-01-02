@@ -24,7 +24,7 @@ without the leaf, and the request's bindings then record
 stand-ins, whose spines have no WAS stage, pass it. A population with the
 keyed point composes the leaf either way.
 
-`test_the_packaged_dense_line_composes_the_household_land_leaf` (in
+`test_the_packaged_dense_line_composes_the_leaves_that_read_the_home` (in
 `tests/engine_free/uk/test_uk_full_build_preparation.py`) prepares the dense
 line on the packaged spine and fails if the leaf is not in its graph, so a
 spine change that drops the keyed point fails CI before it reaches a build.

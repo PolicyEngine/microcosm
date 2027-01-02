@@ -427,10 +427,11 @@ def _destination(out: Path, filename: str) -> Path:
 def _contained_store_root(out: Path) -> Path:
     """The graph store under ``out``; refuse a store tree a link could redirect.
 
-    ``ContentStore`` writes only under ``objects/<shard>/<key>`` and ``tmp/``
-    and creates those directories with ``mkdir(exist_ok=True)``, which follows
-    an existing symbolic link. A link planted at ``objects``, ``tmp`` or any
-    shard would therefore send writes outside ``--out``. So the store root
+    ``ContentStore`` writes only under ``objects/<shard>/<key>``,
+    ``payloads/<shard>/<sha256>`` and ``tmp/`` and creates those directories
+    with ``mkdir(exist_ok=True)``, which follows an existing symbolic link. A
+    link planted at ``objects``, ``payloads``, ``tmp`` or any shard would
+    therefore send writes outside ``--out``. So the store root
     must be a plain name under ``out`` (``_destination``), and no entry in an
     existing store tree may be a link: the walk does not follow links.
     """

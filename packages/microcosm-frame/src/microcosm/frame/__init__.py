@@ -29,6 +29,7 @@ from microcosm.frame.materialize import (
     nullable_boolean_values_and_mask,
     put_frame_table,
     read_frame_table,
+    table_with_weights,
 )
 from microcosm.frame.rules import ExportContract, RulesEngine
 from microcosm.frame.scaling import ScaleFactor, SignedScale, apply_scale
@@ -88,6 +89,7 @@ __all__ = [
     "nullable_boolean_values_and_mask",
     "put_frame_table",
     "read_frame_table",
+    "table_with_weights",
     "wmean",
     "wmedian",
     "wquantile",

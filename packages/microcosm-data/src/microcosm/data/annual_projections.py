@@ -42,7 +42,7 @@ import hashlib
 import json
 import re
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -58,6 +58,7 @@ from microcosm.data.contract import (
     US_NATIONAL_RELEASE_ID,
     publishes_to_build_folder,
 )
+from microcosm.data.us_stored_names import stored_columns
 
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _YEAR = re.compile(r"[1-9][0-9]{3}\Z")
@@ -327,6 +328,24 @@ def _native_year(h5: h5py.File) -> int:
     return int(stored["values"][0])
 
 
+def _keeps_base_columns(
+    entity: str, base_columns: Sequence[str], projected_columns: Sequence[str]
+) -> bool:
+    """Whether a projected year keeps its base's columns, in order.
+
+    A projected year's person table stores the four Social Security amounts
+    under their ``_reported`` names; a base written before those names stores
+    the build names. Either the base's own columns or those columns under the
+    ``_reported`` names (:func:`microcosm.data.us_stored_names.stored_columns`)
+    keep the base's columns.
+    """
+
+    base_columns, projected_columns = list(base_columns), list(projected_columns)
+    if projected_columns == base_columns:
+        return True
+    return entity == "person" and projected_columns == stored_columns(base_columns)
+
+
 def _check_native_identity(
     base: Path, projected: Path, year: int, record: Mapping
 ) -> None:
@@ -349,7 +368,9 @@ def _check_native_identity(
             if source.shape != target.shape or rows.get(entity) != len(target):
                 raise ValueError(f"{year} {entity} row count differs from its source")
             columns = source.dtype.names
-            if not columns or columns != target.dtype.names:
+            if not columns or not _keeps_base_columns(
+                entity, columns, target.dtype.names or ()
+            ):
                 raise ValueError(
                     f"{year} {entity} native columns differ from its source"
                 )
@@ -452,7 +473,8 @@ def _check_fixed_native_identity(
     The local-area H5s are pandas fixed-format files (``write_nullable_us_h5``
     in ``microcosm.build.us_runtime.h5_io``). The projected year must store
     its own year and the base its base year; every entity keeps the base's
-    columns in order and its row count, which the candidate record repeats;
+    columns in order (:func:`_keeps_base_columns`) and its row count, which
+    the candidate record repeats;
     each entity's ID and every person membership ID are equal to the base's;
     and the household weights are finite and strictly positive on every row.
     """
@@ -470,7 +492,7 @@ def _check_fixed_native_identity(
             target_columns, target_rows = _fixed_frame(annual, entity, f"{year} H5")
             if source_rows != target_rows or rows.get(entity) != target_rows:
                 raise ValueError(f"{year} {entity} row count differs from its source")
-            if source_columns != target_columns:
+            if not _keeps_base_columns(entity, source_columns, target_columns):
                 raise ValueError(
                     f"{year} {entity} native columns differ from its source"
                 )

@@ -263,9 +263,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 
 def _tax_benefit_system():
-    from policyengine_us import CountryTaxBenefitSystem
+    from microcosm.frame.adapters.policyengine_us import (
+        policyengine_us_current_law_system,
+    )
 
-    return CountryTaxBenefitSystem()
+    return policyengine_us_current_law_system()
 
 
 def _engine_version(release) -> str:

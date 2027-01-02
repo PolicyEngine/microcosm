@@ -187,6 +187,51 @@ def test_the_us_options_are_refused_for_a_uk_build(
     )
 
 
+@pytest.mark.parametrize("mode", ["enforce", "report"])
+def test_the_checks_mode_reaches_the_us_certification_unchanged(
+    tmp_path: Path, monkeypatch, mode
+) -> None:
+    """``--checks report`` certifies a failed US build into the national
+    release, so Route A verifies it and stages it with its failed report
+    (tracker task 3.1 · 6); the US certification takes it as given."""
+    folder = _folder_with(tmp_path / "us-build", _US_RECORD)
+    passed: list[list[str]] = []
+    monkeypatch.setitem(
+        sys.modules,
+        "build_us_fiscal_refresh_release",
+        SimpleNamespace(certify_main=passed.append),
+    )
+    argv = [str(folder), "--checks", mode]
+
+    assert certify_build.main(argv) == 0
+
+    assert passed == [argv]
+
+
+def test_a_uk_build_takes_only_the_enforcing_checks_mode(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """UK builds always enforce their checks, so a UK build refuses
+    ``--checks report``, and ``skip`` is no mode certification takes."""
+    folder = _folder_with(tmp_path / "uk-build", _UK_RECORD)
+    certified: list[Path] = []
+    monkeypatch.setattr(
+        certify_build,
+        "certify_uk_build",
+        lambda folder, **options: certified.append(folder),
+    )
+    with pytest.raises(SystemExit) as refused:
+        certify_build.main([str(folder), "--checks", "report"])
+    assert "enforce" in str(refused.value)
+    assert certified == []
+    with pytest.raises(SystemExit):
+        certify_build.main([str(folder), "--checks", "skip"])
+    assert "invalid choice" in capsys.readouterr().err
+
+    assert certify_build.main([str(folder), "--checks", "enforce"]) == 0
+    assert certified == [folder]
+
+
 def _certify_parser_options() -> set[str]:
     """The option strings ``_certify_parser`` declares, read from the US
     tool's source, which this test does not import. It names its overrides by
@@ -234,7 +279,8 @@ def test_the_us_options_are_the_us_certification_s() -> None:
         *certify_build.BOTH_COUNTRIES_OPTIONS.values(),
     }
     assert certify_build.BOTH_COUNTRIES_OPTIONS == {
-        "allow_missing_staging": "--allow-missing-staging"
+        "allow_missing_staging": "--allow-missing-staging",
+        "checks": "--checks",
     }
 
 
@@ -355,6 +401,11 @@ def test_a_uk_build_derives_every_certification_input_from_its_folder(
         "release_id": "microcosm-uk-2024-25-national",
         "release_cut_gate_json": build / "microcosm_uk_2024_25.release_cut_gates.json",
         "certification_json": build / "microcosm_uk_2024_25.release_certification.json",
+        # The certifier's two part files (2.1 · 1).
+        "national_release_check_results": build
+        / "microcosm_uk_2024_25.national_release.check_results.json",
+        "national_check_results": build
+        / "microcosm_uk_2024_25.national.check_results.json",
         "spine_supports": {
             system: paths.work_dir
             / "inputs"
@@ -366,6 +417,58 @@ def test_a_uk_build_derives_every_certification_input_from_its_folder(
         "repository": inputs.repository,
         "overrides": (),
     }
+
+
+def test_the_uk_assembly_reads_each_part_file_the_build_wrote(
+    tmp_path: Path,
+) -> None:
+    """Tracker task 2.1 · 6: the assembler is given each of the UK national
+    release's part files that the build and certification wrote, in the
+    check file's order, so the build manifest records each part's own
+    digest; a part file an older build never wrote is left out."""
+    paths = _uk_cut(tmp_path)
+    build = paths.build_files
+    written = ("calibration", "national", "national_release")
+    for part in written:
+        (build / f"microcosm_uk_2024_25.{part}.check_results.json").write_text("{}")
+
+    argv = certify_build.uk_assembly_argv(paths)
+
+    given = [
+        argv[index + 1] for index, flag in enumerate(argv) if flag == "--check-results"
+    ]
+    assert given == [
+        str(build / f"microcosm_uk_2024_25.{part}.check_results.json")
+        for part in written
+    ]
+    (build / "microcosm_uk_2024_25.national_feed.check_results.json").write_text("{}")
+    given = [
+        argv[index + 1]
+        for argv in [certify_build.uk_assembly_argv(paths)]
+        for index, flag in enumerate(argv)
+        if flag == "--check-results"
+    ]
+    assert [Path(name).name.split(".")[1] for name in given] == [
+        "calibration",
+        "national_feed",
+        "national",
+        "national_release",
+    ]
+
+
+def test_the_uk_assembly_reads_the_build_s_candidate_manifest(
+    tmp_path: Path,
+) -> None:
+    """Tracker task 3.1 · 6: the assembler is given the build's own manifest,
+    which registers the build's Orrery inputs beside it, so the release
+    manifest lists them."""
+    paths = _uk_cut(tmp_path)
+
+    argv = certify_build.uk_assembly_argv(paths)
+
+    assert argv[argv.index("--candidate-manifest-json") + 1] == str(
+        paths.build_files / "rowwise_candidate_manifest.json"
+    )
 
 
 def test_a_uk_build_whose_folder_holds_no_build_row_is_refused(
@@ -506,6 +609,38 @@ def test_a_uk_build_whose_progress_uploads_never_arrived_is_refused_before_certi
 
     assert "staging" in str(refused.value)
     assert "--allow-missing-staging" in str(refused.value)
+    assert not paths.release_dir.parent.exists()
+
+
+def test_a_certification_stopped_by_a_check_stage_exits_naming_the_entry(tmp_path):
+    """The UK certifier stops with ``StageBlockedError`` when an entry of
+    its own checks or of the national checks blocks (2.1 · 1); the command
+    exits with that stop's message, as it did with the certifier's
+    ``SystemExit``, not with a traceback, and assembles nothing."""
+    from microcosm.build.check_run import StageBlockedError
+
+    paths = _uk_cut(tmp_path)
+    stopped = StageBlockedError(
+        "national_release.final",
+        ["[uk_national_score_receipt] the score receipt is missing"],
+        paths.build_files / "national_release.check_results.json",
+    )
+
+    def certify(inputs):
+        raise stopped
+
+    with pytest.raises(SystemExit) as refused:
+        certify_build.certify_uk_build(
+            paths.cut,
+            certify=certify,
+            assemble=lambda argv: pytest.fail("assembled a refused build"),
+        )
+
+    message = str(refused.value.code)
+    assert message.startswith("error: Checks stopped the build at stage ")
+    assert "national_release.final" in message
+    assert "[uk_national_score_receipt] the score receipt is missing" in message
+    assert refused.value.__cause__ is stopped
     assert not paths.release_dir.parent.exists()
 
 

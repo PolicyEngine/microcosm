@@ -337,8 +337,9 @@ _FAILURE_SCHEMA_V3: dict[str, Any] = {
     "required": [*_FAILURE_SCHEMA["required"], "failure_class"],
 }
 
-#: Why a run's gates refused its candidate (version 3). ``phase`` names the gate
-#: phase that refused it (``preflight``, ``terminal``, a spine phase).
+#: Why a run's gates refused its candidate (version 3). ``phase`` names the
+#: check-file stage that refused it (``national.preflight``, ``calibration.end``,
+#: ``spine.assembled``); any identifier is accepted.
 _BLOCK_SCHEMA: dict[str, Any] = {
     "type": ["object", "null"],
     "properties": {

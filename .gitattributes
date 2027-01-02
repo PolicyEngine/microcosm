@@ -4,3 +4,7 @@ packages/microcosm-build/tests/fixtures/be_ngi_communes_2025.csv -text whitespac
 # The static-aging backcast captures are committed byte for byte;
 # captures.json pins each file's sha256.
 packages/microcosm-build/src/microcosm/build/us_runtime/data/static_aging_backcast/** -text
+# The US local-area tool's per-step figures file as its helpers wrote it before
+# the shared class replaced them, byte for byte (no final line end):
+# test_stage_resource_use.py compares the class's file with it.
+packages/microcosm-build/tests/fixtures/stage_resource_use/us_local_area_figures_file.json -text

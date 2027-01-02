@@ -101,6 +101,128 @@ under 15) with a matching regional mask. A household may contain several nuclei,
 so these measures retain multiplicities. Region-99 geography support comes from
 G8-m2 (#1393, main 4e31e42e).
 
+**Wave 3 calibration, 19 December 2026.** The 420 active targets span 10
+families. All 12 personal income-tax targets now measure tax after the
+independent earner tax credit (`individual_income_tax_after_ietc`), and
+`benefit_expenditure` adds FY2025/26 Treasury Main Estimates Winter Energy
+Payment (`$594.5M`). The graph also evaluates Working for Families (FTC, IWTC,
+MFTC, and 2026–27 Budget 2025 income-tested Best Start) — feeding the IETC
+exclusion — and the ACC earners' levy.
+
+The model approximates family scheme income with the head and partner's
+taxable income. It uses those adults' hours, tax, and main-benefit status
+(allowing working NZ Super recipients to qualify for IWTC/MFTC per
+[IRD's eligibility table](https://www.ird.govt.nz/working-for-families/types/government-payments)),
+and counts only dependent children in families with positive WFF entitlement.
+
+All 43 IRD TY2024 Working for Families counts remain parked
+(`parked_policy_shift_or_takeup`) because between TY2024 and TY2027 the FTC
+abatement threshold (`$42,700 → $44,900`, `+5.2%` vs `+11.85%` wage growth)
+and rate (`27% → 27.5%`), the
+[2026 IWTC increase](https://www.ird.govt.nz/in-work-tax-credit-increase)
+and Budget 2025's [Best Start change](https://www.ird.govt.nz/working-for-families/types/best-start)
+affect the two national component counts and the income bands for those
+credits and any WFF. The snapshot assumes 365 income-tested days at ages
+zero to two. It treats infants as born from 1 April 2026 and does not prorate
+the transition for earlier births; applying Budget 2025's Year-1 Best Start
+income test uniformly to ages 0–2 also produces a small secondary effect on
+IETC eligibility up to $70,000.
+
+**Wave 4 calibration, 20 December 2026.** Active calibration expands from 420
+to 610 empirically gate-passing targets across 11 families on Chronicle feed
+`f63d953c` ([Chronicle #500](https://github.com/PolicyEngine/chronicle/pull/500)),
+calibrated with `epochs=3000`, `learning_rate=0.05`, `mass="free"`,
+`max_weight_ratio=3`, `weight_anchor="design"`, `l2_lambda=0.001`, and
+`l2_basis="chi_square"` on `calibrate.ordered_adam@1`:
+
+- **Working for Families (`working_for_families`, 3 active targets + 1 diagnostic):**
+  FY2026/27 Treasury Vote Revenue Main Estimates dollar targets replace the 43
+  parked TY2024 IRD WFF count rows in the fit — Family Tax Credit (`$2,585M`),
+  In-Work Tax Credit (`$844M`), and Best Start Tax Credit (`$286M`), covering
+  `$3,715M` (`99.77%` of WFF spending). Because Vote Revenue appropriations
+  measure actual paid credits rather than full-entitlement 100% take-up, `nz.wff.flags`
+  applies an explicit deterministic take-up layer keyed to the family head's
+  `take_up_seed` (nested: every family claiming core WFF at `< 0.80` also claims
+  Best Start at `< 0.97`): 100% take-up for MSD main-benefit families (`family_has_main_benefit`),
+  80% for non-benefit core WFF credits (`family_tax_credit_paid`,
+  `in_work_tax_credit_paid`, `minimum_family_tax_credit_paid`, the midpoint of
+  McLeod & Wilson 2022's 75–85% non-benefit range yielding ~87% overall WFF
+  take-up), and 97% for non-benefit Best Start (`best_start_tax_credit_paid`,
+  matching MSD's Best Start evaluation). `receives_wff` (feeding the IETC
+  exclusion in `nz.tax.after_ietc`) reflects positive paid WFF receipt rather
+  than statutory un-claimed entitlement (matching IRD auto-assessment behaviour),
+  so non-claiming non-benefit families remain eligible for IETC. Note that the
+  build graph uses raw `take_up_seed` inside `nz.wff.flags` and does not yet
+  export WFF claim flags in `export_contract.json` (tracked follow-up for
+  downstream replay parity). Minimum Family
+  Tax Credit (`$8.4M`, `0.23%` of WFF) is parked as a diagnostic comparator
+  (`parked_tiny_hours_sensitive_credit`) rather than a hard 5% release gate
+  because it is tiny and sensitive to donor full-time hours thresholds.
+- **Territorial Authority population (`demography`, +66 → 130 active targets):**
+  June 2025 Stats NZ estimated resident population for all 66 mainland named
+  TAs (`nz-ta-001`–`nz-ta-076` excluding Chatham Islands `nz-ta-067`; sum
+  `5,323,810`), projected through `person.person_ta_code` (preserving unique
+  column names across `household.ta_code` and `person.person_ta_code`).
+- **Subnational MSD main benefits (`main_benefits`, +210 → 222 active targets):**
+  June 2026 working-age MSD recipient counts across:
+  - 48 Regional Council × benefit type cells (`JS`, `SPS`, `SLP`), reconciled
+    via `scaled_by_ratio` to exact national working-age totals (`218,481` JS,
+    `81,255` SPS, `109,500` SLP; total `409,236`);
+  - 32 Regional Council × gender cells (`female`, `male`) and 64 Regional
+    Council × age group cells (`18–24`, `25–39`, `40–54`, `55–64`), each
+    reconciled **per region** via `scaled_by_ratio` to that region's unscaled
+    domestic three-benefit total (`JS + SPS + SLP`), guaranteeing exact 0.000%
+    mutual agreement between regional sex and regional age totals inside every
+    one of the 16 mainland regions (`405,351` domestic sum across 16 regions,
+    `-0.95%` below the national `409,236` total because `3,885` clients are in
+    MSD's `Other/Regional Council Unknown`, while TA sums total `406,557`,
+    `+0.30%` above the regional domestic sum — differences comfortably absorbed
+    inside the 5% family fit gate);
+  - 66 mainland Territorial Authority totals (`receives_any_main_benefit`),
+    computed via exact per-TA `sum` of that TA's three modeled benefits
+    (`JS + SPS + SLP = 406,557`, excluding `other_main_benefits_incl_youth_payment`
+    per TA with zero scaling ratio needed).
+- **89 algebraically-infeasible / vintage-inconsistent targets parked as
+  diagnostic** following empirical full-donor (`f50bd5d`, 345,942 households)
+  verification:
+  1. **84 Census household-size rows** (`parked_census_private_dwelling_vs_erp_scope_gap`;
+     `household_structure` retains all 48 mainland regional family-type rows):
+     2023 Census occupied private dwellings imply `4,860,964` people after B2
+     ERP growth (`-8.70%` below June 2025 ERP `5,324,200`, e.g., Auckland
+     `1.629M` vs `1.816M`), making simultaneous satisfaction with `demography`
+     and `housing_tenure` algebraically impossible.
+  2. **1 youth income-by-age cell** (`ird_taxable_income_people_by_age_band__a15_19__i40k_60k`,
+     `parked_donor_support_ratio_exceeds_weight_cap`; `income_by_age` retains
+     37/38 cells): donor `f50bd5d` carries `5,483` initial weighted 15–19
+     earners vs target `20,090` (`3.66× > max_weight_ratio = 3.0`, algebraic
+     ceiling `-18.12%`).
+  3. **1 Sole Parent Support expenditure row** (`treasury_sole_parent_support_expenditure`,
+     `parked_fiscal_year_indexation_vs_snapshot_rate_ceiling`; `benefit_expenditure`
+     retains JS, SLP, WEP, and NZ Super = 4 targets, `93.1%` of modeled Vote
+     Social Development expenditure): FY2026/27 Main Estimates `$2,474M ÷ 81,258`
+     implies `$30,446/yr` (`96.5%` of the 52-week April 2026 statutory max
+     `$31,548/yr`, algebraic ceiling `+3.35%`).
+  4. **3 West Coast NZ Super TA rows** (`ta055` Buller, `ta056` Grey, `ta057`
+     Westland, `parked_vintage_gap_nzs2026_exceeds_erp2025_65plus`;
+     `superannuation` retains 70 targets = national + 63 TAs + 4 age + 2 sex):
+     June 2026 MSD NZ Super recipients (`3,156 + 3,213 + 2,154 = 8,523`)
+     strictly exceed June 2025 Stats NZ West Coast ERP 65+ (`8,300`) by
+     `+2.69% > 2.00%` demography gate.
+- **Verified full-donor replay (`f50bd5d`, 345,942 households):** `610/610`
+  targets within 5% (worst `+3.80%`, `603/610` within 2%), `130/130` demography
+  targets within 2% (worst `+1.58%`), source-household ESS `88,498` (gate
+  `>= 4,000`, stretch `>= 16,000`), and MC15 `max/positive_median = 4.806`
+  (gate `<= 5.0`). Accommodation Supplement remains strictly held out (`0`
+  active calibration targets).
+
+The 12 IRD tax targets use Schedule 1 tax less the independent earner tax
+credit, excluding WFF and donation credits. The model omits additional
+IR3/PTS rebates. Treasury's FY2025/26 Winter Energy Payment target of
+$594,514,000 includes [qualifying payments](https://www.workandincome.govt.nz/products/a-z-benefits/winter-energy-payment.html)
+outside the model, including Veteran's Pension, Emergency Benefit, Youth
+Payment and Young Parent Payment. The estimated scope difference is 1–2%.
+All Accommodation Supplement comparators remain strictly held out.
+
 **Dollar-level calibration design (numerator/denominator):**
 - **Denominator (full-entitlement modelled $):** our own rules × calibrated population. Treasury DistributionExplorer CSVs (#5) are TAWA-modelled; AS values assigned by TAWA's take-up model; an independent comparison, not full entitlement, for AS; TAWA assumes full take-up for the WFF credits ([TAWA methodology](https://treasury.govt.nz/sites/default/files/2024-08/tawa-model-methodology.pdf), "Modelling take-up").
 - **Numerator (actual $ paid):** MSD Annual Report expenditure schedule (#2) and AN24/01 fiscal totals (#10); IRD WfF expenditure (#4) for in-work credits.

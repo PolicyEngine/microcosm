@@ -15,10 +15,10 @@ import functools
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.graph_atomic_geography import register_atomic_geography_kernels
 from microcosm.build.transport.codecs import register_transport_codecs
 from microcosm.build.transport.evidence_kernels import register_evidence_kernels
-from microcosm.build.transport.gate_bindings import TRANSPORT_GATE_REGISTRY
 from microcosm.build.transport.gate_kernels import register_gate_kernel
 from microcosm.build.transport.income_evidence_kernels import (
     register_income_evidence_kernels,
@@ -56,7 +56,7 @@ def transport_kernels() -> Mapping[str, object]:
     register_person_location_kernels(kernels)
     register_target_kernels(kernels)
     kernels.register(CALIBRATE_ORDERED_ADAM)
-    register_gate_kernel(kernels, TRANSPORT_GATE_REGISTRY)
+    register_gate_kernel(kernels, shared_check_bindings())
     register_terminal_kernels(kernels, codecs=codecs)
     kernels.register(SimulateRulesByRefKernel(engines))
     kernels.register(SimulateCounterfactualKernel(engines))

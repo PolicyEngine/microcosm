@@ -354,7 +354,7 @@ class _Liveness:
 
     def __call__(self, node_id: str, population: Population) -> None:
         self.tables[population.version] = {
-            entity: weakref.ref(population.frame.table(entity))
+            entity: weakref.ref(population.frame._tables[entity])
             for entity in population.frame.entities
         }
         self.alive[node_id] = self.alive_now()
@@ -408,9 +408,11 @@ def _run(
 
 
 def _object_bytes(store: ContentStore) -> dict[str, bytes]:
+    """Every file of the store's objects and payloads, by its path in the store."""
     return {
-        path.relative_to(store.objects).as_posix(): path.read_bytes()
-        for path in sorted(store.objects.rglob("*"))
+        path.relative_to(store.root).as_posix(): path.read_bytes()
+        for folder in (store.objects, store.payloads)
+        for path in sorted(folder.rglob("*"))
         if path.is_file()
     }
 
@@ -580,7 +582,7 @@ def test_a_dead_version_is_released_by_its_last_reader(
     # What is still alive is the attached version itself.
     attached = manifest.population("final")
     for entity, table in named.tables["final"].items():
-        assert table() is attached.table(entity)
+        assert table() is attached._tables[entity]
 
 
 @pytest.mark.usefixtures("no_cyclic_collector")

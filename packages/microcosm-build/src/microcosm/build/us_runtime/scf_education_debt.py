@@ -2538,7 +2538,7 @@ def us_scf_education_debt_summary(
 
 
 # The gate takes ``borrower_household_share_band`` from its entry in
-# us/gates.json.
+# us/checks.json.
 # Weighted share of households holding federal education debt allowed by the
 # signal gate. The SCF 2025 share holding any education debt is 19.9%.
 def us_scf_education_debt_signal_gate(

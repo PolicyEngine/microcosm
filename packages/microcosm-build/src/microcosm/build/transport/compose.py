@@ -69,6 +69,11 @@ null JSON fields remain allowed; no proposed value is chosen. A spec that
 declares the opt-in ``money_normalization`` resource also gets its consumed
 money columns checked for exactly one declared producer, and composition
 refuses a second money producer in any population lineage.
+
+A rank-only concept only chooses and orders people. Composition collects every
+mention of such a column, in the spec's resources and in the composed nodes, and
+refuses each one outside a few named places (:func:`_check_rank_only_mentions`).
+It follows copies of a rank through group expressions (:func:`_check_rank_copies`).
 """
 
 from __future__ import annotations
@@ -80,7 +85,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 from types import MappingProxyType
@@ -106,7 +111,12 @@ from microcosm.build.reference_profiles import (
     resolve_reference_profiles,
 )
 from microcosm.calibrate.ordered_kernels import OUTPUT_TYPES
-from microcosm.frame.concepts import ProvenanceClass, concept_for_column
+from microcosm.frame.concepts import (
+    CONCEPTS,
+    ProvenanceClass,
+    TransportRule,
+    concept_for_column,
+)
 from microcosm.frame.kernels import missing_relation_inputs
 from microcosm.frame.materialize import _WEIGHT_COLUMN_SUFFIX
 from microcosm.graph import (
@@ -159,6 +169,12 @@ from .money_kernels import (
     MONEY_MINOR_UNITS_REF,
     MONEY_NORMALIZE_REF,
 )
+from .pension_kernels import (
+    MEASURE_PRORATE_REF,
+    PENSIONS_BOUNDARY_REF,
+    TAKEUP_DRAW_REF,
+)
+from .positive_flags import POSITIVE_FLAGS_REF
 from .reference_selection import selection_resources, validate_exemptions
 from .registry import binding_relation_dependencies, binding_view_dependencies
 from .target_kernels import TARGET_COMPILATION_KERNELS
@@ -202,16 +218,25 @@ SKELETON_KERNELS = CREATE_REFS | frozenset(
         "transport.currency@1",
         "transport.quantile_map@1",
         "transport.quantile_map@2",
+        "transport.quantile_map@3",
         MONEY_NORMALIZE_REF,
         "transport.unit_attributes@1",
+        "transport.group_columns@1",
+        POSITIVE_FLAGS_REF,
         "concepts.encode@1",
         "concepts.encode_groups@1",
         RULES_ROUTER,
         "simulate.solve_zero@1",  # [BE] Non-structural pre-calibration solves.
+        "simulate.counterfactual@1",  # Non-structural pre-calibration counterfactuals.
         "money.minor_units@1",
         "money.annual_transfers@1",
         "measure.combine@1",
+        MEASURE_PRORATE_REF,
+        PENSIONS_BOUNDARY_REF,
+        TAKEUP_DRAW_REF,
         "takeup.assign@1",
+        "takeup.assign_ordered@1",
+        "takeup.compare@1",
         "targets.compile@1",
         "calibration.prepare@1",
         "targets.problem@1",
@@ -240,7 +265,13 @@ SKELETON_KERNELS = CREATE_REFS | frozenset(
 MONEY_NORMALIZATION_RESOURCE = "money_normalization"
 #: The only kernels that may produce donor money after CREATE once a spec
 #: declares money normalization.
-_QUANTILE_MAPS = frozenset({"transport.quantile_map@1", "transport.quantile_map@2"})
+_QUANTILE_MAPS = frozenset(
+    {
+        "transport.quantile_map@1",
+        "transport.quantile_map@2",
+        "transport.quantile_map@3",
+    }
+)
 _MONEY_PRODUCERS = frozenset({MONEY_NORMALIZE_REF}) | _QUANTILE_MAPS
 #: Money bridges own new integer columns in their whole population lineage.
 _MONEY_BRIDGES = frozenset({MONEY_MINOR_UNITS_REF, MONEY_ANNUAL_TRANSFERS_REF})
@@ -513,10 +544,13 @@ def _measurement_tables(spec: Mapping[str, object]) -> dict[str, list[Mapping]]:
                 if isinstance(profile, Mapping)
                 else ()
             ):
-                if (
-                    not isinstance(transform, Mapping)
-                    or transform.get("operation") != "scale_money_and_intervals"
-                ):
+                if not isinstance(transform, Mapping) or transform.get(
+                    "operation"
+                ) not in {
+                    "scale_money_and_intervals",
+                    "scale_money",
+                    "bind_measurement_counts",
+                }:
                     continue
                 binding = transform.get("required_measurement_binding")
                 if not isinstance(binding, str) or not binding:
@@ -1377,8 +1411,8 @@ def _money_producer_gaps(spec: Mapping[str, object]) -> list[str]:
     and reads nothing. Otherwise every donor money concept a node reads
     after CREATE needs exactly one producer in its population lineage (its
     own version and each base version): ``money.normalize@1`` for a
-    normalized column, ``transport.quantile_map@1`` or ``@2`` for a
-    quantile-mapped one. The concept's default transport rule is not
+    normalized column, ``transport.quantile_map@1``, ``@2`` or ``@3``
+    for a quantile-mapped one. The concept's default transport rule is not
     consulted. A consumed pending or quantile-mapped column without its
     producer names what it awaits. New destination money outputs are classified separately.
     """
@@ -1420,6 +1454,20 @@ def _money_producer_gaps(spec: Mapping[str, object]) -> list[str]:
         if row.get("kernel") == DONOR_RANGES_REF:
             # The support evidence records the donor's own range before any
             # producer rewrites it; it consumes no money.
+            continue
+        if row.get("kernel") == POSITIVE_FLAGS_REF and all(
+            isinstance(output, Mapping)
+            and output.get("dtype") in {"bool", "boolean"}
+            and not output.get("rewrite")
+            for output in row.get("outputs", ())
+        ):
+            # Its outputs only say whether an amount is above zero, which a
+            # currency or price year does not change. The kernel refuses, when
+            # it runs, to read or write anything else; outputs that are not new
+            # booleans lose the exemption here. No amount leaves it, so it may
+            # read a donor column before its producer. Exempt by name: any
+            # other kernel that could compute the same flag (group_columns@1)
+            # could also pass the amount on.
             continue
         reads = (
             row.get("base")
@@ -1483,8 +1531,8 @@ def _money_producer_gaps(spec: Mapping[str, object]) -> list[str]:
                         message = (
                             f"{name} is produced by {kernel} node "
                             f"{producer.get('id')!r}; only {MONEY_NORMALIZE_REF}, "
-                            "transport.quantile_map@1 or transport.quantile_map@2 "
-                            "may produce it after CREATE"
+                            "transport.quantile_map@3, transport.quantile_map@1 "
+                            "or transport.quantile_map@2 may produce it after CREATE"
                         )
                     elif kernel not in expected:
                         message = (
@@ -1550,6 +1598,7 @@ def _check_single_money_normalization(
         MONEY_NORMALIZE_REF: "normalized",
         "transport.quantile_map@1": "quantile_mapped",
         "transport.quantile_map@2": "quantile_mapped",
+        "transport.quantile_map@3": "quantile_mapped",
     }
     by_id = {node.id: node for node in graph.nodes}
     for (_, entity, column), owner in compiled.owners.items():
@@ -1814,7 +1863,9 @@ def validate_transport_activation(spec: Mapping[str, object]) -> None:
                 filters = {
                     (entry.get("entity"), entry.get("name"))
                     for entry in bindings.get("columns", ())
-                    if isinstance(entry, Mapping) and "predicates" in entry
+                    if isinstance(entry, Mapping)
+                    and "predicates" in entry
+                    and not ({"constant", "interval", "interval_bands"} & set(entry))
                 }
                 for program in contracts["programs"]:
                     for stratum in program.get("strata", ()):
@@ -1942,7 +1993,7 @@ def _check_export_contract(
             node
             for node in graph.nodes
             if node.kernel == kernel
-            and (role != "gates" or node.params.get("phase") == "terminal")
+            and (role != "gates" or node.params.get("phase") == "build.end")
         ]
         if not nodes:
             raise ValueError(f"Export contract requires its {role} node.")
@@ -2184,6 +2235,7 @@ _SUPPORT_PRODUCERS = MappingProxyType(
         MONEY_NORMALIZE_REF: "normalized",
         "transport.quantile_map@1": "quantile_mapped",
         "transport.quantile_map@2": "quantile_mapped",
+        "transport.quantile_map@3": "quantile_mapped",
         "transport.currency@1": "currency",
     }
 )
@@ -2212,13 +2264,13 @@ RANK_ONLY_MESSAGE = (
 def support_structural_columns(spec: Mapping[str, object]) -> list[dict]:
     """The ``structural_columns`` rows of every applicable ``support`` entry."""
 
-    if not _has_resource(spec, "gates"):
+    if not _has_resource(spec, "checks"):
         return []
     rows = []
-    for entry in transport_resource(spec, "gates").get("gates", ()):
+    for entry in transport_resource(spec, "checks").get("checks", ()):
         if (
             not isinstance(entry, Mapping)
-            or entry.get("gate") != "support"
+            or entry.get("check") != "support"
             or entry.get("not_applicable") is not None
         ):
             continue
@@ -2418,7 +2470,9 @@ def _support_roster(spec: Mapping[str, object]) -> dict[str, object]:
     ``structural`` for a declared ``structural_columns`` row; ``derived`` for
     any other owner, whose node-level sources the walk reports; and, with no
     owner after CREATE, ``pending`` for a money route awaiting its producer,
-    ``copied`` for a donor concept, ``uncovered`` otherwise.
+    ``copied`` for a donor concept, ``uncovered`` otherwise. A rank-only
+    concept is always ``uncovered``: it is in the donor, but no producer gives
+    evidence for it yet, so a column derived from one fails the support gate.
     """
 
     rows = _declared_rows(spec)
@@ -2489,7 +2543,13 @@ def _support_roster(spec: Mapping[str, object]) -> dict[str, object]:
             ),
             None,
         )
-        if (entity, column) in excused:
+        if column in _RANK_ONLY_COLUMNS:
+            row = {
+                "class": "uncovered",
+                "reason": "a rank-only concept chooses and orders people, and no "
+                "producer gives evidence for it yet",
+            }
+        elif (entity, column) in excused:
             row = {"class": "structural", "reason": excused[entity, column]}
         elif owner is not None and owner.get("kernel") in _SUPPORT_PRODUCERS:
             row = {
@@ -2713,8 +2773,22 @@ def _supplies(
         entry["entity"],
         entry["input"],
     )
+
+    def view_matches(row: Mapping, entity: object) -> bool:
+        # A view reads its binding's physical person table. It is local to
+        # the binding, even when two bindings use the same module.
+        return (
+            row.get("rulespec_path") == module
+            and row.get("entity") == entity
+            and engine_entity in binding_view_entities(row)
+        )
+
     if any(
-        output.column == name and entity_names.get(output.entity) == engine_entity
+        output.column == name
+        and (
+            entity_names.get(output.entity) == engine_entity
+            or any(view_matches(row, output.entity) for row in refs.values())
+        )
         for output in node.outputs
     ):
         return True
@@ -2725,7 +2799,7 @@ def _supplies(
             row is not None
             and row.get("rulespec_path") == module
             and column == name
-            and entity_names.get(entity) == engine_entity
+            and (entity_names.get(entity) == engine_entity or view_matches(row, entity))
         )
 
     primary = node.params.get("engine_ref")
@@ -2750,6 +2824,305 @@ def _supplies(
         ):
             return True
     return False
+
+
+#: The columns that only choose and order people.
+_RANK_ONLY_COLUMNS = tuple(
+    item.name for item in CONCEPTS if item.transport is TransportRule.RANK_ONLY
+)
+_PENSION_RANK = "us_pension_rank"
+_GROUP_COLUMNS = "transport.group_columns@1"
+_ORDERED_CHOICE = "takeup.assign_ordered@1"
+#: The kernels that may read one to make a class or an order, each with the
+#: parameters that may name it. A place is the start of a path, and ``None``
+#: stands for any one step. Only a node of the country's own graph may do so.
+_RANK_ONLY_READERS: Mapping[str, tuple[tuple, ...]] = MappingProxyType(
+    {
+        _GROUP_COLUMNS: (("params", "declaration", "columns", None, "expression"),),
+        _ORDERED_CHOICE: (
+            ("params", "assignment", "input_domains"),
+            ("params", "assignment", "eligible"),
+            ("params", "assignment", "cells", None, "predicates"),
+        ),
+        **{
+            kernel: (("params", "column"), ("outputs", None, "column"))
+            for kernel in _QUANTILE_MAPS
+        },
+        # The pension step: which of its pensions follow a US record.
+        PENSIONS_BOUNDARY_REF: (("params", "declaration", "record"),),
+    }
+)
+#: The places on any node that name one and read nothing: the concepts that a
+#: mapping leaves unmapped, and the sources in the support roster.
+_RANK_ONLY_RECORDS = (
+    ("params", "mapping", "unmapped", None),
+    ("params", "support_roster", "columns", None, "sources", None, "column"),
+)
+
+
+def _may_name_column(text: str, columns: tuple[str, ...]) -> bool:
+    """A quick test. JSON can also spell a letter as an escape."""
+
+    return "\\u" in text or any(name in text for name in columns)
+
+
+def _column_names(text: str, columns: tuple[str, ...]) -> Iterator[str]:
+    for name in columns:
+        if name in text and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text):
+            yield name
+
+
+def _column_mentions(
+    value: object, columns: tuple[str, ...], path: tuple = ()
+) -> Iterator[tuple[str, tuple]]:
+    """The column and path of every mention, also inside JSON text."""
+
+    if is_dataclass(value):
+        value = {item.name: getattr(value, item.name) for item in fields(value)}
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            for name in _column_names(str(key), columns):
+                yield name, (*path, key)
+            yield from _column_mentions(item, columns, (*path, key))
+    elif isinstance(value, list | tuple | set | frozenset):
+        for place, item in enumerate(value):
+            yield from _column_mentions(item, columns, (*path, place))
+    elif isinstance(value, str) and _may_name_column(value, columns):
+        if value in columns:
+            yield value, path
+            return
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            decoded = value
+        if decoded != value:
+            yield from _column_mentions(decoded, columns, path)
+        else:
+            for name in _column_names(value, columns):
+                yield name, path
+
+
+def _rank_only_resources(
+    spec: Mapping[str, object],
+) -> Iterator[tuple[str, object, tuple]]:
+    """Each resource that may name a rank-only column, with its allowed places.
+
+    The graph's own rows are left out, because the composed nodes hold them with
+    their parameters filled in.
+    """
+
+    for name, document in _resources(spec).items():
+        name = _stem(name)
+        if name == GRAPH_RESOURCE:
+            document = {key: item for key, item in document.items() if key != "nodes"}
+        text = json.dumps(document, ensure_ascii=False, default=repr)
+        if _may_name_column(text, _RANK_ONLY_COLUMNS):
+            allowed = (("unmapped", None),) if name == "concept_mapping" else ()
+            yield f"{name}.json", document, allowed
+
+
+def _rank_only_nodes(
+    graph: Graph, own: frozenset[str]
+) -> Iterator[tuple[str, object, tuple]]:
+    """Each node, and the rest of the graph, with the allowed places.
+
+    ``own`` holds the ids of the nodes that the country's graph declares. A
+    country's builder can check those, but never sees an extension's.
+    """
+
+    rest = {item.name: getattr(graph, item.name) for item in fields(graph)}
+    del rest["nodes"]
+    yield "the graph's", rest, ()
+    for node in graph.nodes:
+        allowed = _RANK_ONLY_RECORDS
+        if node.structural is StructuralDelta.CREATE:
+            allowed += (("outputs", None, "column"),)
+        elif node.id in own and node.kernel in _RANK_ONLY_READERS:
+            allowed += (("inputs", None, "columns"), *_RANK_ONLY_READERS[node.kernel])
+        yield f"node {node.id!r}", node, allowed
+
+
+def _check_rank_only_mentions(
+    documents: Iterable[tuple[str, object, tuple]],
+) -> None:
+    """Refuse every mention of a rank-only column outside its allowed places.
+
+    The rule names what is allowed and not what is forbidden, because a column
+    can reach a rule, a target or a gate in many ways: an override, a mask, a
+    relation, a state column, an output coefficient. A new field or parameter
+    is refused until somebody adds it here.
+
+    Copies of the rank are checked after compilation, once owners are known.
+    """
+
+    problems = []
+    for label, document, allowed in documents:
+        kernel = document.kernel if isinstance(document, Node) else None
+        for column, path in _column_mentions(document, _RANK_ONLY_COLUMNS):
+            wrong_reader = (
+                kernel == PENSIONS_BOUNDARY_REF and column == _PENSION_RANK
+            ) or (kernel in _QUANTILE_MAPS and column != _PENSION_RANK)
+            if not wrong_reader and any(
+                len(path) >= len(place)
+                and all(
+                    want in (None, step)
+                    for want, step in zip(place, path, strict=False)
+                )
+                for place in allowed
+            ):
+                continue
+            spelled = "".join(
+                f"[{step}]" if isinstance(step, int) else f".{step}" for step in path
+            )
+            problems.append(f"{label} {spelled.removeprefix('.')}")
+    if problems:
+        raise ValueError(
+            f"{' and '.join(_RANK_ONLY_COLUMNS)} are kept only to choose and order "
+            "people. These places may not name either: "
+            + "; ".join(problems)
+            + ". CREATE writes them, and only a node of the country's own graph may "
+            f"read them, in the named parameters of {', '.join(sorted(_RANK_ONLY_READERS))}."
+        )
+
+
+def _group_sources(expression, entity, group) -> Iterator[tuple[str, str]]:
+    """Column references in a group expression, including across entities."""
+    match expression:
+        case ["column", str(name)]:
+            yield entity, name
+        case ["broadcast", str(name)]:
+            yield group, name
+        case ["sum" | "max", str(name)]:
+            yield "person", name
+        case [_, *args]:
+            for arg in args:
+                yield from _group_sources(arg, entity, group)
+
+
+def _rank_copies(node: Node, ranks: set[tuple[str, str]]) -> Iterator[tuple[str, str]]:
+    """The columns that a node makes from a rank column.
+
+    A group expression makes them, and so does an ordered choice: it writes the
+    class it reads, for people it doesn't choose too. What is malformed here is
+    left to the node's kernel, which says what is wrong with it.
+    """
+    grouped = node.kernel == _GROUP_COLUMNS
+    declared = node.params.get("declaration" if grouped else "assignment")
+    if isinstance(declared, str):
+        declared = _json_value(declared.lstrip())
+    if not isinstance(declared, Mapping):
+        return
+    if not grouped:
+        read, outputs = declared.get("class_column"), declared.get("outputs")
+        written = outputs.get("class") if isinstance(outputs, Mapping) else None
+        if isinstance(read, str) and isinstance(written, str):
+            if ("person", read) in ranks:
+                yield "person", written
+        return
+    columns = declared.get("columns")
+    ranks = set(ranks)
+    for item in columns if isinstance(columns, list | tuple) else ():
+        if not isinstance(item, Mapping):
+            continue
+        entity, column = item.get("entity"), item.get("column")
+        if not (isinstance(entity, str) and isinstance(column, str)):
+            continue
+        sources = _group_sources(
+            item.get("expression"), entity, node.params.get("group")
+        )
+        if any(source in ranks for source in sources):
+            yield entity, column
+            ranks.add((entity, column))  # A later expression may use this one.
+
+
+def _check_rank_copies(
+    spec: Mapping[str, object],
+    config: TransportGraphConfig,
+    compiled: CompiledGraph,
+    own: frozenset[str],
+) -> None:
+    """Follow copies of a rank, through each reader's population.
+
+    Do not follow copies of us_pension_record. A rule may read a flag saying
+    that the person has a pension by record. The flag and the draw of an ordered
+    choice and a quantile map's euros are ordinary columns too, even after a
+    rewrite.
+    """
+    nodes = {node.id: node for node in compiled.graph.nodes}
+    copies: dict[tuple[str, str], set[str]] = {}
+
+    def visible(node: Node) -> dict[tuple[str, str], str]:
+        # A structural node reads its base. A rewrite reads the incumbent,
+        # but later readers see the new owner, even under the same name.
+        found = {}
+        for key, writers in copies.items():
+            version = node.base or compiled.versions[node.id]
+            while version is not None:
+                writer = compiled.owners.get((version, *key))
+                if writer is not None and writer != node.id:
+                    if writer in writers:
+                        found[key] = writer
+                    break
+                version = nodes[version].base
+        return found
+
+    for name in compiled.order:
+        node = nodes[name]
+        if node.kernel in {_GROUP_COLUMNS, _ORDERED_CHOICE} and name in own:
+            for key in _rank_copies(node, {("person", _PENSION_RANK), *visible(node)}):
+                copies.setdefault(key, set()).add(name)
+
+    if not copies:
+        return
+    bindings = {
+        config.engine_refs[name]: binding
+        for name, binding in _binding_modules(spec).items()
+        if name in config.engine_refs
+    }
+    # A parameter alone creates no graph edge. Check it after all copies are
+    # known, including a rules binding represented by its prepared reference.
+    problems = []
+    for node in nodes.values():
+        if (
+            node.id in own
+            and node.kernel in _RANK_ONLY_READERS
+            and node.kernel != PENSIONS_BOUNDARY_REF
+        ):
+            continue
+        components = _json_value(node.params.get("components"))
+        used = [node.params, *(components if isinstance(components, list) else ())]
+        read_by_rules = [
+            bindings.get(item.get("engine_ref"))
+            for item in used
+            if isinstance(item, Mapping)
+        ]
+        for (entity, column), writer in visible(node).items():
+            read = any(
+                item.entity == entity and column in item.columns for item in node.inputs
+            ) or any(
+                item.rewrite and (item.entity, item.column) == (entity, column)
+                for item in node.outputs
+            )
+            paths = {path for _, path in _column_mentions(node.params, (column,))}
+            # Belgium's amount stage reads only the flag made with the rank.
+            if (
+                node.id in own
+                and node.kernel == PENSIONS_BOUNDARY_REF
+                and paths == {("declaration", "order_is_us")}
+                and any(
+                    (item.entity, item.column) == (entity, column)
+                    and item.dtype == "bool"
+                    for item in nodes[writer].outputs
+                )
+            ):
+                continue
+            if read or paths or any(_column_mentions(read_by_rules, (column,))):
+                problems.append(
+                    f"Node {node.id!r} may not read {entity}.{column}, a copy of "
+                    f"{_PENSION_RANK} made by node {writer!r}."
+                )
+    if problems:
+        raise ValueError(" ".join(problems))
 
 
 def _check_graph_node_entries(
@@ -3769,6 +4142,17 @@ def _validate_precalibration_ancestry(
             if output["entity"] in unit_entities
         }
         unit_stages = set(stages).intersection(unit_bindings)
+        # A logical person view may share its module with a listed unit
+        # calculation. Allow only its own prepared reference, leaving the
+        # unit module guard in place for every other reference.
+        unit_stage_paths = {bindings[b]["rulespec_path"] for b in unit_stages}
+        staged_views = {
+            b: binding_engine_refs[b]
+            for b in stages.keys() - unit_stages
+            if b in binding_engine_refs
+            and bindings[b]["rulespec_path"] in unit_stage_paths
+            and binding_view_entities(bindings[b])
+        }
         declared_columns = set().union(*(stage_columns[name] for name in unit_stages))
         unit_columns = set().union(
             *(binding_columns[binding] for binding in unit_bindings)
@@ -3788,6 +4172,10 @@ def _validate_precalibration_ancestry(
             )
             allowed_refs = frozenset().union(
                 *(binding_refs[binding] for binding in own_units)
+            )
+            allowed_refs |= (
+                frozenset(staged_views[b] for b in own & staged_views.keys())
+                - forbidden_refs
             )
             reason = None
             if named.intersection(unit_bindings) - own_units:
@@ -4500,11 +4888,26 @@ def _node(
         raise ValueError(
             f"Kernel {kernel!r} is not a skeleton kernel; add it through an extension."
         )
+
+    def parameter(name, value):
+        # A counterfactual's additional components and coefficients may select
+        # prepared references inside records. Use the same binding resolution
+        # and canonical JSON in both skeleton and entitlement branches.
+        if (
+            kernel == "simulate.counterfactual@1"
+            and name in {"components", "output_coefficients", "input_overrides"}
+            and isinstance(value, list | tuple)
+        ):
+            from .entitlement import _bind_data
+
+            return canonical_json(_bind_data(spec, config, value)).decode("utf-8")
+        return _param(spec, value, config.engine_refs)
+
     params = (
         dict(resolved_params)
         if resolved_params is not None
         else {
-            name: _param(spec, value, config.engine_refs)
+            name: parameter(name, value)
             for name, value in _mapping(row.get("params", {}), "node params").items()
         }
     )
@@ -4691,6 +5094,7 @@ def compose_transport_graph(
     if not isinstance(config, TransportGraphConfig):
         raise TypeError("config must be a TransportGraphConfig.")
     validate_transport_activation(spec)
+    _check_rank_only_mentions(_rank_only_resources(spec))
     _check_unreached_requests(spec, config.engine_refs)
     _check_structural_columns(spec)
     _check_view_bindings_have_a_closure(spec)
@@ -4719,7 +5123,10 @@ def compose_transport_graph(
         nodes=tuple(_node(spec, row, config, types) for row in rows),
         mass_partition=None if partition is None else tuple(partition),
     )
+    own = frozenset(node.id for node in skeleton.nodes)
+    _check_rank_only_mentions(_rank_only_nodes(skeleton, own))
     compiled = compile_graph(skeleton)
+    _check_rank_copies(spec, config, compiled, own)
     validate_transport_calibration_ancestry(spec, graph=skeleton, config=config)
     _check_measurement_proofs(spec, skeleton, compiled)
     # Money ownership is checked after each graph pass of the ancestry guard.
@@ -4816,7 +5223,9 @@ def compose_transport_graph(
         (*skeleton_nodes, *additional),
         skeleton.mass_partition,
     )
+    _check_rank_only_mentions(_rank_only_nodes(graph, own))
     extended = compile_graph(graph)
+    _check_rank_copies(spec, config, extended, own)
     _check_extension_checkpoints(spec, config, graph, extended)
     validate_transport_calibration_ancestry(spec, graph=graph, config=config)
     _check_measurement_proofs(

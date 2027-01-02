@@ -19,7 +19,11 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 FRS_EDUCATION_GRANT_OUTPUT_COLUMNS = ("disabled_students_allowance_eligible_expenses",)
@@ -139,6 +143,7 @@ def uk_dsa_policy(policy_year: int) -> UKDSAPolicy:
     )
 
 
+@fragmentation_warnings_silenced()
 def add_frs_education_grant_split(
     frame: Frame,
     *,
@@ -146,7 +151,7 @@ def add_frs_education_grant_split(
     policy: UKDSAPolicy,
     policy_year: int,
 ) -> Frame:
-    person = frame.table("person").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
     dsa_capacity = disabled_students_allowance_capacity(
         person,
         capacities=capacities,

@@ -689,13 +689,16 @@ def test_the_reform_alias_names_the_three_descriptions() -> None:
 #: earlier label it still hashes to origin/main's pin
 #: (``_PLAN_SHA256_WITH_THE_FIRST_LABEL``). The held-out SNAP caseload
 #: composition report (microcosm#647) adds a consumer, which moved the plan
-#: and both plan digests, and adds its own output.
+#: and both plan digests, and adds its own output. The humanitarian immigration
+#: probes (microcosm#767 / PR #779) add four ``reform_coverage_smoke`` probes
+#: (43 -> 47 passes), which moves the plan, both plan digests, and the smoke
+#: output while leaving every other consumer's digest unchanged.
 _RECORDED_OUTPUT_SHA256 = {
     "calibration_diagnostics.build.post_export_scoring": (
-        "f37c462586869cf8e58a117bc9788d108dbcfbeed0ec9eafdb9ac242f3f19c94"
+        "0d59afba136684711ab1cf6f42a83c0c5a301f34a830c1a8b866abee7dc2f5a5"
     ),
     "reform_coverage_smoke": (
-        "ffae3964665f34ceed16698a4e17652f72c89bdd09a5d1546007fe9949b90c22"
+        "37e0d384b1efe8d100de8832cd56254e60b5d36641b6c14435782d1d392fd939"
     ),
     # Measured again for the feed re-pin to Chronicle 13294b93 (microcosm#1760):
     # the JCT tax expenditures take their fiscal-year ids (fy2024, cy2024
@@ -720,11 +723,12 @@ _RECORDED_OUTPUT_SHA256 = {
 
 #: The reform passes the plan counts for each stage (its progress reporting
 #: reads them), on the same fixture; as on origin/main at fcabe4e65, except
-#: reform validation's: it scores the pre-OBBBA state once for both OBBBA
-#: groups (microcosm#1595), so it counts 63 passes, one fewer, for the same
-#: 64 reform requests.
+#: reform validation's (it scores the pre-OBBBA state once for both OBBBA
+#: groups, microcosm#1595, counting 63 passes for 64 reform requests) and
+#: ``reform_coverage_smoke`` (the four humanitarian immigration probes in
+#: microcosm#767 raise it from 43 to 47).
 _PLANNED_REFORM_PASSES = {
-    "reform_coverage_smoke": 43,
+    "reform_coverage_smoke": 47,
     "reform_validation": 63,
     "demographics": 0,
     "ssi_social_security_holdout": 0,
@@ -747,10 +751,11 @@ def _json_ready(value):
 
 #: The plan record's digest with the first method label,
 #: ``household_batched_written_h5``: origin/main 0ba5e85ee's (after the
-#: policyengine-us 2.145.3 refresh, #1676) plus the held-out SNAP caseload
-#: composition report's consumer (microcosm#647).
+#: policyengine-us 2.145.3 refresh, #1676), plus the held-out SNAP caseload
+#: composition report's consumer (microcosm#647) and the four humanitarian
+#: immigration ``reform_coverage_smoke`` probes (microcosm#767 / PR #779).
 _PLAN_SHA256_WITH_THE_FIRST_LABEL = (
-    "ff5dca8021f6ab1ff1a55ad9266b40e2aa3a1dac272d136c300c5c6f0a0870fd"
+    "acd78733abdcc256d84343ab4077f83ad516b2e7e3dd3cc44dc6fbc19370817e"
 )
 
 

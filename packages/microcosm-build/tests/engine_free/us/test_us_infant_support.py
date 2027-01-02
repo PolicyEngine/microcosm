@@ -28,7 +28,7 @@ from test_support.microcosm_build.us_declared_thresholds import (
 )
 
 _ENTRY = "us_national_infant_support"
-# The battery calls these at the tolerance us/gates.json declares.
+# The battery calls these at the tolerance us/checks.json declares.
 us_infant_support_measurement = at_declared_thresholds(
     us_infant_support_measurement, _ENTRY
 )
@@ -401,7 +401,7 @@ class TestExtremeWeights:
         assert gate.details["age_0_records_holding_half_weight"] == 150
 
     def test_the_count_tolerance_is_the_only_threshold(self) -> None:
-        # microcosm#1888's pass rule: us/gates.json declares it and the
+        # microcosm#1888's pass rule: us/checks.json declares it and the
         # battery routes it to the gate, whose module keeps no copy. No ESS
         # floor.
         assert us_declared_thresholds(_ENTRY) == {

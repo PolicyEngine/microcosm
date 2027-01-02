@@ -453,7 +453,9 @@ def test_only_the_release_tool_imports_the_holdout():
     post-export stages; it imports nothing from the holdout. The shared
     certification record's module names the holdout's check report once,
     as text, among the US check reports the record must name; it imports
-    nothing from the holdout either.
+    nothing from the holdout either. The US staging content policy names the
+    holdout's result file once, as a key of the result files a run stages
+    (3.1 · 9).
     """
     root = paths_for("microcosm-build").repository
     pattern = re.compile(r"medicare_irmaa_holdout|MEDICARE_IRMAA_TRUSTEES_2026")
@@ -470,11 +472,22 @@ def test_only_the_release_tool_imports_the_holdout():
         and path.name != module
         and pattern.search(path.read_text(encoding="utf-8"))
     )
+    staging_policy = (
+        "packages/microcosm-build/src/microcosm/build/us_runtime/"
+        "staging_result_files.py"
+    )
     assert readers == [
         stage_reader,
+        staging_policy,
         certification_record,
         "tools/build_us_fiscal_refresh_release.py",
     ]
+    staging_uses = [
+        line.strip()
+        for line in (root / staging_policy).read_text(encoding="utf-8").splitlines()
+        if pattern.search(line)
+    ]
+    assert staging_uses == ['"us_medicare_irmaa_holdout": StagedResultFile(']
     stage_reader_text = (root / stage_reader).read_text(encoding="utf-8")
     assert pattern.findall(stage_reader_text) == ["medicare_irmaa_holdout"]
     assert '    "medicare_irmaa_holdout",\n' in stage_reader_text

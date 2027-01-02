@@ -984,7 +984,9 @@ def test_only_the_release_tools_import_the_holdout():
     The two release tools read the report from a calibrated file: the
     national in its post-export stage, the ACS local release in its QA stage
     (microcosm#1712). The local release's file also holds its calibration, so
-    only its QA code may use the holdout's names.
+    only its QA code may use the holdout's names. The US staging content
+    policy names the report's file only, as a key of the result files a run
+    stages (3.1 · 9).
     """
     root = paths_for("microcosm-build").repository
     pattern = re.compile(
@@ -1000,10 +1002,21 @@ def test_only_the_release_tools_import_the_holdout():
         and path.name != module
         and pattern.search(path.read_text(encoding="utf-8"))
     )
+    staging_policy = (
+        "packages/microcosm-build/src/microcosm/build/us_runtime/"
+        "staging_result_files.py"
+    )
     assert readers == [
+        staging_policy,
         "tools/build_us_acs_local_release.py",
         "tools/build_us_fiscal_refresh_release.py",
     ]
+    staging_uses = [
+        line.strip()
+        for line in (root / staging_policy).read_text(encoding="utf-8").splitlines()
+        if pattern.search(line)
+    ]
+    assert staging_uses == ['"us_snap_caseload_composition_holdout": StagedResultFile(']
     local_release = root / "tools/build_us_acs_local_release.py"
     assert _holdout_reads_outside_qa(local_release.read_text(encoding="utf-8")) == []
 
