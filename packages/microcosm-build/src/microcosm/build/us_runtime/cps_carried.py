@@ -54,7 +54,27 @@ __all__ = [
 ]
 
 TAXABLE_INTEREST_FRACTION = 0.680
-QUALIFIED_DIVIDEND_FRACTION = 0.448
+# IRS Publication 1304, Table 1.4: qualified dividends as a share
+# of ordinary dividends, by income year. Later years use the
+# latest published share.
+QUALIFIED_DIVIDEND_FRACTIONS_BY_INCOME_YEAR: dict[int, float] = {
+    2020: 0.794,
+    2021: 0.765,
+    2022: 0.760,
+    2023: 0.667,
+}
+# Kept for backwards compatibility; equals the latest published share.
+QUALIFIED_DIVIDEND_FRACTION = 0.667
+
+
+def qualified_dividend_fraction(income_year: int | None) -> float:
+    """Qualified share for an income year; latest published share after 2023."""
+    years = sorted(QUALIFIED_DIVIDEND_FRACTIONS_BY_INCOME_YEAR)
+    if income_year is None or income_year >= years[-1]:
+        return QUALIFIED_DIVIDEND_FRACTIONS_BY_INCOME_YEAR[years[-1]]
+    if income_year <= years[0]:
+        return QUALIFIED_DIVIDEND_FRACTIONS_BY_INCOME_YEAR[years[0]]
+    return QUALIFIED_DIVIDEND_FRACTIONS_BY_INCOME_YEAR[income_year]
 TAXABLE_PENSION_FRACTION = 0.590
 LONG_TERM_CAPITAL_GAIN_FRACTION = 0.880
 CPS_REPORTED_SNAP_RAW_COLUMN = "SPM_SNAPSUB"
@@ -151,6 +171,7 @@ def derive_us_cps_carried_inputs(
     *,
     public_assistance_type_source: pd.DataFrame | None = None,
     pension_source: pd.DataFrame | None = None,
+    income_year: int | None = None,
 ) -> Frame:
     """Carry raw CPS ASEC values onto PE input leaves.
 
@@ -198,15 +219,16 @@ def derive_us_cps_carried_inputs(
     )
 
     dividends = _source(person, "DIV_VAL")
+    qualified_share = qualified_dividend_fraction(income_year)
     _fill_missing(
         person,
         "qualified_dividend_income",
-        dividends * QUALIFIED_DIVIDEND_FRACTION,
+        dividends * qualified_share,
     )
     _fill_missing(
         person,
         "non_qualified_dividend_income",
-        dividends * (1 - QUALIFIED_DIVIDEND_FRACTION),
+        dividends * (1 - qualified_share),
     )
 
     capital_gains = _source(person, "CAP_VAL")

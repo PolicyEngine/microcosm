@@ -73,7 +73,7 @@ def _people() -> list[dict]:
     return rows
 
 
-def _write_asec(path: Path, *, old_weight: float, growth: float) -> None:
+def _write_asec(path: Path, *, old_weight: float, growth: float, div_val: float = 0.0) -> None:
     person_rows, household_rows = [], []
     for household_id, row in enumerate(_people(), start=1):
         old = row["age"] >= 63
@@ -106,6 +106,7 @@ def _write_asec(path: Path, *, old_weight: float, growth: float) -> None:
                 "RESNSS2": 0,
                 "OI_VAL": 0,
                 "OI_OFF": 0,
+                "DIV_VAL": div_val,
             }
         )
     pd.DataFrame(person_rows).to_hdf(path, key="person", mode="w")
@@ -971,3 +972,18 @@ def test_a_pooled_column_the_carried_inputs_derive_is_refused(tmp_path, column):
         match=f"already holds 1 column the carried inputs derive: person {column}\\.",
     ):
         sb.read_asec_year_frame(path, BASE)
+
+
+def test_qualified_dividend_share_follows_income_year(tmp_path):
+    # Issue #2095: one 0.448 share for every year understated
+    # qualified dividends. 2022 -> 0.760, 2023 -> 0.667.
+    path_2022 = tmp_path / "census_cps_2022.h5"
+    path_2023 = tmp_path / "census_cps_2023.h5"
+    _write_asec(path_2022, old_weight=1.0, growth=1.0, div_val=1000.0)
+    _write_asec(path_2023, old_weight=1.0, growth=1.0, div_val=1000.0)
+    person_2022 = sb.read_asec_year_frame(path_2022, 2022).frame.person
+    person_2023 = sb.read_asec_year_frame(path_2023, 2023).frame.person
+    assert person_2022["qualified_dividend_income"].mean() == pytest.approx(760.0)
+    assert person_2022["non_qualified_dividend_income"].mean() == pytest.approx(240.0)
+    assert person_2023["qualified_dividend_income"].mean() == pytest.approx(667.0)
+    assert person_2023["non_qualified_dividend_income"].mean() == pytest.approx(333.0)
