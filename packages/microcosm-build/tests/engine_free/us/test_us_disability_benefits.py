@@ -529,7 +529,9 @@ def test_exempt_stacked_late_transfer(monkeypatch, prime_primary_qrf_worker_iden
     people = result.frame.table("person").loc[acs]
     assert people[_OUTPUT].gt(0).all()
     assert people.person_source_id.duplicated().any()
-    draws = module.stable_identity_uniforms(people.person_source_id, seed=0, salt=exempt)
+    draws = module.stable_identity_uniforms(
+        people.person_source_id, seed=0, salt=exempt
+    )
     np.testing.assert_array_equal(
         people[exempt], np.where(draws < 0.5, people[_OUTPUT], 0.0000)
     )

@@ -483,7 +483,8 @@ def build_optional_acs_multispine(
             if donor_partner.isna().any() or (
                 not pd.api.types.is_bool_dtype(donor_partner.dtype)
                 and any(
-                    not isinstance(value, (bool, np.bool_)) for value in donor_partner
+                    not isinstance(value, (bool, np.bool_))
+                    for value in donor_partner
                 )
             ):
                 raise ValueError(
@@ -999,7 +1000,9 @@ def build_optional_acs_multispine(
     if status_inputs_receipt is not None:
         provenance["acs_local_status_inputs"] = status_inputs_receipt
     if coverage_receipt is not None:
-        provenance["acs_local_coverage_anchors"] = _json_ready_mapping(coverage_receipt)
+        provenance["acs_local_coverage_anchors"] = _json_ready_mapping(
+            coverage_receipt
+        )
     if se_health_receipt is not None:
         provenance["acs_local_se_health_premiums"] = _json_ready_mapping(
             se_health_receipt
