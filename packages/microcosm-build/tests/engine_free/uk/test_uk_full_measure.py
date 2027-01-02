@@ -1,7 +1,9 @@
 """Shared full-build measure evaluation retains legacy engine/RNG boundaries."""
 
 import copy
+import json
 import math
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,6 +15,7 @@ from microcosm.build.uk_runtime.rowwise_dataset import (
     clone_uk_dataset_with_ladder_geography,
 )
 from microcosm.calibrate import TargetRegistry, TargetSpec
+from microcosm.frame import Frame
 from microcosm.frame.adapters.engine_population import (
     MEASURE_PASS,
     EngineBlock,
@@ -20,7 +23,9 @@ from microcosm.frame.adapters.engine_population import (
     PopulationVerdict,
     Violation,
 )
+from microcosm.frame.adapters.engine_release import automatic_gc_suspended
 from microcosm.frame.adapters.policyengine_uk_population import UK_ENGINE_POPULATION
+from microcosm.frame.shared_columns import _column_buffers, memory_owner
 from test_support.microcosm_build.uk_full_population_graph import (
     source_frame,
     spine_frame,
@@ -480,13 +485,15 @@ def test_scratch_paths_are_recorded_relative_to_the_scratch_root(monkeypatch, tm
 
 
 @pytest.mark.parametrize("blocks", [1, 2])
-def test_each_engine_block_is_collected_before_the_next_loads(
+def test_each_engine_block_is_released_and_collected_before_the_next_loads(
     monkeypatch, tmp_path, toy_ladder, blocks
 ):
     """A policyengine simulation is a large cyclic object graph that `del`
     alone does not reclaim; the first K=25 build (2026-10-05) retained all 25
-    per-clone engines until the machine killed it. The loop collects after
-    every block, including a single-block run."""
+    per-clone engines until the machine killed it. After each block's
+    receipt, including in a single-block run, the loop releases the block's
+    resolver, which empties its simulations' holders, then runs the pass's
+    full collection."""
     frame = source_frame()
     if blocks == 2:
         frame = clone_uk_dataset_with_ladder_geography(
@@ -498,14 +505,21 @@ def test_each_engine_block_is_collected_before_the_next_loads(
             expected_constituency_vintage="2024_pcon",
         ).frame
     registry = TargetRegistry([], country="uk")
+    events: list[str] = []
 
     class Resolver:
         def __init__(self, *, frame, **kwargs):
             self.frame = frame
             self.simulation = object()
+            events.append("built")
 
         def receipt(self):
+            events.append("receipt")
             return {"mode": "stub", "policyengine_uk_version": "test"}
+
+        def release(self):
+            events.append("released")
+            self.simulation = None
 
     monkeypatch.setattr(
         full_measure,
@@ -515,9 +529,11 @@ def test_each_engine_block_is_collected_before_the_next_loads(
             measure_inputs={},
         ),
     )
-    collections = []
     monkeypatch.setattr(
-        full_measure, "gc", SimpleNamespace(collect=lambda: collections.append(1) or 0)
+        full_measure,
+        "collect_pass_garbage",
+        lambda: events.append("collected"),
+        raising=False,
     )
     full_measure.resolve_uk_full_measures(
         frame,
@@ -528,7 +544,64 @@ def test_each_engine_block_is_collected_before_the_next_loads(
         blocks=blocks,
         local_grains=(),
     )
-    assert len(collections) == blocks
+    assert events == ["built", "receipt", "released", "collected"] * blocks
+
+
+def test_a_block_s_resolver_is_freed_before_the_next_block_s_is_built(
+    monkeypatch, tmp_path
+):
+    """A block that takes the pool's shares is judged through its resolver's
+    ``close_engine_block``. That bound method holds the resolver, so the loop
+    keeps no name for it: no earlier block's resolver, nor the engine block
+    it holds, is alive when the next block's resolver is built."""
+
+    frame = source_frame()
+    built: list[weakref.ref] = []
+    alive_when_built: list[int] = []
+    judged: list[bool] = []
+
+    class EngineBlockStandIn:
+        """Refers to itself, as a policyengine simulation does."""
+
+        def __init__(self):
+            self.itself = self
+
+    class Resolver:
+        def __init__(self, *, engine_pool_shares, **kwargs):
+            alive_when_built.append(sum(held() is not None for held in built))
+            self.simulation = object()
+            self.engine_block = EngineBlockStandIn()
+            built.extend([weakref.ref(self), weakref.ref(self.engine_block)])
+
+        def close_engine_block(self):
+            judged.append(True)
+
+        def receipt(self):
+            return {"mode": "stub", "policyengine_uk_version": "test"}
+
+        def release(self):
+            self.simulation = None
+
+    monkeypatch.setattr(
+        full_measure,
+        "resolve_target_measures",
+        lambda _factory, _registry, provider, **kwargs: SimpleNamespace(
+            receipt={"attached": {}, "provider": {}, "rounds": []},
+            measure_inputs={},
+        ),
+    )
+    full_measure._run_engine_blocks(
+        [(clone, frame) for clone in range(3)],
+        TargetRegistry([], country="uk"),
+        period=2025,
+        scratch_dir=tmp_path / "scratch",
+        resolver_factory=Resolver,
+        local_grains=(),
+        on_block=lambda _frame, _inputs: None,
+        engine_pool_shares={str(clone): {} for clone in range(3)},
+    )
+    assert judged == [True, True, True]
+    assert alive_when_built == [0, 0, 0]
 
 
 def _national_problem_fixture(monkeypatch, toy_ladder):
@@ -677,6 +750,184 @@ def test_national_problem_is_none_without_national_targets(
         == frame.table("household")["household_id"].tolist()
     )
     assert receipt["national_materialization"] == "per_engine_block"
+
+
+def _three_copies_fixture(monkeypatch, toy_ladder):
+    """Three geographic copies that carry the share formulas' key columns, so
+    every copy's resolver is judged through ``close_engine_block``; the
+    registry and stubs of ``_national_problem_fixture``; a resolver that keeps
+    its copy's frame, as a real one does; and local metrics read from that
+    frame."""
+
+    _two_copies, registry, _resolver = _national_problem_fixture(
+        monkeypatch, toy_ladder
+    )
+    whole = spine_frame(3)
+    household_ids = whole.table("household")["household_id"].to_numpy(dtype="float64")
+    share_keys = [
+        column
+        for columns in UK_ENGINE_POPULATION.key_adds.values()
+        for column in columns
+    ]
+    whole = whole.with_columns(
+        "household",
+        **{
+            column: household_ids / (position + 3.0)
+            for position, column in enumerate(share_keys)
+        },
+    )
+
+    class KeepsItsFrame:
+        """Refers to itself, as a policyengine simulation does, so only a
+        garbage collection frees it."""
+
+        def __init__(self, *, frame, engine_pool_shares, **kwargs):
+            self.frame = frame
+            self.shares = engine_pool_shares
+            self.itself = self
+
+        def close_engine_block(self):
+            pass
+
+        def receipt(self):
+            return {
+                "mode": "stub",
+                "policyengine_uk_version": "test",
+                **_clean_block_receipt(self.shares),
+            }
+
+    def metrics(resolver, area_type, *, household_ids, **_kwargs):
+        household = resolver.frame.table("household")
+        weights = resolver.frame.weights_for("household").values
+        return pd.DataFrame(
+            {f"{area_type}_wealth": household["corporate_wealth"].to_numpy() * weights},
+            index=household_ids,
+        )
+
+    monkeypatch.setattr(full_measure, "compute_household_metrics", metrics)
+    return whole, registry, KeepsItsFrame
+
+
+def _table_memory(frame) -> dict[str, object]:
+    """The object that owns the memory of each column of ``frame``'s tables."""
+
+    owners: dict[str, object] = {}
+    for entity in frame.entities:
+        table = frame.table(entity)
+        for column in table.columns:
+            arrow_values = getattr(table[column].array, "_pa_array", None)
+            buffers = _column_buffers(table[column])
+            # A column this helper cannot follow would go unnoticed below.
+            assert arrow_values is not None or buffers, (entity, column)
+            if arrow_values is not None:
+                owners[f"{entity}.{column}"] = arrow_values
+            for position, buffer in enumerate(buffers):
+                owners[f"{entity}.{column}[{position}]"] = memory_owner(buffer.values)
+    return owners
+
+
+def test_one_copys_tables_are_held_at_a_time(monkeypatch, tmp_path, toy_ladder):
+    """The measure step makes each copy's frame when it reaches it, once to
+    compare the copies and once to measure them. When it makes a copy, nothing
+    holds an array of an earlier copy's tables, nor an earlier resolver.
+    Automatic garbage collection is off, so only the step's own references and
+    collections decide what is alive."""
+
+    whole, registry, keeps_its_frame = _three_copies_fixture(monkeypatch, toy_ladder)
+    held: list[tuple[str, weakref.ref]] = []
+    alive_when_made: list[list[str]] = []
+    select, adopt = Frame.select, Frame.adopt
+
+    def selecting(frame, person_mask):
+        if frame is whole:
+            alive_when_made.append(
+                [name for name, reference in held if reference() is not None]
+            )
+        return select(frame, person_mask)
+
+    def adopting(*args, **kwargs):
+        made = adopt(*args, **kwargs)
+        held.extend(
+            (f"copy {len(alive_when_made)}: {name}", weakref.ref(owner))
+            for name, owner in _table_memory(made).items()
+        )
+        return made
+
+    def resolver_factory(**kwargs):
+        resolver = keeps_its_frame(**kwargs)
+        held.append((f"resolver {len(alive_when_made)}", weakref.ref(resolver)))
+        return resolver
+
+    monkeypatch.setattr(Frame, "select", selecting)
+    # The module's own calls alone: select and with_columns adopt frames too.
+    monkeypatch.setattr(full_measure, "Frame", SimpleNamespace(adopt=adopting))
+    with automatic_gc_suspended():
+        full_measure.resolve_uk_full_national_problem(
+            whole,
+            registry,
+            period=2025,
+            scratch_dir=tmp_path / "scratch",
+            resolver_factory=resolver_factory,
+            blocks=3,
+            clones=3,
+        )
+    assert sum(name.startswith("resolver") for name, _ in held) == 3
+    assert alive_when_made == [[]] * 6
+
+
+def test_copies_made_in_turn_give_the_bytes_of_copies_made_first(
+    monkeypatch, tmp_path, toy_ladder
+):
+    """The national matrix, the local metrics and the receipt are the same
+    bytes whether each copy is made when the step reaches it or every copy is
+    made before the step starts."""
+
+    whole, registry, keeps_its_frame = _three_copies_fixture(monkeypatch, toy_ladder)
+
+    def resolved(scratch_name: str) -> dict[str, object]:
+        problem, _rows, metrics, receipt = (
+            full_measure.resolve_uk_full_national_problem(
+                whole,
+                registry,
+                period=2025,
+                scratch_dir=tmp_path / scratch_name,
+                resolver_factory=keeps_its_frame,
+                blocks=3,
+                clones=3,
+            )
+        )
+        arrays = {
+            "matrix data": problem.matrix.data,
+            "matrix columns": problem.matrix.indices,
+            "matrix rows": problem.matrix.indptr,
+            "target values": problem.target_vector,
+            "start weights": problem.initial_weights.values,
+        }
+        for area_type, table in metrics.items():
+            arrays[f"{area_type} households"] = table.index.to_numpy()
+            for column in table.columns:
+                arrays[f"{area_type} {column}"] = table[column].to_numpy()
+        return {
+            "receipt": json.dumps(receipt),
+            "names": problem.names,
+            "shape": problem.matrix.shape,
+            **{
+                name: (array.dtype.str, array.shape, array.tobytes())
+                for name, array in arrays.items()
+            },
+        }
+
+    in_turn = resolved("in-turn")
+    make_copies = full_measure._engine_block_frames
+    monkeypatch.setattr(
+        full_measure,
+        "_engine_block_frames",
+        lambda *args, **kwargs: list(make_copies(*args, **kwargs)),
+    )
+    made_first = resolved("made-first")
+    assert {"constituency constituency_wealth", "la la_wealth"} <= set(in_turn)
+    assert json.loads(in_turn["receipt"])["blocks"] == 3
+    assert in_turn == made_first
 
 
 def _clones_of(frame, wanted):

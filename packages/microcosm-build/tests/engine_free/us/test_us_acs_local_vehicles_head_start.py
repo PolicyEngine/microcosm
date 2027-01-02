@@ -32,7 +32,7 @@ from test_support.microcosm_build.us_local_gate_thresholds import (
 )
 
 #: The Head Start fill and grade at the share factors the take-up entry of
-#: us/gates.json declares, their only source.
+#: us/checks.json declares, their only source.
 head_start_fill = with_declared_thresholds(helpers.head_start_fill, "us_local_take_up")
 grade_head_start = with_declared_thresholds(
     helpers.grade_head_start, "us_local_take_up"

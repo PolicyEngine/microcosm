@@ -19,10 +19,12 @@ default: it is written to
 manifests name the release and the build, and the parent is named as a build
 in the national release's folder.
 
-It never calibrates, certifies, stages or publishes. The candidate's
-compatibility is ``pending``; certification and publication are the existing
-``python -m microcosm.data.source_enrichment --certify`` and
-``microcosm-publish-release-build`` steps. See
+It never calibrates. Without ``--compatibility-wheel`` it stops at the
+candidate, whose compatibility is ``pending``; certification and publication
+are then the existing ``python -m microcosm.data.source_enrichment --certify``
+and ``microcosm-publish-release-build`` steps. Given the wheels, it certifies
+the candidate, verifies, stages and uploads it, never making it current
+(:mod:`microcosm.build.us_runtime.source_enrichment_publication`). See
 ``docs/us-reported-receipt-source-enrichment.md``.
 """
 
@@ -359,6 +361,11 @@ def build_candidate(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from microcosm.build.us_runtime.source_enrichment_publication import (
+        add_finish_options,
+        tool_main,
+    )
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--parent-h5",
@@ -390,29 +397,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         required=True,
         help=f"The new build's ID (populace-us-2024-…), a build of {RECEIPT_RELEASE_ID}",
     )
+    add_finish_options(parser)
     args = parser.parse_args(argv)
-    try:
-        report = build_candidate(
+    return tool_main(
+        parser,
+        args,
+        release=RECEIPT_RELEASE_ID,
+        refusal="Reported-receipt enrichment candidate refused",
+        build=lambda: build_candidate(
             parent_h5=args.parent_h5,
             parent_release_dir=args.parent_release_dir,
             qualification_dir=args.qualification_dir,
             output_dir=args.output_dir,
             release_id=args.release_id,
-        )
-    except (ValueError, OSError) as exc:
-        parser.exit(2, f"Reported-receipt enrichment candidate refused: {exc}\n")
-    print(
-        json.dumps(
-            {
-                "release": RECEIPT_RELEASE_ID,
-                "build": args.release_id,
-                "dataset": report["dataset"],
-                "compatibility": report["compatibility"],
-            },
-            indent=2,
-        )
+        ),
     )
-    return 0
 
 
 if __name__ == "__main__":

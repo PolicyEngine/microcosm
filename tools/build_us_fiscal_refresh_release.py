@@ -75,14 +75,22 @@ import tomllib
 import traceback
 import uuid
 import weakref
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    MutableMapping,
+    Sequence,
+)
 from contextlib import ExitStack, nullcontext
 from datetime import UTC, datetime
 from functools import cache, partial
 from importlib.resources import files as package_files
 from pathlib import PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -94,11 +102,21 @@ from microcosm.build.calibration_epoch_telemetry import (
     calibration_epoch_stride,
     forwards_calibration_epoch,
 )
+from microcosm.build.check_registry import check_bindings
+from microcosm.build.check_run import (
+    CHECK_RESULTS_FILENAME,
+    SKIPPED_CHECK_LINE,
+    CheckRun,
+    StageBlockedError,
+    StageResult,
+    current_check_run,
+    open_check_run,
+    recorded_part_policy,
+    run_stage,
+)
 from microcosm.build.gate_battery import (
     EvidenceContext,
-    GateBatteryBlockedError,
-    GateOutcome,
-    GateStatus,
+    ReducedBuild,
 )
 from microcosm.build.gates import (
     GateResult,
@@ -139,10 +157,8 @@ from microcosm.build.stage_cost_model import (
 from microcosm.build.stage_resource_use import stage_resource_use_block
 from microcosm.build.staging_storage import confirm_and_report_final_commit
 from microcosm.build.staging_v2 import (
-    EMITTER_MAX_FILE_BYTES,
     MAX_MESSAGE_CHARACTERS,
     EventStatus,
-    StagingContentPolicy,
     StagingRunBundleWriterV2,
     disabled_staging_delivery,
 )
@@ -242,7 +258,6 @@ from microcosm.build.us_runtime import (
     us_farm_business_income_signal_gate,
     us_fiscal_target_exclusion_receipt,
     us_form_4952_election_signal_gate,
-    us_hours_worked_signal_gate,
     us_housing_inputs_signal_gate,
     us_immigration_composition_gate,
     us_infant_support_signal_gate,
@@ -336,9 +351,9 @@ from microcosm.build.us_runtime.acs_release_predictors import (
 )
 from microcosm.build.us_runtime.battery_bindings import (
     GATE_RETURN_VALUE,
+    US_CHECK_SPECS,
     GateReturnValue,
-    us_gate_registry,
-    us_gate_specs,
+    us_part_manifest,
 )
 from microcosm.build.us_runtime.block_location import (
     POPULACE_BLOCK_LADDER_SHA256_ATTR,
@@ -383,10 +398,7 @@ from microcosm.build.us_runtime.educational_attainment import (
     us_cps_educational_attainment_signal_gate,
     with_us_cps_educational_attainment,
 )
-from microcosm.build.us_runtime.engine_lifecycle import (
-    EngineVariableModuleScope,
-    release_engine_simulation,
-)
+from microcosm.build.us_runtime.engine_lifecycle import EngineVariableModuleScope
 from microcosm.build.us_runtime.exact_k_ladder import (
     ExactKLadderCalibration,
     assert_exact_k_realized_count,
@@ -412,15 +424,6 @@ from microcosm.build.us_runtime.fsa_student_loan_targets import (
     fsa_student_loan_target_receipt,
     plan_fsa_student_loan_targets,
 )
-from microcosm.build.us_runtime.gate_enforcement import (
-    GATE_BATTERY_DIRECTORY,
-    GATE_BATTERY_REPORT_SUFFIX,
-    USGateEnforcement,
-    active_gate_enforcement,
-    current_gate_enforcement,
-    gate_battery_report_path,
-)
-from microcosm.build.us_runtime.gate_scopes import us_scoped_gate_manifest
 from microcosm.build.us_runtime.h5_io import (
     AuthenticatedPoolH5,
     assert_h5_unchanged,
@@ -445,14 +448,10 @@ from microcosm.build.us_runtime.household_batches import (
     HouseholdBatchPlan,
     assert_group_entities_nest_in_households,
     assert_medicaid_claiming_tax_units_local,
-    automatic_gc_suspended,
     checked_batch_engine,
-    collect_batch_garbage,
-    collect_pass_garbage,
     group_to_household_positions,
     household_batch_plan,
     household_position_batches,
-    one_pass_garbage_collection,
     record_engine_branches,
     refuse_batch_population_aggregates,
     run_input_batches_here,
@@ -460,6 +459,10 @@ from microcosm.build.us_runtime.household_batches import (
 )
 from microcosm.build.us_runtime.household_pass_inputs import (
     us_household_pass_inputs,
+)
+from microcosm.build.us_runtime.immigration import (
+    us_immigration_controls,
+    us_immigration_humanitarian_draw_mask,
 )
 from microcosm.build.us_runtime.input_mass import (
     us_input_mass_totals,
@@ -562,6 +565,10 @@ from microcosm.build.us_runtime.post_export_requests import (
 from microcosm.build.us_runtime.puf_capital_gains_tail import (
     assert_puf_capital_gains_tail_survives_selection,
 )
+from microcosm.build.us_runtime.qrf_tail_exclusions import (
+    US_QRF_TAIL_EXCLUSION_REGISTER_PATH,
+    us_qrf_tail_reviewed_exclusions,
+)
 from microcosm.build.us_runtime.reform_validation import (
     US_RELEASE_SPM_SELECTION,
     default_baseline_level_specs,
@@ -634,8 +641,11 @@ from microcosm.build.us_runtime.ssi_take_up import (
     US_SSI_TAKE_UP_OUTPUT_COLUMNS,
     SSITakeUpPriorBasis,
 )
+from microcosm.build.us_runtime.staging_result_files import (
+    US_STAGING_CONTENT_POLICY,
+    US_STAGING_RESULT_FILES,
+)
 from microcosm.build.us_runtime.target_compilation_pool import (
-    REFORM_UNIT_BATCHES,
     TargetCompilationUnit,
     TargetCompilationUnitResult,
     WorkerFailure,
@@ -654,6 +664,7 @@ from microcosm.build.us_runtime.target_loss_weights import (  # noqa: F401
     US_FISCAL_TARGET_LOSS_WEIGHTING,
     US_FISCAL_TARGET_VALUE_WEIGHT_POWER,
     parse_target_family_loss_multipliers,
+    parse_target_loss_multipliers,
 )
 from microcosm.build.us_runtime.target_loss_weights import (
     fiscal_target_loss_weights as _fiscal_target_loss_weights,
@@ -690,7 +701,6 @@ from microcosm.calibrate import (
     TargetSpec,
     calibrate,
     calibrate_l0_refit,
-    relative_error_loss,
     without_constraint_matrix,
 )
 from microcosm.calibrate.diagnostics import (
@@ -740,7 +750,6 @@ from microcosm.data.stored_inputs import (
     undefined_stored_inputs,
 )
 from microcosm.data.us_critical_targets import (
-    US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR,
     US_EXACT_CRITICAL_TARGET_FIT_REQUIREMENTS,
     is_congressional_district_target,
 )
@@ -750,12 +759,20 @@ from microcosm.data.us_critical_targets import (
 from microcosm.data.us_critical_targets import (
     US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT as SHARED_US_SOI_TABLE_1_4_NATIONAL_DOLLAR_FIT_REQUIREMENT,
 )
+from microcosm.data.us_stored_names import (
+    REPORTED_SOCIAL_SECURITY_NAMES,
+    build_tables,
+    old_name_failures,
+    stored_columns,
+    stored_tables,
+)
 from microcosm.diagnostics import (
     CALIBRATION_DIAGNOSTICS_SCHEMA_VERSION,
     DiagnosticsWriteFailure,
     DiagnosticsWriteOutcome,
     DiagnosticsWriteSuccess,
 )
+from microcosm.diagnostics.check_constants import CHECK_GROUP_MODES, CheckGroupMode
 from microcosm.frame import (
     Frame,
     MassChange,
@@ -764,9 +781,17 @@ from microcosm.frame import (
     Weights,
     read_frame_table,
 )
+from microcosm.frame.adapters.engine_release import (
+    automatic_gc_suspended,
+    collect_batch_garbage,
+    collect_pass_garbage,
+    one_pass_garbage_collection,
+    release_engine_simulation,
+)
 from microcosm.frame.adapters.policyengine_us import (
     PolicyEngineUSEngine,
     PolicyEngineUSVariableMetadataIndex,
+    policyengine_us_current_law_system,
     us_dataset_through,
 )
 from microcosm.frame.units import US_SCHEMA
@@ -851,7 +876,10 @@ POST_EXPORT_RELATIVE_TOLERANCE = 5e-4
 # arm (--dense-default-dataset) therefore FENCES its adult bands — the
 # under-18 pattern extended: the miss ships in the scorecard as a known
 # boundary, never as an enforced contract and never as saturation-as-success.
-# The L0+refit and --exact-k arms pass no fences and keep hard enforcement.
+# The --exact-k arm and the L0+refit arm pass no fences and keep hard
+# enforcement. The adjudication text below is recorded in dense builds'
+# manifests, so it keeps its wording: the L0+refit arm's fence option it names
+# was removed in 2.1 · 4.
 # RE-ADJUDICATES when microcosm#566's damped fixed-point protocol lands.
 _US_DENSE_SSI_FENCE_ADJUDICATION = (
     "Fenced for the --dense-default-dataset arm (microcosm#566/#567): "
@@ -864,8 +892,8 @@ _US_DENSE_SSI_FENCE_ADJUDICATION = (
     "deleted microcosm#463-class loop. This band's miss ships in the "
     "scorecard as a known boundary — never as an enforced contract. "
     "Re-adjudicates when the microcosm#566 damped fixed-point protocol "
-    "lands. The L0+refit and --exact-k arms pass no fences and keep hard "
-    "enforcement."
+    "lands. The --exact-k arm passes no fences and keeps hard enforcement, "
+    "and so does the L0+refit arm unless --fence-ssi-adult-bands is set."
 )
 US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES: dict[str, str] = {
     "18_64": _US_DENSE_SSI_FENCE_ADJUDICATION,
@@ -885,10 +913,6 @@ US_FISCAL_TARGET_LOSS_CAP = 1.0
 RATIFIED_EXACT_K_COUNTS = frozenset({57_240, 20_000})
 
 
-class IncumbentLossBasisMismatchError(RuntimeError):
-    """The pinned incumbent was scored on a different fiscal-loss basis."""
-
-
 class PoolReleaseIdentityMismatchError(ValueError):
     """The configured pool identity differs from its authenticated manifest."""
 
@@ -900,7 +924,12 @@ class PoolReleaseIdentityMismatchError(ValueError):
 # Bumped 2 -> 3 for #557: absolute reform vectors now bind to the target-frame
 # materializer identity. Pre-#557 vectors can reflect release-refitted retirement
 # leaves and must not mix with a preserved-surface baseline.
-TARGET_MATERIALIZATION_CACHE_SCHEMA_VERSION = 3
+# Bumped 3 -> 4 for #2429: reform vectors now come from a branch of each batch's
+# current-law simulation with the reform's variable set to zero, not from a
+# simulation on a reform tax-benefit system. The key omits build_commit
+# (REFORM_VECTOR_CACHE_CONTEXT_KEYS), so the version keeps a v3 vector, written
+# by the replaced code, from being read as one of these.
+TARGET_MATERIALIZATION_CACHE_SCHEMA_VERSION = 4
 # The subset of the materialization cache context that determines per-household JCT
 # reform income-tax vectors (#217). The raw build commit and calibration settings
 # stay excluded. The materializer-identity digest transitively binds staged-frame
@@ -971,8 +1000,8 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # 11: target-frame checkpoint columns now preserve nullable booleans as
 # canonical bool values plus an explicit uint8 null mask. Older checkpoints
 # cannot attest this lossless physical representation.
-# 12: the identity now carries staged_frame_sha256, a digest of the staged
-# frame handed to the materializer (microcosm#1018), so a staging change that
+# 12: the identity carries staged_frame_sha256, a digest of the staged frame
+# handed to the materializer (microcosm#1018), so a staging change that
 # forgets this bump can no longer reuse stale target columns. Checkpoints
 # written without the digest cannot attest their staged frame.
 # 13: the base simulation runs over household batches and its compilation
@@ -984,9 +1013,16 @@ TARGET_FRAME_CHECKPOINT_SCHEMA_VERSION = 3
 # credits, floored at zero and rounded to whole dollars
 # (SOI_DIFFERENCE_CONCEPTS), in place of the positive part of income_tax
 # (microcosm#1539).
-TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 15
+# 16: source-aware humanitarian-stock targets materialize from the paired
+# immigration labels and native ASEC/ACS origin/arrival evidence
+# (microcosm#767); earlier checkpoints cannot attest those per-draw
+# calibration columns or mask semantics.
+TARGET_FRAME_CHECKPOINT_MATERIALIZER_VERSION = 16
 DEFAULT_MAXIMUM_MICROSIM_BATCH_SIZE = 5_000
 DEFAULT_L0_REFIT_LAMBDA_SHARE = 0.8
+# The most selection solves an --l0-target-records search may spend: the
+# solver's own default, passed explicitly so the build records it.
+L0_TARGET_RECORDS_BUDGET_ITERS = 10
 DEFAULT_US_FISCAL_CALIBRATION_EPOCHS = 1_500
 
 
@@ -1397,18 +1433,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--allow-gate-failed-base-pool",
-        action="store_true",
-        help=(
-            "Explicitly allow --base-h5 to consume an authenticated current "
-            "stacked pool with status=gate_failed and simulation_ready=false. "
-            "The red agreement-gate verdict is carried into the release "
-            "manifest for a separate human publication decision. Without "
-            "this flag an identified pool H5 remains fail-closed. The exact-k "
-            "--pool-manifest arm is always simulation-ready-only."
-        ),
-    )
-    parser.add_argument(
         "--pool-manifest-sha256",
         help=(
             "Expected SHA-256 of --pool-manifest. Required for an exact-k "
@@ -1486,20 +1510,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--qrf-tail-concentration-exclusions",
-        type=Path,
-        help=(
-            "Optional JSON object of export column -> reason for sparse "
-            "QRF-imputed columns allowed past the tail-concentration "
-            "top-share threshold (microcosm#464 gate), measured at base "
-            "(pre-calibration) weights. Stale entries fail the "
-            "gate; the file path, sha256, entries and any mismatch are "
-            "recorded in qrf_tail_concentration.json and bound into both "
-            "manifests as qrf_tail_register, with that file a release "
-            "artifact."
-        ),
-    )
-    parser.add_argument(
         "--selection-mass-protection",
         action="append",
         default=[],
@@ -1539,35 +1549,17 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--incumbent-diagnostics",
-        type=Path,
-        help=(
-            "Optional calibration_diagnostics.json for the current published "
-            "release. Critical targets outside their absolute tolerance can "
-            "still pass if they improve on this incumbent row by row."
-        ),
-    )
-    parser.add_argument(
-        "--incumbent-diagnostics-sha256",
-        help=(
-            "Expected SHA-256 of --incumbent-diagnostics. Required for an "
-            "exact-k ladder release."
-        ),
-    )
-    parser.add_argument(
         "--frozen-target-names-sha256",
         help=(
             "Expected target_surface.names_sha256 (the target names, in "
-            "order) of the pinned incumbent diagnostics and of this build. "
-            "Required for an exact-k ladder release."
+            "order) of this build. Required for an exact-k ladder release."
         ),
     )
     parser.add_argument(
         "--frozen-target-values-sha256",
         help=(
             "Expected target_surface.values_sha256 (each target name with its "
-            "value) of the pinned incumbent diagnostics and of this build. "
-            "Required for an exact-k ladder release."
+            "value) of this build. Required for an exact-k ladder release."
         ),
     )
     parser.add_argument(
@@ -1581,83 +1573,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "shared rule (microcosm#2088, the UK design of microcosm#1095): a "
             "band, a drop limit, a floor and the receipts of "
             "us/input_mass_reviewed_exclusions.json earned on that build, at "
-            "the values us/gates.json pins. A build needs it; a dry run, which "
+            "the values us/checks.json pins. A build needs it; a dry run, which "
             "stops before the export, does not."
-        ),
-    )
-    parser.add_argument(
-        "--allow-input-mass-drift",
-        action="store_true",
-        help=(
-            "Diagnostic escape hatch: record input-mass parity gate results "
-            "without failing the build."
-        ),
-    )
-    parser.add_argument(
-        "--allow-ecps-parity-gaps",
-        action="store_true",
-        help=(
-            "Diagnostic escape hatch: record the eCPS parity gate result "
-            "(incumbent-populated layers the candidate leaves empty and "
-            "unexempted) without failing the build."
-        ),
-    )
-    parser.add_argument(
-        "--allow-input-coverage-gaps",
-        action="store_true",
-        help=(
-            "Diagnostic escape hatch (microcosm#368): record the release "
-            "input-column coverage gate result — required eCPS input columns "
-            "the export drops or leaves degenerate — without failing the "
-            "build. Release builds must leave this unset; the gate is a hard "
-            "certification blocker."
-        ),
-    )
-    parser.add_argument(
-        "--allow-esi-premium-gaps",
-        action="store_true",
-        help=(
-            "Diagnostic escape hatch (microcosm#454): record the ESI premium "
-            "gates — employer_sponsored_insurance_premiums absent, zero-mass, "
-            "missing its raw ASEC coverage columns, or off the BEA NIPA 7.8 "
-            "line 17 (B4923C) anchor, or a feed whose B4923C facts differ "
-            "from that anchor — without failing the build (for example on a "
-            "base built before the meps_esi_premiums stage). The failures are "
-            "still written to esi_premiums.json. Release builds must leave "
-            "this unset."
-        ),
-    )
-    parser.add_argument(
-        "--allow-qrf-tail-concentration",
-        action="store_true",
-        help=(
-            "Diagnostic escape hatch (microcosm#462): record the QRF "
-            "tail-concentration gate result — sparse QRF-imputed dollar "
-            "columns whose top-k weighted records carry an implausible share "
-            "of the weighted mass (the non_sch_d_capital_gains donor-ceiling "
-            "point mass) — without failing the build. Release builds must "
-            "leave this unset."
-        ),
-    )
-    parser.add_argument(
-        "--skip-reform-coverage-smoke",
-        action="store_true",
-        help=(
-            "Do not run the reform-coverage smoke (microcosm#368): the pinned "
-            "bound-reform probes scored on the written release. The smoke is a "
-            "diagnostic (microcosm#2088): it records each probe's effect and "
-            "never stops a build. Release builds should leave it on. Both "
-            "manifests' gate_evidence block records the smoke as skipped."
-        ),
-    )
-    parser.add_argument(
-        "--allow-reform-coverage-smoke-failures",
-        action="store_true",
-        help=(
-            "No effect (microcosm#2088): the reform-coverage smoke is a "
-            "diagnostic, so a probe below its floor never fails a build or its "
-            "certification. Kept, with the build-record setting of the same "
-            "name, so the commands and build records that carry it still work."
         ),
     )
     parser.add_argument(
@@ -1718,6 +1635,24 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--target-loss-multiplier",
+        action="append",
+        default=[],
+        metavar="NAME@PERIOD=MULTIPLIER",
+        help=(
+            "Multiply the compiled loss weight of one target, named by its "
+            "diagnostic row name (e.g. irs_soi.ty2022.historic_table_2.us.all."
+            "income_tax_liability_amount@2024=4), by MULTIPLIER before "
+            "calibration (repeatable). Applied after the family multipliers, "
+            "after which the weight vector is renormalized to mean 1. Both "
+            "stages of the L0+refit arm, and the dense arm, use the weights. "
+            "The build fails if NAME@PERIOD matches no compiled target; "
+            "refused with --exact-k, whose loss basis records family "
+            "multipliers only. Multipliers are recorded in the calibration "
+            "diagnostics."
+        ),
+    )
+    parser.add_argument(
         "--l0-refit-lambda-share",
         type=float,
         default=DEFAULT_L0_REFIT_LAMBDA_SHARE,
@@ -1729,11 +1664,32 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "divides the share by the candidate household count and uses the "
             "result as a fixed L0 penalty; the L0+refit arm then refits "
             "ordinary calibration on the households its L0 gates keep. "
+            "With --l0-target-records, that penalty is only the first one the "
+            "household-count search tries. "
             "--dense-default-dataset ignores it. As of 2026-11-15, none of "
             "the US national calibrations that PolicyEngine had tagged in "
             "policyengine/populace-us since 2026-07-01 ran an L0 stage; "
             "docs/us-release-build-rule.md lists the households each one "
             "calibrated."
+        ),
+    )
+    parser.add_argument(
+        "--l0-target-records",
+        type=int,
+        default=None,
+        metavar="HOUSEHOLDS",
+        help=(
+            "L0+refit arm only: the number of households the L0 selection "
+            "should keep. The solver searches the L0 penalty, starting from "
+            "--l0-refit-lambda-share divided by the candidate household "
+            "count, and stops at the first penalty whose selection keeps "
+            "HOUSEHOLDS within 5%%, or at the closest one after at most "
+            f"{L0_TARGET_RECORDS_BUDGET_ITERS} selection solves; the refit "
+            "then calibrates the households it kept. Each try is a full "
+            "selection solve. The build record keeps every penalty tried "
+            "and the households it kept. Without it the fixed penalty sets "
+            "the count. The builder refuses it with --dense-default-dataset "
+            "and with --exact-k."
         ),
     )
     parser.add_argument(
@@ -2107,21 +2063,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--skip-reform-validation",
-        action="store_true",
-        help="Do not emit reform_validation.json for this release.",
-    )
-    parser.add_argument(
-        "--skip-out-of-sample-reforms",
-        action="store_true",
-        help=(
-            "Emit reform_validation.json with the in-sample JCT tax-expenditure "
-            "rows only (from the calibration fit), skipping the out-of-sample "
-            "OBBBA simulations. Faster; useful when policyengine-us microsim runs "
-            "are not wanted in the build."
-        ),
-    )
-    parser.add_argument(
         "--congressional-district-vintage-crosswalk",
         type=Path,
         help=(
@@ -2159,11 +2100,6 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "sparse CD support can make zero-support rows expected rather than "
             "release blockers."
         ),
-    )
-    parser.add_argument(
-        "--skip-demographics",
-        action="store_true",
-        help="Do not emit demographics.json (weighted population by age) for this release.",
     )
     parser.add_argument(
         "--staging-dir",
@@ -2216,6 +2152,25 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--staging-run-id",
         help="Override the staging run id. Defaults to the candidate release id.",
+    )
+    parser.add_argument(
+        "--checks",
+        choices=CHECK_GROUP_MODES,
+        default="enforce",
+        help=(
+            "How the build runs the national checks of us/checks.json. "
+            "enforce (the default) stops the build at the first check that "
+            "blocks, as a release build must. report runs every check, "
+            "records each failure in check_results.json, writes every file "
+            "and exits 3 when a check failed; only the evidence tier "
+            "certifies it. skip runs no check: it writes "
+            "every file, records the part with no stages and settings.checks: "
+            "skip in the build record, which certification refuses. A check "
+            "a build may relax for a reviewed diagnostic run is waived only by "
+            "--allow-unpinned-feed or --allow-unaged-dollar-targets, and a "
+            "column may stay concentrated only with a receipt in "
+            "us/qrf_tail_reviewed_exclusions.json."
+        ),
     )
     parser.add_argument(
         _DRY_RUN_REPORT_FLAG,
@@ -2290,6 +2245,15 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "--refit-l2-lambda sets the refit stage's penalty, but "
             "--dense-default-dataset has no refit stage (use --l2-lambda)."
         )
+    if args.l0_target_records is not None:
+        if args.dense_default_dataset or args.exact_k is not None:
+            parser.error(
+                "--l0-target-records sets the L0+refit arm's household count: "
+                "--dense-default-dataset keeps every household, and --exact-k "
+                "sets its own count."
+            )
+        if args.l0_target_records <= 0:
+            parser.error("--l0-target-records must be a positive household count.")
     if not args.no_staging and not args.staging_dir and not args.staging_repo_id:
         # Staging with nowhere to write is a configuration error, not a quiet
         # skip. Turning staging off is an explicit decision, never a side
@@ -2309,8 +2273,11 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             "at certification: tools/certify_build.py <out> "
             "--evidence-release [--evidence-failure-owners FILE]."
         )
-    if args.allow_gate_failed_base_pool and args.base_h5 is None:
-        parser.error("--allow-gate-failed-base-pool requires --base-h5.")
+    if args.dry_run_gates_report is not None and args.checks != "enforce":
+        parser.error(
+            f"{_DRY_RUN_REPORT_FLAG} records every check without stopping "
+            "already; it runs with --checks enforce only."
+        )
     acs_archive_options = (
         args.acs_person_zip,
         args.acs_person_sha256,
@@ -2375,17 +2342,7 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             )
         if not args.pool_release_id.strip():
             parser.error("--pool-release-id must be non-empty.")
-        if args.incumbent_diagnostics is None:
-            parser.error(
-                "--exact-k requires --incumbent-diagnostics so every ladder "
-                "point is judged against the incumbent on the frozen target "
-                "register."
-            )
         for flag, value in (
-            (
-                "--incumbent-diagnostics-sha256",
-                args.incumbent_diagnostics_sha256,
-            ),
             (
                 "--frozen-target-names-sha256",
                 args.frozen_target_names_sha256,
@@ -2424,23 +2381,16 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         args.target_family_loss_multipliers = parse_target_family_loss_multipliers(
             args.target_family_loss_multiplier
         )
+        args.target_loss_multipliers = parse_target_loss_multipliers(
+            args.target_loss_multiplier
+        )
     except ValueError as error:
         parser.error(str(error))
-    for attribute, flag in _REFERENCE_OPTIONS:
-        path = getattr(args, attribute)
-        sample_build = None if path is None else _sample_build_holding(path)
-        if sample_build is not None:
-            parser.error(
-                f"{flag} {path} belongs to {sample_build}. A sample build's "
-                "households are a sample of a base, never the reference a check "
-                "judges a build against."
-            )
-        failed = None if path is None else _failed_build_holding(path)
-        if failed is not None:
-            parser.error(
-                f"{flag} {path} belongs to {failed}. A failed build is never "
-                "the reference a gate judges this build against."
-            )
+    if args.target_loss_multipliers and args.exact_k is not None:
+        parser.error(
+            "--target-loss-multiplier cannot be combined with --exact-k: the "
+            "exact-k ladder's loss basis records family multipliers only."
+        )
     # A sample build's files hold a sample of its base's households, weighted
     # to its own sample's targets: they start no build, as its base, its
     # frozen support or its warm start, since the later build would calibrate
@@ -2570,23 +2520,23 @@ def _legacy_base_h5_sha256(path: Path) -> str:
 def _load_base_pool_if_identified(
     path: Path,
     *,
-    allow_gate_failed_base_pool: bool,
+    checks_mode: CheckGroupMode,
 ) -> tuple[Frame | None, dict[str, object] | None, AuthenticatedPoolH5 | None]:
-    """Authenticate a pool supplied through legacy ``--base-h5`` if present."""
+    """Authenticate a pool supplied through legacy ``--base-h5`` if present.
+
+    A pool whose own checks failed (``status: gate_failed``) is read only by
+    a run that doesn't enforce its checks (``--checks report`` or ``skip``);
+    its red verdict is carried into the release manifest.
+    """
 
     manifest_path = identify_us_multispine_pool_manifest(path)
     if manifest_path is None:
-        if allow_gate_failed_base_pool:
-            raise ValueError(
-                "--allow-gate-failed-base-pool was set, but --base-h5 does not "
-                "identify as a US multispine pool."
-            )
         return None, None, None
 
     frame, manifest, authenticated_pool_h5 = (
         load_authenticated_us_multispine_pool_for_release(
             manifest_path,
-            allow_terminal_gate_failure=allow_gate_failed_base_pool,
+            checks_mode=checks_mode,
         )
     )
     require_authenticated_us_multispine_pool_h5(
@@ -2597,7 +2547,7 @@ def _load_base_pool_if_identified(
     receipt = us_multispine_pool_release_receipt(
         manifest,
         authenticated_pool_h5,
-        allow_gate_failed_base_pool=allow_gate_failed_base_pool,
+        checks_mode=checks_mode,
     )
     return frame, receipt, authenticated_pool_h5
 
@@ -2983,20 +2933,13 @@ US_FAILED_BUILD_WEIGHT_EVIDENCE = (
     FINAL_HOUSEHOLD_WEIGHTS_METADATA_FILENAME,
 )
 
-#: The options whose file is a reference a gate judges this build against:
-#: the incumbent diagnostics a critical target may improve on. A failed
-#: build's files are refused there.
-#: As a starting point (--base-h5, --selection-source-h5,
-#: --warm-start-calibration-npz) they are allowed: they can cut a rerun's
-#: time while its data is fixed, and the build's own gates judge its result.
-#: The export input-mass check compares the export with the national line's
-#: current build, which releases.json names (microcosm#2088), so a failed
-#: build is never its reference.
-_REFERENCE_OPTIONS = (("incumbent_diagnostics", "--incumbent-diagnostics"),)
-
 #: The options whose file starts a build. A failed build's files are allowed
-#: there (:data:`_REFERENCE_OPTIONS`), and a sample build's never are
-#: (:func:`_sample_build_holding`).
+#: there: they can make a rerun faster while its data is fixed, and the
+#: build's own checks judge its result. No option names a file this build is
+#: compared with: the export input-mass check compares the export with the
+#: national release's current build, which releases.json names
+#: (microcosm#2088), so a failed build is never its reference. A sample
+#: build's files never start a build (:func:`_sample_build_holding`).
 _SAMPLE_BUILD_REFUSED_STARTING_OPTIONS = (
     ("base_h5", "--base-h5"),
     ("selection_source_h5", "--selection-source-h5"),
@@ -3153,8 +3096,7 @@ def _failed_build_holding(path: Path) -> str | None:
     A build whose release gates fail still writes its H5, its calibration
     weights and its record, so it can be evaluated (microcosm#1585 item 11,
     PR 4a), and its files may start a later build. No gate judges against
-    it: a later build refuses its files as the incumbent diagnostics
-    (:data:`_REFERENCE_OPTIONS`), and its H5 as its
+    it: a later build refuses its H5 as its
     --base-h5 without an export input-mass reference, the release-gate
     preflight refuses them as its export input-mass reference, and the
     post-export probe refuses its directories as the reference. A path
@@ -3250,242 +3192,6 @@ US_SAMPLE_STATE_TARGET_MIN_SOURCE_HOUSEHOLDS = 30
 #: sampled households, so every batched step runs in at least three batches,
 #: as a full build's does.
 US_SAMPLE_MINIMUM_BATCHES = 3
-
-
-class _SampleInformationalCheck:
-    """A check a sample build records as information instead of failing on.
-
-    ``entry`` is the check's ``us/gates.json`` entry in the ``us_national``
-    scope (the three target-fit parts of the release checks share theirs, and the
-    QRF register mismatch shares the tail-concentration entry), or None when
-    no entry declares it. ``classification`` is ``size_dependent`` when the
-    verdict can change with about twenty times fewer households, and
-    ``unclear`` when the code does not record the full-file value that
-    decides it.
-    """
-
-    def __init__(self, *, entry: str | None, classification: str, reason: str) -> None:
-        self.entry = entry
-        self.classification = classification
-        self.reason = reason
-
-
-def _size_dependent(entry: str | None, reason: str) -> _SampleInformationalCheck:
-    return _SampleInformationalCheck(
-        entry=entry, classification="size_dependent", reason=reason
-    )
-
-
-def _unclear(entry: str, reason: str) -> _SampleInformationalCheck:
-    return _SampleInformationalCheck(
-        entry=entry, classification="unclear", reason=reason
-    )
-
-
-#: The checks a sample build records as information (tracker task 1.9 · 2),
-#: each with the reason its verdict can change on a sample of about a
-#: twentieth of the households. Every other check fails a sample build as it
-#: fails a full one. The two exact-k checks are not here, since a sample
-#: build cannot run --exact-k, nor is certification's reform-coverage smoke,
-#: since certification refuses a sample build.
-US_SAMPLE_INFORMATIONAL_CHECKS: Mapping[str, _SampleInformationalCheck] = {
-    "us_national_qbi_inputs": _unclear(
-        "us_national_qbi_inputs",
-        "Decided by the full file's count of nonzero records in the five "
-        "columns with a 0.0001 floor and of False records in the five flags, "
-        "which no build records.",
-    ),
-    "us_national_farm_business_income": _size_dependent(
-        "us_national_farm_business_income",
-        "Five tests that at least one record holds a rare value; farm losses "
-        "on PUF-copy records, negative farm rent above all, can be absent "
-        "from a sample.",
-    ),
-    "us_national_domestic_production_ald": _size_dependent(
-        "us_national_domestic_production_ald",
-        "Needs at least one positive PUF-copy record of a value about 0.5% "
-        "of tax units hold.",
-    ),
-    "us_national_child_support": _size_dependent(
-        "us_national_child_support",
-        "PUF-copy expense payers are rare: with tens of them in a sample the "
-        "share's relative error is 15 to 25%, two to three standard errors "
-        "from the floor.",
-    ),
-    "us_national_disability_benefits": _unclear(
-        "us_national_disability_benefits",
-        "Decided by the full file's native and PUF-copy shares, which no "
-        "build records; under about 1%, the floors are within a factor of "
-        "two to three.",
-    ),
-    "us_national_workers_compensation": _unclear(
-        "us_national_workers_compensation",
-        "Decided by the full file's native share against 0.001 and 0.01 and "
-        "its PUF-copy share against 0.0002, which no build records.",
-    ),
-    "us_national_educator_expense": _unclear(
-        "us_national_educator_expense",
-        "Decided by the full file's PUF-copy share against 0.005, which no "
-        "build records.",
-    ),
-    "us_national_form_4952_election": _size_dependent(
-        "us_national_form_4952_election",
-        "The election is rare, so the floors require a handful of positive "
-        "PUF-copy records.",
-    ),
-    "us_national_capital_gain_details": _size_dependent(
-        "us_national_capital_gain_details",
-        "Collectibles gains are very rare, so the floors require a few "
-        "positive records.",
-    ),
-    "us_national_energy_subsidy": _unclear(
-        "us_national_energy_subsidy",
-        "Decided by the number of positive native SPM units in the sample "
-        "(about 300 keeps the floor beyond three standard errors, about 100 "
-        "brings it under two) and by whether the sample's groups include "
-        "state, since the subsidy is regionally concentrated.",
-    ),
-    "us_national_casualty_loss": _size_dependent(
-        "us_national_casualty_loss",
-        "The value is rare, so a floor of 0.01% of persons requires a few "
-        "positive records.",
-    ),
-    "us_national_misc_itemized": _unclear(
-        "us_national_misc_itemized",
-        "The value is only on PUF-copy records, so the pooled share is about "
-        "half the PUF-copy share and may be close to the 0.05 floor; decided "
-        "by the full file's share, which no build records.",
-    ),
-    "us_national_spm_independence_role": _unclear(
-        "us_national_spm_independence_role",
-        "Its stage runs again on a plain --base-h5 and records new "
-        "provenance, but an identified pool skips the stage, so provenance "
-        "recorded on the full file meets the sampled frame.",
-    ),
-    "us_national_prior_year_income": _unclear(
-        "us_national_prior_year_income",
-        "Decided by the full file's count of ASEC records with negative "
-        "prior-year self-employment income, which no build records.",
-    ),
-    "us_national_retirement_distributions": _size_dependent(
-        "us_national_retirement_distributions",
-        "Keogh distributions sit on a handful of records in the full file; "
-        "a sample can hold none, which fails both the floor and the test for "
-        "two distinct values. 403(b), SEP and tax-exempt IRA can do the same.",
-    ),
-    "us_national_reported_coverage_vintage": _size_dependent(
-        "us_national_reported_coverage_vintage",
-        "The 5,000-record minimum counts records, so groups fall below it "
-        "and go unchecked; in groups still checked, CHAMPVA (about 0.3% of "
-        "persons) can have no flagged person.",
-    ),
-    "us_national_scf_wealth": _unclear(
-        "us_national_scf_wealth",
-        "Its bands are wide, but its two strict comparisons have no "
-        "tolerance and are decided by the full build's recorded gaps.",
-    ),
-    "us_national_ssi_take_up": _size_dependent(
-        "us_national_ssi_take_up",
-        "Each age band needs at least one sampled candidate, and the under-18 "
-        "band has the fewest.",
-    ),
-    "us_national_medicaid_take_up": _size_dependent(
-        "us_national_medicaid_take_up",
-        "A small state can have sampled households but no Medicaid-eligible "
-        "person, which the per-state test of a positive CMS count with zero "
-        "eligible weight fails.",
-    ),
-    "us_national_snap_state_take_up": _size_dependent(
-        "us_national_snap_state_take_up",
-        "A small state can have sampled households but no SNAP-eligible SPM "
-        "unit, which the per-state test of a positive count with zero "
-        "eligible weight fails.",
-    ),
-    "us_national_degenerate_input": _size_dependent(
-        "us_national_degenerate_input",
-        "A column with few non-default records can hold only defaults in a "
-        "sample, and an excluded column can too, which removes its "
-        "stale-exclusion failure.",
-    ),
-    "us_national_ecps_parity": _size_dependent(
-        "us_national_ecps_parity",
-        "A layer populated on few records (Keogh distributions, for example) "
-        "can be empty in a sample, and an exempted layer can too, which "
-        "removes its stale-exemption failure.",
-    ),
-    "us_national_ssi_take_up_final": _size_dependent(
-        "us_national_ssi_take_up_final",
-        "As the SSI take-up check before the solve: each age band needs a "
-        "candidate, more so on an L0-selected export.",
-    ),
-    "us_national_ssi_take_up_delivery": _size_dependent(
-        "us_national_ssi_take_up_delivery",
-        "A weighted subgroup total with a 5% tolerance: the error of the "
-        "randomly assigned take-up grows about 4.5 times on a 5% sample.",
-    ),
-    "medicaid_final_diagnostics_not_evaluated": _size_dependent(
-        None,
-        "Follows the final SSI take-up check, whose failure leaves the "
-        "Medicaid measurement unevaluated.",
-    ),
-    "us_national_reported_coverage_vintage_export": _size_dependent(
-        "us_national_reported_coverage_vintage_export",
-        "As the base frame's reported-coverage vintage check, more so on an "
-        "L0-selected export.",
-    ),
-    "us_national_release_gates.zero_support_targets": _size_dependent(
-        "us_national_release_gates",
-        "A target for a small subgroup (a state, an income band, a rare "
-        "program) can have no sampled household.",
-    ),
-    "us_national_release_gates.critical_target_fit": _size_dependent(
-        "us_national_release_gates",
-        "Fit tolerances on targets whose sample estimates carry sampling "
-        "error, fitted with about twenty times fewer households.",
-    ),
-    "us_national_release_gates.soi_table_1_4_national_dollar_fit": _size_dependent(
-        "us_national_release_gates",
-        "National dollar rows such as capital gain distributions rest on few "
-        "high-income records.",
-    ),
-    "us_national_release_input_coverage": _size_dependent(
-        "us_national_release_input_coverage",
-        "A required column with few non-default records can hold only "
-        "defaults on a sampled export, and an excluded column can too, which "
-        "removes its stale-exclusion failure.",
-    ),
-    "us_national_esi_premiums_anchor": _unclear(
-        "us_national_esi_premiums_anchor",
-        "The base stage scales the column to the BEA total at the full "
-        "file's weights; on a sample the total is off by the sample's error "
-        "in it, and calibration moves the column.",
-    ),
-    "us_national_export_input_mass": _size_dependent(
-        "us_national_export_input_mass",
-        "Against a full-size reference a concentrated column's sample total "
-        "can move beyond 50% or fall to zero; against the sample's own base, "
-        "L0 selection among fewer carriers can leave a rare column empty.",
-    ),
-    "us_national_qrf_tail_concentration": _size_dependent(
-        "us_national_qrf_tail_concentration",
-        "A minimum record count and a top-100 share among records: columns "
-        "with 500 to 10,000 carriers in the full file fall below 500 and go "
-        "unchecked, and in columns still checked 100 records are a much "
-        "larger fraction of the carriers.",
-    ),
-    "us_national_qrf_tail_concentration.register_mismatch": _size_dependent(
-        "us_national_qrf_tail_concentration",
-        "The reviewed register is written for full builds and names columns "
-        "a sample leaves unchecked.",
-    ),
-    "us_national_infant_support": _size_dependent(
-        "us_national_infant_support",
-        "Graded only when the surface carries the PEP age-0 target: a 2% "
-        "tolerance on the weighted age-0 count, which a sample fits with "
-        "about a twentieth of the full file's age-0 records, as with the "
-        "release gates' target-fit checks.",
-    ),
-}
 
 
 def _read_sample_receipt(path: Path, *, base_h5: Path) -> dict[str, object]:
@@ -3694,80 +3400,6 @@ def _sample_supported_targets(
     }
 
 
-class _SampleInformationalChecks:
-    """The record of the checks a sample build reports as information.
-
-    On a sample build (``enabled``) each check in
-    :data:`US_SAMPLE_INFORMATIONAL_CHECKS` is recorded, with its verdict, its
-    failure lines and its reason, and never fails the build: the run's
-    ``--sample-receipt`` waivers (:data:`_NATIONAL_GATE_WAIVERS`) excuse its
-    entry's measured failure in the gate battery, and :meth:`enforced` drops
-    the lines of a check that is part of an entry or has none. Every other
-    check fails it as it fails a full build. Without the flag nothing is
-    recorded.
-    """
-
-    def __init__(self, *, enabled: bool) -> None:
-        self.enabled = bool(enabled)
-        self._results: dict[str, dict[str, object]] = {}
-
-    def is_informational(self, check: str) -> bool:
-        return self.enabled and check in US_SAMPLE_INFORMATIONAL_CHECKS
-
-    def _record(self, check: str, *, passed: bool, failures: Sequence[str]) -> None:
-        if check in self._results:
-            raise RuntimeError(
-                f"The sample build's check {check!r} was recorded twice."
-            )
-        self._results[check] = {
-            "passed": bool(passed),
-            "failures": [str(failure) for failure in failures],
-            "reason": US_SAMPLE_INFORMATIONAL_CHECKS[check].reason,
-        }
-
-    def note(self, check: str, gate: GateResult) -> None:
-        """Record ``gate``'s verdict when this build reports the check as
-        information; the gate battery decides whether it fails the build."""
-
-        if self.is_informational(check):
-            self._record(check, passed=gate.passed, failures=gate.failures)
-
-    def note_failures(self, check: str, failures: Sequence[str]) -> None:
-        """:meth:`note` for a check whose verdict is its failure lines."""
-
-        if self.is_informational(check):
-            self._record(check, passed=not failures, failures=failures)
-
-    def enforced(self, check: str, failures: Sequence[str]) -> list[str]:
-        """The failure lines that fail this build (none when recorded): a
-        part of an entry's check, which the entry's evaluation leaves out on
-        a sample build, or lines no entry carries."""
-
-        if not self.is_informational(check):
-            return list(failures)
-        self._record(check, passed=not failures, failures=failures)
-        return []
-
-    def record(self) -> dict[str, object] | None:
-        """The build record's account of these checks; None without the flag."""
-
-        if not self.enabled:
-            return None
-        return {
-            "rule": (
-                "Each check here depends on the number of households, or the "
-                "code does not record the full-file value that decides it, so "
-                "a sample build records its verdict instead of failing on it. "
-                "not_run lists the ones this build did not reach."
-            ),
-            "checks": {check: self._results[check] for check in sorted(self._results)},
-            "failed": sorted(
-                check for check, result in self._results.items() if not result["passed"]
-            ),
-            "not_run": sorted(set(US_SAMPLE_INFORMATIONAL_CHECKS) - set(self._results)),
-        }
-
-
 def _sample_audited_target_specs(
     target_specs: Sequence[TargetSpec], state_targets: Mapping[str, object] | None
 ) -> tuple[TargetSpec, ...]:
@@ -3841,8 +3473,8 @@ def _configure_sample_build(
     sample. With it, the receipt is read for --base-h5, the target surface is
     national and state, and the batch size is at most a third of the sampled
     households. A sample build stages nothing (the staging contract records
-    full runs only), compares with no incumbent, previews no evidence
-    certification, and runs on a base H5, never a pool manifest or exact-k.
+    full runs only), previews no evidence certification, and runs on a base
+    H5, never a pool manifest or exact-k.
     Its dry run (--dry-run-gates-report) sets aside the checks it records
     (:func:`_release_dry_run_checks`).
     """
@@ -3891,12 +3523,6 @@ def _configure_sample_build(
         parser.error(
             "--sample-receipt calibrates to national and state targets only "
             f"(--target-surface {TARGET_SURFACE_NATIONAL_STATE})."
-        )
-    if args.incumbent_diagnostics is not None:
-        parser.error(
-            "--sample-receipt takes no --incumbent-diagnostics: after the "
-            "solve the incumbent's calibrated targets must equal the build's, "
-            "and a sample build keeps only the state targets its sample holds."
         )
     try:
         args.sample = _read_sample_receipt(args.sample_receipt, base_h5=args.base_h5)
@@ -4078,6 +3704,96 @@ def _selection_mass_protection_specs(
             )
         )
     return tuple(specs)
+
+
+def _humanitarian_immigration_stock_specs(
+    *,
+    time_period: int = PERIOD,
+) -> tuple[TargetSpec, ...]:
+    """Return one positive calibration target per manifest humanitarian draw.
+
+    These are builder-owned preservation targets, not Ledger fiscal facts, so
+    the caller adds them only after the fiscal target-parity gate has checked
+    the feed registry. Values and citations come directly from the same
+    immigration source-stage manifest that assigns the person labels.
+    """
+
+    specs: list[TargetSpec] = []
+    for draw in us_immigration_controls().humanitarian:
+        if draw.target <= 0:
+            continue
+        measure = f"humanitarian_immigration_stock.{draw.label.replace(':', '.')}"
+        metadata = {
+            "materializer": "humanitarian_immigration_stock",
+            "measure_mode": "indicator_sum",
+            "target_role": "humanitarian_immigration_stock",
+            "humanitarian_draw": draw.label,
+            "humanitarian_category": draw.category,
+            "humanitarian_status": draw.status,
+            "issue": "PolicyEngine/microcosm#767",
+        }
+        if draw.origin is not None:
+            metadata["humanitarian_origin"] = draw.origin
+        specs.append(
+            TargetSpec(
+                name=measure,
+                entity="household",
+                value=draw.target,
+                measure=measure,
+                period=time_period,
+                source=draw.source,
+                family="humanitarian_immigration_stock",
+                metadata=metadata,
+            )
+        )
+    return tuple(specs)
+
+
+def _materialize_humanitarian_immigration_stock_targets(
+    *,
+    frame: Frame,
+    household: MutableMapping[str, np.ndarray],
+    target_specs: Sequence[TargetSpec],
+    time_period: int = PERIOD,
+) -> None:
+    """Collapse source-aware humanitarian person indicators to households.
+
+    Every mask is person-local (emitted status plus that person's own source
+    evidence), so the base pass may run this per household batch.
+    """
+
+    humanitarian_specs = [
+        spec
+        for spec in target_specs
+        if spec.metadata.get("materializer") == "humanitarian_immigration_stock"
+    ]
+    if not humanitarian_specs:
+        return
+    controls = us_immigration_controls()
+    draws = {draw.label: draw for draw in controls.humanitarian}
+    if len(draws) != len(controls.humanitarian):
+        raise RuntimeError("Humanitarian immigration controls have duplicate draws.")
+    for spec in humanitarian_specs:
+        draw_label = spec.metadata.get("humanitarian_draw")
+        if draw_label not in draws:
+            raise RuntimeError(
+                f"Humanitarian target {spec.name!r} refers to unknown manifest "
+                f"draw {draw_label!r}."
+            )
+        mask = np.asarray(
+            us_immigration_humanitarian_draw_mask(
+                frame,
+                draws[draw_label],
+                time_period=time_period,
+            ),
+            dtype=bool,
+        )
+        if mask.shape != (frame.n("person"),):
+            raise RuntimeError(
+                f"Humanitarian draw {draw_label!r} returned mask shape "
+                f"{mask.shape}; expected {(frame.n('person'),)}."
+            )
+        household[spec.measure] = _collapse_person(frame, mask.astype(np.float64))
 
 
 # The byte framing of _staged_frame_sha256. It is the first field hashed, so a
@@ -4683,15 +4399,18 @@ def _load_frame(path: Path, *, expected_sha256: str | None = None) -> Frame:
     dataset = USSingleYearDataset(file_path=str(path))
     # Each table is a new DataFrame read from the H5 that only this local
     # dataset object holds, so the frame takes the tables over instead of
-    # copying them.
-    tables = {
-        "person": dataset.person,
-        "household": dataset.household,
-        "tax_unit": dataset.tax_unit,
-        "spm_unit": dataset.spm_unit,
-        "family": dataset.family,
-        "marital_unit": dataset.marital_unit,
-    }
+    # copying them. A release file stores the four Social Security amounts
+    # under their ``_reported`` names; the build code uses the build names.
+    tables = build_tables(
+        {
+            "person": dataset.person,
+            "household": dataset.household,
+            "tax_unit": dataset.tax_unit,
+            "spm_unit": dataset.spm_unit,
+            "family": dataset.family,
+            "marital_unit": dataset.marital_unit,
+        }
+    )
     weights = tables["household"].pop("household_weight").to_numpy(dtype=np.float64)
     assert_h5_unchanged(path, sha256, consumer=consumer)
     frame = Frame.adopt(
@@ -4959,79 +4678,12 @@ def _write_release_location_attributes(
         )
 
 
-def _load_incumbent_diagnostics_payload(path: Path | None) -> dict[str, object]:
-    if path is None:
-        return {}
-    payload = json.loads(path.read_text())
-    if not isinstance(payload, dict):
-        raise ValueError(
-            f"{path} is not a Microcosm calibration_diagnostics.json file: "
-            "expected a JSON object."
-        )
-    return payload
-
-
-def _load_verified_incumbent_diagnostics_payload(
-    path: Path,
-    *,
-    expected_sha256: str,
-) -> tuple[dict[str, object], str]:
-    """Load one incumbent from the exact bytes authenticated for scoring."""
-
-    raw = path.read_bytes()
-    observed_sha256 = hashlib.sha256(raw).hexdigest()
-    if observed_sha256 != expected_sha256:
-        raise ValueError(
-            "Incumbent diagnostics SHA-256 mismatch for "
-            f"{path}: got {observed_sha256}, expected {expected_sha256}."
-        )
-    payload = json.loads(raw)
-    if not isinstance(payload, dict):
-        raise ValueError(
-            f"{path} is not a Microcosm calibration_diagnostics.json file: "
-            "expected a JSON object."
-        )
-    return payload, observed_sha256
-
-
-def _diagnostics_by_target_name(
-    payload: Mapping[str, object],
-    *,
-    path: Path | None = None,
-) -> dict[str, Mapping[str, object]]:
-    targets = payload.get("targets")
-    if not isinstance(targets, list):
-        label = str(path) if path is not None else "diagnostics payload"
-        raise ValueError(
-            f"{label} is not a Microcosm calibration_diagnostics.json file: "
-            "missing targets list."
-        )
-    diagnostics: dict[str, Mapping[str, object]] = {}
-    for target in targets:
-        if not isinstance(target, Mapping):
-            continue
-        name = target.get("name")
-        if isinstance(name, str) and name:
-            diagnostics[name] = target
-    return diagnostics
-
-
-def _load_incumbent_diagnostics(
-    path: Path | None,
-) -> dict[str, Mapping[str, object]]:
-    if path is None:
-        return {}
-    return _diagnostics_by_target_name(
-        _load_incumbent_diagnostics_payload(path),
-        path=path,
-    )
-
-
-#: The ``target_surface`` hashes that checks comparing two builds compare: the
-#: target names in order, and each name with its target value. The full
-#: ``sha256`` also covers each target's period, entity, selectors, source,
-#: metadata and compiled value, which may change while names and values stay
-#: equal (decision 1.1 · 1, as amended on 2026-11-17), so no check compares it.
+#: The ``target_surface`` hashes the exact-k check compares with the hashes
+#: its run recorded: the target names in order, and each name with its target
+#: value. The full ``sha256`` also covers each target's period, entity,
+#: selectors, source, metadata and compiled value, which may change while names
+#: and values stay equal (decision 1.1 · 1, as amended on 2026-11-17), so the
+#: check does not compare it.
 _COMPARED_TARGET_SET_HASHES = ("names_sha256", "values_sha256")
 _LOWERCASE_SHA256 = re.compile(r"[0-9a-f]{64}")
 
@@ -5068,43 +4720,6 @@ def _target_set_hash_differences(
     ]
 
 
-def _assert_incumbent_target_surface_matches(
-    current_target_surface: Mapping[str, object],
-    incumbent_payload: Mapping[str, object],
-    *,
-    path: Path,
-) -> None:
-    """Refuse incumbent diagnostics whose target names or values differ."""
-    incumbent_surface = incumbent_payload.get("target_surface")
-    if not isinstance(incumbent_surface, Mapping):
-        raise ValueError(
-            f"{path} cannot be used as incumbent diagnostics because it has no "
-            "target_surface block."
-        )
-    incumbent_hashes = _compared_target_set_hashes(
-        incumbent_surface,
-        owner=f"{path} cannot be used as incumbent diagnostics",
-    )
-    current_hashes = _compared_target_set_hashes(
-        current_target_surface, owner="The current build's target set"
-    )
-    differences = _target_set_hash_differences(
-        current_hashes,
-        incumbent_hashes,
-        first_label="current",
-        second_label="incumbent",
-    )
-    if differences:
-        raise RuntimeError(
-            "Incumbent diagnostics target names or values differ from the "
-            f"current build's: {'; '.join(differences)}; "
-            f"n_targets current {current_target_surface.get('n_targets')}, "
-            f"incumbent {incumbent_surface.get('n_targets')}; path={path}. "
-            "Score the incumbent on the current targets before using it for "
-            "release gates."
-        )
-
-
 def _assert_exact_k_target_names_and_values_match(
     current_target_surface: Mapping[str, object],
     *,
@@ -5132,7 +4747,8 @@ def _assert_exact_k_target_names_and_values_match(
             "fingerprint (--frozen-target-names-sha256, "
             f"--frozen-target-values-sha256): {'; '.join(differences)}. Build "
             "from the target ledger the fingerprint was recorded from, or record "
-            "it again from incumbent diagnostics scored on the current targets."
+            "it again from target_surface in the current build's "
+            "calibration_diagnostics.json."
         )
 
 
@@ -5699,9 +5315,19 @@ class _InputRunWorker:
     the keyword arguments the run hands its per-batch function. Each unit is
     then one :meth:`run`: the run's per-batch function
     (:func:`_input_run_batch_function`) on one batch, as the build process
-    runs it. Arguments are unpickled once per worker, so an adapter among
-    them (the other-health-insurance premiums') is this worker's own and
-    serves every batch it runs. (A plain class, for the reason
+    runs it, after the unit's cells (``InputRunUnit.columns``) are set on the
+    batch. Arguments are unpickled once per worker, so an adapter among them
+    (the other-health-insurance premiums') is this worker's own and serves
+    every batch it runs. The local-area release's take-up runs
+    (``tools/build_us_acs_local_release.py``) run their batches in these
+    workers too (tracker tasks 3.1 · 4a and 3.1 · 5), through a worker of
+    their own that holds one of these and hands it ``prepare_batch``
+    (tracker task 3.1 · 7). ``prepare_batch(batch_frame, unit)``, if given,
+    is called on each batch after the unit's cells are set and before the
+    per-batch function, and returns the frame the function gets (a batch
+    frame's tables are read-only, so it builds a new frame rather than
+    writing into them); what it raises is the unit's failure, as the
+    function's is. (A plain class, for the reason
     :class:`_ReleaseDryRun` gives.)
     """
 
@@ -5710,6 +5336,7 @@ class _InputRunWorker:
         batch_files: Sequence[tuple[str, str]],
         run: str,
         arguments: Mapping[str, Any],
+        prepare_batch: Callable[[Frame, InputRunUnit], Frame] | None = None,
     ) -> None:
         self._batches = HouseholdBatchFiles.written(
             batch_files,
@@ -5718,6 +5345,7 @@ class _InputRunWorker:
         )
         self._run = run
         self._arguments = dict(arguments)
+        self._prepare_batch = prepare_batch
 
     def run(self, unit: InputRunUnit) -> InputRunUnitResult:
         """The batch's values, or the failure that stopped it.
@@ -5726,24 +5354,8 @@ class _InputRunWorker:
         new worker; any other exception is returned as data, which the build
         process raises when it reaches the unit, in batch order.
         """
-        if unit.run != self._run or unit.n_batches != len(self._batches):
-            raise ValueError(
-                f"{unit.describe()} is not a unit of this worker's run: "
-                f"{_input_run_batch_file_label(self._run)} over "
-                f"{len(self._batches)} batches."
-            )
         try:
-            with automatic_gc_suspended():
-                batch_frame = self._batches[unit.batch]
-                values = _input_run_batch_function(unit.run)(
-                    batch_frame,
-                    batch=unit.batch + 1,
-                    batches=unit.n_batches,
-                    refuse_population_aggregates=unit.refuse_population_aggregates,
-                    **self._arguments,
-                )
-                del batch_frame
-            collect_batch_garbage()
+            values = self.compute(unit)
         except MemoryError:
             raise
         except Exception as error:
@@ -5755,6 +5367,55 @@ class _InputRunWorker:
                 worker_pid=os.getpid(),
             )
         return InputRunUnitResult(values=values, failure=None, worker_pid=os.getpid())
+
+    def compute(self, unit: InputRunUnit) -> Any:
+        """The batch's values; what the batch raises is raised as it is.
+
+        :meth:`run` returns it as the unit's failure instead. A run that
+        computes its units in the build process, one after another, calls
+        this, so a batch's exception reaches its caller unchanged (tracker
+        task 3.1 · 7, the local-area take-up runs without pool workers).
+        """
+        if unit.run != self._run or unit.n_batches != len(self._batches):
+            raise ValueError(
+                f"{unit.describe()} is not a unit of this worker's run: "
+                f"{_input_run_batch_file_label(self._run)} over "
+                f"{len(self._batches)} batches."
+            )
+        with automatic_gc_suspended():
+            batch_frame = self._batches[unit.batch]
+            if unit.columns is not None:
+                batch_frame = _with_input_run_unit_columns(batch_frame, unit)
+            if self._prepare_batch is not None:
+                batch_frame = self._prepare_batch(batch_frame, unit)
+            values = _input_run_batch_function(unit.run)(
+                batch_frame,
+                batch=unit.batch + 1,
+                batches=unit.n_batches,
+                refuse_population_aggregates=unit.refuse_population_aggregates,
+                **self._arguments,
+            )
+            del batch_frame
+        collect_batch_garbage()
+        return values
+
+
+def _with_input_run_unit_columns(batch_frame: Frame, unit: InputRunUnit) -> Frame:
+    """``batch_frame`` with each of ``unit``'s cells set on its table, in the
+    batch's row order (:meth:`Frame.with_columns`, so the batch frame's
+    tables, which are read-only, are not written into); cells whose length
+    is not the table's are refused (:exc:`RuntimeError`, which the worker
+    returns as the unit's failure)."""
+    for table_name, cells_by_column in unit.columns.items():
+        rows = len(batch_frame.table(table_name))
+        for column, cells in cells_by_column.items():
+            if len(cells) != rows:
+                raise RuntimeError(
+                    f"{unit.describe()} carries {len(cells)} {column} cell(s) "
+                    f"for the {rows} row(s) of its {table_name} table."
+                )
+        batch_frame = batch_frame.with_columns(table_name, **cells_by_column)
+    return batch_frame
 
 
 def _describe_input_run_unit(index: int, unit: InputRunUnit) -> str:
@@ -5777,89 +5438,98 @@ def _input_run_batch_frames(frame: Frame, plan: HouseholdBatchPlan) -> Iterator[
 
 
 def _run_input_batches_in_pool(
-    frame: Frame,
-    plan: HouseholdBatchPlan,
+    files: HouseholdBatchFiles,
+    units: Sequence[InputRunUnit],
     place: Callable[[Any], None],
     *,
     run: str,
-    input_run_workers: _InputRunPooling,
-    worker_plan: PooledStagePlan,
+    settings: WorkerPoolSettings,
+    worker_setup: Callable[[Any], None] | None,
     arguments: Mapping[str, Any],
+    worker: tuple[str, str, str | None, str, tuple[Any, ...]] | None = None,
 ) -> WorkerPoolReport:
-    """Run the run's batches in one pool of its own and place their results.
+    """Run one input run's units, one per batch file, in one pool of its own
+    and place their results.
 
-    Each household batch is written once to its own file; each unit is one
-    batch. Results are handed to ``place`` in batch order, with automatic
-    garbage collection suspended, as the run in this process places them;
-    the first failure in batch order is raised as that run would raise it
-    (:func:`_raise_pool_unit_failure`). The batch files are removed when this
-    returns or raises. Returns the pool's report.
+    ``files`` are the run's household batches, written by the caller, who
+    removes them; ``units`` are one per batch, in batch order. The pool runs
+    with ``settings`` (a worker plan's pool settings), with no more workers
+    than units and this process's policyengine-us lock-check record added
+    (:func:`_release_pool_settings`); each worker is this tool's
+    :class:`_InputRunWorker`, built by the shared worker loader
+    (``start_release_tool_worker``) after ``worker_setup``, an importable
+    function or ``None``, is called with the tool the worker loaded.
+    Results are handed to ``place`` in batch order, with automatic garbage
+    collection suspended, as the run in this process places them; the first
+    failure in batch order is raised as that run would raise it
+    (:func:`_raise_pool_unit_failure`). Returns the pool's report.
+
+    ``worker`` names another tool's worker class instead: its module name,
+    path, recorded SHA-256 and class name, and the arguments its constructor
+    takes after the batch files, the run and the run's arguments. The shared
+    loader loads that tool, calls ``worker_setup`` with it and builds the
+    class; its ``run(unit)`` must give what :meth:`_InputRunWorker.run`
+    gives (tracker task 3.1 · 7, the local-area take-up runs).
+
+    The national input runs call this from :func:`_run_input_batches`; the
+    local-area release's take-up runs
+    (``tools/build_us_acs_local_release.py``) call it with their own batch
+    files and units (tracker tasks 3.1 · 4a and 3.1 · 5).
     """
-    n_batches = len(plan.batches)
-    units = tuple(
-        InputRunUnit(
-            run=run,
-            batch=batch,
-            n_batches=n_batches,
-            refuse_population_aggregates=plan.refuse_population_aggregates,
+    n_batches = len(files)
+    if [(unit.run, unit.batch, unit.n_batches) for unit in units] != [
+        (run, batch, n_batches) for batch in range(n_batches)
+    ]:
+        raise ValueError(
+            f"The {INPUT_RUN_LABELS[run]} run's units are not one per batch "
+            f"file, in batch order, of its {n_batches} batch files."
         )
-        for batch in range(n_batches)
+    settings = _release_pool_settings(settings, units=n_batches)
+    print(
+        f"Running the {INPUT_RUN_LABELS[run]} run's {n_batches} household "
+        f"batches on up to {settings.workers} pool worker(s).",
+        flush=True,
     )
-    directory, made_parent = new_household_batch_directory(
-        input_run_workers.batch_parent,
-        prefix=f"{_INPUT_RUN_BATCH_DIRECTORY_PREFIX}{run}-",
+    module_name, tool_path, sha256, worker_class, worker_arguments = (
+        (__name__, str(Path(__file__).resolve()), _RELEASE_TOOL_SHA256)
+        + ("_InputRunWorker", ())
+        if worker is None
+        else worker
     )
-    remove_batch_files = weakref.finalize(
-        input_run_workers, remove_household_batch_directory, directory, made_parent
-    )
-    try:
-        files = HouseholdBatchFiles(
-            directory,
-            _input_run_batch_frames(frame, plan),
-            label=_input_run_batch_file_label(run),
-            writer=_INPUT_RUN_BATCH_FILE_WRITER,
-        )
-        settings = _release_pool_settings(worker_plan.pool_settings(), units=n_batches)
-        print(
-            f"Running the {INPUT_RUN_LABELS[run]} run's {n_batches} household "
-            f"batches on up to {settings.workers} pool worker(s).",
-            flush=True,
-        )
-        with WorkerPool(
-            settings,
-            unit_function=run_release_tool_unit,
-            initializer=start_release_tool_worker,
-            initargs=(
-                __name__,
-                str(Path(__file__).resolve()),
-                _RELEASE_TOOL_SHA256,
-                input_run_workers.worker_setup,
-                "_InputRunWorker",
-                files.files,
-                run,
-                dict(arguments),
-            ),
-            describe_unit=_describe_input_run_unit,
-            report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),
-        ) as pool:
-            # Each result is taken with next() and every reference to it is
-            # dropped before the pool is asked again, as target compilation
-            # does (_compile_targets_in_pool).
-            results = pool.map(units)
-            for _unit in units:
-                result = next(results)
-                if result.failure is not None:
-                    _raise_pool_unit_failure(result.failure)
-                values = result.values
-                del result
-                with automatic_gc_suspended():
-                    place(values)
-                    del values
-                collect_batch_garbage()
-            del results
-        report = pool.report()
-    finally:
-        remove_batch_files()
+    with WorkerPool(
+        settings,
+        unit_function=run_release_tool_unit,
+        initializer=start_release_tool_worker,
+        initargs=(
+            module_name,
+            tool_path,
+            sha256,
+            worker_setup,
+            worker_class,
+            files.files,
+            run,
+            dict(arguments),
+            *worker_arguments,
+        ),
+        describe_unit=_describe_input_run_unit,
+        report_hold=partial(_print_pool_hold, f"The {INPUT_RUN_LABELS[run]} run"),
+    ) as pool:
+        # Each result is taken with next() and every reference to it is
+        # dropped before the pool is asked again, as target compilation
+        # does (_compile_targets_in_pool).
+        results = pool.map(units)
+        for _unit in units:
+            result = next(results)
+            if result.failure is not None:
+                _raise_pool_unit_failure(result.failure)
+            values = result.values
+            del result
+            with automatic_gc_suspended():
+                place(values)
+                del values
+            collect_batch_garbage()
+        del results
+    report = pool.report()
     collect_pass_garbage()
     return report
 
@@ -5885,7 +5555,10 @@ def _run_input_batches(
     (:func:`_run_input_batches_in_pool`) unless the plan keeps them here. The
     request's ``records`` keep ``{"plan": ..., "pool": ...}`` for the run,
     ``"pool"`` being ``None`` when the batches ran here; a pooled run's record
-    is reported once more when its pool has closed.
+    is reported once more when its pool has closed. A pooled run writes each
+    household batch once to its own file, in a new directory inside the
+    request's ``batch_parent``, and removes that directory when the pool
+    returns or raises.
     ``arguments`` go to every call of ``batch_function``, which must be the
     run's own (:func:`_input_run_batch_function`), since a worker looks it
     up by the run's name.
@@ -5916,15 +5589,41 @@ def _run_input_batches(
             "pool": None,
         }
         return
-    report = _run_input_batches_in_pool(
-        frame,
-        plan,
-        place,
-        run=run,
-        input_run_workers=input_run_workers,
-        worker_plan=worker_plan,
-        arguments=arguments,
+    n_batches = len(plan.batches)
+    directory, made_parent = new_household_batch_directory(
+        input_run_workers.batch_parent,
+        prefix=f"{_INPUT_RUN_BATCH_DIRECTORY_PREFIX}{run}-",
     )
+    remove_batch_files = weakref.finalize(
+        input_run_workers, remove_household_batch_directory, directory, made_parent
+    )
+    try:
+        files = HouseholdBatchFiles(
+            directory,
+            _input_run_batch_frames(frame, plan),
+            label=_input_run_batch_file_label(run),
+            writer=_INPUT_RUN_BATCH_FILE_WRITER,
+        )
+        units = tuple(
+            InputRunUnit(
+                run=run,
+                batch=batch,
+                n_batches=n_batches,
+                refuse_population_aggregates=plan.refuse_population_aggregates,
+            )
+            for batch in range(n_batches)
+        )
+        report = _run_input_batches_in_pool(
+            files,
+            units,
+            place,
+            run=run,
+            settings=worker_plan.pool_settings(),
+            worker_setup=input_run_workers.worker_setup,
+            arguments=arguments,
+        )
+    finally:
+        remove_batch_files()
     record = {"plan": worker_plan.record(), "pool": pool_report_record(report)}
     input_run_workers.records[record_name] = record
     if input_run_workers.report is not None:
@@ -5978,7 +5677,7 @@ def _input_batch_engine(batch_frame: Frame, microsimulation_cls=None):
         dataset=_dataset_from_frame(
             batch_frame,
             assert_no_formula_owned_columns=False,
-            period_only=True,
+            through_year=PERIOD,
         )
     )
 
@@ -6028,21 +5727,16 @@ def _aca_source_input_batch(
     return batch_tax_unit[["tax_unit_id", *_ACA_SOURCE_FILL_COLUMNS]]
 
 
-def _aca_source_tax_unit_table_batched(
-    frame: Frame,
-    target_tables: Mapping[str, pd.DataFrame],
-    *,
-    microsimulation_cls=None,
-    maximum_microsim_batch_size: int | None,
-    refuse_population_aggregates: bool | None = None,
-    input_run_workers: _InputRunPooling | None = None,
-) -> pd.DataFrame:
-    """The ACA source-input tax-unit table, from household batch engines.
+def _new_aca_source_tax_unit_table(frame: Frame) -> pd.DataFrame:
+    """The ACA source-input run's tax-unit table before its batches run: a
+    copy of ``frame``'s tax units with each unit's ``state_fips`` and
+    household weight, and every filled column
+    (:data:`_ACA_SOURCE_FILL_COLUMNS`) at its value for a unit no batch
+    fills. A frame that holds a formula-owned column is refused.
 
-    ``microsimulation_cls`` defaults to ``policyengine_us.Microsimulation``.
-    ``input_run_workers`` runs the batches in the shared worker pool when the
-    operator's setting and the machine allow (:func:`_run_input_batches`).
-    """
+    The local-area release's ACA take-up runs
+    (``tools/build_us_acs_local_release.py``) set their tables up with it too
+    (tracker task 3.1 · 5)."""
     _assert_no_formula_owned_columns(frame)
     tax_unit = frame.table("tax_unit").copy()
     household = frame.table("household")
@@ -6064,24 +5758,23 @@ def _aca_source_tax_unit_table_batched(
     tax_unit["aca_magi"] = 0.0
     tax_unit["aca_fpg"] = 0.0
     tax_unit["aca_magi_fraction"] = np.nan
+    return tax_unit
 
+
+def _aca_source_batch_placer(
+    tax_unit: pd.DataFrame,
+) -> Callable[[pd.DataFrame], None]:
+    """A function that writes one ACA source-input batch's filled columns
+    (what :func:`_aca_source_input_batch` returns) into ``tax_unit``, in
+    place, at the rows of the batch's ``tax_unit_id`` values; an ID that is
+    not in ``tax_unit`` is refused.
+
+    The local-area release's ACA take-up runs place their batches with it
+    too (tracker task 3.1 · 5)."""
     tax_unit_positions = pd.Series(
         np.arange(len(tax_unit), dtype=np.int64),
         index=tax_unit["tax_unit_id"].to_numpy(),
     )
-    plan = household_batch_plan(
-        frame,
-        maximum_microsim_batch_size,
-        refuse_population_aggregates=refuse_population_aggregates,
-        work=_ACA_SOURCE_INPUT_PASS,
-    )
-    if len(plan.batches) > 1:
-        print(
-            "Materializing ACA source inputs in "
-            f"{len(plan.batches)} batches of up to "
-            f"{maximum_microsim_batch_size:,} households.",
-            flush=True,
-        )
 
     def place(batch_tax_unit: pd.DataFrame) -> None:
         full_positions = tax_unit_positions.reindex(
@@ -6098,6 +5791,44 @@ def _aca_source_tax_unit_table_batched(
                 full_positions,
                 tax_unit.columns.get_loc(column),
             ] = batch_tax_unit[column].to_numpy()
+
+    return place
+
+
+def _aca_source_tax_unit_table_batched(
+    frame: Frame,
+    target_tables: Mapping[str, pd.DataFrame],
+    *,
+    microsimulation_cls=None,
+    maximum_microsim_batch_size: int | None,
+    refuse_population_aggregates: bool | None = None,
+    input_run_workers: _InputRunPooling | None = None,
+) -> pd.DataFrame:
+    """The ACA source-input tax-unit table, from household batch engines.
+
+    ``microsimulation_cls`` defaults to ``policyengine_us.Microsimulation``.
+    ``input_run_workers`` runs the batches in the shared worker pool when the
+    operator's setting and the machine allow (:func:`_run_input_batches`).
+    The table is set up (:func:`_new_aca_source_tax_unit_table`), each
+    batch's columns are placed by tax-unit ID (:func:`_aca_source_batch_placer`)
+    and the state take-up rates are added (:func:`_with_state_take_up_rates`)
+    as the local-area release's ACA take-up runs do.
+    """
+    tax_unit = _new_aca_source_tax_unit_table(frame)
+    plan = household_batch_plan(
+        frame,
+        maximum_microsim_batch_size,
+        refuse_population_aggregates=refuse_population_aggregates,
+        work=_ACA_SOURCE_INPUT_PASS,
+    )
+    if len(plan.batches) > 1:
+        print(
+            "Materializing ACA source inputs in "
+            f"{len(plan.batches)} batches of up to "
+            f"{maximum_microsim_batch_size:,} households.",
+            flush=True,
+        )
+    place = _aca_source_batch_placer(tax_unit)
 
     arguments: dict[str, object] = {"target_tables": target_tables}
     if microsimulation_cls is not None:
@@ -7240,8 +6971,8 @@ def _formula_owned_gate_adapter() -> PolicyEngineUSVariableMetadataIndex:
     """One import-free source metadata index for every gate call.
 
     The export gate needs variable ownership only. Parsing the installed
-    variable declarations avoids importing ``policyengine_us`` (which creates
-    a module-global tax-benefit system) or constructing a second adapter system.
+    variable declarations avoids importing ``policyengine_us``, which builds a
+    complete tax-benefit system when it is imported.
     """
     global _FORMULA_OWNED_GATE_ADAPTER
     if _FORMULA_OWNED_GATE_ADAPTER is None:
@@ -7263,24 +6994,26 @@ def _assert_no_formula_owned_columns(frame: Frame) -> None:
 def _dataset_from_frame(
     frame: Frame,
     *,
-    zero_variables: Iterable[str] = (),
-    system=None,
     assert_no_formula_owned_columns: bool = True,
-    period_only: bool = False,
+    through_year: int,
 ):
-    """The frame as a policyengine-us dataset for ``PERIOD``.
+    """The frame as a policyengine-us dataset for ``PERIOD`` through
+    ``through_year``.
 
-    By default the dataset is the one year, and policyengine-us projects it
-    as a user's load does: it adds an uprated copy of every later year to its
-    last CPI-U year, stores them all, and copies them again into each branch
-    it opens. A read at a later year then gets the engine's own projected
-    inputs; post-export scoring plans keys in later years.
+    Each caller names the last year it reads. The dataset holds ``PERIOD``
+    and policyengine-us's own uprated copy of each later year through
+    ``through_year`` (``us_dataset_through``), which policyengine-us builds
+    in ascending order from the year before, so for a ``through_year`` no
+    later than its last CPI-U year, each year holds what the engine's
+    projection to that last year holds for it. Given one year
+    alone, policyengine-us would add every year to that last one, store them
+    all, and copy them again into each branch it opens. In-build simulations
+    read only ``PERIOD`` (``_calculate_array``, and the December SSI month);
+    post-export scoring reads each pass's keys' years.
 
-    ``period_only`` holds ``PERIOD`` alone (``us_dataset_through``), for an
-    in-build simulation that reads only ``PERIOD`` (``_calculate_array``, and
-    the December SSI month). A later read on that dataset is not refused: the
-    engine carries or uprates leaf inputs itself and reads a stored
-    formula-owned column as its default, so only such a caller may ask.
+    A read after ``through_year`` is not refused: the engine carries or
+    uprates leaf inputs itself and reads a stored formula-owned column as its
+    default, so a caller names the last year it reads.
     """
     if assert_no_formula_owned_columns:
         _assert_no_formula_owned_columns(frame)
@@ -7288,13 +7021,10 @@ def _dataset_from_frame(
     from policyengine_us.data import USSingleYearDataset
 
     tables = {entity: frame.table(entity).copy() for entity in frame.entities}
-    for variable_name in zero_variables:
-        if system is None:
-            raise ValueError("system is required when zero_variables are provided.")
-        entity = _variable_entity(system, variable_name)
-        if entity is not None and variable_name in tables[entity]:
-            tables[entity][variable_name] = 0
     tables["household"]["household_weight"] = frame.weights_for("household").values
+    # policyengine-us takes the four Social Security amounts as their
+    # ``_reported`` inputs.
+    tables = stored_tables(tables)
     dataset = USSingleYearDataset(
         person=tables["person"],
         household=tables["household"],
@@ -7304,9 +7034,7 @@ def _dataset_from_frame(
         marital_unit=tables["marital_unit"],
         time_period=PERIOD,
     )
-    if not period_only:
-        return dataset
-    return us_dataset_through(dataset, PERIOD)
+    return us_dataset_through(dataset, through_year)
 
 
 def _calculate_array(
@@ -7458,9 +7186,11 @@ TARGET_POPULATION_AGGREGATE_REMEDY = (
 #: ``get_behavioral_response_measurements``, which measures a reform against
 #: ``get_branch("baseline")`` and would measure it against itself here. A reform
 #: pass refuses an engine that computed any of them, whatever its batch count;
-#: so does each JCT reform batch of target compilation, whose engines also get
-#: the reform's system alone (``_refuse_batch_baseline_branch_readers``).
-#: Pinned in ``test_us_post_export_scoring.py``.
+#: so does each JCT reform branch of target compilation, a branch of a
+#: current-law simulation, which has no ``baseline`` either, for those it
+#: calculated itself (``_refuse_batch_baseline_branch_readers``). One the batch
+#: simulation calculated before the branch is current law's, as a ``baseline``
+#: would give it. Pinned in ``test_us_post_export_scoring.py``.
 POST_EXPORT_BASELINE_BRANCH_READERS = (
     "income_elasticity_lsr",
     "medicaid_slcsp_relative_cost_index",
@@ -7474,10 +7204,11 @@ POST_EXPORT_BASELINE_BRANCH_READERS = (
 #: The other formulas that read ``simulation.baseline``, and the parameter
 #: subtree each response is computed from. Without a baseline branch each
 #: returns 0; with one it returns 0 at baseline parameter values (zero
-#: elasticities / zero employee share). Every reform pass, and each JCT reform
-#: of target compilation (``_refuse_reform_moving_behavioral_responses``),
-#: requires these parameters to remain at their baseline values before it
-#: builds a batch engine.
+#: elasticities / zero employee share). Every reform pass of post-export
+#: scoring requires these parameters to remain at their baseline values
+#: before it builds a batch engine. Target compilation's JCT reform branches
+#: share their batch simulation's current-law system, so these parameters are
+#: at baseline there.
 POST_EXPORT_BEHAVIORAL_RESPONSE_PARAMETERS = {
     "capital_gains_behavioral_response": "gov.simulation.capital_gains_responses",
     "employer_payroll_tax_fixed_employer_cost_change": (
@@ -8255,16 +7986,15 @@ def _post_export_holdout_consumers() -> dict[
 def _post_export_consumers(
     args: argparse.Namespace, *, result, release_id: str
 ) -> dict[str, Callable[[Callable[[Any], Any]], object]]:
-    """The post-export stages this build will run, in run order."""
-    consumers: dict[str, Callable[[Callable[[Any], Any]], object]] = {}
-    if not args.skip_reform_coverage_smoke:
-        consumers["reform_coverage_smoke"] = _reform_coverage_smoke_consumer
-    if not args.skip_reform_validation and not args.skip_out_of_sample_reforms:
-        consumers["reform_validation"] = _reform_validation_consumer(
+    """The post-export stages this build will run, in run order: every one
+    (no option skips one since 2.1 · 4)."""
+    consumers: dict[str, Callable[[Callable[[Any], Any]], object]] = {
+        "reform_coverage_smoke": _reform_coverage_smoke_consumer,
+        "reform_validation": _reform_validation_consumer(
             result=result, release_id=release_id
-        )
-    if not args.skip_demographics:
-        consumers["demographics"] = _demographics_consumer
+        ),
+        "demographics": _demographics_consumer,
+    }
     consumers.update(_post_export_holdout_consumers())
     return consumers
 
@@ -8308,7 +8038,11 @@ class _HouseholdBatchedPostExportScorer:
         """``baseline_plans`` registers consumers' recorded baseline plans by
         name: the first of them opened scores the union of every registered
         plan in one batch-outer pass, and each is served its own keys from it
-        (``_baseline_for``)."""
+        (``_baseline_for``). ``dataset_from_frame`` is called as
+        ``dataset_from_frame(batch_frame, through_year=...)`` for each batch
+        engine, with the last year its pass reads
+        (``_score_post_export_batches``); ``None`` keeps
+        :func:`_post_export_dataset`."""
         self.dataset_path = Path(dataset_path)
         self.maximum_batch_size = maximum_microsim_batch_size
         # The scored bytes are bound to this digest: the loader refuses a file
@@ -8573,10 +8307,10 @@ class _HouseholdBatchedPostExportScorer:
             # full collection frees any held in a cycle.
             collect_pass_garbage()
 
-    def _construct(self, batch_frame: Frame, *, reform_system):
+    def _construct(self, batch_frame: Frame, *, reform_system, through_year: int):
         return _construct_post_export_engine(
             self._microsimulation_cls,
-            self._dataset_from_frame(batch_frame),
+            self._dataset_from_frame(batch_frame, through_year=through_year),
             reform_system=reform_system,
         )
 
@@ -8759,14 +8493,17 @@ def _score_post_export_batches(
     values for a batch come from the same engine construction and the same
     calls in either. Each engine computes the keys in their order (ascending
     periods), refuses the formulas batching would score wrongly, and is
-    released before the next batch is read. ``batched`` says whether the H5
-    has more than one batch, whichever of its batches are scored here.
-    Returns each key's ``(values, weights)`` per batch, in batch order;
-    ``advance(position)`` runs after each batch.
+    released before the next batch is read. Each engine's dataset holds
+    PERIOD through the last year the keys read (``construct``'s
+    ``through_year``). ``batched`` says whether the H5 has more than one
+    batch, whichever of its batches are scored here. Returns each key's
+    ``(values, weights)`` per batch, in batch order; ``advance(position)``
+    runs after each batch.
     """
     watched = _post_export_watched_variables(
         batched=batched, reform=reform_system is not None
     )
+    through_year = max([PERIOD, *(int(period) for _, period, _ in keys)])
     parts: dict[PostExportKey, list[tuple[np.ndarray, np.ndarray]]] = {
         key: [] for key in keys
     }
@@ -8775,7 +8512,9 @@ def _score_post_export_batches(
         # previous batch's frame would stay alive while the next is read.
         batch_frame = batches[position]
         with automatic_gc_suspended():
-            simulation = construct(batch_frame, reform_system=reform_system)
+            simulation = construct(
+                batch_frame, reform_system=reform_system, through_year=through_year
+            )
             # The engine holds its own copy of the batch; the frame read from
             # the batch's file is freed before the next one is read.
             del batch_frame
@@ -8832,14 +8571,24 @@ def _refuse_moved_behavioral_responses(
         )
 
 
-def _post_export_dataset(batch_frame: Frame):
+def _post_export_dataset(batch_frame: Frame, *, through_year: int):
     """The dataset a batch engine scores (``_HouseholdBatchedPostExportScorer``).
 
-    Consumer plans read years after PERIOD (reform validation reaches past
-    2025), so the scorer keeps the engine's projection: it does not ask for
-    PERIOD alone.
+    The pass names the last year its keys read (``_score_post_export_batches``),
+    and the dataset holds PERIOD through that year: reform validation and the
+    reform-coverage check read up to 2027 in the shipped plans. While that
+    year is no later than policyengine-us's last CPI-U year (2036 in
+    policyengine-us 2.180.7), each year the dataset holds equals that year of
+    the projection to the last CPI-U year, which every pass used before.
+    The engine test
+    ``test_datasets_through_the_pass_year_score_every_recorded_key_as_the_projection_does``
+    compares the scored bytes with that projection, and
+    ``test_forward_reads_match_the_reviewed_engine_sources`` lists the
+    policyengine-us formulas that read a later period, by source pattern.
     """
-    return _dataset_from_frame(batch_frame, assert_no_formula_owned_columns=False)
+    return _dataset_from_frame(
+        batch_frame, assert_no_formula_owned_columns=False, through_year=through_year
+    )
 
 
 def _open_post_export_scorer(
@@ -9259,7 +9008,9 @@ class _PostExportWorker:
     one :meth:`score`. ``microsimulation_cls``, ``dataset_from_frame`` and
     ``reform_builder`` are policyengine-us's ``Microsimulation``,
     :func:`_post_export_dataset` and ``build_post_export_reform`` unless the
-    parent passed others (tests do).
+    parent passed others (tests do); ``dataset_from_frame`` is called as
+    ``dataset_from_frame(batch_frame, through_year=...)``, with the last year
+    the pass reads.
     """
 
     def __init__(
@@ -9288,10 +9039,10 @@ class _PostExportWorker:
         self._dataset_from_frame = dataset_from_frame or _post_export_dataset
         self._build_reform = reform_builder or build_post_export_reform
 
-    def _construct(self, batch_frame: Frame, *, reform_system):
+    def _construct(self, batch_frame: Frame, *, reform_system, through_year: int):
         return _construct_post_export_engine(
             self._microsimulation_cls,
-            self._dataset_from_frame(batch_frame),
+            self._dataset_from_frame(batch_frame, through_year=through_year),
             reform_system=reform_system,
         )
 
@@ -9406,7 +9157,8 @@ class _PostExportPooling:
     ``microsimulation_cls``, ``dataset_from_frame`` and ``reform_builder``
     replace, in every worker and for the scorer's own checks, the engine, the
     batch dataset and the reform builder; each must be importable by name in a
-    spawned worker. ``None`` keeps policyengine-us's ``Microsimulation``,
+    spawned worker, and ``dataset_from_frame`` must take ``through_year`` as a
+    keyword (:class:`_PostExportWorker`). ``None`` keeps policyengine-us's ``Microsimulation``,
     :func:`_post_export_dataset` and ``build_post_export_reform``. The plan
     the settings came from is the run's resource plan's
     (``post_export_workers``, tracker task 1.8 · 4), not this class's. (A
@@ -9456,9 +9208,15 @@ def _post_export_worker_plan_from_environment(
     pooled stage's, or a peak of 0 bytes), or a machine too small for this
     process and one worker under ``auto`` stops the command, which
     certification and the export probe do when they start, before they load
-    the H5. ``total_memory_bytes``,
-    ``usable_cores`` and ``cost_model`` replace the machine's readings and
-    the packaged model, for tests.
+    the H5. The plan counts certification's comparison with the national
+    release, which runs later on these pool settings
+    (:func:`_comparison_worker_options`) beside the certifying process and
+    the scoring tool's own: the planner holds the count to the workers that
+    fit beside those two processes, and at least one, and each worker's cap
+    to the room beside them (microcosm#2355), and the
+    export probe, which runs no comparison, plans the same count.
+    ``total_memory_bytes``, ``usable_cores`` and ``cost_model`` replace the
+    machine's readings and the packaged model, for tests.
     """
     try:
         plans = plan_pooled_stages_from_environment(
@@ -9700,7 +9458,7 @@ class _PooledPostExportScorer(_HouseholdBatchedPostExportScorer):
         runs a consumer's own pass when that consumer opens; here every one
         runs now, in the consumers' order, so no baseline engine is built in
         this process while workers run (each worker's cap is sized for reform
-        passes, and the plan gives this process 6 GiB while they run). A
+        passes, and the plan counts one peak for this process beside them). A
         consumer's own pass that raises is kept, with its traceback as a note
         and without its frames, and raised when that consumer opens; a refused
         batch file, or an error raised while the build is being interrupted
@@ -10229,7 +9987,7 @@ def _print_pool_hold(work: str, hold: MemoryHold) -> None:
     """One line, naming ``work``, when a pool starts holding new units for
     lack of free memory, and one when it stops: post-export scoring's, target
     compilation's and each input run's pool, and the local-area release's
-    materialize pool and SSI and Medicaid take-up runs
+    materialize pool and take-up runs
     (``tools/build_us_acs_local_release.py``), through ``report_hold``."""
 
     def gibibytes(count: int) -> str:
@@ -10346,169 +10104,6 @@ class _PooledPostExportReform:
     def finish(self) -> None:
         self._finished = True
         self._results = {}
-
-
-def _reform_household_income_tax(
-    *,
-    base_frame: Frame,
-    reform_spec,
-    system,
-    microsimulation_cls,
-    n_households: int,
-    batch_size: int | None,
-    refuse_population_aggregates: bool | None = None,
-) -> np.ndarray:
-    _assert_no_formula_owned_columns(base_frame)
-    reform_income_tax = np.zeros(n_households, dtype=np.float64)
-    reform_system = _jct_reform_system(
-        system=system,
-        microsimulation_cls=microsimulation_cls,
-        measure=reform_spec.measure,
-        neutralized_variable=reform_spec.neutralized_variable,
-    )
-    batches = tuple(household_position_batches(n_households, batch_size))
-    guard_armed = (
-        len(batches) > 1
-        if refuse_population_aggregates is None
-        else refuse_population_aggregates
-    )
-    if guard_armed:
-        assert_medicaid_claiming_tax_units_local(
-            base_frame, work=TARGET_MATERIALIZATION_PASS
-        )
-    if len(batches) > 1:
-        print(
-            "Materializing reform target "
-            f"{reform_spec.measure} in {len(batches)} batches "
-            f"of up to {batch_size:,} households.",
-            flush=True,
-        )
-    for batch, household_positions in enumerate(batches, start=1):
-        with automatic_gc_suspended():
-            full_batch = len(household_positions) == n_households
-            batch_frame = (
-                base_frame
-                if full_batch
-                else select_households_by_position(base_frame, household_positions)
-            )
-            batch_income_tax = _reform_batch_income_tax(
-                batch_frame,
-                measure=reform_spec.measure,
-                neutralized_variable=reform_spec.neutralized_variable,
-                reform_system=reform_system,
-                system=system,
-                microsimulation_cls=microsimulation_cls,
-                batch=batch,
-                batches=len(batches),
-                refuse_population_aggregates=guard_armed,
-            )
-            reform_income_tax[household_positions] = batch_income_tax
-            del batch_income_tax, batch_frame
-        collect_batch_garbage()
-        _advance_work(pass_name=reform_spec.measure, batch=batch, batches=len(batches))
-    del reform_system
-    collect_pass_garbage()
-    return reform_income_tax
-
-
-def _jct_reform_system(
-    *, system, microsimulation_cls, measure: str, neutralized_variable: str
-):
-    """A JCT reform's tax-benefit system, which sets ``neutralized_variable``
-    to zero, checked before any batch engine is built.
-
-    The serial reform pass and a pool worker both build it this way.
-    """
-    reform = _make_zero_variable_reform(system, neutralized_variable)
-    # microcosm#456: a reform simulation cannot reuse the engine's shared
-    # class-level system instance, so letting each batch construct its own
-    # ``Microsimulation(reform=...)`` rebuilt the full tax-benefit system per
-    # batch — measured at ~0.45 GB and ~5,600 permanently-leaked sys.modules
-    # entries per build (policyengine-core registers every variable module
-    # under a unique per-system name and never evicts). Build the reform
-    # system once per target family instead — the same
-    # ``default_tax_benefit_system(reform=...)`` construction the engine ran
-    # per batch — and hand it to every batch simulation explicitly.
-    # Each batch engine gets this system alone, not ``reform=`` as well, as the
-    # post-export scorer's do (``_HouseholdBatchedPostExportScorer._construct``).
-    # Given both, policyengine-us 2.2.1 clones the supplied system on every
-    # construction (``SPMSimulationMixin._prepare_spm_system`` ->
-    # ``clone_spm_system``: the parameter tree rebuilt and every variable
-    # deep-copied, so each batch starts on cold parameter caches), core applies
-    # the reform again to the clone, and core adds a ``baseline`` branch whose
-    # holders copy every input array: one clone per reform per batch, 1,947 in
-    # a release's target compilation. Given the system alone, the engine shares
-    # the system's policy (``share_spm_policy``) and has no ``baseline``
-    # branch, so this pass refuses the two ways a missing one changes what an
-    # engine scores: a reform that moves the behavioral-response parameters
-    # (below), and an engine that computed a formula reading the branch
-    # (``_refuse_batch_baseline_branch_readers``).
-    reform_system = microsimulation_cls.default_tax_benefit_system(reform=reform)
-    _refuse_reform_moving_behavioral_responses(
-        reform_system,
-        microsimulation_cls.default_tax_benefit_system_instance,
-        measure=measure,
-    )
-    return reform_system
-
-
-def _reform_batch_income_tax(
-    batch_frame: Frame,
-    *,
-    measure: str,
-    neutralized_variable: str,
-    reform_system,
-    system,
-    microsimulation_cls,
-    batch: int,
-    batches: int,
-    refuse_population_aggregates: bool,
-) -> np.ndarray:
-    """One household batch's household ``income_tax`` under a JCT reform.
-
-    The serial reform pass and a pool worker both run this for each batch:
-    ``batch`` is the batch's number from 1 and ``batches`` the frame's count,
-    which the refusals name. The batch engine is released before this
-    returns, also when it raised.
-    """
-    batch_tax_unit_positions = _tax_unit_to_household_positions(batch_frame)
-    reformed_dataset = _dataset_from_frame(
-        batch_frame,
-        zero_variables=(neutralized_variable,),
-        system=system,
-        assert_no_formula_owned_columns=False,
-        period_only=True,
-    )
-    reformed = microsimulation_cls(
-        tax_benefit_system=reform_system,
-        dataset=reformed_dataset,
-    )
-    try:
-        # Branches are recorded at every batch count, because the
-        # baseline-branch refusal applies to a single batch too.
-        with record_engine_branches(reformed):
-            batch_income_tax = _collapse_tax_unit(
-                _calculate_array(reformed, "income_tax"),
-                batch_tax_unit_positions,
-                batch_frame.n("household"),
-            )
-            if refuse_population_aggregates:
-                refuse_batch_population_aggregates(
-                    reformed,
-                    batch=batch,
-                    batches=batches,
-                    work=TARGET_MATERIALIZATION_PASS,
-                    remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
-                )
-            _refuse_batch_baseline_branch_readers(
-                reformed,
-                measure=measure,
-                batch=batch,
-                batches=batches,
-            )
-    finally:
-        release_engine_simulation(reformed)
-    return batch_income_tax
 
 
 def _variable_entity(system, name: str) -> str | None:
@@ -10886,34 +10481,6 @@ def _soi_tax_unit_values(*, frame: Frame, simulation, system, variable: str):
     raise ValueError(f"SOI variable {variable!r} has unsupported entity {entity!r}.")
 
 
-def _make_zero_variable_reform(system, variable_name: str):
-    from policyengine_us.model_api import Reform, Variable
-
-    original = system.variables[variable_name]
-
-    class NeutralizedVariable(Variable):
-        value_type = original.value_type
-        entity = original.entity
-        label = f"Neutralized {variable_name}"
-        definition_period = original.definition_period
-        unit = getattr(original, "unit", None)
-        adds = None
-        subtracts = None
-        uprating = None
-
-        def formula(self, period, parameters):  # pragma: no cover - exercised in PE
-            return 0
-
-    NeutralizedVariable.__name__ = variable_name
-
-    class NeutralizeVariableReform(Reform):
-        def apply(self):
-            self.replace_variable(NeutralizedVariable)
-
-    NeutralizeVariableReform.__name__ = f"neutralize_{variable_name}"
-    return NeutralizeVariableReform
-
-
 def _compile_materialized_target_registry(
     household_measures: Iterable[str],
     target_specs: tuple,
@@ -11177,6 +10744,12 @@ def _base_simulation_household_columns(
         system=system,
         variable="state_income_tax",
         tax_unit_positions=tax_unit_positions,
+    )
+    _materialize_humanitarian_immigration_stock_targets(
+        frame=frame,
+        household=columns,
+        target_specs=target_specs,
+        time_period=PERIOD,
     )
     # Federal Student Aid portfolio targets (microcosm#1074) read the SCF
     # education-debt stage's stored person balances, not an engine variable:
@@ -11468,65 +11041,245 @@ def _base_simulation_household_columns(
 _engine_known_periods = us_engine_variables.engine_known_periods
 
 
-def _refuse_reform_moving_behavioral_responses(
-    reform_system, baseline_system, *, measure: str
-) -> None:
-    """Refuse a JCT reform system that moves a behavioral-response parameter.
+class JctBranchReform(NamedTuple):
+    """The two fields of a JCT reform's spec (``SimpleTaxExpenditureReform``)
+    that scoring it in a branch reads: the target row's ``measure`` and the
+    ``neutralized_variable`` the branch sets to zero. A pool unit carries
+    these two strings of each reform; the pool workers and the serial loop
+    both pass this record to :func:`_batch_target_columns`. A named tuple,
+    not a dataclass: the release tool is loaded without a ``sys.modules``
+    entry, which ``dataclasses`` reads."""
 
-    A JCT batch engine gets the reform's system alone, so it has no
-    ``baseline`` branch, and policyengine-us scores its labor-supply and
-    capital-gains responses as 0. An engine given ``reform=`` as well has one
-    and scores them from these parameters, as 0 while they are at the engine's
-    zero default elasticities. Called once per reform, before its first batch
-    engine.
-    """
+    measure: str
+    neutralized_variable: str
 
-    moved = _moved_behavioral_response_parameters(
-        reform_system, baseline_system, PERIOD
-    )
-    if not moved:
-        return
-    raise ValueError(
-        f"Target materialization refuses JCT reform {measure}: its tax-benefit "
-        f"system sets behavioral-response parameters off baseline at {PERIOD}: "
-        f"{', '.join(moved)}. JCT reform batch engines carry no baseline "
-        "branch, so policyengine-us would score these responses as zero."
-    )
+    @classmethod
+    def of(cls, reform_spec) -> JctBranchReform:
+        return cls(
+            measure=reform_spec.measure,
+            neutralized_variable=reform_spec.neutralized_variable,
+        )
 
 
 def _refuse_batch_baseline_branch_readers(
     simulation,
     *,
+    inherited: Collection[tuple[str, str]],
     measure: str,
     batch: int,
     batches: int,
 ) -> None:
-    """Refuse a JCT batch engine that computed a formula reading ``baseline``.
+    """Refuse a JCT reform branch that calculated a formula reading ``baseline``.
 
-    The engine has no ``baseline`` branch (see ``_reform_household_income_tax``),
-    so these formulas compute from the reform where an engine given
-    ``reform=`` reads the baseline: the Medicaid cost index (the state
-    denominator, and from policyengine-us 2.180.7 the relative cost index) from
-    the reform's own enrollment, and the behavioral-response measurements against
-    the reform itself. ``record_engine_branches`` must be active, so that
-    branches a formula created and then deleted are read too. The base frame
-    holds no formula-owned column (``_assert_no_formula_owned_columns``), so
-    any known period was computed, not loaded.
+    The branch is one of the batch's current-law simulation, which has no
+    ``baseline``, so these formulas calculate from the reform where a
+    simulation given ``reform=`` reads current law: the Medicaid cost index
+    (the state denominator, and from policyengine-us 2.180.7 the relative cost
+    index) from the reform's own enrollment, and the behavioral-response
+    measurements against the reform itself. ``inherited`` holds the values the
+    branch kept from the batch simulation once the reform's variable was set:
+    each was calculated without that variable, under current law, as a
+    ``baseline`` gives it, and is not refused. ``record_engine_branches`` must
+    be active on the branch, so that branches a formula created and then
+    deleted are read too. The base frame holds no formula-owned column
+    (``_assert_no_formula_owned_columns``), so any known period was
+    calculated, not loaded.
     """
 
     computed = sorted(
-        _engine_known_periods(simulation, POST_EXPORT_BASELINE_BRANCH_READERS)
+        set(_engine_known_periods(simulation, POST_EXPORT_BASELINE_BRANCH_READERS))
+        - set(inherited)
     )
     if not computed:
         return
     raise ValueError(
-        f"Target materialization of JCT reform {measure}: the engine for "
+        f"Target materialization of JCT reform {measure}: the branch of "
         f"household batch {batch}/{batches} computed "
         f"{', '.join(f'{variable}@{period}' for variable, period in computed)}. "
-        "These policyengine-us formulas read the engine's baseline branch, which "
-        "a JCT reform batch engine does not carry: it is given the reform's "
-        "tax-benefit system alone, without reform=."
+        "These policyengine-us formulas read the simulation's baseline branch, "
+        "which a branch of the batch's current-law simulation does not carry."
     )
+
+
+def _refuse_jct_reform_variable_the_system_lacks(
+    system, reform_spec: JctBranchReform
+) -> str:
+    """The entity of the variable ``reform_spec`` sets to zero; refuse a
+    variable ``system`` lacks, naming the reform."""
+
+    entity = _variable_entity(system, reform_spec.neutralized_variable)
+    if entity is None:
+        raise ValueError(
+            f"Target materialization of JCT reform {reform_spec.measure}: "
+            f"policyengine-us has no variable {reform_spec.neutralized_variable}."
+        )
+    return entity
+
+
+def _refuse_reforms_the_batch_has_not_calculated(
+    simulation,
+    reforms: Sequence[JctBranchReform],
+    *,
+    batch: int,
+    batches: int,
+) -> None:
+    """Refuse a JCT reform whose variable the batch simulation has not
+    calculated, or loaded, at ``PERIOD``, before any branch is made.
+
+    :func:`_batch_target_columns` has refused a variable the system lacks,
+    with the release's message, before the simulation was built
+    (policyengine-core 3.43.0's ``get_holder`` raises its own lookup error).
+
+    A formula that tests whether a value is stored can tell the zeros a
+    branch sets from a formula's. policyengine-us 2.180.7's IRA formulas
+    count a value set on a branch as supplied: they agree with the reform
+    only when the simulation calculated ``traditional_ira_contributions``,
+    and with it the values that test it, before the branch. The base columns
+    calculate household ``income_tax``, which calculates every reform's
+    variable, so this does not refuse a build's batch; it states the
+    condition the branches' values rest on. Only the simulation's own holder
+    is read: the branches its formulas made may have been released.
+    """
+
+    for reform_spec in reforms:
+        variable = reform_spec.neutralized_variable
+        periods = {
+            str(period)
+            for period in simulation.get_holder(variable).get_known_periods()
+        }
+        if str(PERIOD) in periods:
+            continue
+        raise ValueError(
+            f"Target materialization of JCT reform {reform_spec.measure}: the "
+            f"simulation of household batch {batch}/{batches} has not "
+            f"calculated {variable} at {PERIOD}, so it is not branched for the "
+            "reform. policyengine-us's IRA formulas count a value set on a "
+            "branch as supplied, so a branch made before the simulation "
+            "calculated the variable can score the reform differently from a "
+            "new simulation."
+        )
+
+
+def _jct_branch_income_tax(
+    simulation,
+    batch_frame: Frame,
+    *,
+    reform_spec: JctBranchReform,
+    system,
+    batch: int,
+    batches: int,
+    refuse_population_aggregates: bool,
+) -> np.ndarray:
+    """One household batch's household ``income_tax`` under a JCT reform:
+    from a temporary branch of the batch's current-law ``simulation``, with
+    the reform's variable set to zero.
+
+    ``simulation`` has calculated the batch's base target columns, the
+    reform's variable among them (:func:`_batch_target_columns` refuses one
+    that has not). The branch keeps the values the simulation stored before
+    it first stored the variable, or first read its default, and calculates
+    the others again, so its income tax is the one a new simulation of the
+    batch computes when given a reform that replaces the variable's formula
+    with zero:
+
+    - policyengine-core 3.43.0's ``set_input`` on a branch drops every value,
+      other than an input, stored at or after the variable's first store or
+      first default, and a value is stored after every value it was
+      calculated from; so each value kept was calculated without the
+      variable. It drops by store order, so it also drops values stored later
+      that do not depend on the variable. policyengine-us 2.180.7
+      also drops its long-term-care Medicaid values on any ``set_input``, and
+      calculates them again from the same inputs.
+    - No formula draws random numbers (policyengine-core raises from
+      ``random()``), and both simulations hold ``PERIOD`` alone
+      (``through_year=PERIOD``), so a kept value is the one a new simulation
+      calculates. A frame input of the variable (of the shipped reforms, only
+      ``health_savings_account_ald``) is replaced by the zeros set here, as
+      the replaced construction set the dataset's column to 0.
+    - Neither has a ``baseline``. The formulas that read one are refused when
+      the branch calculates them (:func:`_refuse_batch_baseline_branch_readers`),
+      and the branch shares the simulation's system, so the
+      behavioral-response parameters are current law's.
+    - A formula that tests whether a value is stored can tell the branch's
+      zeros from a formula's. policyengine-us 2.180.7's IRA formulas count a
+      value set on a branch as supplied (see
+      :func:`_refuse_reforms_the_batch_has_not_calculated`). Idaho's
+      ``id_health_insurance_premiums_medical_deduction`` tests
+      ``medical_expense_deduction`` and gives 0 in both, and no federal income
+      tax formula reads it.
+    - No formula of policyengine-us 2.180.7 reads a shipped reform's variable
+      for another year, or writes into an array it read in place of returning
+      a new one.
+
+    ``batch`` is the batch's number from 1 and ``batches`` the frame's count,
+    which the refusals name. The branch is released and removed from
+    ``simulation`` before this returns, also when it raised.
+    """
+
+    variable = reform_spec.neutralized_variable
+    entity = _refuse_jct_reform_variable_the_system_lacks(system, reform_spec)
+    batch_tax_unit_positions = _tax_unit_to_household_positions(batch_frame)
+    with simulation.temporary_branch(f"jct_{reform_spec.measure}") as branch:
+        # Branches are recorded whether or not population aggregates are
+        # refused, because the baseline-branch refusal applies to a single
+        # batch too.
+        with record_engine_branches(branch):
+            try:
+                branch.set_input(
+                    variable,
+                    PERIOD,
+                    np.zeros(batch_frame.n(entity), dtype=np.float64),
+                )
+                inherited = _engine_known_periods(
+                    branch, POST_EXPORT_BASELINE_BRANCH_READERS
+                )
+                batch_income_tax = _collapse_tax_unit(
+                    _calculate_array(branch, "income_tax"),
+                    batch_tax_unit_positions,
+                    batch_frame.n("household"),
+                )
+                if refuse_population_aggregates:
+                    refuse_batch_population_aggregates(
+                        branch,
+                        batch=batch,
+                        batches=batches,
+                        work=TARGET_MATERIALIZATION_PASS,
+                        remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
+                    )
+                _refuse_batch_baseline_branch_readers(
+                    branch,
+                    inherited=inherited,
+                    measure=reform_spec.measure,
+                    batch=batch,
+                    batches=batches,
+                )
+            finally:
+                release_engine_simulation(branch)
+    return batch_income_tax
+
+
+def _place_reform_batch_income_tax(
+    reform_income_tax: Mapping[str, np.ndarray],
+    batch_reform_income_tax: Mapping[str, np.ndarray],
+    household_positions: np.ndarray,
+) -> None:
+    """Write one batch's household income tax of each JCT reform at its
+    households' pool positions in ``reform_income_tax``. The serial loop and
+    the pool's build process both place each batch with this."""
+    if tuple(batch_reform_income_tax) != tuple(reform_income_tax):
+        raise RuntimeError(
+            "A target-materialization batch returned the JCT reforms "
+            f"{list(batch_reform_income_tax)}; the compilation asked for "
+            f"{list(reform_income_tax)}."
+        )
+    for measure, values in batch_reform_income_tax.items():
+        values = np.asarray(values, dtype=np.float64)
+        if values.shape != (len(household_positions),):
+            raise RuntimeError(
+                f"JCT reform {measure!r} income tax has shape {values.shape} "
+                f"for a batch of {len(household_positions)} households."
+            )
+        reform_income_tax[measure][household_positions] = values
 
 
 #: The base simulation's household column that the JCT reform loop subtracts
@@ -11546,11 +11299,13 @@ def _materialize_base_simulation_rows(
     target_rows: TargetRowAssembler,
     refuse_population_aggregates: bool | None = None,
     whole_columns: Collection[str] = (),
-) -> tuple[dict[str, np.ndarray], dict[str, object]]:
-    """Run the target materializer's base simulation over household batches.
+    reforms: Sequence[SimpleTaxExpenditureReform | JctBranchReform] = (),
+) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, np.ndarray]]:
+    """Run the target materializer's base simulation over household batches,
+    and score ``reforms`` in branches of each batch's simulation.
 
-    Each engine uses the JCT loop's household partition and is released
-    before the next is built. Columns are invariant to batch size only when
+    Each batch's simulation is released before the next is built
+    (:func:`_batch_target_columns`). Columns are invariant to batch size only when
     their engine values are computed within households. A multi-batch pass
     refuses known periods of ``US_POPULATION_AGGREGATE_VARIABLES`` in each
     engine and its recorded branches, including detached branches and aggregates
@@ -11566,7 +11321,10 @@ def _materialize_base_simulation_rows(
     ``whole_columns`` are also kept for every household, as the batches write
     them (:func:`_place_base_batch_columns`).
 
-    Returns those whole columns, plus a receipt for the compilation record.
+    Returns those whole columns, a receipt for the compilation record, and
+    each of ``reforms``' household ``income_tax``, at pool positions. The work
+    counter advances once for the base pass and once for each reform, batch
+    by batch.
     """
 
     n_households = base_frame.n("household")
@@ -11576,6 +11334,7 @@ def _materialize_base_simulation_rows(
     )
     if not batches:
         raise ValueError("Target materialization requires at least one household.")
+    reforms = tuple(JctBranchReform.of(reform_spec) for reform_spec in reforms)
     batched = len(batches) > 1
     guard_armed = (
         batched
@@ -11598,6 +11357,10 @@ def _materialize_base_simulation_rows(
 
     column_order: tuple[str, ...] | None = None
     kept_columns: dict[str, np.ndarray] = {}
+    reform_income_tax = {
+        reform_spec.measure: np.zeros(n_households, dtype=np.float64)
+        for reform_spec in reforms
+    }
     for batch, household_positions in enumerate(batches, start=1):
         with automatic_gc_suspended():
             full_batch = len(household_positions) == n_households
@@ -11609,7 +11372,7 @@ def _materialize_base_simulation_rows(
             _refuse_batch_out_of_pool_order(
                 batch_frame, household_ids[household_positions]
             )
-            batch_columns = _base_batch_household_columns(
+            batch_columns, batch_reform_income_tax = _batch_target_columns(
                 batch_frame,
                 target_specs,
                 soi_population=soi_population,
@@ -11618,6 +11381,7 @@ def _materialize_base_simulation_rows(
                 batch=batch,
                 batches=len(batches),
                 refuse_population_aggregates=guard_armed,
+                reforms=reforms,
             )
             column_order = _place_base_batch_columns(
                 kept_columns,
@@ -11628,14 +11392,21 @@ def _materialize_base_simulation_rows(
                 target_rows=target_rows,
                 whole_columns=whole_columns,
             )
-            del batch_columns, batch_frame
+            _place_reform_batch_income_tax(
+                reform_income_tax, batch_reform_income_tax, household_positions
+            )
+            del batch_columns, batch_reform_income_tax, batch_frame
         collect_batch_garbage()
         _advance_work(pass_name="base", batch=batch, batches=len(batches))
+        for reform_spec in reforms:
+            _advance_work(
+                pass_name=reform_spec.measure, batch=batch, batches=len(batches)
+            )
     collect_pass_garbage()
 
     assert column_order is not None
     _refuse_missing_whole_columns(whole_columns, column_order)
-    return kept_columns, _base_batching_receipt(
+    receipt = _base_batching_receipt(
         batches,
         maximum_microsim_batch_size=maximum_microsim_batch_size,
         n_households=n_households,
@@ -11643,6 +11414,7 @@ def _materialize_base_simulation_rows(
         group_nesting_verified=batched or guard_armed,
         guard_armed=guard_armed,
     )
+    return kept_columns, receipt, reform_income_tax
 
 
 def _base_batching_receipt(
@@ -11692,7 +11464,7 @@ def _refuse_batch_out_of_pool_order(
         )
 
 
-def _base_batch_household_columns(
+def _batch_target_columns(
     batch_frame: Frame,
     target_specs: tuple[TargetSpec, ...],
     *,
@@ -11702,18 +11474,31 @@ def _base_batch_household_columns(
     batch: int,
     batches: int,
     refuse_population_aggregates: bool,
-) -> dict[str, np.ndarray]:
-    """One household batch's base target columns, in write order.
+    reforms: Sequence[JctBranchReform],
+) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """One household batch's base target columns, in write order, and the
+    household ``income_tax`` of each of ``reforms``, in their order.
 
-    The serial base pass and a pool worker both run this for each batch:
-    ``batch`` is the batch's number from 1 and ``batches`` the frame's count,
-    which the refusals name.
+    The serial loop and a pool worker both run this for each batch: ``batch``
+    is the batch's number from 1 and ``batches`` the frame's count, which the
+    refusals name. The batch's one simulation calculates the base columns;
+    then each reform is scored in a temporary branch of it
+    (:func:`_jct_branch_income_tax`), one after another. The branches are made
+    after the base columns' recording of branches has ended, because
+    ``record_engine_branches`` keeps every branch made in its block until the
+    block ends, which would hold every reform's branch at once. A reform whose
+    variable ``system`` lacks is refused before the simulation is built, and
+    one whose variable the simulation has not calculated before any branch
+    (:func:`_refuse_reforms_the_batch_has_not_calculated`). The simulation is
+    released before this returns, also when it raised.
     """
+    for reform_spec in reforms:
+        _refuse_jct_reform_variable_the_system_lacks(system, reform_spec)
     batch_simulation = microsimulation_cls(
         dataset=_dataset_from_frame(
             batch_frame,
             assert_no_formula_owned_columns=False,
-            period_only=True,
+            through_year=PERIOD,
         )
     )
     try:
@@ -11738,12 +11523,27 @@ def _base_batch_household_columns(
                     work=TARGET_MATERIALIZATION_PASS,
                     remedy=TARGET_POPULATION_AGGREGATE_REMEDY,
                 )
+        _refuse_reforms_the_batch_has_not_calculated(
+            batch_simulation, reforms, batch=batch, batches=batches
+        )
+        reform_income_tax = {
+            reform_spec.measure: _jct_branch_income_tax(
+                batch_simulation,
+                batch_frame,
+                reform_spec=reform_spec,
+                system=system,
+                batch=batch,
+                batches=batches,
+                refuse_population_aggregates=refuse_population_aggregates,
+            )
+            for reform_spec in reforms
+        }
     finally:
         # microcosm#456: an engine's system keeps a ``simulation`` backref,
         # so a finished engine can outlive its ``del``. Release each batch
         # engine before the next one is built, also when this batch raised.
         release_engine_simulation(batch_simulation)
-    return batch_columns
+    return batch_columns, reform_income_tax
 
 
 def _place_base_batch_columns(
@@ -11963,12 +11763,11 @@ class _TargetCompilationWorker:
     The pool's initializer (``start_release_tool_worker``) builds one in each
     worker from the batch files the build process wrote and the target specs;
     each unit is then one :meth:`run`, which runs the serial loop's own
-    per-batch code (:func:`_base_batch_household_columns`,
-    :func:`_reform_batch_income_tax`) on each of its batches. The worker
-    builds policyengine-us's baseline system once, and keeps the rules of the
-    last JCT reform it built, with the variable modules their build
-    registered, until a unit of another reform arrives. (A plain class, for
-    the reason :class:`_ReleaseDryRun` gives.)
+    per-batch code (:func:`_batch_target_columns`) on the unit's batch, with
+    the unit's JCT reforms. The worker reads variables from policyengine-us's
+    own current-law system (:func:`policyengine_us_current_law_system`) and
+    builds no system; each reform's branch shares the batch simulation's. (A
+    plain class, for the reason :class:`_ReleaseDryRun` gives.)
     """
 
     def __init__(
@@ -11976,7 +11775,7 @@ class _TargetCompilationWorker:
         batch_files: Sequence[tuple[str, str]],
         target_specs: tuple[TargetSpec, ...],
     ) -> None:
-        from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+        from policyengine_us import Microsimulation
 
         self._batches = HouseholdBatchFiles.written(
             batch_files,
@@ -11984,14 +11783,11 @@ class _TargetCompilationWorker:
             writer=_TARGET_COMPILATION_BATCH_FILE_WRITER,
         )
         self._target_specs = tuple(target_specs)
-        self._system = CountryTaxBenefitSystem()
+        self._system = policyengine_us_current_law_system()
         self._microsimulation_cls = Microsimulation
-        self._reform: tuple[str, str] | None = None
-        self._reform_system = None
-        self._reform_modules: EngineVariableModuleScope | None = None
 
     def run(self, unit: TargetCompilationUnit) -> TargetCompilationUnitResult:
-        """The unit's values, one per batch, or the failure that stopped it.
+        """The unit's values, or the failure that stopped it.
 
         A :exc:`MemoryError` is raised, so the pool runs the unit again in a
         new worker; any other exception is returned as data, which the build
@@ -12003,12 +11799,7 @@ class _TargetCompilationWorker:
                 f"this worker has {len(self._batches)}."
             )
         try:
-            reform_system = (
-                None if unit.measure is None else self._reform_system_for(unit)
-            )
-            values = tuple(
-                self._run_batch(unit, batch, reform_system) for batch in unit.batches
-            )
+            values = self._run_batch(unit)
         except MemoryError:
             raise
         except Exception as error:
@@ -12024,66 +11815,28 @@ class _TargetCompilationWorker:
         )
 
     def _run_batch(
-        self, unit: TargetCompilationUnit, batch: int, reform_system
-    ) -> dict[str, np.ndarray] | np.ndarray:
+        self, unit: TargetCompilationUnit
+    ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
         with automatic_gc_suspended():
-            batch_frame = self._batches[batch]
-            if unit.measure is None:
-                values = _base_batch_household_columns(
-                    batch_frame,
-                    self._target_specs,
-                    system=self._system,
-                    microsimulation_cls=self._microsimulation_cls,
-                    batch=batch + 1,
-                    batches=unit.n_batches,
-                    refuse_population_aggregates=unit.refuse_population_aggregates,
-                )
-            else:
-                values = _reform_batch_income_tax(
-                    batch_frame,
-                    measure=unit.measure,
-                    neutralized_variable=unit.neutralized_variable,
-                    reform_system=reform_system,
-                    system=self._system,
-                    microsimulation_cls=self._microsimulation_cls,
-                    batch=batch + 1,
-                    batches=unit.n_batches,
-                    refuse_population_aggregates=unit.refuse_population_aggregates,
-                )
+            batch_frame = self._batches[unit.batch]
+            values = _batch_target_columns(
+                batch_frame,
+                self._target_specs,
+                system=self._system,
+                microsimulation_cls=self._microsimulation_cls,
+                batch=unit.batch + 1,
+                batches=unit.n_batches,
+                refuse_population_aggregates=unit.refuse_population_aggregates,
+                reforms=tuple(
+                    JctBranchReform(
+                        measure=measure, neutralized_variable=neutralized_variable
+                    )
+                    for measure, neutralized_variable in unit.reforms
+                ),
+            )
             del batch_frame
         collect_batch_garbage()
         return values
-
-    def _reform_system_for(self, unit: TargetCompilationUnit):
-        """The unit's reform rules: the last ones built, if they are this
-        reform's, or new ones, built where the serial pass builds them, before
-        any batch engine."""
-        reform = (unit.measure, unit.neutralized_variable)
-        if self._reform != reform:
-            self._drop_reform_rules()
-            modules = EngineVariableModuleScope().open()
-            try:
-                reform_system = _jct_reform_system(
-                    system=self._system,
-                    microsimulation_cls=self._microsimulation_cls,
-                    measure=unit.measure,
-                    neutralized_variable=unit.neutralized_variable,
-                )
-            except BaseException:
-                modules.close()
-                raise
-            self._reform = reform
-            self._reform_system = reform_system
-            self._reform_modules = modules
-        return self._reform_system
-
-    def _drop_reform_rules(self) -> None:
-        self._reform = None
-        self._reform_system = None
-        if self._reform_modules is not None:
-            modules, self._reform_modules = self._reform_modules, None
-            collect_pass_garbage()
-            modules.close()
 
 
 def _describe_target_compilation_unit(index: int, unit: TargetCompilationUnit) -> str:
@@ -12154,20 +11907,21 @@ def _compile_targets_in_pool(
     target_rows: TargetRowAssembler,
     whole_columns: Collection[str] = (),
 ) -> tuple[dict[str, np.ndarray], dict[str, object], dict[str, object]]:
-    """Run the base pass and the passes of ``reforms`` in the shared pool.
+    """Run the base pass and ``reforms`` in the shared pool.
 
     Each household batch is written once to its own file; the units
-    (:func:`target_compilation_units`) are each base batch, then each run of
-    ``REFORM_UNIT_BATCHES`` consecutive batches of each reform, in the serial
-    loop's order. Results are placed in unit order: a base batch's columns
-    are added to ``target_rows`` as sparse rows, and those named in
-    ``whole_columns`` written at their households' pool positions, as the
-    serial loop places them (:func:`_place_base_batch_columns`); a reform
-    batch's ``income_tax`` is written at its households' positions, and
-    ``reform_compiled(reform_spec, values)`` is called as each reform's last
-    unit is placed. The first failure in unit order is raised as the serial
-    loop would raise it (:func:`_raise_pool_unit_failure`). The batch files
-    are removed when this returns or raises.
+    (:func:`target_compilation_units`) are the batches, in the serial loop's
+    order, each with every one of ``reforms``. Results are placed in unit
+    order, as the serial loop places them: a batch's base columns are added
+    to ``target_rows`` as sparse rows, and those named in ``whole_columns``
+    written at their households' pool positions
+    (:func:`_place_base_batch_columns`), and each reform's ``income_tax`` is
+    written at its households' positions
+    (:func:`_place_reform_batch_income_tax`). Once every unit is placed,
+    ``reform_compiled(reform_spec, values)`` is called for each reform, in
+    the order of ``reforms``. The first failure in unit order is raised as
+    the serial loop would raise it (:func:`_raise_pool_unit_failure`). The
+    batch files are removed when this returns or raises.
 
     Returns the whole base columns, the base pass's receipt (the serial
     loop's) and the record's ``units`` and ``pool``.
@@ -12192,13 +11946,12 @@ def _compile_targets_in_pool(
         assert_medicaid_claiming_tax_units_local(
             base_frame, work=TARGET_MATERIALIZATION_PASS
         )
+    reforms = tuple(reforms)
     units = target_compilation_units(
         len(batches),
         tuple((spec.measure, spec.neutralized_variable) for spec in reforms),
         refuse_population_aggregates=guard_armed,
-        reform_unit_batches=REFORM_UNIT_BATCHES,
     )
-    reform_by_measure = {spec.measure: spec for spec in reforms}
     directory, made_parent = new_household_batch_directory(
         pooling.batch_parent, prefix=_TARGET_COMPILATION_BATCH_DIRECTORY_PREFIX
     )
@@ -12215,14 +11968,16 @@ def _compile_targets_in_pool(
         settings = _release_pool_settings(plan.pool_settings(), units=len(units))
         print(
             f"Materializing base target columns and {len(reforms)} JCT reform "
-            f"target(s) in {len(units)} pool units over {len(batches)} household "
-            f"batch(es) of up to {max(len(positions) for positions in batches):,} "
+            f"target(s) in {len(units)} pool unit(s), one per household batch "
+            f"of up to {max(len(positions) for positions in batches):,} "
             f"households, on up to {settings.workers} pool worker(s).",
             flush=True,
         )
         kept_columns: dict[str, np.ndarray] = {}
         column_order: tuple[str, ...] | None = None
-        reform_values: dict[str, np.ndarray] = {}
+        reform_values = {
+            spec.measure: np.zeros(n_households, dtype=np.float64) for spec in reforms
+        }
         with WorkerPool(
             settings,
             unit_function=run_release_tool_unit,
@@ -12249,48 +12004,37 @@ def _compile_targets_in_pool(
                 result = next(results)
                 if result.failure is not None:
                     _raise_pool_unit_failure(result.failure)
-                if unit.measure is None:
-                    (batch_columns,) = result.values
-                    del result
-                    column_order = _place_base_batch_columns(
-                        kept_columns,
-                        batch_columns,
-                        batches[unit.batch_start],
-                        n_households=n_households,
-                        column_order=column_order,
-                        target_rows=target_rows,
-                        whole_columns=whole_columns,
-                    )
-                    del batch_columns
+                batch_columns, batch_reform_income_tax = result.values
+                del result
+                column_order = _place_base_batch_columns(
+                    kept_columns,
+                    batch_columns,
+                    batches[unit.batch],
+                    n_households=n_households,
+                    column_order=column_order,
+                    target_rows=target_rows,
+                    whole_columns=whole_columns,
+                )
+                _place_reform_batch_income_tax(
+                    reform_values, batch_reform_income_tax, batches[unit.batch]
+                )
+                del batch_columns, batch_reform_income_tax
+                _advance_work(
+                    pass_name="base", batch=unit.batch + 1, batches=len(batches)
+                )
+                for spec in reforms:
                     _advance_work(
-                        pass_name="base", batch=unit.batch_stop, batches=len(batches)
-                    )
-                else:
-                    values = reform_values.get(unit.measure)
-                    if values is None:
-                        values = np.zeros(n_households, dtype=np.float64)
-                        reform_values[unit.measure] = values
-                    for batch, batch_income_tax in zip(
-                        unit.batches, result.values, strict=True
-                    ):
-                        values[batches[batch]] = batch_income_tax
-                    del result, values, batch_income_tax
-                    _advance_work(
-                        len(unit.batches),
-                        pass_name=unit.measure,
-                        batch=unit.batch_stop,
+                        pass_name=spec.measure,
+                        batch=unit.batch + 1,
                         batches=len(batches),
                     )
-                    if unit.batch_stop == len(batches):
-                        reform_compiled(
-                            reform_by_measure[unit.measure],
-                            reform_values.pop(unit.measure),
-                        )
                 collect_batch_garbage()
             del results
         report = pool.report()
     finally:
         remove_batch_files()
+    for spec in reforms:
+        reform_compiled(spec, reform_values.pop(spec.measure))
     collect_pass_garbage()
     assert column_order is not None
     _refuse_missing_whole_columns(whole_columns, column_order)
@@ -12303,11 +12047,7 @@ def _compile_targets_in_pool(
         guard_armed=guard_armed,
     )
     record = {
-        "units": {
-            "base": sum(unit.measure is None for unit in units),
-            "reform": sum(unit.measure is not None for unit in units),
-            "reform_unit_batches": REFORM_UNIT_BATCHES,
-        },
+        "units": {"batches": len(units)},
         "pool": pool_report_record(report),
     }
     return kept_columns, receipt, record
@@ -12523,7 +12263,7 @@ def _materialize_target_frame_and_rows(
         )
         pool_record: dict[str, object] = {"units": None, "pool": None}
     else:
-        # Reform values the cache holds run no unit.
+        # Reform values the cache holds make no branch.
         reform_values: dict[str, np.ndarray] = {}
         to_compile = []
         for reform_spec in requested_reforms:
@@ -12537,11 +12277,9 @@ def _materialize_target_frame_and_rows(
         def reform_compiled(
             reform_spec: SimpleTaxExpenditureReform, values: np.ndarray
         ) -> None:
-            # Kept as each reform's last unit is placed, so a failure that a
-            # later unit returns loses none. A unit that fails on every
-            # attempt stops the pool at once (WorkerPoolUnitError), so a
-            # reform whose last units finished but were not yet placed is
-            # not kept, where the serial loop would have kept it.
+            # Kept once every unit is placed, as the serial loop keeps each
+            # reform once its last batch is done. A compilation stopped
+            # before then keeps no reform.
             cache.write(reform_spec, values)
             reform_values[reform_spec.measure] = values
 
@@ -12629,59 +12367,57 @@ def _compile_targets_here(
     batch_count: int,
     target_rows: TargetRowAssembler,
 ) -> tuple[dict[str, object], int]:
-    """The serial loop: the base pass, then each requested reform's pass the
-    cache does not hold, in this process. Every household column computed is
-    added to ``target_rows`` as a sparse row, in write order; only the base
-    income tax is kept whole, for the reform loop. Returns the base pass's
-    receipt and the reform passes run."""
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
+    """The serial loop, in this process: each requested reform's values the
+    cache holds, then the base pass over every batch, with each other
+    requested reform scored in a branch of each batch's simulation. Every
+    household column computed is added to ``target_rows`` as a sparse row, in
+    write order, then one row per requested reform, in request order; only
+    the base income tax is kept whole, for those rows. Each reform computed
+    is written to the cache once every batch is done. Returns the base pass's
+    receipt and the number of reforms computed."""
+    from policyengine_us import Microsimulation
 
-    system = CountryTaxBenefitSystem()
-    n_households = base_frame.n("household")
-    # The base simulation uses the JCT reform loop's household partition.
-    whole_columns, base_simulation_batching = _materialize_base_simulation_rows(
-        base_frame,
-        target_specs,
-        soi_population=soi_population,
-        system=system,
-        microsimulation_cls=Microsimulation,
-        maximum_microsim_batch_size=maximum_microsim_batch_size,
-        target_rows=target_rows,
-        refuse_population_aggregates=refuse_population_aggregates,
-        whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
+    system = policyengine_us_current_law_system()
+    reform_income_tax: dict[str, np.ndarray] = {}
+    to_compute = []
+    for reform_spec in requested_reforms:
+        cached = cache.read(reform_spec)
+        if cached is None:
+            to_compute.append(reform_spec)
+            continue
+        reform_income_tax[reform_spec.measure] = cached
+        _advance_work(batch_count, pass_name=reform_spec.measure, cached=True)
+    whole_columns, base_simulation_batching, computed = (
+        _materialize_base_simulation_rows(
+            base_frame,
+            target_specs,
+            soi_population=soi_population,
+            system=system,
+            microsimulation_cls=Microsimulation,
+            maximum_microsim_batch_size=maximum_microsim_batch_size,
+            target_rows=target_rows,
+            refuse_population_aggregates=refuse_population_aggregates,
+            whole_columns=(_JCT_BASELINE_INCOME_TAX_COLUMN,),
+            reforms=tuple(to_compute),
+        )
     )
     base_income_tax_household = np.asarray(
         whole_columns.pop(_JCT_BASELINE_INCOME_TAX_COLUMN), dtype=np.float64
     )
     del whole_columns
-    jct_reform_families_simulated = 0
+    for reform_spec in to_compute:
+        values = computed.pop(reform_spec.measure)
+        cache.write(reform_spec, values)
+        reform_income_tax[reform_spec.measure] = values
+    del computed
     for reform_spec in requested_reforms:
-        reform_income_tax = cache.read(reform_spec)
-        if reform_income_tax is not None:
-            _advance_work(
-                batch_count,
-                pass_name=reform_spec.measure,
-                cached=True,
-            )
-        else:
-            reform_income_tax = _reform_household_income_tax(
-                base_frame=base_frame,
-                reform_spec=reform_spec,
-                system=system,
-                microsimulation_cls=Microsimulation,
-                n_households=n_households,
-                batch_size=maximum_microsim_batch_size,
-                refuse_population_aggregates=refuse_population_aggregates,
-            )
-            jct_reform_families_simulated += 1
-            cache.write(reform_spec, reform_income_tax)
         target_rows.add_row(
-            reform_spec.measure, reform_income_tax - base_income_tax_household
+            reform_spec.measure,
+            reform_income_tax.pop(reform_spec.measure) - base_income_tax_household,
         )
-        del reform_income_tax
         collect_batch_garbage()
     del base_income_tax_household
-    return base_simulation_batching, jct_reform_families_simulated
+    return base_simulation_batching, len(to_compute)
 
 
 def _target_spec_is_materialized(spec, household_measures: frozenset[str]) -> bool:
@@ -12799,7 +12535,10 @@ def _export_stored_tables(frame: Frame) -> dict[str, tuple[str, ...]]:
     The release writes the export frame through ``PolicyEngineUSEngine()``,
     whose export contract is empty, so the writer adds no default column. It
     stores each non-empty entity table's columns, plus the typed household
-    weights materialized as ``household_weight``. Only names are read, never a
+    weights materialized as ``household_weight``, with the person table's four
+    Social Security amounts under their ``_reported`` names
+    (:func:`microcosm.data.us_stored_names.stored_columns`; ``ValueError`` if
+    the person table holds both names of one). Only names are read, never a
     row, so the export frame is not copied. A ``requires_us`` test writes a
     small frame through the real writer and checks this view against the
     written H5's stored tables.
@@ -12811,12 +12550,43 @@ def _export_stored_tables(frame: Frame) -> dict[str, tuple[str, ...]]:
         if len(table) == 0:
             continue
         columns = list(table.columns)
+        if entity == "person":
+            columns = stored_columns(columns)
         if entity in _EXPORT_MATERIALIZED_WEIGHT_ENTITIES:
             weight_column = f"{entity}_weight"
             if weight_column not in columns:
                 columns.append(weight_column)
         tables[entity] = tuple(columns)
     return tables
+
+
+def _refused_stored_columns(
+    stored: Mapping[str, Iterable[object]], *, engine
+) -> dict[str, str]:
+    """Each stored column the stored-input check refuses, with its failure line.
+
+    Two rules refuse a column: it looks like a model input that ``engine``
+    does not define and the register does not list
+    (:func:`microcosm.data.stored_inputs.stored_input_failures`), or it is the
+    build name of one of the four Social Security amounts, which a release
+    file stores under its ``_reported`` name
+    (:func:`microcosm.data.us_stored_names.old_name_failures`). The mapping is
+    sorted by column, one line per column, each quoting its column, as the
+    publisher's check of the evidence file requires.
+    """
+
+    columns = {column for names in stored.values() for column in names}
+    undefined = list(
+        undefined_stored_inputs(columns, engine_variables=engine.variables)
+    )
+    lines = dict(
+        zip(undefined, stored_input_failures(stored, engine=engine), strict=True)
+    )
+    old_names = sorted(
+        str(column) for column in columns if column in REPORTED_SOCIAL_SECURITY_NAMES
+    )
+    lines.update(zip(old_names, old_name_failures(stored), strict=True))
+    return {column: lines[column] for column in sorted(lines)}
 
 
 def _stored_input_gate_failures(
@@ -12866,6 +12636,7 @@ def _stored_input_gate_failures(
             {"evaluated": False, "error": f"{type(error).__name__}: {error}"},
         )
     columns = {column for names in stored.values() for column in names}
+    refused = _refused_stored_columns(stored, engine=engine)
     details: dict[str, object] = {
         "evaluated": True,
         "engine": engine.label,
@@ -12877,16 +12648,11 @@ def _stored_input_gate_failures(
             and column not in engine.variables
             and column in US_STORED_NON_VARIABLE_COLUMNS
         ),
-        "refused": list(
-            undefined_stored_inputs(columns, engine_variables=engine.variables)
-        ),
+        "refused": list(refused),
         "register_sha256": register_sha256(),
     }
     return (
-        [
-            f"Stored model inputs failed ({stage}): {line}"
-            for line in stored_input_failures(stored, engine=engine)
-        ],
+        [f"Stored model inputs failed ({stage}): {line}" for line in refused.values()],
         details,
     )
 
@@ -12899,7 +12665,9 @@ def _written_stored_input_verdict_mismatch(
     The pre-export gate (:func:`_stored_input_gate_failures`) grades
     :func:`_export_stored_tables`, a model of what the writer stores, so that a
     refusal joins the batched raise before any H5 exists. This grades the
-    written file's HDF metadata against the same engine and register. Grading
+    written file's HDF metadata against the same engine and register, and
+    refuses the build names of the four Social Security amounts as the gate
+    does (:func:`_refused_stored_columns`). Grading
     the written file needs neither the model nor the gate's result, so it runs
     whatever the gate reached:
 
@@ -12929,15 +12697,15 @@ def _written_stored_input_verdict_mismatch(
             f"engine ({type(error).__name__}: {error}), so this H5 cannot be "
             "certified."
         )
-    columns = {column for names in written.values() for column in names}
-    refused = list(undefined_stored_inputs(columns, engine_variables=engine.variables))
+    refused = list(_refused_stored_columns(written, engine=engine))
     if refused == expected:
         return None
     if not evaluated:
         return (
             "Stored-input gate premise failed: the written H5 "
             f"({dataset_path.name}) stores model-named columns that "
-            f"{engine.label} does not define {refused}, and the pre-export "
+            f"{engine.label} does not define, or the build names of Social "
+            f"Security amounts, {refused}, and the pre-export "
             "gate never graded them because it could not evaluate the export "
             f"frame ({pre_export.get('error', 'no reason recorded')}). Rename "
             "each to its live input or add a reviewed register entry before "
@@ -12946,7 +12714,8 @@ def _written_stored_input_verdict_mismatch(
     return (
         "Stored-input gate premise failed: the written H5 "
         f"({dataset_path.name}) stores model-named columns that "
-        f"{engine.label} does not define {refused}, but the pre-export gate "
+        f"{engine.label} does not define, or the build names of Social "
+        f"Security amounts, {refused}, but the pre-export gate "
         f"graded the export frame's modeled stored tables as refusing "
         f"{expected}. _export_stored_tables no longer matches what "
         "release_engine.write_dataset stores; fix the model before this H5 "
@@ -13178,8 +12947,8 @@ def _engine_input_variables() -> tuple[str, ...]:
 def _esi_premiums_signal_evidence(gate: GateResult | None) -> dict[str, object]:
     """One ESI premium signal verdict for the release evidence file.
 
-    Failures are kept verbatim so a build that waived them
-    (``--allow-esi-premium-gaps``) still records what was red.
+    Failures are kept verbatim so a build that did not stop on them
+    (``--checks report``) still records what was red.
     """
 
     if gate is None:
@@ -13424,9 +13193,8 @@ def _record_export_input_mass_gate(
     reference: USInputMassReference,
     reviewed_exclusions: Mapping[str, USReviewedExclusion],
     terminal_gate_failures: list[str],
-    sample_checks: _SampleInformationalChecks | None = None,
-) -> _BatchedVerdict | None:
-    """Evaluate the gate battery's ``us_national_export_input_mass`` entry
+) -> _WaitingCheck | None:
+    """Run the ``national.export_input_mass`` stage
     (:func:`_export_input_mass_gate`) against the run's reference record,
     which the build loads at start (microcosm#2088).
 
@@ -13434,8 +13202,8 @@ def _record_export_input_mass_gate(
     and under earlier failures it becomes one line in
     ``terminal_gate_failures`` and the function returns ``None``.
     """
-    checked = _national_batched_gate(
-        "us_national_export_input_mass",
+    checked = _national_waiting_check(
+        "national.export_input_mass",
         EvidenceContext(
             frame=export_frame,
             artifacts={
@@ -13443,8 +13211,7 @@ def _record_export_input_mass_gate(
                 "export_input_mass_reviewed_exclusions": reviewed_exclusions,
             },
         ),
-        sample_checks=sample_checks,
-        degraded=bool(terminal_gate_failures),
+        degraded=_failures_on_record(terminal_gate_failures),
     )
     if checked.error is not None:
         terminal_gate_failures.append(
@@ -13475,7 +13242,7 @@ def _export_input_mass_gate(
     build's own weights. The shared rule
     (:func:`microcosm.build.input_mass_policy.current_build_input_mass_parity_gate`)
     judges the engine input columns on the comparison terms, at the values
-    ``us/gates.json`` pins, with the receipts earned on that build.
+    ``us/checks.json`` pins, with the receipts earned on that build.
     """
     return us_current_build_input_mass_parity_gate(
         us_input_mass_totals(export_frame, columns=_engine_input_variables()),
@@ -13617,6 +13384,45 @@ def _qrf_tail_concentration_gate(
     return gate, surface
 
 
+def _qrf_tail_concentration_check(
+    export_frame: Frame,
+    *,
+    base_dataset_sha256: str,
+) -> tuple[GateResult, dict[str, object]]:
+    """The check of ``us_national_qrf_tail_concentration``: the tail
+    concentration of :func:`_qrf_tail_concentration_gate`, with the receipts
+    the committed list (``us/qrf_tail_reviewed_exclusions.json``) holds for
+    the build's base dataset.
+
+    An in-force receipt lets its column stay concentrated. An expired or
+    premature receipt excludes nothing, so its column fails, and the receipt
+    fails beside it. The surface records the in-force reasons
+    (``reviewed_exclusions``), the file and its SHA-256, and the list's
+    record for the base (``reviewed_exclusion_list``: the base key, the
+    receipts read, and the expired and premature columns).
+    """
+
+    exclusions = us_qrf_tail_reviewed_exclusions(base_dataset_sha256, now=None)
+    gate, surface = _qrf_tail_concentration_gate(
+        export_frame, reviewed_exclusions=dict(exclusions.reasons)
+    )
+    receipt_failures = exclusions.failures()
+    if receipt_failures:
+        gate = dataclasses.replace(
+            gate,
+            passed=False,
+            failures=(*gate.failures, *receipt_failures),
+        )
+    surface = {
+        **surface,
+        "reviewed_exclusions_file": exclusions.file,
+        "reviewed_exclusions_sha256": exclusions.sha256,
+        "reviewed_exclusions": dict(exclusions.reasons),
+        "reviewed_exclusion_list": exclusions.record(),
+    }
+    return gate, surface
+
+
 def _qrf_single_record_measurements(
     export_frame: Frame,
     qrf_outputs: Sequence[str],
@@ -13690,11 +13496,12 @@ def _unmeasured_reason(error: Exception) -> str:
             return "unprintable error"
 
 
-#: Failure-line prefix for a per-run QRF tail-concentration register that does
-#: not match the checked surface. Deliberately distinct from the standing
-#: evidence owner "QRF tail concentration failed:" (US_EVIDENCE_FAILURE_OWNERS):
-#: a register mismatch is an operator input error, not the #481/#487 tail
-#: defect, and an evidence-tier certification refuses it outright.
+#: Failure-line prefix for receipts of the committed QRF tail-concentration
+#: list that do not match the checked surface of the build's base.
+#: Deliberately distinct from the standing evidence owner "QRF tail
+#: concentration failed:" (US_EVIDENCE_FAILURE_OWNERS): a list mismatch is an
+#: error in the list, not the #481/#487 tail defect, and an evidence-tier
+#: certification refuses it outright.
 US_QRF_TAIL_REGISTER_MISMATCH_PREFIX = "QRF tail-concentration register mismatch:"
 
 
@@ -13702,9 +13509,10 @@ def _qrf_tail_register_mismatch(
     register: Mapping[str, str],
     gate: GateResult,
 ) -> dict[str, list[str]]:
-    """Register entries the checked tail surface did not use.
+    """Receipts the checked tail surface did not use.
 
-    The per-run register must exactly match the concentrated columns.
+    The in-force receipts of the build's base (``register``, column to
+    reason) must exactly match the concentrated columns.
     ``stale`` entries were checked and sit at or below the threshold (the
     gate itself also fails them); ``unused`` entries were never checked —
     the column is dense, thin, absent, non-numeric, or not a QRF output.
@@ -13723,11 +13531,12 @@ def _qrf_tail_register_failures(mismatch: Mapping[str, Sequence[str]]) -> list[s
     if not stale and not unused:
         return []
     return [
-        f"{US_QRF_TAIL_REGISTER_MISMATCH_PREFIX} the per-run exclusion "
-        "register must exactly match the concentrated columns; stale "
-        f"(checked, at or below the threshold) = {stale}; unused (dense, "
-        f"thin, absent, or not a checked QRF output) = {unused}. Remove these "
-        "entries; qrf_tail_concentration.json records the measured surface."
+        f"{US_QRF_TAIL_REGISTER_MISMATCH_PREFIX} the receipts of "
+        "us/qrf_tail_reviewed_exclusions.json for the build's base must "
+        "exactly match the concentrated columns; stale (checked, at or below "
+        f"the threshold) = {stale}; unused (dense, thin, absent, or not a "
+        f"checked QRF output) = {unused}. Remove these receipts; "
+        "qrf_tail_concentration.json records the measured surface."
     ]
 
 
@@ -13736,9 +13545,9 @@ def _qrf_tail_register_evidence_refusal(
 ) -> RuntimeError | None:
     """An evidence-tier certification's refusal of a register mismatch.
 
-    A register mismatch is corrected in the register, never owned: the
-    pre-batch raise this replaced refused every mode, so no per-run
-    adjudication may carry a stale or unused entry into an evidence export.
+    A list mismatch is corrected in the committed list, never owned: the
+    pre-batch raise this replaced refused every mode, so no receipt may carry
+    a stale or unused entry into an evidence export.
     The build records the mismatch with its other failures
     (:data:`US_QRF_TAIL_REGISTER_MISMATCH_PREFIX`), and certification refuses
     it whatever an owner pattern says (microcosm#1585 item 11).
@@ -13766,9 +13575,10 @@ def _qrf_tail_gate_lines(
     """The terminal lines one tail-gate evaluation contributes.
 
     Returns ``(gate_lines, register_lines)``. Gate lines carry the standing
-    ``QRF tail concentration failed:`` owner prefix, and
-    ``--allow-qrf-tail-concentration`` suppresses them. Register lines are the
-    mismatch refusal, appended whatever that flag says.
+    ``QRF tail concentration failed:`` owner prefix; ``allow_concentration``
+    drops them, for a failure that does not block (a sample build lets it
+    through). Register lines are the list-mismatch refusal, appended
+    whatever ``allow_concentration`` says.
     """
 
     gate_lines = (
@@ -13836,77 +13646,95 @@ def _qrf_tail_final_weight_report(
     }
 
 
+def _decide_qrf_tail_register_without_a_mismatch() -> None:
+    """Call the QRF tail register's stage with no mismatch to compare, after
+    the tail check crashed under earlier failures.
+
+    The run records the register's entry as missing evidence, which waits for
+    the end of the build like the tail check's crash; the build adds no line
+    for it, so its failures are the ones it recorded before the register's
+    match became an entry. A stage left uncalled would instead add a line at
+    the end of the build that no standing evidence owner covers.
+    """
+
+    _national_waiting_check(
+        "national.qrf_tail_register", EvidenceContext(artifacts={}), degraded=True
+    )
+
+
 def _record_qrf_tail_concentration_gate(
     export_frame: Frame,
     *,
     base_frame: Frame,
-    exclusions_path: Path | None,
-    allow_concentration: bool,
+    base_dataset_sha256: str,
     terminal_gate_failures: list[str],
     release_dir: Path,
     telemetry: _TerminalBatchProgress,
-    sample_checks: _SampleInformationalChecks | None = None,
 ) -> list[str]:
     """Evaluate the terminal QRF tail gate and record everything it measured.
 
-    The verdict and the per-run register are measured on ``base_frame``, the
+    The verdict and the receipts' match are measured on ``base_frame``, the
     released columns at their pre-calibration weights: the QRF draw artifact
     the gate exists for (microcosm#462) lives there, while calibration's own
     weight concentration is reported at final weights in
     ``final_weight_report`` and decides nothing (ruled 17 Nov 2026).
 
-    The gate battery's ``us_national_qrf_tail_concentration`` entry decides
-    the gate: its failures join ``terminal_gate_failures`` when the battery's
-    rule blocks on them (``--allow-qrf-tail-concentration`` waives the entry).
-    Any register-mismatch line joins always — the register must match
-    whatever the flag says — so the batched pre-export raise refuses the run
-    with the #568 weight sidecar on disk. Whenever the gate evaluated,
-    ``qrf_tail_concentration.json`` is written with the per-column shares,
-    carrier counts, single-record shares, and the mismatch. Only a genuine
-    evaluation crash escapes: it propagates on an otherwise-clean run and
-    becomes one unowned failure line under earlier failures.
-    ``allow_concentration`` is the flag the file records as ``enforced``.
+    The ``us_national_qrf_tail_concentration`` entry of ``us/checks.json``
+    decides the gate (:func:`_qrf_tail_concentration_check`), with the
+    receipts the committed list holds for ``base_dataset_sha256``: its
+    failures join ``terminal_gate_failures`` when the entry blocks. Any
+    list-mismatch line joins always — the list must match the surface — so
+    the batched pre-export raise refuses the run with the #568 weight sidecar
+    on disk. Whenever the gate evaluated, ``qrf_tail_concentration.json`` is
+    written with the per-column shares, carrier counts, single-record shares,
+    the list's file, SHA-256, base key and receipts, and the mismatch; its
+    ``enforced`` field is false only on a sample build that lets the entry's
+    failure through, since no option waives the entry. Only
+    a genuine evaluation crash escapes: it propagates on an otherwise-clean
+    run and becomes one unowned failure line under earlier failures. A run
+    that skips its checks (``--checks skip``) writes nothing here.
+
+    The register's match is the entry ``us_national_qrf_tail_register_current``
+    (stage ``national.qrf_tail_register``), decided here on the mismatch and
+    waiting, like the tail check, for the end of the build. When the tail
+    check crashed under earlier failures there is no mismatch to compare, so
+    the stage is decided without that evidence and adds no line of its own:
+    the crash's one line stays the only one, under its standing prefix.
 
     Returns the register-mismatch failure lines (empty when the register
     matches); an evidence-tier certification refuses them by their prefix.
-    A sample build (``sample_checks``) records both kinds of line as
-    information instead: on a sample, columns drop below the check's minimum
-    record count and the register written for full builds names them.
+    A sample build lets both kinds of line through, since both entries
+    declare ``size_dependent``: on a sample, columns drop below the check's
+    minimum record count and the register written for full builds names them.
+    The check results record each entry's failure, with that reason.
     """
     try:
-        register = _load_qrf_tail_concentration_exclusions(exclusions_path)
         tail_value = GateReturnValue()
-        checked = _national_batched_gate(
-            "us_national_qrf_tail_concentration",
+        checked = _national_waiting_check(
+            "national.qrf_tail_concentration",
             EvidenceContext(
                 frame=base_frame,
                 artifacts={
-                    "qrf_tail_reviewed_exclusions": register,
+                    "base_dataset_sha256": base_dataset_sha256,
                     GATE_RETURN_VALUE: tail_value,
                 },
             ),
-            sample_checks=sample_checks,
-            degraded=bool(terminal_gate_failures),
+            degraded=_failures_on_record(terminal_gate_failures),
         )
         if checked.error is not None:
             terminal_gate_failures.append(
                 "QRF tail concentration failed: evaluation error under earlier "
                 f"gate failures: {checked.error_text}"
             )
+            _decide_qrf_tail_register_without_a_mismatch()
+            return []
+        if not tail_value.returned:
+            # --checks skip: the check never ran, so there is nothing to record.
             return []
         gate, surface = tail_value.value
+        register = dict(surface["reviewed_exclusions"])
         mismatch = _qrf_tail_register_mismatch(register, gate)
-        surface = {
-            **surface,
-            "reviewed_exclusions_file": (
-                str(exclusions_path) if exclusions_path is not None else None
-            ),
-            "reviewed_exclusions_sha256": (
-                _sha256(exclusions_path) if exclusions_path is not None else None
-            ),
-            "reviewed_exclusions": dict(register),
-            "register_mismatch": mismatch,
-        }
+        surface = {**surface, "register_mismatch": mismatch}
     except Exception as exc:
         # Same degraded-mode contract as the coverage gate and as before this
         # refactor: with earlier failures on record, an evaluation crash
@@ -13914,25 +13742,29 @@ def _record_qrf_tail_concentration_gate(
         # failed:" prefix (so evidence-tier ownership is unchanged) instead
         # of masking them. Only a register mismatch is refused outright; see
         # _qrf_tail_register_evidence_refusal.
-        if not terminal_gate_failures:
+        if not _failures_on_record(terminal_gate_failures):
             raise
         terminal_gate_failures.append(
             "QRF tail concentration failed: evaluation error under earlier "
             f"gate failures: {type(exc).__name__}: {exc}"
         )
+        _decide_qrf_tail_register_without_a_mismatch()
         return []
-    # The battery decides the gate's own lines: none when it waives the
-    # entry or a sample build records the check as information.
-    gate_failures, register_failures = _qrf_tail_gate_lines(
+    # The check run decides the gate's own lines: none when it waives the
+    # entry or a sample build lets its failure through.
+    gate_failures, _ = _qrf_tail_gate_lines(
         gate, mismatch, allow_concentration=not checked.blocks
     )
-    informational = sample_checks is not None and sample_checks.is_informational(
-        "us_national_qrf_tail_concentration"
+    # The register's own entry decides its lines: none when a sample build
+    # lets its failure through.
+    register_check = _national_waiting_check(
+        "national.qrf_tail_register",
+        EvidenceContext(artifacts={"qrf_tail_register_mismatch": mismatch}),
+        degraded=bool(terminal_gate_failures),
     )
-    if sample_checks is not None:
-        register_failures = sample_checks.enforced(
-            "us_national_qrf_tail_concentration.register_mismatch", register_failures
-        )
+    register_failures = (
+        list(register_check.verdict.failures) if register_check.blocks else []
+    )
     terminal_gate_failures.extend(gate_failures)
     terminal_gate_failures.extend(register_failures)
     qrf_tail_path = release_dir / "qrf_tail_concentration.json"
@@ -13940,7 +13772,11 @@ def _record_qrf_tail_concentration_gate(
         json.dumps(
             {
                 "schema_version": US_QRF_TAIL_CONCENTRATION_SCHEMA_VERSION,
-                "enforced": not allow_concentration and not informational,
+                # No option waives the entry since 2.1 · 4; only a sample
+                # build's let-through leaves it unenforced, as before.
+                "enforced": not _national_lets_through(
+                    "us_national_qrf_tail_concentration"
+                ),
                 "weight_basis": "base",
                 "final_weight_report": _qrf_tail_final_weight_report(
                     export_frame, surface.get("checked_sparse_columns", ())
@@ -14379,32 +14215,6 @@ def _fiscal_target_loss_basis(
     }
 
 
-def _incumbent_target_loss_basis(
-    payload: Mapping[str, object],
-) -> Mapping[str, object] | None:
-    build = payload.get("build")
-    if not isinstance(build, Mapping):
-        return None
-    basis = build.get("target_loss_basis")
-    return basis if isinstance(basis, Mapping) else None
-
-
-def _assert_incumbent_loss_basis_matches(
-    configured: Mapping[str, object],
-    incumbent: Mapping[str, object] | None,
-) -> None:
-    if incumbent is None:
-        raise IncumbentLossBasisMismatchError(
-            "pinned incumbent diagnostics have no build.target_loss_basis; "
-            "rescore the incumbent on the frozen register before release."
-        )
-    if dict(incumbent) != dict(configured):
-        raise IncumbentLossBasisMismatchError(
-            "pinned incumbent target-loss basis differs from the configured "
-            f"basis: configured={dict(configured)!r}, incumbent={dict(incumbent)!r}."
-        )
-
-
 def _ssi_take_up_band_targets_from_registry(target_specs: tuple) -> dict[str, float]:
     """SSA age-band recipient counts as compiled into the calibration registry.
 
@@ -14564,6 +14374,68 @@ def _attach_medicaid_stage_time_diagnostics(
     return {**final_diagnostics, "stage_time": dict(stage_diagnostics)}
 
 
+def _medicaid_final_diagnostics_lines(
+    guard_failures: Sequence[str],
+    measurement_quarantined: bool,
+    *,
+    quarantined: bool,
+) -> list[str]:
+    """The final Medicaid measurement's guard lines that belong to one of its
+    two entries (:func:`_record_medicaid_final_diagnostics`).
+
+    ``quarantined`` names the entry: true for the measurement set aside after
+    the final SSI take-up law failed, false for the measurement that was
+    evaluated, whose one possible line is an evaluation that crashed in
+    degraded mode. The lines belong to the entry whose ``quarantined`` is
+    ``measurement_quarantined``; the other entry has none.
+    """
+
+    if bool(measurement_quarantined) is not bool(quarantined):
+        return []
+    return [str(line) for line in guard_failures]
+
+
+def _record_medicaid_final_diagnostics(
+    medicaid_guard_failures: Sequence[str],
+    *,
+    quarantined: bool,
+    degraded: bool,
+) -> list[str]:
+    """Decide the final Medicaid measurement's guard lines as the entries of
+    stage ``national.medicaid_final``, waiting for the end of the build.
+
+    ``medicaid_guard_failures`` are the lines
+    :func:`_final_medicaid_diagnostics_or_quarantine` returned, and
+    ``quarantined`` whether it set the measurement aside. The quarantine line
+    is ``us_national_medicaid_final_diagnostics_not_evaluated``, which declares
+    the size dependence of the final SSI take-up law it follows, so a sample
+    build lets both through; the line of an evaluation that crashed is
+    ``us_national_medicaid_final_diagnostics``, which every build stops on.
+    ``degraded`` is :func:`_national_stage`'s.
+
+    Returns the lines that join the build's early failures: those of the
+    entries that block.
+    """
+
+    checked = _national_stage(
+        "national.medicaid_final",
+        EvidenceContext(
+            artifacts={
+                "medicaid_guard_failures": tuple(medicaid_guard_failures),
+                "medicaid_measurement_quarantined": bool(quarantined),
+            }
+        ),
+        decide_at=US_NATIONAL_END_STAGE,
+        degraded=degraded,
+    )
+    return [
+        line
+        for entry_id, verdict in checked.verdicts.items()
+        if entry_id in checked.blocking
+        for line in verdict.failures
+    ]
+
+
 def _final_medicaid_diagnostics_or_quarantine(
     *,
     ssi_law_degraded: bool,
@@ -14638,7 +14510,7 @@ def _enforce_ssi_take_up_delivery(
     release_dir: Path,
     telemetry: _BuildProgress | None,
     enforcement_fences: Mapping[str, str] | None = None,
-) -> tuple[list[str], GateResult]:
+) -> tuple[list[str], _WaitingCheck]:
     """Fail the release on an enforced-band delivery miss, via the batch.
 
     microcosm#507/#508: a miss beyond tolerance on release weights fails the
@@ -14657,13 +14529,12 @@ def _enforce_ssi_take_up_delivery(
     terminal gates rather than raising here: an early raise destroyed the
     failed run's calibration diagnostics and skipped every other gate group
     (microcosm#547 — the 2026-07-25 sparsecd retest left no target-surface
-    evidence). The gate battery evaluates the gate, and the caller decides
-    from its rule whether the returned lines join the batch
-    (:func:`_national_blocks`).
+    evidence). The check is returned with them, and the caller adds the
+    lines to the batch only when it blocks.
     """
 
-    delivery_gate = _national_batched_gate(
-        "us_national_ssi_take_up_delivery",
+    delivery = _national_waiting_check(
+        "national.ssi_take_up_delivery",
         EvidenceContext(
             artifacts={
                 "ssi_take_up_diagnostics": diagnostics,
@@ -14671,11 +14542,11 @@ def _enforce_ssi_take_up_delivery(
                 "ssi_enforcement_fences": enforcement_fences,
             }
         ),
-        sample_checks=None,
         degraded=False,
-    ).verdict
-    if delivery_gate.passed:
-        return [], delivery_gate
+    )
+    delivery_gate = delivery.verdict
+    if delivery_gate.passed or delivery.skipped:
+        return [], delivery
     # The gate failures are secured FIRST: the retry-artifact write and the
     # telemetry are reporting conveniences for an already-failed gate, and
     # neither may destroy the evidence chain by raising. Concretely: a
@@ -14720,7 +14591,7 @@ def _enforce_ssi_take_up_delivery(
             "SSI delivery-gate failure telemetry crashed; recorded instead "
             f"of masking the failure: {error}"
         )
-    return failures, delivery_gate
+    return failures, delivery
 
 
 def _ssi_assignment_priors_from_diagnostics(
@@ -14931,6 +14802,13 @@ def _congressional_district_release_gates_enabled(
     return bool(compilation.get("gate_congressional_district_targets", True))
 
 
+def _ran_and_failed(gate: GateResult | None) -> bool:
+    """Whether ``gate`` is a verdict of a check that ran and failed: not
+    ``None``, and not a ``--checks skip`` run's verdict."""
+
+    return gate is not None and not gate.passed and not _was_skipped(gate)
+
+
 def _pre_solve_gate_failures(
     *,
     target_profile_gate: GateResult | None = None,
@@ -14952,91 +14830,83 @@ def _pre_solve_gate_failures(
     :func:`_release_gate_failures`, in its order and wording. They depend on
     the staged frame alone, so ``--dry-run-gates-report`` reports them from
     the same function. Pass ``None`` for a gate the caller does not enforce.
+    A ``--checks skip`` run's verdict adds no line: its check never ran.
     """
     failures: list[str] = []
-    if target_profile_gate is not None and not target_profile_gate.passed:
+    if _ran_and_failed(target_profile_gate):
         failures.extend(
             f"Target profile coverage failed: {failure}"
             for failure in target_profile_gate.failures
         )
-    if base_population_gate is not None and not base_population_gate.passed:
+    if _ran_and_failed(base_population_gate):
         failures.extend(
             f"Base population scale failed: {failure}"
             for failure in base_population_gate.failures
         )
-    if health_input_gate is not None and not health_input_gate.passed:
+    if _ran_and_failed(health_input_gate):
         failures.extend(
             f"Health input signal failed: {failure}"
             for failure in health_input_gate.failures
         )
-    if immigration_gate is not None and not immigration_gate.passed:
+    if _ran_and_failed(immigration_gate):
         failures.extend(
             f"Immigration composition failed: {failure}"
             for failure in immigration_gate.failures
         )
-    if hours_worked_gate is not None and not hours_worked_gate.passed:
+    if _ran_and_failed(hours_worked_gate):
         failures.extend(
             f"Hours-worked signal failed: {failure}"
             for failure in hours_worked_gate.failures
         )
-    if snap_take_up_gate is not None and not snap_take_up_gate.passed:
+    if _ran_and_failed(snap_take_up_gate):
         failures.extend(
             f"SNAP take-up signal failed: {failure}"
             for failure in snap_take_up_gate.failures
         )
-    if eligibility_inputs_gate is not None and not eligibility_inputs_gate.passed:
+    if _ran_and_failed(eligibility_inputs_gate):
         failures.extend(
             f"Eligibility-inputs signal failed: {failure}"
             for failure in eligibility_inputs_gate.failures
         )
-    if pregnancy_gate is not None and not pregnancy_gate.passed:
+    if _ran_and_failed(pregnancy_gate):
         failures.extend(
             f"Pregnancy signal failed: {failure}" for failure in pregnancy_gate.failures
         )
-    if (
-        reported_coverage_vintage_gate is not None
-        and not reported_coverage_vintage_gate.passed
-    ):
+    if _ran_and_failed(reported_coverage_vintage_gate):
         failures.extend(
             f"Reported-coverage vintage signal failed: {failure}"
             for failure in reported_coverage_vintage_gate.failures
         )
-    if (
-        snap_discretionary_exemption_gate is not None
-        and not snap_discretionary_exemption_gate.passed
-    ):
+    if _ran_and_failed(snap_discretionary_exemption_gate):
         failures.extend(
             f"SNAP discretionary-exemption signal failed: {failure}"
             for failure in snap_discretionary_exemption_gate.failures
         )
-    if degenerate_input_gate is not None and not degenerate_input_gate.passed:
+    if _ran_and_failed(degenerate_input_gate):
         failures.extend(
             f"Degenerate input signal failed: {failure}"
             for failure in degenerate_input_gate.failures
         )
-    if ecps_parity_gate is not None and not ecps_parity_gate.passed:
+    if _ran_and_failed(ecps_parity_gate):
         failures.extend(
             f"eCPS parity failed: {failure}" for failure in ecps_parity_gate.failures
         )
     return failures
 
 
-def _release_gate_target_fit_failures(
+#: The release checks' three target fits (the positive targets no household
+#: supports, the critical targets and the SOI Table 1.4 national dollar rows)
+#: are entries of their own beside :func:`_release_gate_failures`, since each
+#: depends on the number of households: a sample build (``--sample-receipt``)
+#: lets their failures through, and the rest of the release checks still fail
+#: it. Each is computed alone, so one that crashes leaves the others theirs.
+def _release_zero_support_target_failures(
     result,
     compilation: Mapping[str, object],
     *,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     target_registry: TargetRegistry | None = None,
-) -> dict[str, list[str]]:
-    """The failure lines of the release checks' three target-fit parts, by part.
-
-    The positive targets no household supports, the critical targets'
-    calibration fit and the SOI Table 1.4 national dollar rows' fit, in the
-    order and wording :func:`_release_gate_failures` reports them. A sample
-    build (``--sample-receipt``) records these three parts as information,
-    since each depends on the number of households, and the rest of the
-    release checks still fail it.
-    """
+) -> list[str]:
+    """The positive targets no household supports, as one failure line."""
 
     gate_congressional_district_targets = _congressional_district_release_gates_enabled(
         compilation
@@ -15058,14 +14928,27 @@ def _release_gate_target_fit_failures(
             )
         )
     ]
-    zero_support_failures: list[str] = []
-    if zero_support:
-        examples = ", ".join(zero_support[:5])
-        suffix = "" if len(zero_support) <= 5 else ", ..."
-        zero_support_failures.append(
-            f"{len(zero_support)} positive fiscal targets have zero "
-            f"materialized support (examples: {examples}{suffix})."
-        )
+    if not zero_support:
+        return []
+    examples = ", ".join(zero_support[:5])
+    suffix = "" if len(zero_support) <= 5 else ", ..."
+    return [
+        f"{len(zero_support)} positive fiscal targets have zero "
+        f"materialized support (examples: {examples}{suffix})."
+    ]
+
+
+def _release_soi_table_1_4_national_dollar_fit_failures(
+    result,
+    *,
+    target_registry: TargetRegistry | None = None,
+) -> list[str]:
+    """The SOI Table 1.4 national dollar rows calibration fits too loosely."""
+
+    diagnostic_targets = {
+        **_diagnostic_targets_by_name(result),
+        **_critical_target_specs_by_row_name(target_registry),
+    }
     # microcosm#462: every national SOI Pub 1304 Table 1.4 dollar row is
     # within-tolerance-blocking, by name pattern rather than enumeration, so
     # rows the exact-name register never listed (the +634.8%
@@ -15094,22 +14977,12 @@ def _release_gate_target_fit_failures(
         ),
         name="soi_table_1_4_national_dollar_fit",
     )
-    return {
-        "zero_support_targets": zero_support_failures,
-        "critical_target_fit": _critical_target_fit_failures(
-            result,
-            incumbent_diagnostics=incumbent_diagnostics,
-            target_registry=target_registry,
-        ),
-        "soi_table_1_4_national_dollar_fit": (
-            []
-            if soi_table_1_4_gate.passed
-            else [
-                f"SOI Table 1.4 national dollar fit failed: {failure}"
-                for failure in soi_table_1_4_gate.failures
-            ]
-        ),
-    }
+    if soi_table_1_4_gate.passed:
+        return []
+    return [
+        f"SOI Table 1.4 national dollar fit failed: {failure}"
+        for failure in soi_table_1_4_gate.failures
+    ]
 
 
 def _release_gate_failures(
@@ -15118,7 +14991,6 @@ def _release_gate_failures(
     target_profile_gate: GateResult | None = None,
     health_input_gate: GateResult | None = None,
     base_population_gate: GateResult | None = None,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     immigration_gate: GateResult | None = None,
     degenerate_input_gate: GateResult | None = None,
     ecps_parity_gate: GateResult | None = None,
@@ -15128,14 +15000,11 @@ def _release_gate_failures(
     pregnancy_gate: GateResult | None = None,
     reported_coverage_vintage_gate: GateResult | None = None,
     snap_discretionary_exemption_gate: GateResult | None = None,
-    target_registry: TargetRegistry | None = None,
-    sample_checks: _SampleInformationalChecks | None = None,
 ) -> list[str]:
-    """The release checks' failure lines.
-
-    A sample build's ``sample_checks`` records the three target-fit parts
-    (:func:`_release_gate_target_fit_failures`) as information instead of
-    returning their lines; the rest of the checks still fail it.
+    """The release checks' failure lines, but for the three target fits,
+    which are entries of their own (:func:`_release_zero_support_target_failures`,
+    :func:`_release_critical_target_fit_failures` and
+    :func:`_release_soi_table_1_4_national_dollar_fit_failures`).
     """
 
     failures: list[str] = _pre_solve_gate_failures(
@@ -15178,19 +15047,6 @@ def _release_gate_failures(
         failures.append(f"{len(skipped)} fiscal targets were skipped by calibration.")
     if not result.diagnostics:
         failures.append("No fiscal targets were compiled.")
-    for part, part_failures in _release_gate_target_fit_failures(
-        result,
-        compilation,
-        incumbent_diagnostics=incumbent_diagnostics,
-        target_registry=target_registry,
-    ).items():
-        failures.extend(
-            part_failures
-            if sample_checks is None
-            else sample_checks.enforced(
-                f"{_SAMPLE_PARTLY_INFORMATIONAL_ENTRY}.{part}", part_failures
-            )
-        )
     if not math.isfinite(result.initial_loss) or not math.isfinite(result.final_loss):
         failures.append("Calibration loss is non-finite.")
     elif result.final_loss > result.initial_loss:
@@ -15201,13 +15057,13 @@ def _release_gate_failures(
     return failures
 
 
-def _critical_target_fit_failures(
+def _release_critical_target_fit_failures(
     result,
     *,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     target_registry: TargetRegistry | None = None,
 ) -> list[str]:
-    incumbent_diagnostics = incumbent_diagnostics or {}
+    """The critical targets calibration fits too loosely, or lacks."""
+
     diagnostics_by_name = {
         getattr(diagnostic, "name", None): diagnostic
         for diagnostic in getattr(result, "diagnostics", ())
@@ -15264,262 +15120,15 @@ def _critical_target_fit_failures(
                 )
             max_abs = float(requirement.max_abs_relative_error)
             if abs(computed_relative_error) > max_abs:
-                incumbent_relative_error = _incumbent_relative_error(
-                    incumbent_diagnostics.get(row_name),
-                    current_target=float(getattr(diagnostic, "target", 0.0)),
-                )
-                improved_over_incumbent = incumbent_relative_error is not None and abs(
-                    computed_relative_error
-                ) < abs(incumbent_relative_error)
-                if (
-                    requirement.allow_incumbent_improvement
-                    and improved_over_incumbent
-                    and abs(computed_relative_error)
-                    <= US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR
-                ):
-                    continue
                 failures.append(
                     "Critical fiscal target "
                     f"{row_name!r} ({requirement.label}) has "
                     f"relative_error={computed_relative_error:.6g}, exceeding "
                     f"{max_abs:.6g}; target="
                     f"{getattr(diagnostic, 'target', None)!r}, final_estimate="
-                    f"{getattr(diagnostic, 'final_estimate', None)!r}"
-                    + (
-                        "."
-                        if incumbent_relative_error is None
-                        else (
-                            "; incumbent_relative_error="
-                            f"{incumbent_relative_error:.6g}; "
-                            "improvement_hard_stop="
-                            f"{US_CRITICAL_TARGET_IMPROVEMENT_MAX_ABS_RELATIVE_ERROR:.6g}."
-                        )
-                    )
+                    f"{getattr(diagnostic, 'final_estimate', None)!r}."
                 )
     return failures
-
-
-def _incumbent_relative_error(
-    row: Mapping[str, object] | None,
-    *,
-    current_target: float | None = None,
-) -> float | None:
-    if row is None:
-        return None
-    target_value = row.get("target")
-    final_estimate = row.get("final_estimate")
-    if not isinstance(target_value, int | float) or not isinstance(
-        final_estimate, int | float
-    ):
-        return None
-    target_value = float(target_value)
-    final_estimate = float(final_estimate)
-    if not math.isfinite(target_value) or not math.isfinite(final_estimate):
-        return None
-    if current_target is not None and not math.isclose(
-        target_value,
-        current_target,
-        rel_tol=1e-9,
-        abs_tol=1e-6,
-    ):
-        return None
-    if target_value == 0.0:
-        return final_estimate - target_value
-    return (final_estimate - target_value) / target_value
-
-
-def _exact_k_frozen_register_fit_gate(
-    result,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]],
-    *,
-    target_registry: TargetRegistry,
-    target_loss_weights: np.ndarray,
-    configured_loss_basis: Mapping[str, object],
-    incumbent_loss_basis: Mapping[str, object] | None,
-) -> GateResult:
-    """Require an exact-k candidate to beat the incumbent on one register.
-
-    The comparison re-scores both artifacts from their per-target rows with
-    the same capped, concept-budget-weighted loss used by the release solve.
-    The target names and values hashes are compared with the recorded
-    fingerprint and the incumbent's before this gate is called;
-    exact row-set, value, and loss-vector checks here make that binding
-    executable rather than trusting summary scalars from the incumbent file.
-    """
-
-    diagnostics = tuple(getattr(result, "diagnostics", ()) or ())
-    names = [str(getattr(row, "name", "")) for row in diagnostics]
-    failures: list[str] = []
-    try:
-        _assert_incumbent_loss_basis_matches(
-            configured_loss_basis,
-            incumbent_loss_basis,
-        )
-    except IncumbentLossBasisMismatchError as error:
-        failures.append(f"{type(error).__name__}: {error}")
-    if not names or any(not name for name in names):
-        failures.append(
-            "Exact-k frozen-register comparison has no complete candidate target rows."
-        )
-    if len(names) != len(set(names)):
-        failures.append(
-            "Exact-k frozen-register comparison found duplicate candidate target names."
-        )
-
-    incumbent_names = set(incumbent_diagnostics)
-    candidate_names = set(names)
-    missing = sorted(candidate_names - incumbent_names)
-    extra = sorted(incumbent_names - candidate_names)
-    if missing or extra:
-        failures.append(
-            "Exact-k incumbent target rows do not equal the frozen candidate "
-            f"register (missing={missing[:5]}, extra={extra[:5]})."
-        )
-
-    weights_by_name = {
-        _target_row_name(spec): float(weight)
-        for spec, weight in zip(
-            target_registry.specs,
-            np.asarray(target_loss_weights, dtype=np.float64),
-            strict=True,
-        )
-    }
-    missing_weights = sorted(candidate_names - set(weights_by_name))
-    if missing_weights:
-        failures.append(
-            "Exact-k frozen-register comparison has no loss weight for target "
-            f"row(s) {missing_weights[:5]}."
-        )
-
-    candidate_targets: list[float] = []
-    candidate_estimates: list[float] = []
-    incumbent_estimates: list[float] = []
-    aligned_weights: list[float] = []
-    for diagnostic in diagnostics:
-        name = str(getattr(diagnostic, "name", ""))
-        incumbent = incumbent_diagnostics.get(name)
-        target = getattr(diagnostic, "target", None)
-        estimate = getattr(diagnostic, "final_estimate", None)
-        incumbent_target = None if incumbent is None else incumbent.get("target")
-        incumbent_estimate = (
-            None if incumbent is None else incumbent.get("final_estimate")
-        )
-        values = (target, estimate, incumbent_target, incumbent_estimate)
-        if not all(
-            isinstance(value, int | float) and math.isfinite(float(value))
-            for value in values
-        ):
-            failures.append(
-                "Exact-k frozen-register comparison has non-finite target or "
-                f"estimate data for {name!r}."
-            )
-            continue
-        if not math.isclose(
-            float(target),
-            float(incumbent_target),
-            rel_tol=1e-9,
-            abs_tol=1e-6,
-        ):
-            failures.append(
-                "Exact-k incumbent target value changed for "
-                f"{name!r}: candidate={target!r}, incumbent={incumbent_target!r}."
-            )
-            continue
-        weight = weights_by_name.get(name)
-        if weight is None:
-            continue
-        candidate_targets.append(float(target))
-        candidate_estimates.append(float(estimate))
-        incumbent_estimates.append(float(incumbent_estimate))
-        aligned_weights.append(weight)
-
-    candidate_loss: float | None = None
-    incumbent_loss: float | None = None
-    if not failures:
-        target_vector = np.asarray(candidate_targets, dtype=np.float64)
-        weights = np.asarray(aligned_weights, dtype=np.float64)
-        candidate_loss = relative_error_loss(
-            np.asarray(candidate_estimates, dtype=np.float64),
-            target_vector,
-            target_loss_weights=weights,
-            target_loss_cap=US_FISCAL_TARGET_LOSS_CAP,
-        )
-        incumbent_loss = relative_error_loss(
-            np.asarray(incumbent_estimates, dtype=np.float64),
-            target_vector,
-            target_loss_weights=weights,
-            target_loss_cap=US_FISCAL_TARGET_LOSS_CAP,
-        )
-        reported_loss = float(getattr(result, "final_loss", math.nan))
-        if not math.isclose(
-            candidate_loss,
-            reported_loss,
-            rel_tol=1e-6,
-            abs_tol=1e-12,
-        ):
-            failures.append(
-                "Exact-k frozen-register candidate re-score does not match the "
-                f"solver loss: rescored={candidate_loss}, reported={reported_loss}."
-            )
-        elif not candidate_loss < incumbent_loss:
-            failures.append(
-                "Exact-k candidate did not beat the incumbent on the frozen "
-                f"target register: candidate_loss={candidate_loss}, "
-                f"incumbent_loss={incumbent_loss}."
-            )
-
-    return GateResult(
-        name="exact_k_frozen_register_fit",
-        passed=not failures,
-        failures=tuple(failures),
-        details={
-            "metric": "capped_concept_budget_weighted_mean_absolute_relative_error",
-            "target_loss_cap": US_FISCAL_TARGET_LOSS_CAP,
-            "configured_loss_basis": dict(configured_loss_basis),
-            "incumbent_loss_basis": (
-                dict(incumbent_loss_basis) if incumbent_loss_basis is not None else None
-            ),
-            "n_targets": len(names),
-            "candidate_loss": candidate_loss,
-            "incumbent_loss": incumbent_loss,
-            "strict_improvement_required": True,
-            "improvement": (
-                None
-                if candidate_loss is None or incumbent_loss is None
-                else incumbent_loss - candidate_loss
-            ),
-        },
-    )
-
-
-def _incumbent_critical_target_payload(
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]],
-) -> dict[str, dict[str, float]]:
-    payload: dict[str, dict[str, float]] = {}
-    for name, row in incumbent_diagnostics.items():
-        if not any(
-            _critical_requirement_matches_target(
-                requirement,
-                row_name=name,
-                target=row,
-            )
-            for requirement in US_CRITICAL_TARGET_FIT_REQUIREMENTS
-        ):
-            continue
-        target_value = row.get("target")
-        final_estimate = row.get("final_estimate")
-        relative_error = _incumbent_relative_error(row)
-        if (
-            isinstance(target_value, int | float)
-            and isinstance(final_estimate, int | float)
-            and relative_error is not None
-        ):
-            payload[name] = {
-                "target": float(target_value),
-                "final_estimate": float(final_estimate),
-                "relative_error": float(relative_error),
-            }
-    return payload
 
 
 def _diagnostic_relative_error(diagnostic, failures: list[str]) -> float | None:
@@ -15550,6 +15159,25 @@ def _diagnostic_relative_error(diagnostic, failures: list[str]) -> float | None:
     return (final_estimate - target_value) / target_value
 
 
+def _target_loss_target_multipliers_record(
+    multipliers: Mapping[str, float] | None,
+) -> dict[str, object]:
+    """The diagnostics' record of ``--target-loss-multiplier``.
+
+    Empty without multipliers, so a build without the option records what it
+    recorded before; otherwise the multipliers by row name, sorted.
+    """
+
+    if not multipliers:
+        return {}
+    return {
+        "target_loss_target_multipliers": {
+            str(name): float(multiplier)
+            for name, multiplier in sorted(multipliers.items())
+        }
+    }
+
+
 def _write_release_calibration_diagnostics(
     *,
     result,
@@ -15575,9 +15203,6 @@ def _write_release_calibration_diagnostics(
     warm_start_calibration: Mapping[str, object] | None = None,
     selection_source: Mapping[str, object] | None = None,
     default_dataset: Mapping[str, object] | None = None,
-    incumbent_diagnostics_path: Path | None = None,
-    incumbent_diagnostics_sha256: str | None = None,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     degenerate_input_gate: GateResult | None = None,
     ecps_parity_gate: GateResult | None = None,
     validation_input_coverage_gate: GateResult | None = None,
@@ -15588,28 +15213,18 @@ def _write_release_calibration_diagnostics(
     calibration_runtime: Mapping[str, object] | None = None,
     post_export_scoring: Mapping[str, object] | None = None,
     input_run_workers: Mapping[str, object] | None = None,
+    target_loss_target_multipliers: Mapping[str, float] | None = None,
 ) -> DiagnosticsWriteOutcome:
     """Write calibration diagnostics even when hard release gates fail.
 
     ``input_run_workers`` is each input run's worker plan and pool report
     (``None`` for a run in the build process; :class:`_InputRunPooling`), run
     metadata recorded under ``build.input_run_workers`` when given.
+    ``target_loss_target_multipliers`` (``--target-loss-multiplier``) is
+    recorded only when set (:func:`_target_loss_target_multipliers_record`),
+    so a build without it writes what it wrote before.
     """
     failures = list(gate_failures)
-    incumbent_rows = incumbent_diagnostics or {}
-    incumbent_payload = (
-        {
-            "path": str(incumbent_diagnostics_path),
-            "sha256": (
-                incumbent_diagnostics_sha256
-                if incumbent_diagnostics_sha256 is not None
-                else _sha256(incumbent_diagnostics_path)
-            ),
-            "critical_targets": _incumbent_critical_target_payload(incumbent_rows),
-        }
-        if incumbent_diagnostics_path is not None
-        else None
-    )
     return write_calibration_diagnostics(
         result,
         release_dir / "calibration_diagnostics.json",
@@ -15631,6 +15246,7 @@ def _write_release_calibration_diagnostics(
                 if target_loss_family_multipliers
                 else None
             ),
+            **_target_loss_target_multipliers_record(target_loss_target_multipliers),
             "target_loss_cap": US_FISCAL_TARGET_LOSS_CAP,
             **(
                 {"target_loss_basis": dict(target_loss_basis)}
@@ -15790,7 +15406,6 @@ def _write_release_calibration_diagnostics(
                 "passed": not failures,
                 "failures": failures,
             },
-            "incumbent_diagnostics": incumbent_payload,
             "post_export_target_audit": bool(audit_export_targets),
             # How the written H5 will be scored after export (route A
             # remediation, microcosm#956): household batches, their count,
@@ -16071,7 +15686,8 @@ def _gate_evidence_status(
     """Why each gate's verdict is, or is not, a release artifact.
 
     A missing verdict alone cannot tell a gate the operator skipped by flag
-    (``skipped``: only --skip-reform-coverage-smoke can) from one whose
+    (``skipped``: before 2.1 · 4 only --skip-reform-coverage-smoke could; no
+    build skips one since, so the build passes none) from one whose
     evaluation crashed under earlier failures, on a build certified at the
     evidence tier, and so wrote nothing (``not_evaluated``), or from a
     release built before gate
@@ -16100,15 +15716,17 @@ def _gate_evidence_status(
 
 
 def _qrf_tail_register_manifest_block(release_dir: Path) -> dict[str, object] | None:
-    """The per-run QRF tail register, as the gate recorded it.
+    """The QRF tail-concentration receipts, as the gate recorded them.
 
     Read back from ``qrf_tail_concentration.json`` rather than re-hashed, so
-    the manifest binds the register the gate actually evaluated (its path,
-    sha256 and entries at evaluation time) and the mismatch it measured. A
-    null path/sha256 with no entries means no per-column register was passed;
-    ``enforced`` says whether the gate held, since ``enforced: false`` means
-    --allow-qrf-tail-concentration waived the whole gate. ``None`` when the
-    gate never wrote its evidence.
+    the manifest binds the receipts the gate actually evaluated: the
+    committed list's path and SHA-256 and the in-force entries of the build's
+    base at evaluation time, and the mismatch it measured. A build made
+    before 2.1 · 4 records the per-run file it was given, or a null path and
+    SHA-256 when it was given none, and ``enforced: false`` when
+    --allow-qrf-tail-concentration waived the whole gate; since then only a
+    sample build that lets the failure through records ``enforced: false``.
+    ``None`` when the gate never wrote its evidence.
     """
     path = release_dir / US_RELEASE_GATE_EVIDENCE_FILES["qrf_tail_concentration"]
     if not path.is_file():
@@ -16304,7 +15922,7 @@ def _write_reform_validation(
                 (
                     "",
                     "!" * 72,
-                    "WARNING: --skip-out-of-sample-reforms is set.",
+                    "WARNING: out-of-sample reforms are not simulated.",
                     "reform_validation.json will publish the in-sample JCT rows only;",
                     "every out-of-sample (OBBBA / tax-expenditure) row will have a null",
                     "budget effect and the dashboard will show no fidelity test for them.",
@@ -16508,7 +16126,6 @@ def _build_manifests(
     ssi_take_up_delivery_gate_result: GateResult | None = None,
     health_input_gate: GateResult | None = None,
     base_population_gate: GateResult | None = None,
-    incumbent_diagnostics: Mapping[str, Mapping[str, object]] | None = None,
     immigration_gate: GateResult | None = None,
     degenerate_input_gate: GateResult | None = None,
     ecps_parity_gate: GateResult | None = None,
@@ -16550,6 +16167,7 @@ def _build_manifests(
     runtime_versions: Mapping[str, str] | None = None,
     resource_plan: Mapping[str, object] | None = None,
     stage_resource_use: Mapping[str, object] | None = None,
+    check_parts: Mapping[str, str] | None = None,
 ) -> None:
     dataset_path = artifact_root / dataset_filename
     calibration_path = artifact_root / calibration_filename
@@ -16642,24 +16260,31 @@ def _build_manifests(
     gate_failures = (
         list(release_gate_failures)
         if release_gate_failures is not None
-        else _release_gate_failures(
-            result,
-            dropped,
-            target_profile_gate,
-            health_input_gate,
-            base_population_gate,
-            incumbent_diagnostics,
-            immigration_gate,
-            degenerate_input_gate,
-            ecps_parity_gate=ecps_parity_gate,
-            hours_worked_gate=hours_worked_gate,
-            snap_take_up_gate=snap_take_up_gate,
-            eligibility_inputs_gate=eligibility_inputs_gate,
-            pregnancy_gate=pregnancy_gate,
-            reported_coverage_vintage_gate=reported_coverage_vintage_gate,
-            snap_discretionary_exemption_gate=snap_discretionary_exemption_gate,
-            target_registry=registry,
-        )
+        else [
+            *_release_gate_failures(
+                result,
+                dropped,
+                target_profile_gate,
+                health_input_gate,
+                base_population_gate,
+                immigration_gate,
+                degenerate_input_gate,
+                ecps_parity_gate=ecps_parity_gate,
+                hours_worked_gate=hours_worked_gate,
+                snap_take_up_gate=snap_take_up_gate,
+                eligibility_inputs_gate=eligibility_inputs_gate,
+                pregnancy_gate=pregnancy_gate,
+                reported_coverage_vintage_gate=reported_coverage_vintage_gate,
+                snap_discretionary_exemption_gate=snap_discretionary_exemption_gate,
+            ),
+            *_release_zero_support_target_failures(
+                result, dropped, target_registry=registry
+            ),
+            *_release_critical_target_fit_failures(result, target_registry=registry),
+            *_release_soi_table_1_4_national_dollar_fit_failures(
+                result, target_registry=registry
+            ),
+        ]
     )
 
     # A certified build's provenance is its build's, from its record: the
@@ -16694,6 +16319,10 @@ def _build_manifests(
             "repository": "PolicyEngine/microcosm",
             "git_commit": commit,
             "git_dirty": False,
+            # Each part's policy digest, as its own part file records it,
+            # which the release contract compares the build's
+            # check_results.json with (tracker task 2.1 · 6).
+            **({"check_parts": dict(check_parts)} if check_parts is not None else {}),
         },
         "runtime": runtime,
         "timing": timing_payload,
@@ -16764,9 +16393,6 @@ def _build_manifests(
             },
             **(
                 {
-                    "exact_k_frozen_register_fit": dict(
-                        exact_k_ladder["frozen_target_register"]["incumbent_fit"]
-                    ),
                     "exact_k_puf_capital_gains_tail": dict(
                         exact_k_ladder["invariant_battery"]["puf_capital_gains_tail"]
                     ),
@@ -17177,6 +16803,18 @@ def _build_manifests(
             ),
             **(
                 {
+                    "us_medicaid_take_up": _artifact_entry(
+                        "us_medicaid_take_up.json",
+                        _sha256(release_dir / "us_medicaid_take_up.json"),
+                        kind="diagnostics",
+                        revision=release_id,
+                    )
+                }
+                if (release_dir / "us_medicaid_take_up.json").exists()
+                else {}
+            ),
+            **(
+                {
                     "us_ssi_social_security_holdout": _artifact_entry(
                         "us_ssi_social_security_holdout.json",
                         _sha256(release_dir / "us_ssi_social_security_holdout.json"),
@@ -17294,36 +16932,6 @@ def _build_manifests(
     (release_dir / "release_manifest.json").write_text(
         json.dumps(release_manifest, indent=1, allow_nan=False)
     )
-
-
-def _load_qrf_tail_concentration_exclusions(path: Path | None) -> dict[str, str]:
-    """Load a per-run QRF tail-concentration exclusion mapping.
-
-    JSON object of ``column -> reason``: sparse QRF-imputed export columns
-    allowed to stay concentrated past the #464 top-share threshold, each with
-    a non-empty reason naming the tracked defect (the #481 weighted-leaf-draw
-    root fix) or the genuinely concentrated instrument. The gate itself
-    reports dormant entries and FAILS stale ones (a column now under the
-    threshold), so the register cannot rot. Returns an empty mapping when no
-    path is given.
-    """
-    if path is None:
-        return {}
-    payload = json.loads(path.read_text())
-    if not isinstance(payload, dict):
-        raise ValueError(
-            f"QRF tail-concentration exclusions file {path} must be a JSON "
-            "object of column -> reason."
-        )
-    exclusions: dict[str, str] = {}
-    for column, reason in payload.items():
-        if not isinstance(reason, str) or not reason.strip():
-            raise ValueError(
-                "Every QRF tail-concentration exclusion needs a non-empty "
-                f"reason; {column!r} in {path} has {reason!r}."
-            )
-        exclusions[str(column)] = reason
-    return exclusions
 
 
 def _reviewed_exclusions(active_aliases: Iterable[str]) -> dict[str, str]:
@@ -17818,8 +17426,6 @@ def _exact_k_ladder_manifest_payload(
     ledger_artifact: Mapping[str, object],
     target_surface: Mapping[str, object],
     target_loss_basis: Mapping[str, object],
-    incumbent_diagnostics_sha256: str,
-    incumbent_fit_gate: GateResult,
     puf_tail_gate: GateResult,
 ) -> dict[str, object]:
     """Build the one receipt block shared by diagnostics and both manifests."""
@@ -17885,12 +17491,6 @@ def _exact_k_ladder_manifest_payload(
             "target_names_sha256": target_set_fingerprint["names_sha256"],
             "target_values_sha256": target_set_fingerprint["values_sha256"],
             "target_loss_basis": dict(target_loss_basis),
-            "incumbent_diagnostics_sha256": incumbent_diagnostics_sha256,
-            "incumbent_fit": {
-                "passed": incumbent_fit_gate.passed,
-                "failures": list(incumbent_fit_gate.failures),
-                "details": dict(incumbent_fit_gate.details),
-            },
         },
     )
     payload["invariant_battery"] = {
@@ -18001,109 +17601,6 @@ _STAGING_EVENT_STATUSES: Mapping[str, EventStatus] = {
     "running": "started",
     "failed": "failed",
 }
-#: The size limit of a US result file reviewed to hold rows of aggregates
-#: (lists of objects, one per state, age band, program, reform or target),
-#: as version 2 allows a file of no rows.
-_US_AGGREGATE_ROWS_BYTES = 5 * 1024 * 1024
-
-
-class _StagedResultFile:
-    """How a US staging run carries one result file: its version 2 fields.
-
-    ``aggregate_rows_bytes`` is set for a file reviewed to hold rows of
-    aggregates, and is then its size limit; a file without it may hold no
-    lists of objects and keeps version 2's 5 MiB limit. (A plain class, for
-    the reason :class:`_RecordedCalibrationResult` gives.)
-    """
-
-    __slots__ = ("aggregate_rows_bytes", "artifact_kind", "classification")
-
-    def __init__(
-        self,
-        artifact_kind: str,
-        classification: str = "aggregate",
-        aggregate_rows_bytes: int | None = None,
-    ) -> None:
-        self.artifact_kind = artifact_kind
-        self.classification = classification
-        self.aggregate_rows_bytes = aggregate_rows_bytes
-
-
-_AGGREGATE_ROWS = _US_AGGREGATE_ROWS_BYTES
-#: The result files a US staging run carries, by logical name (microcosm#1135).
-#: Each was checked against version 2's content rules on real US runs: none
-#: holds a sensitive or row-level field, an individual record or a row
-#: collection, and those that hold rows hold aggregates. A file attached under
-#: any other name stays out of the run, with a warning, as does one the
-#: content checks refuse.
-US_STAGING_RESULT_FILES: Mapping[str, _StagedResultFile] = {
-    "build_manifest": _StagedResultFile(
-        "build_metadata", "non_row_level", _AGGREGATE_ROWS
-    ),
-    "build_record": _StagedResultFile(
-        "build_metadata", "non_row_level", _AGGREGATE_ROWS
-    ),
-    # Per-target rows, which the dashboard's calibration view reads: 33.4 MB
-    # for the national build in October 2026, up to the emitter's own limit.
-    "calibration_diagnostics": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=EMITTER_MAX_FILE_BYTES
-    ),
-    "demographics": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "esi_premiums": _StagedResultFile("validation_summary"),
-    "input_coverage": _StagedResultFile("validation_summary"),
-    "input_mass_parity": _StagedResultFile("validation_summary"),
-    "qrf_tail_concentration": _StagedResultFile("validation_summary"),
-    "reform_coverage_smoke": _StagedResultFile(
-        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "reform_validation": _StagedResultFile(
-        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "release_manifest": _StagedResultFile(
-        "build_metadata", "non_row_level", _AGGREGATE_ROWS
-    ),
-    US_STORED_INPUTS_EVIDENCE_KEY: _StagedResultFile("validation_summary"),
-    "us_aca_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_medicaid_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_medicare_irmaa_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_population_structure_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_snap_caseload_composition_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_snap_state_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_source_coverage": _StagedResultFile(
-        "validation_summary", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_ssi_social_security_holdout": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_ssi_take_up": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-    "us_take_up_participation": _StagedResultFile(
-        "aggregate_diagnostics", aggregate_rows_bytes=_AGGREGATE_ROWS
-    ),
-}
-#: Version 2's content checks with the US files reviewed to hold rows.
-US_STAGING_CONTENT_POLICY = StagingContentPolicy(
-    aggregate_tables={
-        name: result_file.aggregate_rows_bytes
-        for name, result_file in US_STAGING_RESULT_FILES.items()
-        if result_file.aggregate_rows_bytes is not None
-    }
-)
 
 
 def _close_run(error: BaseException, bundle: StagingRunBundleWriterV2) -> None:
@@ -18112,11 +17609,10 @@ def _close_run(error: BaseException, bundle: StagingRunBundleWriterV2) -> None:
     A build whose release checks failed once its record was written
     (:class:`_BuildFailedReleaseGatesError`, exit 3) reached a decision and
     the checks refused it, so its run is ``blocked``; any other ending is a
-    failure, classified as the hosted telemetry classifies it. A gate the
-    battery stops the build at, before the record is written, closes the run
-    as a failure, as the gates the build decided in code did: the
-    classification has no failure class for a gate block, so it keeps
-    theirs.
+    failure, classified as the hosted telemetry classifies it. A stage that
+    stops the build, before the record is written, closes the run as a
+    failure, as the gates the build decided in code did: the classification
+    has no failure class for a blocked stage, so it keeps theirs.
     """
     if isinstance(error, _BuildFailedReleaseGatesError):
         bundle.block(
@@ -18395,10 +17891,10 @@ class _ReleaseDryRun:
     * The degenerate-input and eCPS parity gates take their degraded-mode
       branch and batch instead of raising, so one report carries them with
       every register.
-    * Its gate battery records every phase without blocking and writes its
-      report beside this report, in ``<report stem>.gate_battery/``. At a
-      gate a build stops at, the dry run stops with the block the build's
-      battery would raise, which :meth:`refused` reports.
+    * Its check run records every stage without blocking and writes its
+      results beside this report, in ``<report stem>.check_results.json``. At
+      a stage a build stops at, the dry run stops with the block a build would
+      raise, which :meth:`refused` reports.
     * A dirty worktree is recorded, not refused.
     * At the stop point :meth:`finish` grades the staged frame and returns
       the exit code.
@@ -18422,10 +17918,6 @@ class _ReleaseDryRun:
     ) -> None:
         self.args = args
         self.argv = argv
-        # A sample build's record of the checks it reports as information,
-        # set by _main once it exists; the report shows those checks as they
-        # stand when it is written.
-        self.sample_checks: _SampleInformationalChecks | None = None
         self.report_path = report_path
         self.margins = margins
         self.git_dirty = git_dirty
@@ -18461,36 +17953,21 @@ class _ReleaseDryRun:
 
     def inputs(self) -> dict[str, object]:
         args = self.args
-        sample: dict[str, object] = {}
+        # A sample build (--sample-receipt) names its sample. The failures it
+        # let through are in its check results.
         receipt_summary = getattr(args, "sample", None)
-        if receipt_summary is not None:
-            # A sample build (--sample-receipt): the sample, and the checks it
-            # recorded as information before the report was written.
-            sample = {
-                "sample": {
-                    **receipt_summary,
-                    "informational_checks": (
-                        None
-                        if self.sample_checks is None
-                        else self.sample_checks.record()
-                    ),
-                }
-            }
+        sample = {} if receipt_summary is None else {"sample": dict(receipt_summary)}
         return {
             "release_argv": list(self.argv),
             "git_dirty": self.git_dirty,
             "evidence_release": bool(args.evidence_release),
             "waivers": {
-                "allow_qrf_tail_concentration": bool(args.allow_qrf_tail_concentration),
-                "allow_input_mass_drift": bool(args.allow_input_mass_drift),
-                "allow_ecps_parity_gaps": bool(args.allow_ecps_parity_gaps),
-                "allow_input_coverage_gaps": bool(args.allow_input_coverage_gaps),
-                "allow_esi_premium_gaps": bool(args.allow_esi_premium_gaps),
                 "allow_unpinned_feed": bool(args.allow_unpinned_feed),
+                "allow_unaged_dollar_targets": bool(args.allow_unaged_dollar_targets),
             },
             "esi_anchor_feed": _esi_anchor_feed_evidence(
                 self.esi_anchor_feed_mismatches,
-                enforced=not (args.allow_unpinned_feed or args.allow_esi_premium_gaps),
+                enforced=not args.allow_unpinned_feed,
             ),
             "margins": self.margins.to_dict(),
             # Taken when _main reached the stop point, before any grading;
@@ -18525,9 +18002,13 @@ class _ReleaseDryRun:
         degenerate_input_gate: GateResult,
         ecps_parity_gate: GateResult,
         binding: Mapping[str, object],
+        base_dataset_sha256: str,
         evidence_owner_patterns: Sequence[tuple[str, str]] = (),
     ) -> int:
-        """Grade the staged frame at its base weights and write the report."""
+        """Grade the staged frame at its base weights and write the report.
+
+        ``base_dataset_sha256`` keys the committed QRF tail list's receipts.
+        """
 
         self.stopped = True
         self.seconds_to_stop_point = round(time.perf_counter() - self.started, 1)
@@ -18544,11 +18025,12 @@ class _ReleaseDryRun:
             pre_solve_gates=pre_solve_gates,
             degenerate_input_gate=degenerate_input_gate,
             ecps_parity_gate=ecps_parity_gate,
+            base_dataset_sha256=base_dataset_sha256,
             evidence_owner_patterns=evidence_owner_patterns,
         )
         registers = {
-            "qrf_tail_concentration": _dry_run_register_source(
-                self.args.qrf_tail_concentration_exclusions, guarded=True
+            "qrf_tail_concentration": _dry_run_qrf_tail_list_source(
+                base_dataset_sha256
             ),
             "export_input_mass": _dry_run_input_mass_register(),
             "degenerate_input": _dry_run_constant_register(
@@ -18594,26 +18076,28 @@ class _ReleaseDryRun:
 _ACTIVE_DRY_RUN: _ReleaseDryRun | None = None
 
 
-def _dry_run_register_source(
-    path: Path | None, *, guarded: bool = False
-) -> dict[str, object]:
-    """The register's path, sha256 and entry count for the report.
+def _dry_run_qrf_tail_list_source(base_dataset_sha256: str) -> dict[str, object]:
+    """The committed QRF tail list for the report: its path and SHA-256, the
+    base key, and the number of in-force receipts for that base.
 
-    ``guarded`` records a file that does not read or load instead of raising:
-    the ``qrf_tail_register`` check reports that failure, and the rest of the
-    report must survive it.
+    A list that does not read or load is recorded with its error instead of
+    raising: the ``qrf_tail_register`` check reports that failure, and the
+    rest of the report must survive it.
     """
 
-    if path is None:
-        return {"path": None, "sha256": None, "entries": 0}
-    source: dict[str, object] = {"path": str(path), "sha256": None, "entries": None}
+    source: dict[str, object] = {
+        "path": US_QRF_TAIL_EXCLUSION_REGISTER_PATH,
+        "sha256": None,
+        "base_dataset_sha256": base_dataset_sha256,
+        "entries": None,
+    }
     try:
-        source["sha256"] = _sha256(path)
-        source["entries"] = len(_load_qrf_tail_concentration_exclusions(path))
+        exclusions = us_qrf_tail_reviewed_exclusions(base_dataset_sha256, now=None)
     except Exception as error:
-        if not guarded:
-            raise
         source["error"] = f"{type(error).__name__}: {error}"
+        return source
+    source["sha256"] = exclusions.sha256
+    source["entries"] = len(exclusions.reasons)
     return source
 
 
@@ -18696,49 +18180,74 @@ def _dry_run_evaluation_error(name: str, error: Exception) -> CheckResult:
     )
 
 
-#: The dry run's check groups that grade only checks a sample build records
-#: as information (:data:`US_SAMPLE_INFORMATIONAL_CHECKS`), with those checks.
-#: Two more groups mix recorded and enforced checks: the recorded parts of
-#: ``pre_solve_battery`` and ``export_signal_regrades`` get groups of their
-#: own on a sample build (:func:`_release_dry_run_checks`).
-_SAMPLE_DRY_RUN_RECORDED_GROUPS: Mapping[str, tuple[str, ...]] = {
+#: The entries of us/checks.json each of the dry run's check groups grades,
+#: for the groups a sample build's dry run may set aside
+#: (:func:`_dry_run_size_dependence`). The last two groups exist only on such
+#: a run: they take the one entry of ``pre_solve_battery`` and of
+#: ``export_signal_regrades`` whose failure a sample build lets through.
+_DRY_RUN_GROUP_ENTRIES: Mapping[str, tuple[str, ...]] = {
     "qrf_tail_register": (
         "us_national_qrf_tail_concentration",
-        "us_national_qrf_tail_concentration.register_mismatch",
+        "us_national_qrf_tail_register_current",
     ),
     "export_input_mass": ("us_national_export_input_mass",),
     "degenerate_input_register": ("us_national_degenerate_input",),
     "ecps_parity_register": ("us_national_ecps_parity",),
     "input_coverage_register": ("us_national_release_input_coverage",),
-    "zero_support_preview": ("us_national_release_gates.zero_support_targets",),
+    "zero_support_preview": ("us_national_release_zero_support_targets",),
+    "pre_solve_battery_recorded_on_sample": ("us_national_reported_coverage_vintage",),
+    "export_signal_regrades_recorded_on_sample": (
+        "us_national_reported_coverage_vintage_export",
+    ),
 }
 
 
-def _sample_dry_run_set_aside(
-    check: CheckResult, recorded: Sequence[str]
-) -> CheckResult:
-    """``check`` marked SKIPPED, for a sample build that records what it grades.
+def _dry_run_size_dependence(args: argparse.Namespace, group: str) -> dict[str, str]:
+    """Why a sample build lets ``group``'s failures through: each entry the
+    group grades, with the reason it declares in us/checks.json.
 
-    A sample build records ``recorded`` as information instead of failing on
-    them, so its dry run leaves them out of its exit code the same way. The
+    Empty where the failures count: on a full build, for a group with no
+    entries listed, and where one of its entries declares no
+    ``size_dependent``.
+    """
+
+    # A namespace without the attribute is a build without --sample-receipt.
+    if getattr(args, "sample", None) is None:
+        return {}
+    entries = {entry.id: entry for entry in us_part_manifest(US_NATIONAL_PART).gates}
+    declared = {
+        entry_id: entries[entry_id].size_dependent
+        for entry_id in _DRY_RUN_GROUP_ENTRIES.get(group, ())
+    }
+    if None in declared.values():
+        return {}
+    return {entry_id: size.reason for entry_id, size in declared.items()}
+
+
+def _sample_dry_run_set_aside(
+    check: CheckResult, reasons: Mapping[str, str]
+) -> CheckResult:
+    """``check`` marked SKIPPED, for a sample build that lets its failure through.
+
+    A sample build records a failure of the entries in ``reasons`` and goes
+    on, so its dry run leaves them out of its exit code the same way. The
     check keeps its failures, at-risk lines, rows and details, and
-    ``details["sample_build"]`` keeps the status it was graded.
+    ``details["sample_build"]`` keeps the status it was graded, with each
+    entry's reason.
     """
 
     return dataclasses.replace(
         check,
         status="SKIPPED",
         summary=(
-            "recorded as information on a sample build (--sample-receipt); "
+            "a failure here does not stop a sample build (--sample-receipt); "
             f"graded {check.status}: {check.summary}"
         ),
         details={
             **dict(check.details),
             "sample_build": {
                 "graded_status": check.status,
-                "recorded_checks": {
-                    key: US_SAMPLE_INFORMATIONAL_CHECKS[key].reason for key in recorded
-                },
+                "recorded_checks": dict(reasons),
             },
         },
     )
@@ -18755,12 +18264,13 @@ def _release_dry_run_checks(
     pre_solve_gates: Mapping[str, GateResult | None],
     degenerate_input_gate: GateResult,
     ecps_parity_gate: GateResult,
+    base_dataset_sha256: str,
     evidence_owner_patterns: Sequence[tuple[str, str]] = (),
 ) -> list[CheckResult]:
     """Every dry-run check, each through this tool's own gate function, which
-    a gate the battery declares reaches through its binding
-    (:func:`_national_gate_verdict`), with the thresholds the build's battery
-    measures with.
+    a gate ``us/checks.json`` declares reaches through its binding
+    (:func:`_national_gate_verdict`), with the thresholds the build's check
+    run measures with.
 
     The staged frame stands in for the export: on the full-pool path the
     export is this frame with calibrated household weights; on the L0 path it
@@ -18772,9 +18282,10 @@ def _release_dry_run_checks(
     (:func:`_evidence_owner`).
 
     On a sample build (``--sample-receipt``) every check is graded as here,
-    and those the build records as information instead of failing on are
-    marked SKIPPED (:func:`_sample_dry_run_set_aside`), so the exit code
-    reflects only the checks that fail a sample build. An evaluation error
+    and those whose failure the build lets through, since their entries
+    declare ``size_dependent``, are marked SKIPPED
+    (:func:`_sample_dry_run_set_aside`), so the exit code reflects only the
+    checks that fail a sample build. An evaluation error
     is not set aside: it certifies nothing, on any build. Nor is a QRF tail
     register the dry run cannot read: the build records the check's verdict,
     not a register it cannot load, which fails it after the solve.
@@ -18784,8 +18295,14 @@ def _release_dry_run_checks(
     # The exact lines the build would record for each check's certain
     # failures, for the evidence certification's owner check.
     release_lines: dict[str, list[str]] = {}
-    # A namespace without the attribute is a build without --sample-receipt.
-    sample_build = getattr(args, "sample", None) is not None
+    # The two checks a sample build splits off the groups that hold them,
+    # where it lets their failure through.
+    vintage_set_aside = bool(
+        _dry_run_size_dependence(args, "pre_solve_battery_recorded_on_sample")
+    )
+    export_vintage_set_aside = bool(
+        _dry_run_size_dependence(args, "export_signal_regrades_recorded_on_sample")
+    )
     # Groups whose result is a failure the sample build meets too, which
     # stays out of _sample_dry_run_set_aside.
     not_set_aside: set[str] = set()
@@ -18793,22 +18310,21 @@ def _release_dry_run_checks(
     def owner_of(line: str) -> str | None:
         return _evidence_owner(line, evidence_owner_patterns)
 
-    def run(
-        name: str, build: Callable[[], CheckResult], recorded: Sequence[str] = ()
-    ) -> None:
+    def run(name: str, build: Callable[[], CheckResult]) -> None:
         try:
             check = build()
         except Exception as error:
             checks.append(_dry_run_evaluation_error(name, error))
             return
-        if sample_build and recorded and name not in not_set_aside:
-            check = _sample_dry_run_set_aside(check, recorded)
+        reasons = _dry_run_size_dependence(args, name)
+        if reasons and name not in not_set_aside:
+            check = _sample_dry_run_set_aside(check, reasons)
         checks.append(check)
 
     def pre_solve_battery() -> CheckResult:
         enforced_gates = dict(pre_solve_gates)
-        if sample_build:
-            # Recorded as information: pre_solve_battery_recorded_on_sample.
+        if vintage_set_aside:
+            # In a group of its own: pre_solve_battery_recorded_on_sample.
             enforced_gates.pop("reported_coverage_vintage_gate", None)
         lines = [
             *early_terminal_gate_failures,
@@ -18821,7 +18337,7 @@ def _release_dry_run_checks(
             passed_summary=(
                 "every check a sample build enforces before the solve passes on "
                 "the staged frame"
-                if sample_build
+                if vintage_set_aside
                 else "every signal, take-up and early terminal gate the "
                 "release grades before the solve passes on the staged frame"
             ),
@@ -18833,7 +18349,7 @@ def _release_dry_run_checks(
         )
 
     def pre_solve_recorded_on_sample() -> CheckResult:
-        # The pre-solve check a sample build records, with its own verdict.
+        # The pre-solve check a sample build lets through, with its own verdict.
         lines = _pre_solve_gate_failures(
             reported_coverage_vintage_gate=pre_solve_gates.get(
                 "reported_coverage_vintage_gate"
@@ -18851,15 +18367,17 @@ def _release_dry_run_checks(
         )
 
     def qrf_tail() -> CheckResult:
-        path = args.qrf_tail_concentration_exclusions
+        # The committed list of this checkout, for the build's base: a
+        # candidate list is graded by editing the file in a working tree.
+        list_source = _dry_run_qrf_tail_list_source(base_dataset_sha256)
         try:
-            register = _load_qrf_tail_concentration_exclusions(path)
+            us_qrf_tail_reviewed_exclusions(base_dataset_sha256, now=None)
         except Exception as error:
-            # The release reads this file only at its terminal gates; under
+            # The release reads this list only at its terminal gates; under
             # earlier failures it records this owned-prefix line instead.
             not_set_aside.add("qrf_tail_register")
             return qrf_tail_register_unloadable_check(
-                _dry_run_register_source(path, guarded=True),
+                list_source,
                 error,
                 evidence_owner=(
                     owner_of(
@@ -18873,14 +18391,14 @@ def _release_dry_run_checks(
         gate, surface = _national_gate_value(
             "us_national_qrf_tail_concentration",
             EvidenceContext(
-                frame=base_frame, artifacts={"qrf_tail_reviewed_exclusions": register}
+                frame=base_frame,
+                artifacts={"base_dataset_sha256": base_dataset_sha256},
             ),
         )
+        register = dict(surface["reviewed_exclusions"])
         mismatch = _qrf_tail_register_mismatch(register, gate)
         gate_lines, register_lines = _qrf_tail_gate_lines(
-            gate,
-            mismatch,
-            allow_concentration=args.allow_qrf_tail_concentration,
+            gate, mismatch, allow_concentration=False
         )
 
         def tail_owner(column: str) -> str | None:
@@ -18905,15 +18423,14 @@ def _release_dry_run_checks(
             margins=dataclasses.replace(
                 margins, tail_share_rise=0.0, tail_share_fall=0.0
             ),
-            allow_concentration=args.allow_qrf_tail_concentration,
-            register_source=_dry_run_register_source(path),
+            register_source=list_source,
             evidence_owner=tail_owner if args.evidence_release else None,
         )
 
     def export_input_mass() -> CheckResult:
         # microcosm#2088: the preview judges the staged frame against the
         # run's current-build record, when the dry run was given one, through
-        # the entry's binding, as a build's battery does.
+        # the entry's binding, as a build's check run does.
         reference, receipts, _evidence = _load_export_input_mass_reference(
             args.export_input_mass_reference_record, required=False
         )
@@ -18949,7 +18466,6 @@ def _release_dry_run_checks(
             minimum_reference_total=US_EXPORT_INPUT_MASS_MINIMUM_REFERENCE_TOTAL,
             maximum_relative_drop=US_EXPORT_INPUT_MASS_MAXIMUM_RELATIVE_DROP,
             margin=margins.mass_drift,
-            allow_drift=args.allow_input_mass_drift,
             reference_label=None if reference is None else reference.label,
         )
         certain = {row["column"] for row in check.rows if row.get("status") == "FAIL"}
@@ -18977,7 +18493,6 @@ def _release_dry_run_checks(
             gate_passed=ecps_parity_gate.passed,
             gate_details=ecps_parity_gate.details,
             release_lines=lines,
-            waived=args.allow_ecps_parity_gaps,
         )
 
     def input_coverage() -> CheckResult:
@@ -18991,7 +18506,6 @@ def _release_dry_run_checks(
             gate_failures=gate.failures,
             gate_details=gate.details,
             support_fixed=support_fixed,
-            waived=args.allow_input_coverage_gaps,
             signal_counts=(
                 None
                 if support_fixed
@@ -19021,10 +18535,10 @@ def _release_dry_run_checks(
                 for column in US_HEALTH_INPUT_NONCONSTANT_COLUMNS
                 if column in tax_unit.columns
             },
-            # A sample build records the reported-coverage vintage re-grade:
-            # export_signal_regrades_recorded_on_sample.
+            # A sample build lets the reported-coverage vintage re-grade
+            # through, in export_signal_regrades_recorded_on_sample.
             reported_coverage_details=(
-                {} if sample_build else reported_coverage_details()
+                {} if export_vintage_set_aside else reported_coverage_details()
             ),
             support_fixed=support_fixed,
             margins=margins,
@@ -19101,7 +18615,8 @@ def _release_dry_run_checks(
             if row.get("verdict") == "zero_support"
         ]
         if zeros:
-            # The release's own line for these targets (_release_gate_failures).
+            # The release's own line for these targets
+            # (_release_zero_support_target_failures).
             examples = ", ".join(zeros[:5]) + ("" if len(zeros) <= 5 else ", ...")
             release_lines["zero_support_preview"] = [
                 f"{len(zeros)} positive fiscal targets have zero materialized "
@@ -19120,37 +18635,23 @@ def _release_dry_run_checks(
             check, support_fixed=support_fixed, margins=margins
         )
 
-    recorded_groups = _SAMPLE_DRY_RUN_RECORDED_GROUPS
     run("pre_solve_battery", pre_solve_battery)
-    if sample_build:
-        run(
-            "pre_solve_battery_recorded_on_sample",
-            pre_solve_recorded_on_sample,
-            recorded=("us_national_reported_coverage_vintage",),
-        )
-    run("qrf_tail_register", qrf_tail, recorded_groups["qrf_tail_register"])
-    run("export_input_mass", export_input_mass, recorded_groups["export_input_mass"])
-    run(
-        "degenerate_input_register",
-        degenerate_input,
-        recorded_groups["degenerate_input_register"],
-    )
-    run("ecps_parity_register", ecps_parity, recorded_groups["ecps_parity_register"])
-    run(
-        "input_coverage_register",
-        input_coverage,
-        recorded_groups["input_coverage_register"],
-    )
+    if vintage_set_aside:
+        run("pre_solve_battery_recorded_on_sample", pre_solve_recorded_on_sample)
+    run("qrf_tail_register", qrf_tail)
+    run("export_input_mass", export_input_mass)
+    run("degenerate_input_register", degenerate_input)
+    run("ecps_parity_register", ecps_parity)
+    run("input_coverage_register", input_coverage)
     run("export_signal_regrades", export_signal_regrades)
-    if sample_build:
+    if export_vintage_set_aside:
         run(
             "export_signal_regrades_recorded_on_sample",
             export_signal_regrades_recorded_on_sample,
-            recorded=("us_national_reported_coverage_vintage_export",),
         )
     run("stored_inputs", stored_inputs)
     run("spm_composition", spm_composition)
-    run("zero_support_preview", zero_support, recorded_groups["zero_support_preview"])
+    run("zero_support_preview", zero_support)
     if args.evidence_release:
         # With no earlier terminal failure on record, the build raises at the
         # first failing one of these gates before the solve, so there is no
@@ -19159,7 +18660,7 @@ def _release_dry_run_checks(
         if not early_terminal_gate_failures:
             if not degenerate_input_gate.passed:
                 refused_before_solve.add("degenerate_input_register")
-            if not ecps_parity_gate.passed and not args.allow_ecps_parity_gaps:
+            if not ecps_parity_gate.passed:
                 refused_before_solve.add("ecps_parity_register")
         checks = [
             dataclasses.replace(
@@ -19330,9 +18831,10 @@ def _print_build_result(
 
     The release is the release directory's name. ``publication`` is
     :func:`_finish_build_folder_release`'s result: ``publish_command`` lists
-    the build in its release without making it current, and
-    ``promote_command``, run after review, makes it the release's current
-    build, as ``promotion`` says.
+    the build in its release, current only when its verification report
+    allows it (``docs/automatic-promotion.md``), and ``promote_command``, run
+    after review, makes it the release's current build, as ``promotion``
+    says.
     """
 
     release = release_dir.name
@@ -19374,10 +18876,10 @@ US_BUILD_FAILED_RELEASE_GATES_EXIT = 3
 
 
 def _release_gate_refusal_message(
-    failures: Sequence[str], blocked: GateBatteryBlockedError | None = None
+    failures: Sequence[str], blocked: StageBlockedError | None = None
 ) -> str:
-    """A finished build's refusal text: the gate battery's block, when it
-    blocked (its entry ids, their lines and its report), then every failure
+    """A finished build's refusal text: the check run's block, when it
+    blocked (its entry ids, their lines and its results), then every failure
     the record carries."""
 
     record = "Release gates failed: " + "; ".join(failures)
@@ -19390,14 +18892,14 @@ class _BuildFailedReleaseGatesError(RuntimeError):
     Raised once the H5, the calibration weights and the record are written;
     run as a script, the build then exits
     :data:`US_BUILD_FAILED_RELEASE_GATES_EXIT`. ``failures`` are the record's;
-    ``blocked`` is the gate battery's block, which the message leads with.
+    ``blocked`` is the check run's block, which the message leads with.
     """
 
     def __init__(
         self,
         failures: Sequence[str],
         *,
-        blocked: GateBatteryBlockedError | None = None,
+        blocked: StageBlockedError | None = None,
     ) -> None:
         self.failures = tuple(failures)
         self.blocked = blocked
@@ -19427,24 +18929,24 @@ US_BUILD_RECORD_KIND = "microcosm_us_national_build_record"
 #: Schema 6 added the ``cps_educational_attainment`` setting and, under it,
 #: the attainment stage's receipt among the files (microcosm#297). Schema 7
 #: added the infant-support gate's verdict (``infant_support_gate``,
-#: microcosm#1888). A record of another schema is certified with the code
-#: that built it.
-US_BUILD_RECORD_SCHEMA_VERSION = 7
+#: microcosm#1888). Schema 8 (2.1 · 4) dropped the settings that skipped a
+#: post-export stage (``skip_demographics``, ``skip_out_of_sample_reforms``,
+#: ``skip_reform_coverage_smoke``, ``skip_reform_validation``) and
+#: ``allow_reform_coverage_smoke_failures``, since no option sets them, and
+#: added ``checks``, the mode the build ran its checks in (``--checks``). A
+#: record of another schema is certified with the code that built it.
+US_BUILD_RECORD_SCHEMA_VERSION = 8
 #: The options of the build that its post-export checks and its comparison
 #: with a build of the national release read. Certification takes them from
 #: the record, never from its own command line, so a build is certified
 #: exactly as it was configured. The tier is certification's own option.
 US_BUILD_RECORD_SETTINGS = (
     "age_targets",
-    "allow_reform_coverage_smoke_failures",
     "allow_unaged_dollar_targets",
+    "checks",
     "cps_educational_attainment",
     "maximum_microsim_batch_size",
     "scf_education_debt",
-    "skip_demographics",
-    "skip_out_of_sample_reforms",
-    "skip_reform_coverage_smoke",
-    "skip_reform_validation",
 )
 #: The build's gate verdicts its manifests carry, under the keyword
 #: :func:`_build_manifests` takes each by.
@@ -19630,6 +19132,7 @@ def _us_build_record(
     sample: Mapping[str, object] | None = None,
     ledger_facts_path: str | None = None,
     aca_take_up_diagnostics: Mapping[str, object] | None = None,
+    check_parts: Mapping[str, str] | None = None,
 ) -> dict[str, object]:
     """What certification needs of a finished build, as strict JSON.
 
@@ -19642,6 +19145,9 @@ def _us_build_record(
     (:func:`_us_build_files_certification_reads`). ``ledger_facts_path`` is
     where the feed was, which certification reads again, held to the feed's
     recorded SHA-256, to compile the registry its comparison scores on.
+    ``check_parts`` is the ``national`` part's policy digest, as its own part
+    file records it (:func:`_built_check_parts`), which certification's
+    manifests record; a build made before it existed records none.
     """
 
     if set(gates) != set(US_BUILD_RECORD_GATES):
@@ -19685,6 +19191,7 @@ def _us_build_record(
         "kind": US_BUILD_RECORD_KIND,
         "build": release_id,
         "code": {"repository": "PolicyEngine/microcosm", "git_commit": commit},
+        **({"check_parts": dict(check_parts)} if check_parts is not None else {}),
         # The manifests' built_at and built-with packages: the time the build
         # finished and the packages that built it, not certification's.
         "built_at": built_at,
@@ -19838,6 +19345,13 @@ class _USBuildRecord:
         self.file_sha256 = file_sha256
         self.build = str(payload["build"])
         self.commit = str(payload["code"]["git_commit"])
+        # The national part's policy digest, as its part file recorded it;
+        # None for a build made before the record carried it.
+        self.check_parts: dict[str, str] | None = (
+            {str(part): str(digest) for part, digest in payload["check_parts"].items()}
+            if isinstance(payload.get("check_parts"), Mapping)
+            else None
+        )
         self.built_at = str(payload["built_at"])
         self.runtime = {
             str(name): str(version) for name, version in payload["runtime"].items()
@@ -20027,9 +19541,9 @@ US_CERTIFICATION_OUTPUT_FILES = (
 #: to name each one the release manifest lists, so the set is the shared
 #: record module's. Of the files above, the manifests, the record and reform
 #: validation (the record's own ``reform_validation`` field) are not check
-#: reports; and the take-up participation, Medicaid take-up and SNAP state
-#: take-up diagnostics are left out because the release manifest does not
-#: list them, so they have no artifact key and do not ship.
+#: reports; and the take-up participation and SNAP state take-up diagnostics
+#: are left out because the release manifest does not list them, so they have
+#: no artifact key and do not ship.
 US_CERTIFICATION_CHECK_FILES: Mapping[str, str] = RELEASE_CERTIFICATION_US_CHECK_FILES
 
 
@@ -20087,6 +19601,23 @@ def _certify_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--checks",
+        choices=("enforce", "report"),
+        default="enforce",
+        help=(
+            "enforce (the default) refuses a build its checks fail. report "
+            "certifies it into the national release with its failures "
+            "recorded, so its verification report fails and it is staged "
+            "and not uploaded: the national_release part runs in report "
+            "mode, a build made with --checks report, with recorded release "
+            "gate failures or with the #568 weight evidence is certified, "
+            "and a release-contract refusal of a build whose checks failed "
+            f"is recorded in {US_CERTIFICATION_FAILURES_FILENAME} while "
+            "certification finishes. A build made with --checks skip is "
+            "never certified."
+        ),
+    )
+    parser.add_argument(
         "--no-staging",
         action="store_true",
         help=(
@@ -20138,11 +19669,12 @@ def _certify_parser() -> argparse.ArgumentParser:
         ALLOW_INCOMPLETE_REFORM_VALIDATION,
         action="store_true",
         help=(
-            "Certify a build made with --skip-reform-validation or "
-            "--skip-out-of-sample-reforms, which certification otherwise "
-            "refuses before it scores anything: the dashboard would show no "
-            "reform rows, or blank out-of-sample ones, for it. The build "
-            "manifest records the override."
+            "Go on when the release directory's build checks find its reform "
+            "validation incomplete (no reform rows, or blank out-of-sample "
+            "ones), which they otherwise refuse. A build made since 2.1 · 4 "
+            "always writes the whole reform validation; the override is for "
+            "builds made before, which certification runs with the code that "
+            "built them. The build manifest records the override."
         ),
     )
     parser.add_argument(
@@ -20386,8 +19918,9 @@ class _Certification:
     (``--reference-build``, else the release's current build).
     ``comparison`` is the comparison's record once it is scored: the build
     compared with and the scorecard, which the certification record names
-    in its ``comparison``. (A plain class, for the reason
-    :class:`_RecordedCalibrationResult` gives.)
+    in its ``comparison``. ``checks`` is certification's mode
+    (``--checks``), which is not the build's own ``--checks``. (A plain
+    class, for the reason :class:`_RecordedCalibrationResult` gives.)
     """
 
     def __init__(
@@ -20405,8 +19938,13 @@ class _Certification:
         reference_build: str | None = None,
         allow_incomplete_reform_validation: bool = False,
         allow_missing_staging: bool = False,
+        checks: str = "enforce",
     ) -> None:
         self.evidence_release = bool(evidence_release)
+        #: ``enforce`` or ``report`` (``--checks``): with ``report`` a build
+        #: whose checks failed is certified into the national release with
+        #: its failures recorded.
+        self.checks = checks
         self.owner_patterns = tuple(owner_patterns)
         self.owners_file = owners_file
         self.owners_file_sha256 = owners_file_sha256
@@ -20609,7 +20147,8 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
 
     A build has no tier: certification chooses it. The certified tier, the
     default, places the build in the national release and refuses a build
-    that recorded release-gate failures or holds the #568 weight evidence.
+    made with a ``--checks`` other than ``enforce``, one that recorded
+    release-gate failures and one that holds the #568 weight evidence.
     ``--evidence-release`` places it in the evidence release under its
     evidence ID, and needs an owner for every failure, at least one failure,
     and a build that is not exact-k. Certification runs at the commit the
@@ -20617,17 +20156,19 @@ def certify_main(argv: Sequence[str] | None = None) -> None:
     certification never runs (:func:`_certifying_commit`), from a clean
     worktree (the build directory aside), with the packages the build was
     built with, so the checks and the manifests are the build's own code and
-    score the H5 on the versions its manifests name. A build certified at
+    score the H5 on the versions its manifests name. ``--checks report``
+    certifies a build at the certified tier that it would refuse for its
+    checks, into the national release, with every failure recorded, so its
+    verification report fails (tracker task 3.1 · 6). A build certified at
     either tier is refused: a certified build is never changed. Before the
     manifests, certification scores the build against a build of the
     national release (its current build, or ``--reference-build``) on the
     build's own target registry, and both manifests record the comparison
     (:func:`_score_against_comparison_build`).
     A build whose progress uploads never reached the staging repository is
-    refused before it is placed, and one made with ``--skip-reform-validation``
-    or ``--skip-out-of-sample-reforms`` before it is scored, unless
-    ``--allow-missing-staging`` or ``--allow-incomplete-reform-validation``
-    says to go on; once the manifests are written the build checks run
+    refused before it is placed, unless ``--allow-missing-staging`` says to
+    go on, and one made with ``--checks skip`` before it is scored; once the
+    manifests are written the build checks run
     (:func:`~microcosm.data.build_checks.complete_build_checks`) and the
     build manifest records them, with the overrides given.
     Certification opens its own staging run where the build staged
@@ -20656,8 +20197,8 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
     if record.sample is not None:
         raise SystemExit(
             f"Build {record.build} is a sample build (--sample-receipt): it ran "
-            "on a sample of its base's households and recorded the checks that "
-            "depend on their number as information, so no tier certifies it. "
+            "on a sample of its base's households and let through failures of "
+            "the checks that depend on their number, so no tier certifies it. "
             "Build on the full base to certify a release."
         )
     _refuse_reopening_the_builds_staging_run(args, record)
@@ -20695,7 +20236,26 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
             )
         owner_patterns = (*per_run, *US_EVIDENCE_FAILURE_OWNERS)
         _refuse_an_unowned_evidence_certification(failures, owner_patterns)
-    else:
+    elif args.checks == "enforce":
+        # A build made with --checks report may stand on a base built with
+        # --checks report, which carries no mark of its failed checks, so a
+        # build that recorded no failure of its own is no proof its checks
+        # passed (review of #2293). Certification in report mode certifies
+        # such a build with its failures recorded, so its verification
+        # report fails (tracker task 3.1 · 6).
+        checks = record.settings["checks"]
+        if checks != "enforce":
+            raise SystemExit(
+                f"Build {record.build} ran with --checks {checks}, so its checks, "
+                "or its base's, may have failed without stopping it, and the "
+                "certified tier certifies only a build made with --checks "
+                "enforce. Build it again with --checks enforce"
+                + (
+                    ", or certify it at the evidence tier with --evidence-release."
+                    if checks == "report"
+                    else "."
+                )
+            )
         if failures:
             raise SystemExit(
                 f"Build {record.build} failed {len(failures)} release gate(s) "
@@ -20777,6 +20337,7 @@ def _certify_main_with_close_out(argv: Sequence[str] | None) -> None:
         reference_build=args.reference_build,
         allow_incomplete_reform_validation=args.allow_incomplete_reform_validation,
         allow_missing_staging=args.allow_missing_staging,
+        checks=args.checks,
     )
     _place_build_for_certification(record, certification.release_dir)
     run_id = args.staging_run_id or (
@@ -20886,9 +20447,9 @@ def _print_built_result(
                     "artifact_root": str(artifact_root),
                     "next": (
                         "This is a sample build (--sample-receipt): its build "
-                        "record's sample section names the sample and the "
-                        "checks it recorded as information. No tier certifies "
-                        "it, and its files start no later build."
+                        "record's sample section names the sample, and its "
+                        "check results each failure it let through and why. No "
+                        "tier certifies it, and its files start no later build."
                     ),
                 },
                 indent=2,
@@ -20926,76 +20487,40 @@ def _print_built_result(
     )
 
 
-#: This tool's scope of us/gates.json. The shared gate battery decides it
-#: (microcosm#1585 item 11): each gate site evaluates its entry through the
-#: battery, which stops the build only where its rule blocks.
-US_NATIONAL_GATE_SCOPE = "us_national"
+#: This tool's part of us/checks.json. Each place that has made what a
+#: stage's checks read runs that stage (microcosm#1585 item 11,
+#: microcosm#2172), and the check run stops the build only where an entry
+#: blocks.
+US_NATIONAL_PART = "national"
+#: The part's last stage, which checks the written H5. Its call decides every
+#: stage that waited for the end of the build.
+US_NATIONAL_END_STAGE = "national.end"
 
-#: The entry a sample build does not waive, although part of it is
-#: information there: the release checks' target-fit parts are recorded where
-#: the entry is evaluated (:func:`_release_gate_failures`), and its other
-#: lines fail a sample build as they fail a full one.
-_SAMPLE_PARTLY_INFORMATIONAL_ENTRY = "us_national_release_gates"
-
-#: The run's waivers: each waiver flag's parsed argument, the flag, and the
-#: entries it waives, each declared ``waivable`` in us/gates.json. A waived
-#: entry's failure that its gate measured is recorded ``failed`` and does
-#: not stop the build; a gate that could not measure still stops it.
+#: The run's waivers: each waiver setting's parsed argument, the option, and
+#: the entries it waives, each declared ``waivable`` in us/checks.json. A
+#: waived entry's failure that its check measured is recorded ``failed``,
+#: ``waived`` and not blocking, and does not stop the build; a check that
+#: could not measure still stops it. Since 2.1 · 4 these two reviewed
+#: diagnostic settings are the only ones; every other check is relaxed only
+#: by ``--checks report`` or ``skip``, or by a receipt in a committed list.
 _NATIONAL_GATE_WAIVERS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     (
-        "allow_input_mass_drift",
-        "--allow-input-mass-drift",
-        ("us_national_export_input_mass",),
+        "allow_unpinned_feed",
+        "--allow-unpinned-feed",
+        ("us_national_ledger_feed_pin", "us_national_esi_anchor_feed"),
     ),
     (
-        "allow_ecps_parity_gaps",
-        "--allow-ecps-parity-gaps",
-        ("us_national_ecps_parity",),
-    ),
-    (
-        "allow_input_coverage_gaps",
-        "--allow-input-coverage-gaps",
-        ("us_national_release_input_coverage",),
-    ),
-    (
-        "allow_esi_premium_gaps",
-        "--allow-esi-premium-gaps",
-        (
-            "us_national_esi_anchor_feed",
-            "us_national_esi_premiums",
-            "us_national_esi_premiums_export",
-            "us_national_esi_premiums_anchor",
-        ),
-    ),
-    ("allow_unpinned_feed", "--allow-unpinned-feed", ("us_national_esi_anchor_feed",)),
-    (
-        "allow_qrf_tail_concentration",
-        "--allow-qrf-tail-concentration",
-        ("us_national_qrf_tail_concentration",),
-    ),
-    # A sample build records these entries' checks as information
-    # (US_SAMPLE_INFORMATIONAL_CHECKS).
-    (
-        "sample_receipt",
-        "--sample-receipt",
-        tuple(
-            sorted(
-                {
-                    check.entry
-                    for check in US_SAMPLE_INFORMATIONAL_CHECKS.values()
-                    if check.entry is not None
-                }
-                - {_SAMPLE_PARTLY_INFORMATIONAL_ENTRY}
-            )
-        ),
+        "allow_unaged_dollar_targets",
+        "--allow-unaged-dollar-targets",
+        ("us_national_dollar_target_aging",),
     ),
 )
 
 
-#: The gates the battery calls that no site here calls by name. Its bindings
-#: read each from this tool's namespace when they evaluate (``tool:``
+#: The gates the check run calls that no place here calls by name. The
+#: bindings read each from this tool's namespace when they evaluate (``tool:``
 #: references in microcosm.build.us_runtime.battery_bindings), so a test that
-#: patches one here patches what the battery runs; naming them keeps their
+#: patches one here patches what the check run calls; naming them keeps their
 #: imports.
 _NATIONAL_GATE_BATTERY_CALLS = (
     target_profile_coverage_gate,
@@ -21016,7 +20541,6 @@ _NATIONAL_GATE_BATTERY_CALLS = (
     us_esi_premiums_signal_gate,
     us_farm_business_income_signal_gate,
     us_form_4952_election_signal_gate,
-    us_hours_worked_signal_gate,
     us_housing_inputs_signal_gate,
     us_immigration_composition_gate,
     us_infant_support_signal_gate,
@@ -21075,7 +20599,7 @@ def _national_gate_waivers(args: argparse.Namespace) -> dict[str, list[str]]:
 
 
 def _national_gate_conditions(args: argparse.Namespace) -> dict[str, bool]:
-    """The run's value of each condition the scope's entries apply under.
+    """The run's value of each condition the part's entries apply under.
 
     The frozen-support pair is checked when the run gives a selection source
     (``--selection-source-h5`` or ``--selection-source-manifest``), the
@@ -21096,150 +20620,225 @@ def _national_gate_conditions(args: argparse.Namespace) -> dict[str, bool]:
     }
 
 
-def _national_gate_battery_report_path(args: argparse.Namespace) -> Path:
-    """Where the run's battery writes its report.
+def _national_check_results_path(args: argparse.Namespace) -> Path:
+    """Where the run writes its check results.
 
-    ``<out>/gate_battery/us_national.gate_battery_report.json``: beside the
-    build's outputs, outside the build files certification places in a
-    release. A dry run writes nothing under ``--out``, so its report goes
-    beside the dry-run report, in ``<report stem>.gate_battery/``.
+    ``<out>/check_results.json``: beside the build's outputs, outside the
+    build files certification places in a release. A dry run writes nothing
+    under ``--out``, so its results go beside the dry-run report, in
+    ``<report stem>.check_results.json``.
     """
 
     if getattr(args, "dry_run_gates_report", None) is not None:
         report = Path(args.dry_run_gates_report).resolve()
-        return (
-            report.parent
-            / f"{report.stem}.{GATE_BATTERY_DIRECTORY}"
-            / f"{US_NATIONAL_GATE_SCOPE}{GATE_BATTERY_REPORT_SUFFIX}"
-        )
-    return gate_battery_report_path(Path(args.out).resolve(), US_NATIONAL_GATE_SCOPE)
+        return report.with_name(f"{report.stem}.{CHECK_RESULTS_FILENAME}")
+    return Path(args.out).resolve() / CHECK_RESULTS_FILENAME
 
 
-def _national_gate_battery(
-    args: argparse.Namespace, *, release_id: str
-) -> USGateEnforcement:
-    """This run's gate battery: the ``us_national`` scope, deciding.
+#: Holds this process's check run open from :func:`_open_national_check_run`
+#: until :func:`main` closes it.
+_NATIONAL_CHECK_RUN_CONTEXT = ExitStack()
+_NATIONAL_CHECK_RUN: CheckRun | None = None
+#: Whether the open run is a dry run's (``--dry-run-gates-report``), which
+#: stops where a build would stop, with the build's block.
+_NATIONAL_CHECK_RUN_IS_DRY_RUN = False
+#: Under ``--checks report``: the failure lines of each stage that would have
+#: stopped the build where it ran, in the order the build reached them. They
+#: join the build's failures (:func:`_reported_national_failures`), so its
+#: record marks it failed as an enforcing build's refusal would.
+_NATIONAL_REPORTED_FAILURES: list[str] = []
+
+
+def _national_checks_mode(args: argparse.Namespace) -> CheckGroupMode:
+    """The mode the run's checks run in: ``report`` for a dry run, which
+    records every stage, else ``--checks`` (``enforce`` by default)."""
+
+    if getattr(args, "dry_run_gates_report", None) is not None:
+        return "report"
+    return getattr(args, "checks", "enforce")
+
+
+def _open_national_check_run(args: argparse.Namespace, *, release_id: str) -> CheckRun:
+    """Open this run's check run of the ``national`` part, for every place.
 
     A full build is a release candidate, and a sample build
     (``--sample-receipt``) is not, so evidence a sample build lacks does not
-    stop it. A dry run (``--dry-run-gates-report``) records every phase
-    without blocking. The battery measures with the thresholds
-    ``us/gates.json`` declares.
+    stop it. A sample build states its reduction, the sampled fraction of the
+    base's households, so a measured failure of an entry that declares
+    ``size_dependent`` is recorded and does not stop it either. The run's mode
+    is ``--checks`` (:func:`_national_checks_mode`): ``enforce`` stops the
+    build where an entry blocks, ``report`` records every stage and the build
+    goes on to write every file, and ``skip`` runs no entry. A dry run
+    (``--dry-run-gates-report``) records every stage without blocking, and
+    stops where a build would. The run measures with the thresholds
+    ``us/checks.json`` declares.
+
+    Opening the run removes an earlier run's results at its path, so a run
+    that stops before it writes leaves none that reads as its own. ``_main``
+    opens it once it has refused to reuse a certified build's ``--out``, so
+    the results never land in a certified build's directory.
     """
 
-    return USGateEnforcement(
-        us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE),
-        scope=US_NATIONAL_GATE_SCOPE,
-        release_id=release_id,
-        report_path=_national_gate_battery_report_path(args),
-        registry=us_gate_registry(US_NATIONAL_GATE_SCOPE, tool=globals()),
-        release_candidate=getattr(args, "sample", None) is None,
-        conditions=_national_gate_conditions(args),
-        waivers=_national_gate_waivers(args),
-        enforcing=getattr(args, "dry_run_gates_report", None) is None,
+    global _NATIONAL_CHECK_RUN, _NATIONAL_CHECK_RUN_IS_DRY_RUN
+    _close_national_check_run()
+    sample = getattr(args, "sample", None)
+    _NATIONAL_CHECK_RUN_IS_DRY_RUN = (
+        getattr(args, "dry_run_gates_report", None) is not None
     )
+    _NATIONAL_CHECK_RUN = _NATIONAL_CHECK_RUN_CONTEXT.enter_context(
+        open_check_run(
+            us_part_manifest(US_NATIONAL_PART),
+            US_NATIONAL_PART,
+            release_id=release_id,
+            results_path=_national_check_results_path(args),
+            tool=globals(),
+            release_candidate=sample is None,
+            reduced_build=(
+                None
+                if sample is None
+                else ReducedBuild(sample_fraction=float(sample["fraction"]))
+            ),
+            conditions=_national_gate_conditions(args),
+            waivers=_national_gate_waivers(args),
+            mode=_national_checks_mode(args),
+        )
+    )
+    return _NATIONAL_CHECK_RUN
 
 
-class _ArmedNationalGateBattery:
-    """The battery armed for this process's run, until :func:`main` disarms it."""
-
-    def __init__(self, battery: USGateEnforcement) -> None:
-        self.battery = battery
-        self.finished = False
-        self._armed = ExitStack()
-        self._armed.enter_context(active_gate_enforcement(battery))
-
-    def disarm(self) -> None:
-        self._armed.close()
+def _close_national_check_run() -> None:
+    global _NATIONAL_CHECK_RUN, _NATIONAL_CHECK_RUN_IS_DRY_RUN
+    _NATIONAL_CHECK_RUN = None
+    _NATIONAL_CHECK_RUN_IS_DRY_RUN = False
+    _NATIONAL_REPORTED_FAILURES.clear()
+    _NATIONAL_CHECK_RUN_CONTEXT.close()
 
 
-_ARMED_NATIONAL_GATE_BATTERY: _ArmedNationalGateBattery | None = None
+def _finish_national_checks() -> StageBlockedError | None:
+    """Decide the run's remaining stages and write its check results.
 
-
-def _arm_national_gate_battery(
-    args: argparse.Namespace, *, release_id: str
-) -> USGateEnforcement:
-    """Build and arm this run's battery for its gate sites.
-
-    An earlier run's report at its path goes first, so a run that stops
-    before its battery writes leaves none that reads as its own. ``_main``
-    arms it once it has refused to reuse a certified build's ``--out``, so
-    the report never lands in a certified build's directory.
+    Returns the block, when a stage blocks on an enforcing run, or the block
+    an enforcing run would have raised on a ``--checks report`` run
+    (:meth:`CheckRun.report_block`): the end of the build keeps it, since a
+    build its release checks fail still writes its H5 and record
+    (microcosm#1585 item 11, PR 4a), and exits 3. A dry run records and never
+    blocks, and a ``--checks skip`` run decides nothing. Does nothing before
+    the run opens, or after a stage has stopped it.
     """
 
-    global _ARMED_NATIONAL_GATE_BATTERY
-    _disarm_national_gate_battery()
-    battery = _national_gate_battery(args, release_id=release_id)
-    battery.clear_report()
-    _ARMED_NATIONAL_GATE_BATTERY = _ArmedNationalGateBattery(battery)
-    return battery
-
-
-def _disarm_national_gate_battery() -> None:
-    global _ARMED_NATIONAL_GATE_BATTERY
-    armed, _ARMED_NATIONAL_GATE_BATTERY = _ARMED_NATIONAL_GATE_BATTERY, None
-    if armed is not None:
-        armed.disarm()
-
-
-def _national_gate_battery_in_use() -> USGateEnforcement:
-    """The battery armed for this run's gate sites."""
-
-    return current_gate_enforcement(US_NATIONAL_GATE_SCOPE)
-
-
-def _finish_national_gate_battery() -> GateBatteryBlockedError | None:
-    """Record the armed battery's every phase and write its report, once.
-
-    Returns the block, when a phase blocks on an enforcing run: the terminal
-    batch keeps it, since a build its release checks fail still writes its H5
-    and record (microcosm#1585 item 11, PR 4a). A dry run's battery records
-    and never blocks.
-    """
-
-    armed = _ARMED_NATIONAL_GATE_BATTERY
-    if armed is None or armed.finished:
+    if _NATIONAL_CHECK_RUN is None:
         return None
-    armed.finished = True
     try:
-        armed.battery.finish()
-    except GateBatteryBlockedError as blocked:
+        _NATIONAL_CHECK_RUN.finish()
+    except StageBlockedError as blocked:
         return blocked
-    return None
+    if _NATIONAL_CHECK_RUN_IS_DRY_RUN:
+        return None
+    return _NATIONAL_CHECK_RUN.report_block()
+
+
+def _reported_national_failures() -> list[str]:
+    """The lines of the stages a ``--checks report`` run went on past, that
+    an enforcing run would have stopped at where they ran; none on any other
+    run."""
+
+    return list(_NATIONAL_REPORTED_FAILURES)
+
+
+def _failures_on_record(failures: Sequence[str]) -> bool:
+    """Whether the build has failures on record that a check which crashed
+    must not mask (microcosm#547): ``failures``, the place's list of the
+    build's failures, or a failure a ``--checks report`` run went on past
+    (:func:`_reported_national_failures`). A place that records its own
+    crash then records one more line instead of stopping the build."""
+
+    return bool(failures) or bool(_NATIONAL_REPORTED_FAILURES)
+
+
+def _record_a_report_run_that_ended_early() -> None:
+    """Write a ``--checks report`` run's check results when the build ends on
+    an error before its end, and print the failures it went on past.
+
+    An enforcing run that stops writes its results; a ``report`` run that
+    goes on past its failures writes them when it finishes. A check that
+    crashed where the build cannot go on, or any other error, ends the build
+    before that: the run finishes here, so its results record the failures
+    it went on past and the crash. Does nothing on any other run, or once the
+    run has closed. A failure to write is printed, so the build's own error
+    is the one it ends with.
+    """
+
+    check_run = _NATIONAL_CHECK_RUN
+    if (
+        check_run is None
+        or _NATIONAL_CHECK_RUN_IS_DRY_RUN
+        or check_run.mode != "report"
+        or check_run.closed
+    ):
+        return
+    try:
+        check_run.finish()
+    except Exception as error:
+        print(
+            "warning: could not write the --checks report run's check results: "
+            f"{type(error).__name__}: {error}",
+            file=sys.stderr,
+        )
+        return
+    if _NATIONAL_REPORTED_FAILURES:
+        print(
+            "--checks report: the build ended on an error after it went on "
+            f"past these failures (results: {check_run.results_path}):\n"
+            + "\n".join(f"  - {line}" for line in _NATIONAL_REPORTED_FAILURES),
+            file=sys.stderr,
+        )
+
+
+def _was_skipped(verdict: GateResult) -> bool:
+    """Whether ``verdict`` is a ``--checks skip`` run's: its check never ran."""
+
+    return tuple(verdict.failures) == (SKIPPED_CHECK_LINE,)
 
 
 @cache
 def _national_gate_names() -> Mapping[str, str]:
     """Each entry's gate name as the build's records give it: the name its
-    gate gives its result, which the battery's binding replaces with its own."""
+    gate gives its result, which the binding replaces with the check's own."""
 
-    legacy = {
-        spec.check: spec.legacy_name for spec in us_gate_specs(US_NATIONAL_GATE_SCOPE)
-    }
     return {
-        entry.id: legacy[entry.parameters["check"]]
-        for entry in us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE).gates
+        entry.id: US_CHECK_SPECS[entry.gate].legacy_name
+        for entry in us_part_manifest(US_NATIONAL_PART).gates
     }
 
 
-def _site_verdict(outcome: GateOutcome) -> GateResult:
-    """The verdict a site records for an outcome that let the build go on.
+@cache
+def _national_entry_checks() -> Mapping[str, str]:
+    """Each entry's check name, as ``us/checks.json`` declares it."""
 
-    The gate's own result, under the name the build's records give it, or,
-    for an entry the battery could not evaluate and the run goes on past (a
-    sample build, a dry run), a failed one that says why.
+    return {entry.id: entry.gate for entry in us_part_manifest(US_NATIONAL_PART).gates}
+
+
+def _with_record_names(result: StageResult) -> StageResult:
+    """``result`` with each verdict under the name the build's records give
+    it (:func:`_national_gate_names`), not its check's name.
+
+    The check names come from the part's entries, not from
+    ``result.outcomes``, which a skipped stage (``--checks skip``) leaves
+    empty.
     """
 
-    name = _national_gate_names().get(outcome.entry.id, outcome.entry.gate)
-    if outcome.result is not None:
-        if outcome.result.name != outcome.entry.gate:
-            return outcome.result
-        return dataclasses.replace(outcome.result, name=name)
-    return GateResult(
-        name=name,
-        passed=False,
-        failures=(f"{outcome.status.value}: {outcome.reason}",),
-        details={"gate_battery_status": outcome.status.value},
+    names = _national_gate_names()
+    checks = _national_entry_checks()
+    return dataclasses.replace(
+        result,
+        verdicts={
+            entry_id: (
+                verdict
+                if verdict.name != checks[entry_id]
+                else dataclasses.replace(verdict, name=names[entry_id])
+            )
+            for entry_id, verdict in result.verdicts.items()
+        },
     )
 
 
@@ -21247,23 +20846,23 @@ def _national_gate_verdict(
     entry_id: str,
     context: EvidenceContext,
 ) -> GateResult:
-    """``entry_id``'s gate, evaluated through its gate battery binding outside
-    any build's battery: what a scorer, a probe or a dry run reports beside a
-    build's own verdict.
+    """``entry_id``'s gate, evaluated through its check's binding outside any
+    check run: what a scorer, a probe or a dry run reports beside a build's
+    own verdict.
 
     The binding calls the gate this tool's namespace holds, with the
-    thresholds ``us/gates.json`` declares, as the build's battery would.
+    thresholds ``us/checks.json`` declares, as the build's check run would.
     The verdict carries the name the build's records give it. Nothing
     is recorded and nothing blocks; a gate that raises raises here, and
     evidence the context lacks raises ``KeyError``.
     """
 
-    gates = us_scoped_gate_manifest(US_NATIONAL_GATE_SCOPE)
+    gates = us_part_manifest(US_NATIONAL_PART)
     declared = {entry.id: entry for entry in gates.gates}
     if entry_id not in declared:
-        raise KeyError(f"{entry_id!r} is not a {US_NATIONAL_GATE_SCOPE!r} entry.")
+        raise KeyError(f"{entry_id!r} is not a {US_NATIONAL_PART!r} entry.")
     entry = declared[entry_id]
-    binding = us_gate_registry(US_NATIONAL_GATE_SCOPE, tool=globals())[entry.gate]
+    binding = check_bindings("us", checks=(entry.gate,), tool=globals())[entry.gate]
     result = binding.evaluate(context, entry.parameters)
     if result.name != entry.gate:
         return result
@@ -21287,88 +20886,106 @@ def _national_gate_value(
     return kept.value
 
 
-def _evaluation_error(outcome: GateOutcome) -> tuple[str, str] | None:
-    """The type and message of the error a crashed gate raised, if it crashed.
+def _blocking_lines(outcomes: Sequence[Any]) -> list[str]:
+    """Each blocking outcome's failure lines, under its entry's id."""
 
-    The battery records a gate that raised as failed, without a verdict it
-    measured (``evaluation_error``).
-    """
-
-    error = (
-        outcome.result.details.get("evaluation_error")
-        if outcome.result is not None
-        else None
-    )
-    if not isinstance(error, Mapping):
-        return None
-    return str(error.get("type")), str(error.get("message"))
-
-
-def _dry_run_gate_block(
-    battery: USGateEnforcement, blocking: Sequence[GateOutcome]
-) -> GateBatteryBlockedError:
-    """What a build's battery would raise on ``blocking``, for a dry run.
-
-    A dry run's battery records without blocking, so the dry run stops at the
-    gate a build would stop at with the block a build would raise, and
-    reports it as the release's refusal (:meth:`_ReleaseDryRun.refused`).
-    """
-
-    failures = [
+    return [
         line
-        for outcome in blocking
+        for outcome in outcomes
         for line in (
-            [f"[{outcome.entry.id}] {failure}" for failure in outcome.result.failures]
+            [f"[{outcome.entry.id}] {line}" for line in outcome.result.failures]
             if outcome.result is not None
             else [f"[{outcome.entry.id}] {outcome.reason}"]
         )
     ]
-    return GateBatteryBlockedError(
+
+
+def _dry_run_block(result: StageResult) -> StageBlockedError | None:
+    """What a build would raise where ``result``'s call decided a stage that
+    blocks, for a dry run; ``None`` where a build would go on.
+
+    A dry run records without blocking, so it stops at the stage a build would
+    stop at with the block a build would raise, and reports it as the
+    release's refusal (:meth:`_ReleaseDryRun.refused`).
+    """
+
+    if not result.decided:
+        return None
+    order = us_part_manifest(US_NATIONAL_PART).phases
+    decided = sorted(
+        (result, *result.also_decided), key=lambda stage: order.index(stage.stage)
+    )
+    blocking = [
+        stage.outcomes[entry_id] for stage in decided for entry_id in stage.blocking
+    ]
+    if not blocking:
+        return None
+    return StageBlockedError(
         blocking[0].entry.phase,
-        failures,
-        battery.report_path,
-        blocking_gate_ids=[outcome.entry.id for outcome in blocking],
+        _blocking_lines(blocking),
+        current_check_run(US_NATIONAL_PART).results_path,
+        results=decided,
+        blocking=blocking,
     )
 
 
-def _national_gates(
-    entry_ids: Sequence[str],
-    context: EvidenceContext,
+def _national_stage(
+    stage: str,
+    evidence: object,
     *,
-    sample_checks: _SampleInformationalChecks | None,
+    decide_at: str | None = None,
+    degraded: bool | None = None,
     hint: str | None = None,
     telemetry: Any = None,
     telemetry_stage: str | None = None,
     telemetry_message: str | None = None,
     on_block: Callable[[tuple[GateResult, ...]], str | None] | None = None,
-) -> tuple[GateResult, ...]:
-    """Evaluate ``entry_ids`` at their stage, through the battery, which stops
-    the build there when its rule blocks.
+) -> StageResult:
+    """Run ``stage``'s checks on ``evidence``; the run stops the build here
+    when one blocks.
 
-    Returns each entry's verdict, in the order given; a sample build records
-    each check it reports as information. When one of ``entry_ids`` blocks,
-    ``on_block`` gets their verdicts and may write what the site writes on a
-    failure, returning a line to add; the telemetry stage, if named, is
-    marked failed with the entries' lines; and the build stops with the
-    battery's message, once the battery has written its report, followed by
-    ``hint`` and ``on_block``'s line. A dry run's battery does not block, so
-    the dry run stops here with the block a build would raise.
+    Returns the stage's result, its verdicts under the names the build's
+    records give them. With ``decide_at``, the stage waits for that later
+    stage's call and stops nothing here: a check whose failure joins the
+    failures the build reports at its end.
+
+    When ``stage`` itself blocks, ``on_block`` gets its verdicts and may write
+    what the place writes on a failure, returning a line to add; the telemetry
+    stage, if named, is marked failed with the stage's lines; and the build
+    stops with the run's message, once the run has written its results,
+    followed by ``hint`` and ``on_block``'s line. A dry run does not block, so
+    it stops here with the block a build would raise (:func:`_dry_run_block`).
+    A ``--checks report`` run does the same but goes on, and prints the
+    stage's lines, ``hint`` and ``on_block``'s line: the stage's lines join
+    the build's failures at its end (:func:`_reported_national_failures`),
+    and the run names its block when it finishes. A ``--checks skip`` run gets
+    each entry's skipped verdict (:data:`SKIPPED_CHECK_LINE`) and goes on.
+
+    ``degraded`` is for a place whose own code reports a crashed check. A
+    check that raised is recorded failed by the run. With ``degraded`` false,
+    so with no earlier failure on record (:func:`_failures_on_record`), the
+    build stops on the crash; with ``degraded`` true the place records its
+    own line for it (:attr:`StageResult.errors`) instead of masking the
+    earlier failures (microcosm#547). Left out, a crash blocks as any failure
+    does.
     """
 
-    battery = _national_gate_battery_in_use()
+    blocked: StageBlockedError | None = None
     try:
-        outcomes = battery.gate(entry_ids, context)
-        blocking = () if battery.enforcing else battery.run.blocking_outcomes(outcomes)
-        if blocking:
-            raise _dry_run_gate_block(battery, blocking)
-    except GateBatteryBlockedError as blocked:
-        if not set(entry_ids) & set(blocked.blocking_gate_ids):
-            raise
-        verdicts = tuple(
-            _site_verdict(outcome)
-            for entry_id in entry_ids
-            if (outcome := battery.outcome(entry_id)) is not None
-        )
+        result = run_stage(stage, evidence, decide_at=decide_at)
+    except StageBlockedError as stopped:
+        blocked = stopped
+        (result,) = [one for one in stopped.results if one.stage == stage]
+    result = _with_record_names(result)
+    if degraded is False and result.errors:
+        crashed = next(iter(result.errors))
+        lines = "; ".join(result.verdicts[crashed].failures)
+        raise RuntimeError(f"[{crashed}] {lines}") from blocked
+
+    def failed_place_notes() -> list[str]:
+        """What the place writes on its stage's failure, and its notes."""
+
+        verdicts = tuple(result.verdicts.values())
         notes = [] if hint is None else [hint]
         if on_block is not None:
             note = on_block(verdicts)
@@ -21381,83 +20998,93 @@ def _national_gates(
                 message=telemetry_message,
                 failures=[line for verdict in verdicts for line in verdict.failures],
             )
-        if notes:
-            raise RuntimeError("\n".join([str(blocked), *notes])) from blocked
-        raise
-    verdicts = tuple(_site_verdict(outcome) for outcome in outcomes)
-    if sample_checks is not None:
-        for entry_id, verdict in zip(entry_ids, verdicts, strict=True):
-            sample_checks.note(entry_id, verdict)
-    return verdicts
+        return notes
+
+    if blocked is None and _NATIONAL_CHECK_RUN_IS_DRY_RUN:
+        blocked = _dry_run_block(result)
+    elif (
+        blocked is None
+        and decide_at is None
+        and stage != US_NATIONAL_END_STAGE
+        and result.blocking
+    ):
+        # A --checks report run: the build would have stopped here. The place
+        # writes what it writes on the failure, and the build goes on.
+        lines = _blocking_lines(
+            [result.outcomes[entry_id] for entry_id in result.blocking]
+        )
+        _NATIONAL_REPORTED_FAILURES.extend(lines)
+        try:
+            notes = failed_place_notes()
+        except Exception as error:
+            # A record of a failure the build goes on past: an error writing
+            # it must not end the build.
+            print(
+                f"warning: stage {stage!r} failed, and writing what its place "
+                f"writes on a failure raised {type(error).__name__}: {error}",
+                file=sys.stderr,
+            )
+            notes = []
+        print(
+            f"--checks report: stage {stage!r} failed; the build goes on:\n"
+            + "\n".join([*(f"  - {line}" for line in lines), *notes]),
+            flush=True,
+        )
+        return result
+    if blocked is None:
+        return result
+    if not result.blocking:
+        # Another stage blocks: this place has nothing of its own to write.
+        raise blocked
+    notes = failed_place_notes()
+    if notes:
+        raise RuntimeError("\n".join([str(blocked), *notes])) from blocked
+    raise blocked
 
 
-def _national_gate(
-    entry_id: str,
-    context: EvidenceContext,
+def _national_check(
+    stage: str,
+    evidence: object,
     *,
-    sample_checks: _SampleInformationalChecks | None,
     hint: str | None = None,
     telemetry: Any = None,
     telemetry_stage: str | None = None,
     telemetry_message: str | None = None,
     on_block: Callable[[tuple[GateResult, ...]], str | None] | None = None,
 ) -> GateResult:
-    """One entry's :func:`_national_gates`."""
+    """The verdict of the one entry of ``stage``, run as
+    :func:`_national_stage`."""
 
-    (verdict,) = _national_gates(
-        (entry_id,),
-        context,
-        sample_checks=sample_checks,
+    result = _national_stage(
+        stage,
+        evidence,
         hint=hint,
         telemetry=telemetry,
         telemetry_stage=telemetry_stage,
         telemetry_message=telemetry_message,
         on_block=on_block,
     )
+    (verdict,) = result.verdicts.values()
     return verdict
 
 
-def _national_frame_gate(
-    entry_id: str,
-    frame: Frame,
-    *,
-    sample_checks: _SampleInformationalChecks | None,
-    telemetry: Any = None,
-    telemetry_stage: str | None = None,
-    telemetry_message: str | None = None,
-    on_block: Callable[[tuple[GateResult, ...]], str | None] | None = None,
-) -> GateResult:
-    """A frame signal gate's :func:`_national_gates`."""
-
-    return _national_gate(
-        entry_id,
-        EvidenceContext(frame=frame),
-        sample_checks=sample_checks,
-        telemetry=telemetry,
-        telemetry_stage=telemetry_stage,
-        telemetry_message=telemetry_message,
-        on_block=on_block,
-    )
-
-
 def _national_tail_survival(
-    entry_id: str,
+    stage: str,
     candidate: Frame,
     selected: Frame,
-    *,
-    sample_checks: _SampleInformationalChecks | None,
 ) -> dict[str, object]:
-    """The PUF capital-gains tail survival check, through the battery: its
+    """The PUF capital-gains tail survival check, run as ``stage``: its
     receipt.
 
-    Its refusal is its failure, which stops the build where the battery's
-    rule blocks. A failure the run goes on past leaves the verdict in place
-    of the receipt.
+    Its refusal is its failure, which stops the build where its entry blocks.
+    A failure the run goes on past leaves the verdict in place of the receipt,
+    and a run that skips its checks (``--checks skip``) records that the
+    check was not evaluated.
     """
 
     kept = GateReturnValue()
-    verdict = _national_gate(
-        entry_id,
+    verdict = _national_check(
+        stage,
         EvidenceContext(
             frame=selected,
             artifacts={
@@ -21466,33 +21093,36 @@ def _national_tail_survival(
                 GATE_RETURN_VALUE: kept,
             },
         ),
-        sample_checks=sample_checks,
     )
     if kept.returned:
         return dict(kept.value)
+    if _was_skipped(verdict):
+        return {"evaluated": False, "reason": "skipped"}
     return {"passed": verdict.passed, "failures": list(verdict.failures)}
 
 
-class _BatchedVerdict:
-    """A batched entry's verdict, whether the battery's rule blocks on it, and
-    the error its gate raised, when it crashed.
+class _WaitingCheck:
+    """The one entry of a stage that waits for the end of the build: its
+    verdict, whether it blocks, and the error its check raised, if it crashed.
 
-    ``blocks`` decides whether the entry's lines join the terminal batch: a
-    failure the run waives, a sample build reports as information or a
-    diagnostic entry records, does not.
+    ``blocks`` decides whether the entry's lines join the build's failures: a
+    failure the run waives, a sample build lets through or a diagnostic entry
+    records, does not.
     """
 
-    def __init__(
-        self, verdict: GateResult, *, blocks: bool, error: tuple[str, str] | None
-    ) -> None:
+    def __init__(self, result: StageResult) -> None:
+        ((entry_id, verdict),) = result.verdicts.items()
         self.verdict = verdict
-        self.blocks = blocks
-        self.error = error
+        self.blocks = bool(result.blocking)
+        self.error = result.errors.get(entry_id)
+        #: A ``--checks skip`` run's verdict: the check never ran.
+        self.skipped = _was_skipped(verdict)
 
     @property
     def enforced(self) -> GateResult | None:
-        """The verdict when the battery blocks on it, else None: what the
-        release checks read, as they read a check the run enforces."""
+        """The verdict when its entry blocks, else None: what the release
+        checks read, so a waived, let-through or diagnostic failure joins no
+        release line."""
 
         return self.verdict if self.blocks else None
 
@@ -21505,84 +21135,90 @@ class _BatchedVerdict:
         return "" if self.error is None else f"{self.error[0]}: {self.error[1]}"
 
 
-def _national_batched_gate(
-    entry_id: str,
-    context: EvidenceContext,
-    *,
-    sample_checks: _SampleInformationalChecks | None,
-    degraded: bool,
-) -> _BatchedVerdict:
-    """Evaluate ``entry_id`` without stopping: a check whose failure joins the
-    terminal batch, which the battery decides when it finishes.
+def _national_waiting_check(
+    stage: str, evidence: object, *, degraded: bool
+) -> _WaitingCheck:
+    """Run ``stage``'s one check without stopping the build: its failure joins
+    the failures the build reports at its end, when the call of
+    ``national.end`` decides every waiting stage (:func:`_national_stage`,
+    also for ``degraded``)."""
 
-    A sample build records each check it reports as information. A gate
-    that raised is recorded failed by the battery. Off degraded mode, with no
-    earlier failure on record, the build stops on it as it stopped on the
-    crash before the battery decided; in degraded mode the site records its
-    own line for it instead of masking the earlier failures (microcosm#547).
-    """
-
-    battery = _national_gate_battery_in_use()
-    (outcome,) = battery.evaluate((entry_id,), context)
-    verdict = _site_verdict(outcome)
-    error = _evaluation_error(outcome)
-    if error is not None and not degraded:
-        raise RuntimeError(f"[{entry_id}] {'; '.join(verdict.failures)}")
-    blocks = bool(battery.run.blocking_outcomes((outcome,)))
-    if not blocks and sample_checks is not None:
-        sample_checks.note(entry_id, verdict)
-    return _BatchedVerdict(verdict, blocks=blocks, error=error)
-
-
-def _national_blocks(entry_id: str) -> bool:
-    """Whether the battery's rule blocks on the entry's outcome on this run."""
-
-    battery = _national_gate_battery_in_use()
-    outcome = battery.outcome(entry_id)
-    return outcome is not None and bool(battery.run.blocking_outcomes((outcome,)))
-
-
-def _national_enforced(entry_id: str, verdict: GateResult | None) -> GateResult | None:
-    """``verdict`` when the battery blocks on the entry's outcome, else None.
-
-    The release checks read a stage's verdict only when the run enforces it,
-    so a waived, informational or diagnostic failure joins no release line.
-    """
-
-    return verdict if verdict is not None and _national_blocks(entry_id) else None
-
-
-def _national_absent_evidence_lines(*, excluding: Collection[str] = ()) -> list[str]:
-    """The lines of each applicable entry still without an outcome, when the
-    battery's rule blocks on its absent evidence (a release candidate).
-
-    The terminal batch calls it before the H5 write, ``excluding`` the
-    entries it evaluates after it, so a build the battery will stop records
-    its weight evidence as every failed build does.
-    """
-
-    battery = _national_gate_battery_in_use()
-    conditions = battery.run.conditions
-    absent = [
-        GateOutcome(
-            entry=entry,
-            status=GateStatus.EVIDENCE_ABSENT,
-            reason="no outcome: the build reached its terminal batch without "
-            "evaluating this entry at its site",
+    return _WaitingCheck(
+        _national_stage(
+            stage, evidence, decide_at=US_NATIONAL_END_STAGE, degraded=degraded
         )
-        for entry in battery.gates.gates
-        if entry.id not in excluding
-        and battery.outcome(entry.id) is None
-        and entry.not_applicable is None
-        and (
-            entry.applies_when is None
-            or conditions.get(entry.applies_when.condition, False)
-        )
-    ]
+    )
+
+
+def _decide_national_checks(
+    written_file: EvidenceContext,
+) -> tuple[list[str], StageBlockedError | None]:
+    """Check the written H5, which decides every waiting stage, and finish the
+    run.
+
+    Returns the written file's failure lines that block, and the run's block:
+    the end of the build keeps it, since a build its release checks fail still
+    writes its H5 and record (microcosm#1585 item 11, PR 4a). A check of the
+    written file that crashed stops the build.
+    """
+
+    try:
+        written = _national_stage(US_NATIONAL_END_STAGE, written_file, degraded=False)
+        blocked = _finish_national_checks()
+    except StageBlockedError as stopped:
+        blocked = stopped
+        (written,) = [
+            one for one in stopped.results if one.stage == US_NATIONAL_END_STAGE
+        ]
     return [
-        f"[{outcome.entry.id}] {outcome.reason}"
-        for outcome in battery.run.blocking_outcomes(absent)
-    ]
+        line
+        for entry_id in written.blocking
+        for line in written.verdicts[entry_id].failures
+    ], blocked
+
+
+def _evaluate_release_checks(
+    context: EvidenceContext, *, degraded: bool
+) -> tuple[list[str] | None, list[str], list[str]]:
+    """Run the release checks' stage, four entries, on one solve's evidence.
+
+    Returns the summary a build's record carries for certification's
+    manifests, the failure lines that join the build's failures, and a line
+    for each check that crashed. The lines are those of the entries that
+    block, in the entries' order, so a sample build's leave out the target
+    fits it lets through. The summary is the same lines, or None when a check
+    crashed, which certification refuses (microcosm#1585 item 11, PR 4a). Off
+    degraded mode a crash stops the build (:func:`_national_stage`).
+    """
+
+    checked = _national_stage(
+        "national.release_checks",
+        context,
+        decide_at=US_NATIONAL_END_STAGE,
+        degraded=degraded,
+    )
+    failures: list[str] = []
+    crashes: list[str] = []
+    for entry_id, verdict in checked.verdicts.items():
+        if entry_id in checked.errors:
+            # Degraded-mode guard (microcosm#547): the build's failures must
+            # still be reported together, and the diagnostics artifact still
+            # written, when earlier failures are pending.
+            _, message = checked.errors[entry_id]
+            crashes.append(
+                "Release gate evaluation crashed in degraded mode; recorded "
+                f"instead of masking earlier failures: {message}"
+            )
+        elif entry_id in checked.blocking:
+            failures.extend(verdict.failures)
+    return (None if crashes else list(failures)), failures, crashes
+
+
+def _national_lets_through(entry_id: str) -> bool:
+    """Whether this run goes on past a failure the entry's gate measured,
+    because it is a sample build and the entry declares ``size_dependent``."""
+
+    return current_check_run(US_NATIONAL_PART).size_dependence(entry_id) is not None
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -21602,10 +21238,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     ``SystemExit`` with the report's exit code: 1 on any certain failure, 2 on
     AT-RISK only, 0 clean.
 
-    The shared gate battery decides the build's gates (microcosm#1585 item
-    11): ``_main`` arms it once the build's ID is known, and it is disarmed
-    here however the run ends. A dry run's battery records every phase
-    without blocking and writes its report beside the dry-run report, at the
+    ``us/checks.json`` decides the build's gates (microcosm#1585 item 11):
+    ``_main`` opens the check run once the build's ID is known, and it is
+    closed here however the run ends. A dry run records every stage without
+    blocking and writes its check results beside the dry-run report, at the
     stop point or when the release refuses before it.
     """
 
@@ -21621,11 +21257,11 @@ def _main_with_close_out(argv: Sequence[str] | None) -> None:
 
     global _ACTIVE_DRY_RUN
     _ACTIVE_DRY_RUN = None
-    _disarm_national_gate_battery()
+    _close_national_check_run()
     try:
         _run_main_with_close_out(argv)
     finally:
-        _disarm_national_gate_battery()
+        _close_national_check_run()
 
 
 def _run_main_with_close_out(argv: Sequence[str] | None) -> None:
@@ -21636,14 +21272,15 @@ def _run_main_with_close_out(argv: Sequence[str] | None) -> None:
         if dry_run is not None and _is_release_refusal(error):
             # A dry run the release refuses before its stop point: the
             # refusal is the report's certain failure (exit 1), not a crash.
-            # Its battery records every phase without blocking.
-            _finish_national_gate_battery()
+            # Its check run records every stage without blocking.
+            _finish_national_checks()
             if _ACTIVE_EMITTER is not None and _ACTIVE_EMITTER.available:
                 _ACTIVE_EMITTER.fail(
                     error,
                     failure_class="dry_run_refusal",
                 )
             raise SystemExit(dry_run.refused(error)) from error
+        _record_a_report_run_that_ended_early()
         if _ACTIVE_PROGRESS is not None:
             try:
                 _ACTIVE_PROGRESS.fail(error)
@@ -21700,13 +21337,36 @@ def _without_opt_in_target_families(registry: TargetRegistry) -> TargetRegistry:
     )
 
 
+def _us_ledger_feed_pin_mismatches(
+    facts_sha256: str,
+    *,
+    manifest_sha256: str | None,
+    pin: USChronicleFeed,
+) -> list[str]:
+    """The check of ``us_national_ledger_feed_pin``: a line for each digest of
+    the loaded Chronicle feed that differs from the committed US pin.
+
+    The facts digest always has to match; the manifest digest only when the
+    pin describes an artifact rather than a bare feed.
+    """
+
+    comparisons = [("facts", facts_sha256, pin.facts_sha256)]
+    if not pin.is_bare_feed:
+        comparisons.append(("manifest", manifest_sha256, pin.manifest_sha256))
+    return [
+        "Chronicle feed differs from the committed US pin "
+        f"(us/chronicle_feed.json): {label}: loaded {loaded}, committed {committed}"
+        for label, loaded, committed in comparisons
+        if loaded != committed
+    ]
+
+
 def _check_committed_us_ledger_feed_pin(
     facts_sha256: str,
     *,
     manifest_sha256: str | None,
-    allow_unpinned_feed: bool,
     pin: USChronicleFeed | None = None,
-) -> None:
+) -> list[str]:
     """Hold the loaded Chronicle feed to the committed US pin.
 
     ``us/chronicle_feed.json`` names the feed the release's target registry
@@ -21714,28 +21374,68 @@ def _check_committed_us_ledger_feed_pin(
     expected. Without this check a build could compile any feed that matched
     the operator's flags and record it as the release's target identity while
     the pin, the parity manifests and the release rule name another. The
-    facts digest always has to match; the manifest digest only when the pin
-    describes an artifact rather than a bare feed. ``--allow-unpinned-feed``
-    is for a reviewed diagnostic run and never for a release.
+    comparison is the ``us_national_ledger_feed_pin`` entry of
+    ``us/checks.json``, run and decided here: a mismatch stops the build
+    (exit 1), unless ``--allow-unpinned-feed``, which is for a reviewed
+    diagnostic run and never for a release, waives the entry. The waived
+    failure stays in the check results. Returns the mismatch lines, which a
+    waived run goes on with; none when the run skips its checks.
     """
 
-    pin = pin or load_us_chronicle_feed()
-    comparisons = [("facts", facts_sha256, pin.facts_sha256)]
-    if not pin.is_bare_feed:
-        comparisons.append(("manifest", manifest_sha256, pin.manifest_sha256))
-    mismatches = [
-        f"{label}: loaded {loaded}, committed {committed}"
-        for label, loaded, committed in comparisons
-        if loaded != committed
+    verdict = _national_check(
+        "national.ledger_feed_pin",
+        EvidenceContext(
+            artifacts={
+                "ledger_facts_sha256": facts_sha256,
+                "ledger_manifest_sha256": manifest_sha256,
+                "ledger_feed_pin": pin or load_us_chronicle_feed(),
+            }
+        ),
+        hint=(
+            "Pass --allow-unpinned-feed only for an explicitly reviewed diagnostic run."
+        ),
+    )
+    return [] if _was_skipped(verdict) else list(verdict.failures)
+
+
+def _unaged_dollar_target_failures(target_registry: TargetRegistry) -> list[str]:
+    """The check of ``us_national_dollar_target_aging``: a line naming each
+    compiled target that carries ``period_contract_waiver`` metadata.
+
+    Only ``--allow-unaged-dollar-targets`` lets a dollar target compile at a
+    build period other than its fact period without aging, and each such
+    target carries the metadata. Without the setting the compilation refuses
+    such a target first, so this finds none.
+    """
+
+    waived = sorted(
+        spec.name
+        for spec in target_registry.specs
+        if spec.metadata.get("period_contract_waiver")
+    )
+    if not waived:
+        return []
+    return [
+        f"{len(waived)} compiled dollar target(s) are not aged to the build "
+        "period and carry period_contract_waiver metadata "
+        f"(--allow-unaged-dollar-targets): {waived}"
     ]
-    if mismatches and not allow_unpinned_feed:
-        raise SystemExit(
-            "error: Chronicle feed differs from the committed US pin "
-            "(us/chronicle_feed.json): "
-            + "; ".join(mismatches)
-            + "; pass --allow-unpinned-feed only for an explicitly reviewed "
-            "diagnostic run"
-        )
+
+
+def _check_unaged_dollar_targets(target_registry: TargetRegistry) -> None:
+    """Run ``us_national_dollar_target_aging`` on the compiled targets: a
+    target that is not aged stops the build here, unless
+    ``--allow-unaged-dollar-targets`` waives the entry, which then stays
+    failed and waived in the check results."""
+
+    _national_check(
+        "national.dollar_target_aging",
+        EvidenceContext(artifacts={"target_registry": target_registry}),
+        hint=(
+            "Pass --allow-unaged-dollar-targets only for an explicitly "
+            "reviewed diagnostic run, or --age-targets to age the targets."
+        ),
+    )
 
 
 def _with_scf_education_debt_stage(
@@ -21772,10 +21472,9 @@ def _with_scf_education_debt_stage(
         time_period=PERIOD,
         scf_education_debt_donor=donor,
     )
-    _national_frame_gate(
-        "us_national_scf_education_debt",
+    _national_check(
+        "national.scf_education_debt",
         base_frame,
-        sample_checks=None,
         telemetry=telemetry,
         telemetry_stage="scf_education_debt_gate",
         telemetry_message="SCF education-debt signal gate failed.",
@@ -21846,25 +21545,23 @@ def _check_us_esi_anchor_against_feed(
     microcosm#454 / d1317: the ``meps_esi_premiums`` stage scales to BEA
     B4923C values it pins itself, and the pinned feed banks the same series.
     On the committed pin a difference means the stage drifted from the feed,
-    so the build stops, through the gate battery's
-    ``us_national_esi_anchor_feed`` entry. A reviewed diagnostic run on
-    another feed (``--allow-unpinned-feed``) or with the ESI gates waived
-    (``--allow-esi-premium-gaps``) waives the entry and continues; the
+    so the build stops, through the ``us_national_esi_anchor_feed`` entry of
+    ``us/checks.json``. A reviewed diagnostic run on another feed
+    (``--allow-unpinned-feed``) waives the entry and continues; the
     differences are returned either way and written to ``esi_premiums.json``.
-    The two flags reach the battery as the run's waivers
-    (:data:`_NATIONAL_GATE_WAIVERS`).
+    The option reaches the check run as a waiver
+    (:data:`_NATIONAL_GATE_WAIVERS`). A run that skips its checks
+    (``--checks skip``) compares nothing and returns no difference.
     """
 
-    verdict = _national_gate(
-        "us_national_esi_anchor_feed",
+    verdict = _national_check(
+        "national.esi_anchor_feed",
         EvidenceContext(artifacts={"ledger_facts": facts}),
-        sample_checks=None,
         hint=(
-            "Pass --allow-unpinned-feed or --allow-esi-premium-gaps only for "
-            "an explicitly reviewed diagnostic run."
+            "Pass --allow-unpinned-feed only for an explicitly reviewed diagnostic run."
         ),
     )
-    return list(verdict.failures)
+    return [] if _was_skipped(verdict) else list(verdict.failures)
 
 
 def _check_us_feed_carries_fsa_facts(
@@ -21927,7 +21624,7 @@ def _cps_educational_attainment_stage_if_requested(
 ) -> Frame:
     """Run the opt-in attainment stage when the flag asks for it (#297).
 
-    Without ``--cps-educational-attainment`` the battery's entry does not
+    Without ``--cps-educational-attainment`` the stage's entry does not
     apply: its run condition is false, so it records ``not_applicable``.
     """
 
@@ -21965,10 +21662,9 @@ def _with_cps_educational_attainment_stage(
         _asec_attainment_source_paths(args.attainment_asec_source),
     )
     base_frame, record = with_us_cps_educational_attainment(base_frame, sources=sources)
-    gate = _national_frame_gate(
-        "us_national_cps_educational_attainment",
+    gate = _national_check(
+        "national.cps_educational_attainment",
         base_frame,
-        sample_checks=None,
         telemetry=telemetry,
         telemetry_stage="cps_educational_attainment_gate",
         telemetry_message="CPS educational-attainment signal gate failed.",
@@ -22083,15 +21779,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # A build stops at its record (microcosm#1585 item 11, PR 4a), so an
         # --out awaiting certification carries no release manifest yet.
         _refuse_overwriting_a_build_awaiting_certification(args.out.resolve())
-    pinned_incumbent_payload: dict[str, object] | None = None
-    pinned_incumbent_sha256: str | None = None
-    if args.exact_k is not None:
-        pinned_incumbent_payload, pinned_incumbent_sha256 = (
-            _load_verified_incumbent_diagnostics_payload(
-                args.incumbent_diagnostics,
-                expected_sha256=args.incumbent_diagnostics_sha256,
-            )
-        )
     pool_frame: Frame | None = None
     pool_original_household_ids: np.ndarray | None = None
     pool_original_household_weights: np.ndarray | None = None
@@ -22132,7 +21819,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         pool_frame, base_pool_receipt, authenticated_pool_h5 = (
             _load_base_pool_if_identified(
                 base_h5,
-                allow_gate_failed_base_pool=args.allow_gate_failed_base_pool,
+                # A dry run previews the enforcing build it stands for.
+                checks_mode=args.checks,
             )
         )
         if authenticated_pool_h5 is None:
@@ -22175,15 +21863,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "the H5 its --sample-receipt describes "
             f"(sha256 {args.sample.get('sampled_h5_sha256')})."
         )
-    # The battery decides the build's gates from here (microcosm#1585 item
-    # 11). --out was refused above if a certified build holds it, so the
-    # battery's report never lands in a certified build's directory.
-    _arm_national_gate_battery(args, release_id=release_id)
-    # The checks a sample build records as information instead of failing on
-    # (US_SAMPLE_INFORMATIONAL_CHECKS); without --sample-receipt, none.
-    sample_checks = _SampleInformationalChecks(enabled=args.sample is not None)
-    if dry_run is not None:
-        dry_run.sample_checks = sample_checks
+    # us/checks.json decides the build's gates from here (microcosm#1585 item
+    # 11). --out was refused above if a certified build holds it, so the check
+    # results never land in a certified build's directory.
+    _open_national_check_run(args, release_id=release_id)
     # Every build, exact-k builds included, writes its dataset and calibration
     # weights under the names its release's new builds declare
     # (microcosm#1570); the build ID carries the exact count.
@@ -22225,10 +21908,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # checked against the live PolicyEngine-US graph so a stale entry cannot mask
     # a real gap.
     assert_validation_leaf_registry_current()
-    validation_input_coverage_gate = _national_gate(
-        "us_national_validation_input_coverage",
+    validation_input_coverage_gate = _national_check(
+        "national.validation_input_coverage",
         EvidenceContext(),
-        sample_checks=sample_checks,
     )
     # Preflight (microcosm#368): the release input-column coverage manifest must
     # still equal the pinned reference eCPS input surface, keep the SSI
@@ -22249,8 +21931,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # documented-absent). Such a pincer aborts every build AFTER the expensive
     # source stages — the stale TANF exclusion did exactly that on Build G and
     # Build I. Fail it here, in seconds.
-    _national_gate(
-        "us_national_register_consistency",
+    _national_check(
+        "national.register_consistency",
         EvidenceContext(
             artifacts={
                 "degenerate_reviewed_exclusions": (
@@ -22260,7 +21942,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "nonconstant_required_columns": US_HEALTH_INPUT_NONCONSTANT_COLUMNS,
             }
         ),
-        sample_checks=sample_checks,
     )
     # Preflight (microcosm#381): the checked-in take-up contract must still match
     # the installed policyengine-us (entity/default/engine_class of every
@@ -22281,7 +21962,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     _check_committed_us_ledger_feed_pin(
         ledger_artifact.facts_sha256,
         manifest_sha256=ledger_artifact.manifest_sha256,
-        allow_unpinned_feed=args.allow_unpinned_feed,
     )
     _check_us_ledger_feed_row_contracts(
         ledger_artifact.fact_schema_versions,
@@ -22313,6 +21993,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # carries (microcosm#297).
         attainment_targets=args.cps_educational_attainment,
     )
+    # The targets --allow-unaged-dollar-targets let in: the entry fails on
+    # them, and that setting waives it (2.1 · 4).
+    _check_unaged_dollar_targets(target_registry)
     if args.cps_educational_attainment:
         # None, or every reviewed S1501 cell: the parity family id cannot
         # tell one compiled cell from 357 (microcosm#297).
@@ -22367,13 +22050,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # off the one-surface parity contract until those stages are default.
     parity_registry = _without_opt_in_target_families(target_registry)
     assert_target_parity_manifest_current(registry=parity_registry)
-    _national_gate(
-        "us_national_target_parity",
+    _national_check(
+        "national.target_parity",
         EvidenceContext(artifacts={"target_parity_registry": parity_registry}),
-        sample_checks=sample_checks,
     )
-    target_specs = target_registry.specs
-    active_target_registry = TargetRegistry(target_specs, country="us")
+    target_specs = (
+        *target_registry.specs,
+        *_humanitarian_immigration_stock_specs(time_period=PERIOD),
+    )
     # SSI take-up wiring resolves as soon as the registry exists (fail-fast,
     # microcosm#507/#508): the band targets come from the same ledger-fed
     # registry rows the solve enforces, and an invalid delivered-weight
@@ -22384,15 +22068,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         targets=ssi_band_targets,
         expected_sha256=args.ssi_take_up_prior_weight_basis_sha256,
     )
-    target_profile_gate = _national_gate(
-        "us_national_target_profile_coverage",
+    target_profile_gate = _national_check(
+        "national.target_profile_coverage",
         EvidenceContext(
             artifacts={
                 "target_specs": target_specs,
                 "target_coverage_requirements": US_FISCAL_TARGET_COVERAGE_REQUIREMENTS,
             }
         ),
-        sample_checks=sample_checks,
     )
     # The parity and profile-coverage gates above ran on the full compiled
     # surface; --target-surface only narrows what is calibrated.
@@ -22496,10 +22179,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     if pool_frame is None:
         _refuse_base_without_snap_fill_inputs(base_frame, pooled_base=False)
     capital_gains_tail_presence = _national_tail_survival(
-        "us_national_capital_gains_tail_presence",
+        "national.capital_gains_tail_presence",
         base_frame,
         base_frame,
-        sample_checks=sample_checks,
     )
     if telemetry is not None:
         telemetry.stage(
@@ -22540,10 +22222,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "Verified measured ASEC LKWEEKS before selection and target "
             "materialization."
         )
-    _national_frame_gate(
-        "us_national_weeks_unemployed",
+    _national_check(
+        "national.weeks_unemployed",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="weeks_unemployed_input_gate",
         telemetry_message="Weeks-unemployed input signal gate failed.",
@@ -22588,10 +22269,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         selection_source_payload = selection_report.as_manifest()
         selection_source_payload["puf_capital_gains_tail_retention"] = (
             _national_tail_survival(
-                "us_national_capital_gains_tail_retention",
+                "national.capital_gains_tail_retention",
                 selection_candidate_frame,
                 base_frame,
-                sample_checks=sample_checks,
             )
         )
         if telemetry is not None:
@@ -22602,10 +22282,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 n_base_candidates=selection_report.n_base_candidates,
                 n_unmapped=selection_report.n_unmapped,
             )
-        _national_frame_gate(
-            "us_national_weeks_unemployed_post_selection",
+        _national_check(
+            "national.weeks_unemployed_post_selection",
             base_frame,
-            sample_checks=sample_checks,
             telemetry=telemetry,
             telemetry_stage="post_selection_weeks_unemployed_input_gate",
             telemetry_message="Frozen-support selection collapsed weeks-unemployed "
@@ -22667,95 +22346,84 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             target=non_sch_d_cgd_repair.get("target"),
             initial_estimate=non_sch_d_cgd_repair.get("initial_estimate"),
         )
-    base_population_gate = _national_gate(
-        "us_national_base_population_scale",
+    base_population_gate = _national_check(
+        "national.base_population_scale",
         EvidenceContext(
             frame=base_frame,
             artifacts={"base_population_mass_repair": base_population_repair},
         ),
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="base_population_gate",
         telemetry_message="Base population scale gate failed.",
     )
     if pool_frame is None:
         base_frame = with_us_qbi_input_reconciliation(base_frame)
-    _national_frame_gate(
-        "us_national_qbi_inputs",
+    _national_check(
+        "national.qbi_inputs",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="qbi_input_gate",
         telemetry_message="QBI-input signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_farm_business_income",
+    _national_check(
+        "national.farm_business_income",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="farm_business_income_gate",
         telemetry_message="Farm-business-income signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_domestic_production_ald",
+    _national_check(
+        "national.domestic_production_ald",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="domestic_production_ald_gate",
         telemetry_message="Domestic-production-ALD signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_child_support",
+    _national_check(
+        "national.child_support",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="child_support_input_gate",
         telemetry_message="Child-support input signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_disability_benefits",
+    _national_check(
+        "national.disability_benefits",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="disability_benefits_input_gate",
         telemetry_message="Disability-benefits input signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_workers_compensation",
+    _national_check(
+        "national.workers_compensation",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="workers_compensation_input_gate",
         telemetry_message="Workers-compensation input signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_educator_expense",
+    _national_check(
+        "national.educator_expense",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="educator_expense_input_gate",
         telemetry_message="Educator-expense input signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_form_4952_election",
+    _national_check(
+        "national.form_4952_election",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="form_4952_election_input_gate",
         telemetry_message="Form 4952 election input signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_salt_refund_income",
+    _national_check(
+        "national.salt_refund_income",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="salt_refund_income_input_gate",
         telemetry_message="SALT-refund-income signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_capital_gain_details",
+    _national_check(
+        "national.capital_gain_details",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="capital_gain_details_input_gate",
         telemetry_message="Capital-gain details input signal gate failed.",
@@ -22767,10 +22435,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             time_period=PERIOD,
             allow_existing_without_source=True,
         )
-    _national_frame_gate(
-        "us_national_childcare",
+    _national_check(
+        "national.childcare",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="childcare_input_gate",
         telemetry_message="Childcare-input signal gate failed.",
@@ -22782,34 +22449,30 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             time_period=PERIOD,
             allow_existing_without_source=True,
         )
-    _national_frame_gate(
-        "us_national_energy_subsidy",
+    _national_check(
+        "national.energy_subsidy",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="energy_subsidy_gate",
         telemetry_message="Energy-subsidy signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_alimony",
+    _national_check(
+        "national.alimony",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="alimony_input_gate",
         telemetry_message="Alimony-input signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_casualty_loss",
+    _national_check(
+        "national.casualty_loss",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="casualty_loss_input_gate",
         telemetry_message="Casualty-loss signal gate failed.",
     )
-    _national_frame_gate(
-        "us_national_misc_itemized",
+    _national_check(
+        "national.misc_itemized",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="misc_itemized_input_gate",
         telemetry_message="Miscellaneous-itemized signal gate failed.",
@@ -22825,10 +22488,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    _national_frame_gate(
-        "us_national_retirement_contributions",
+    _national_check(
+        "national.retirement_contributions",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="retirement_contribution_inputs_gate",
         telemetry_message="Retirement-contribution signal gate failed.",
@@ -22844,10 +22506,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    immigration_gate = _national_frame_gate(
-        "us_national_immigration_composition",
-        base_frame,
-        sample_checks=sample_checks,
+    immigration_gate = _national_check(
+        "national.immigration_composition",
+        EvidenceContext(frame=base_frame, artifacts={"time_period": PERIOD}),
         telemetry=telemetry,
         telemetry_stage="immigration_gate",
         telemetry_message="Immigration composition gate failed.",
@@ -22863,10 +22524,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    _national_frame_gate(
-        "us_national_take_up",
+    _national_check(
+        "national.take_up",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="take_up_gate",
         telemetry_message="Take-up signal gate failed.",
@@ -22882,10 +22542,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    hours_worked_gate = _national_frame_gate(
-        "us_national_hours_worked",
+    hours_worked_gate = _national_check(
+        "national.hours_worked",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="hours_worked_gate",
         telemetry_message="Hours-worked signal gate failed.",
@@ -22900,10 +22559,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         time_period=PERIOD,
     )
-    snap_take_up_gate = _national_frame_gate(
-        "us_national_snap_take_up",
+    snap_take_up_gate = _national_check(
+        "national.snap_take_up",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="snap_take_up_gate",
         telemetry_message="SNAP take-up signal gate failed.",
@@ -22921,10 +22579,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    _national_frame_gate(
-        "us_national_relationship_inputs",
+    _national_check(
+        "national.relationship_inputs",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="relationship_inputs_gate",
         telemetry_message="Relationship-input signal gate failed.",
@@ -22943,10 +22600,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    _national_frame_gate(
-        "us_national_spm_independence_role",
+    _national_check(
+        "national.spm_independence_role",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="spm_independence_role_gate",
         telemetry_message="SPM independence role signal gate failed.",
@@ -22962,18 +22618,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    _national_frame_gate(
-        "us_national_medicare_take_up",
+    _national_check(
+        "national.medicare_take_up",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="medicare_take_up_input_gate",
         telemetry_message="Medicare take-up input signal gate failed.",
     )
-    prior_year_income_gate = _national_frame_gate(
-        "us_national_prior_year_income",
+    prior_year_income_gate = _national_check(
+        "national.prior_year_income",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="prior_year_income_gate",
         telemetry_message="Prior-year-income signal gate failed.",
@@ -22984,10 +22638,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             message="Verified restored adjacent-ASEC prior-year income inputs.",
             details=dict(prior_year_income_gate.details),
         )
-    housing_inputs_gate = _national_frame_gate(
-        "us_national_housing_inputs",
+    housing_inputs_gate = _national_check(
+        "national.housing_inputs",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="housing_inputs_gate",
         telemetry_message="Housing/tenure input signal gate failed.",
@@ -23012,10 +22665,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             time_period=PERIOD,
         )
     early_terminal_gate_failures: list[str] = []
-    retirement_distributions = _national_batched_gate(
-        "us_national_retirement_distributions",
+    retirement_distributions = _national_waiting_check(
+        "national.retirement_distributions",
         EvidenceContext(frame=base_frame),
-        sample_checks=sample_checks,
         degraded=False,
     )
     retirement_distributions_gate = retirement_distributions.verdict
@@ -23051,10 +22703,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    eligibility_inputs_gate = _national_frame_gate(
-        "us_national_eligibility_inputs",
+    eligibility_inputs_gate = _national_check(
+        "national.eligibility_inputs",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="eligibility_inputs_gate",
         telemetry_message="Eligibility-inputs signal gate failed.",
@@ -23073,10 +22724,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    _national_frame_gate(
-        "us_national_education_inputs",
+    _national_check(
+        "national.education_inputs",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="education_inputs_gate",
         telemetry_message="Education-input signal gate failed.",
@@ -23104,18 +22754,16 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    pregnancy_gate = _national_frame_gate(
-        "us_national_pregnancy",
+    pregnancy_gate = _national_check(
+        "national.pregnancy",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="pregnancy_gate",
         telemetry_message="Pregnancy signal gate failed.",
     )
-    reported_coverage_vintage_gate = _national_frame_gate(
-        "us_national_reported_coverage_vintage",
+    reported_coverage_vintage_gate = _national_check(
+        "national.reported_coverage_vintage",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="reported_coverage_vintage_gate",
         telemetry_message="Reported-coverage vintage signal gate failed.",
@@ -23139,10 +22787,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             seed=args.seed,
             time_period=PERIOD,
         )
-    _national_frame_gate(
-        "us_national_wic_claim",
+    _national_check(
+        "national.wic_claim",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="wic_claim_input_gate",
         telemetry_message="WIC-claim input signal gate failed.",
@@ -23157,10 +22804,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         seed=args.seed,
         time_period=PERIOD,
     )
-    snap_discretionary_exemption_gate = _national_frame_gate(
-        "us_national_snap_discretionary_exemption",
+    snap_discretionary_exemption_gate = _national_check(
+        "national.snap_discretionary_exemption",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="snap_discretionary_exemption_gate",
         telemetry_message="SNAP discretionary-exemption signal gate failed.",
@@ -23248,10 +22894,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         ),
         sipp_donor=build_sipp_2023_financial_asset_donor(sipp_december_person_rows),
     )
-    scf_wealth_gate = _national_gate(
-        "us_national_scf_wealth",
+    scf_wealth_gate = _national_check(
+        "national.scf_wealth",
         EvidenceContext(frame=base_frame, artifacts={"scf_require_sipp_blend": True}),
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="scf_wealth_gate",
         telemetry_message="SCF-wealth signal gate failed.",
@@ -23277,10 +22922,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             time_period=PERIOD,
         ),
     )
-    _national_frame_gate(
-        "us_national_ssi_disability_criteria",
+    _national_check(
+        "national.ssi_disability_criteria",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="ssi_disability_criteria_gate",
         telemetry_message="SSI disability-criteria signal gate failed.",
@@ -23300,10 +22944,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         time_period=PERIOD,
         sipp_donor=build_sipp_2023_head_start_donor(sipp_december_person_rows),
     )
-    _national_frame_gate(
-        "us_national_sipp_head_start",
+    _national_check(
+        "national.sipp_head_start",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="sipp_head_start_gate",
         telemetry_message="SIPP Head Start signal gate failed.",
@@ -23394,15 +23037,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             - child_diagnostics["reference"]["reporter_floor"],
         },
     }
-    _national_gate(
-        "us_national_ssi_take_up",
+    _national_check(
+        "national.ssi_take_up",
         EvidenceContext(
             artifacts={
                 "ssi_take_up_diagnostics": ssi_take_up_stage_diagnostics,
                 "ssi_band_targets": ssi_band_targets,
             }
         ),
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="ssi_take_up_gate",
         telemetry_message="SSI take-up assignment gate failed.",
@@ -23453,10 +23095,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             expected_full_member_sha256=SCF_2022_FULL_EXTRACT_MEMBER_SHA256,
         ),
     )
-    _national_frame_gate(
-        "us_national_scf_auto_loans",
+    _national_check(
+        "national.scf_auto_loans",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="scf_auto_loan_gate",
         telemetry_message="SCF auto-loan signal gate failed.",
@@ -23491,10 +23132,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         time_period=PERIOD,
         sipp_donor=build_sipp_2023_vehicle_donor(sipp_december_person_rows),
     )
-    _national_frame_gate(
-        "us_national_sipp_vehicles",
+    _national_check(
+        "national.sipp_vehicles",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="sipp_vehicles_gate",
         telemetry_message="SIPP-vehicle signal gate failed.",
@@ -23514,10 +23154,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         sipp_donor=build_sipp_2023_voluntary_filing_donor(sipp_december_person_rows),
     )
     del sipp_december_person_rows
-    _national_frame_gate(
-        "us_national_voluntary_filing",
+    _national_check(
+        "national.voluntary_filing",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="voluntary_filing_gate",
         telemetry_message="Voluntary-filing signal gate failed.",
@@ -23544,10 +23183,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             expected_sha256=SIPP_2023_TIP_DONOR_SHA256,
         ),
     )
-    _national_frame_gate(
-        "us_national_sipp_tips",
+    _national_check(
+        "national.sipp_tips",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="sipp_tips_gate",
         telemetry_message="SIPP-tip signal gate failed.",
@@ -23575,10 +23213,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             expected_content_sha256=ORG_2024_DONOR_CONTENT_SHA256,
         ),
     )
-    _national_frame_gate(
-        "us_national_org_wages",
+    _national_check(
+        "national.org_wages",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="org_wages_gate",
         telemetry_message="CPS ORG/FLSA signal gate failed.",
@@ -23597,10 +23234,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         input_run_workers=first_input_run_request,
         diagnostics_out=aca_take_up_diagnostics,
     )
-    health_input_gate = _national_frame_gate(
-        "us_national_health_input",
+    health_input_gate = _national_check(
+        "national.health_input",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="health_input_gate",
         telemetry_message="Health input signal gate failed.",
@@ -23641,12 +23277,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     medicaid_stage_take_up_diagnostics = medicaid_take_up_diagnostics
     medicaid_pass_record = medicaid_pass_records[0] if medicaid_pass_records else None
     del medicaid_pass_records
-    _national_gate(
-        "us_national_medicaid_take_up",
+    _national_check(
+        "national.medicaid_take_up",
         EvidenceContext(
             artifacts={"medicaid_take_up_diagnostics": medicaid_take_up_diagnostics}
         ),
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="medicaid_take_up_gate",
         telemetry_message="Medicaid take-up gate failed.",
@@ -23664,12 +23299,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         fill_propensity=snap_fill_propensity,
         input_run_workers=first_input_run_request,
     )
-    _national_gate(
-        "us_national_snap_state_take_up",
+    _national_check(
+        "national.snap_state_take_up",
         EvidenceContext(
             artifacts={"snap_state_take_up_diagnostics": snap_state_take_up_diagnostics}
         ),
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="snap_state_take_up_gate",
         telemetry_message="SNAP state take-up gate failed.",
@@ -23697,20 +23331,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         ),
     )
-    _national_frame_gate(
-        "us_national_other_health_insurance",
+    _national_check(
+        "national.other_health_insurance",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="other_health_insurance_input_gate",
         telemetry_message="Other-health-insurance premium signal gate failed.",
     )
     # microcosm#454: the meps_esi_premiums base stage owns the ESI employer
     # premium input; refuse a base that lacks or flattens it before the solve.
-    esi_premiums_base_gate = _national_frame_gate(
-        "us_national_esi_premiums",
+    esi_premiums_base_gate = _national_check(
+        "national.esi_premiums",
         base_frame,
-        sample_checks=sample_checks,
         telemetry=telemetry,
         telemetry_stage="esi_premiums_input_gate",
         telemetry_message="ESI premium signal gate failed on the base.",
@@ -23719,17 +23351,22 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         frame=base_frame,
         artifacts={"policyengine_engine": PolicyEngineUSEngine()},
     )
+    # What the release checks read of this check and of eCPS parity: the
+    # verdict when its entry blocks. Off the degraded path one that blocks has
+    # stopped the build, so there is none.
+    enforced_degenerate_input_gate: GateResult | None = None
+    enforced_ecps_parity_gate: GateResult | None = None
     if early_terminal_gate_failures or dry_run is not None:
         # The degraded contract (microcosm#547), as for the eCPS parity gate
         # below: the gate object rides _release_gate_failures to the batch;
         # no raise, no duplicate append, guarded telemetry.
-        degenerate_input = _national_batched_gate(
-            "us_national_degenerate_input",
+        degenerate_input = _national_waiting_check(
+            "national.degenerate_input",
             degenerate_input_context,
-            sample_checks=sample_checks,
             degraded=False,
         )
         degenerate_input_gate = degenerate_input.verdict
+        enforced_degenerate_input_gate = degenerate_input.enforced
         if degenerate_input.blocks:
             try:
                 if telemetry is not None:
@@ -23746,10 +23383,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     f"diagnosis: {error}"
                 )
     else:
-        degenerate_input_gate = _national_gate(
-            "us_national_degenerate_input",
+        degenerate_input_gate = _national_check(
+            "national.degenerate_input",
             degenerate_input_context,
-            sample_checks=sample_checks,
             telemetry=telemetry,
             telemetry_stage="degenerate_input_gate",
             telemetry_message="Degenerate input signal gate failed.",
@@ -23773,13 +23409,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # diagnosis before the solve. The gate object rides
         # _release_gate_failures (as enforced_ecps_parity_gate) into the
         # terminal batch; degraded runs continue.
-        ecps_parity = _national_batched_gate(
-            "us_national_ecps_parity",
+        ecps_parity = _national_waiting_check(
+            "national.ecps_parity",
             EvidenceContext(frame=base_frame),
-            sample_checks=sample_checks,
             degraded=False,
         )
         ecps_parity_gate = ecps_parity.verdict
+        enforced_ecps_parity_gate = ecps_parity.enforced
         if ecps_parity.blocks:
             try:
                 if telemetry is not None:
@@ -23795,10 +23431,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     f"mode; recorded instead of masking the diagnosis: {error}"
                 )
     else:
-        ecps_parity_gate = _national_frame_gate(
-            "us_national_ecps_parity",
+        ecps_parity_gate = _national_check(
+            "national.ecps_parity",
             base_frame,
-            sample_checks=sample_checks,
             telemetry=telemetry,
             telemetry_stage="ecps_parity_gate",
             telemetry_message="eCPS parity gate failed.",
@@ -23930,6 +23565,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             },
             degenerate_input_gate=degenerate_input_gate,
             ecps_parity_gate=ecps_parity_gate,
+            base_dataset_sha256=base_dataset_sha256,
             evidence_owner_patterns=evidence_failure_owner_patterns,
             binding={
                 "build_commit": full_commit,
@@ -23947,9 +23583,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 ),
             },
         )
-        # Its battery records every phase without blocking and writes its
-        # report beside the dry-run report.
-        _finish_national_gate_battery()
+        # Its check run records every stage without blocking and writes its
+        # results beside the dry-run report.
+        _finish_national_checks()
         return dry_run_exit
     target_frame, target_rows, registry, compilation = (
         _load_or_materialize_target_frame(
@@ -24035,7 +23671,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         else args.l0_refit_lambda_share / float(candidate_households)
     )
     target_loss_weights = _fiscal_target_loss_weights(
-        registry, args.target_family_loss_multipliers
+        registry,
+        args.target_family_loss_multipliers,
+        getattr(args, "target_loss_multipliers", None),
     )
     target_loss_basis = (
         _fiscal_target_loss_basis(
@@ -24073,6 +23711,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             max_weight_ratio=args.max_weight_ratio,
             target_family_loss_multipliers=(
                 dict(args.target_family_loss_multipliers) or None
+            ),
+            **(
+                {"target_loss_multipliers": dict(args.target_loss_multipliers)}
+                if getattr(args, "target_loss_multipliers", None)
+                else {}
             ),
             n_targets=len(registry),
             n_candidate_households=candidate_households,
@@ -24147,15 +23790,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         )
         assert_exact_k_realized_count(ladder_outcome, args.exact_k)
         result = ladder_outcome.result
-        # The battery keeps no evidence once it has evaluated, so the frame
+        # The check run keeps no evidence once it has evaluated, so the frame
         # deleted below to free it stays free.
-        exact_k_puf_tail = _national_batched_gate(
-            "us_national_exact_k_puf_capital_gains_tail",
+        exact_k_puf_tail = _national_waiting_check(
+            "national.exact_k_puf_capital_gains_tail",
             EvidenceContext(
                 frame=target_frame,
                 artifacts={"exact_k_support": ladder_outcome.support},
             ),
-            sample_checks=sample_checks,
             degraded=False,
         )
         exact_k_puf_tail_gate = exact_k_puf_tail.verdict
@@ -24248,7 +23890,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             max_weight_ratio=args.max_weight_ratio,
             seed=args.seed,
             mass="conserve",
+            # With --l0-target-records this fixed penalty is the household-
+            # count search's first try, and the search settles the penalty.
             l0_lambda=float(l0_refit_lambda),
+            target_records=args.l0_target_records,
+            budget_iters=L0_TARGET_RECORDS_BUDGET_ITERS,
             l2_lambda=args.l2_lambda,
             refit_l2_lambda=args.refit_l2_lambda,
             target_loss_weights=target_loss_weights,
@@ -24280,6 +23926,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "refit_initial_loss": _finite_or_none(result.initial_loss),
             "refit_final_loss": _finite_or_none(result.final_loss),
         }
+        if args.l0_target_records is not None:
+            # The household count asked for, and each penalty the search
+            # tried with the households it kept. Recorded only with the flag,
+            # so a run without it keeps the record it had.
+            default_dataset["l0_target_records"] = int(args.l0_target_records)
+            default_dataset["l0_budget_search"] = dict(
+                result.selection.options.get("budget_search") or {}
+            )
     # A calibrated frame built from target_frame by Frame.with_weights (the
     # exact-k result, an L0 selection) shares the target tables' memory with
     # it, so the tables are freed only once both references are gone: drop
@@ -24387,15 +24041,14 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # weight-safe, so any downstream transform that corrupted the frozen
     # decisions fails the build here instead of shipping (PR #477 review
     # finding 3). The SSA-count miss itself stays scorecard-only.
-    final_ssi_take_up = _national_batched_gate(
-        "us_national_ssi_take_up_final",
+    final_ssi_take_up = _national_waiting_check(
+        "national.ssi_take_up_final",
         EvidenceContext(
             artifacts={
                 "ssi_take_up_diagnostics": ssi_take_up_diagnostics,
                 "ssi_band_targets": ssi_band_targets,
             }
         ),
-        sample_checks=sample_checks,
         degraded=False,
     )
     final_ssi_take_up_gate = final_ssi_take_up.verdict
@@ -24403,7 +24056,9 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # raising here: an early raise destroyed the failed run's calibration
     # diagnostics and skipped every other gate group (microcosm#547). A law
     # violation additionally quarantines SSI-dependent evaluations below.
-    ssi_law_degraded = not final_ssi_take_up_gate.passed
+    ssi_law_degraded = (
+        not final_ssi_take_up_gate.passed and not final_ssi_take_up.skipped
+    )
     if final_ssi_take_up.blocks:
         # Failures enter the list BEFORE any reporting: the telemetry stage
         # performs local writes and must not be able to mask the gate
@@ -24425,32 +24080,27 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "SSI final-gate failure telemetry crashed; recorded instead "
                 f"of masking the failure: {error}"
             )
-    ssi_delivery_failures, ssi_take_up_delivery_gate_result = (
-        _enforce_ssi_take_up_delivery(
-            ssi_take_up_diagnostics,
-            targets=ssi_band_targets,
-            release_dir=release_dir,
-            telemetry=telemetry,
-            # The dense arm (--dense-default-dataset) fences its adult bands
-            # per the microcosm#566/#567 fence adjudication; the L0+refit and
-            # --exact-k arms pass no fences and keep hard enforcement.
-            enforcement_fences=(
-                US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES
-                if args.dense_default_dataset
-                else None
-            ),
-        )
+    ssi_delivery_failures, ssi_take_up_delivery = _enforce_ssi_take_up_delivery(
+        ssi_take_up_diagnostics,
+        targets=ssi_band_targets,
+        release_dir=release_dir,
+        telemetry=telemetry,
+        # The dense arm (--dense-default-dataset) fences its adult bands
+        # per the microcosm#566/#567 fence adjudication; the L0+refit and
+        # --exact-k arms keep hard enforcement.
+        enforcement_fences=(
+            US_DENSE_SSI_TAKE_UP_ENFORCEMENT_FENCES
+            if args.dense_default_dataset
+            else None
+        ),
     )
-    if _national_blocks("us_national_ssi_take_up_delivery"):
+    ssi_take_up_delivery_gate_result = ssi_take_up_delivery.verdict
+    if ssi_take_up_delivery.blocks:
         early_terminal_gate_failures.extend(ssi_delivery_failures)
-    else:
-        sample_checks.note_failures(
-            "us_national_ssi_take_up_delivery", ssi_delivery_failures
-        )
     medicaid_take_up_diagnostics, medicaid_guard_failures = (
         _final_medicaid_diagnostics_or_quarantine(
             ssi_law_degraded=ssi_law_degraded,
-            degraded=bool(early_terminal_gate_failures),
+            degraded=_failures_on_record(early_terminal_gate_failures),
             evaluate=lambda record=medicaid_pass_record: dict(
                 _medicaid_diagnostics_for_existing_output(
                     export_frame,
@@ -24493,29 +24143,34 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         medicaid_take_up_diagnostics,
         medicaid_stage_take_up_diagnostics,
     )
-    # The quarantine line follows the SSI law check, which a sample build
-    # records as information; a crashed evaluation still fails it.
+    # Each guard line is an entry's: the quarantine line follows the final SSI
+    # law check, whose failure a sample build lets through; a crashed
+    # evaluation fails every build.
     early_terminal_gate_failures.extend(
-        sample_checks.enforced(
-            "medicaid_final_diagnostics_not_evaluated",
-            medicaid_guard_failures if ssi_law_degraded else [],
+        _record_medicaid_final_diagnostics(
+            medicaid_guard_failures,
+            quarantined=ssi_law_degraded,
+            degraded=bool(early_terminal_gate_failures),
         )
     )
-    if not ssi_law_degraded:
-        early_terminal_gate_failures.extend(medicaid_guard_failures)
     # Signal gates re-check the exported support: sparse selection can drop
     # rows, and a column nonconstant on the candidate base can flatten on the
     # selected support.
-    # Each joins the terminal batch the battery decides when it finishes. A
+    # Each waits for the end of the build, where the check run decides it. A
     # gate that crashed stops the green path as before; in degraded mode
     # (microcosm#547) it records a line instead of masking the earlier
     # failures, and its verdict is None, so the downstream gate-failure
-    # evaluation cannot re-destroy the evidence.
-    health_input_export = _national_batched_gate(
-        "us_national_health_input_export",
+    # evaluation cannot re-destroy the evidence. A blocking export verdict
+    # that waits for the release checks (``national.release_checks``) to
+    # read it leaves ``early_terminal_gate_failures`` untouched (preserving
+    # single forwarding), so it is tracked separately to keep later checks
+    # in degraded mode.
+    pending_terminal_blocks = False
+    health_input_export = _national_waiting_check(
+        "national.health_input_export",
         EvidenceContext(frame=export_frame),
-        sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     health_input_gate: GateResult | None = health_input_export.verdict
     if health_input_export.error is not None:
@@ -24525,11 +24180,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "recorded instead of masking earlier failures: "
             f"{health_input_export.error_message}"
         )
-    reported_coverage_vintage_export = _national_batched_gate(
-        "us_national_reported_coverage_vintage_export",
+    elif health_input_export.blocks:
+        pending_terminal_blocks = True
+    reported_coverage_vintage_export = _national_waiting_check(
+        "national.reported_coverage_vintage_export",
         EvidenceContext(frame=export_frame),
-        sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     reported_coverage_vintage_gate: GateResult | None = (
         reported_coverage_vintage_export.verdict
@@ -24541,17 +24198,47 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             "mode; recorded instead of masking earlier failures: "
             f"{reported_coverage_vintage_export.error_message}"
         )
-    # The release checks below read the export frame's verdict only when the
-    # battery blocks on it: a sample build records it as information; its
-    # diagnostics still read it.
-    enforced_reported_coverage_vintage_gate = _national_enforced(
-        "us_national_reported_coverage_vintage_export", reported_coverage_vintage_gate
+    elif reported_coverage_vintage_export.blocks:
+        pending_terminal_blocks = True
+    # The release checks below read the export frame's verdict only when its
+    # entry blocks: a sample build lets its failure through; its diagnostics
+    # still read it.
+    enforced_reported_coverage_vintage_gate = (
+        None
+        if reported_coverage_vintage_gate is None
+        else reported_coverage_vintage_export.enforced
     )
-    other_health_insurance_export = _national_batched_gate(
-        "us_national_other_health_insurance_export",
+    # Calibration can redistribute person stocks even though the persisted
+    # labels remain structurally valid, so the composition contract is
+    # checked again at the delivered weights (microcosm#767). The diagnostics
+    # and manifests record this verdict; the release checks read it only when
+    # its entry blocks, as for the coverage vintage above.
+    immigration_composition_export = _national_waiting_check(
+        "national.immigration_composition_export",
+        EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
+    )
+    final_immigration_gate: GateResult | None = immigration_composition_export.verdict
+    if immigration_composition_export.error is not None:
+        final_immigration_gate = None
+        early_terminal_gate_failures.append(
+            "Immigration composition evaluation at delivered weights crashed in "
+            "degraded mode; recorded instead of masking earlier failures: "
+            f"{immigration_composition_export.error_message}"
+        )
+    elif immigration_composition_export.blocks:
+        pending_terminal_blocks = True
+    enforced_final_immigration_gate = (
+        None
+        if final_immigration_gate is None
+        else immigration_composition_export.enforced
+    )
+    other_health_insurance_export = _national_waiting_check(
+        "national.other_health_insurance_export",
         EvidenceContext(frame=export_frame),
-        sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     if other_health_insurance_export.error is not None:
         early_terminal_gate_failures.append(
@@ -24566,11 +24253,11 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             f"Other health insurance signal failed on the export frame: {failure}"
             for failure in other_health_insurance_export.verdict.failures
         )
-    esi_premiums_export = _national_batched_gate(
-        "us_national_esi_premiums_export",
+    esi_premiums_export = _national_waiting_check(
+        "national.esi_premiums_export",
         EvidenceContext(frame=export_frame),
-        sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     esi_premiums_export_gate: GateResult | None = esi_premiums_export.verdict
     if esi_premiums_export.error is not None:
@@ -24589,8 +24276,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # calibrated surface carries the national PEP age-0 target, their count
     # against it; their Kish ESS is recorded, not graded, and the base frame's
     # weights are the starting ESS the details record.
-    infant_support = _national_batched_gate(
-        "us_national_infant_support",
+    infant_support = _national_waiting_check(
+        "national.infant_support",
         EvidenceContext(
             frame=export_frame,
             artifacts={
@@ -24599,8 +24286,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "period": PERIOD,
             },
         ),
-        sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
     infant_support_gate: GateResult | None = infant_support.verdict
     if infant_support.error is not None:
@@ -24645,64 +24332,37 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         # Degraded-mode guard (microcosm#547): telemetry writes locally and
         # sits in the corridor between SSI collection and the diagnostics
         # write. Green path raises as before.
-        if not early_terminal_gate_failures:
+        if not (early_terminal_gate_failures or pending_terminal_blocks):
             raise
         early_terminal_gate_failures.append(
             "Release-gates telemetry crashed in degraded mode; recorded "
             f"instead of masking earlier failures: {error}"
         )
-    # The path travels separately so the fallback can null it: the
-    # diagnostics writer re-hashes any non-None incumbent path, which would
-    # replay the exact I/O failure the guard just caught (microcosm#547,
-    # confirm round 2 finding 2).
+    # The exact-k fingerprint: every exact-k build's target names and values
+    # must equal the hashes its run recorded (--frozen-target-names-sha256,
+    # --frozen-target-values-sha256), whatever its full target-set hash.
     current_target_surface: Mapping[str, object] | None = None
-    incumbent_diagnostics_path: Path | None = args.incumbent_diagnostics
-    incumbent_loss_basis: Mapping[str, object] | None = None
-    try:
-        incumbent_payload = (
-            pinned_incumbent_payload
-            if pinned_incumbent_payload is not None
-            else _load_incumbent_diagnostics_payload(args.incumbent_diagnostics)
-        )
-        if args.incumbent_diagnostics is not None:
+    if args.exact_k is not None:
+        try:
             current_target_surface = target_surface_payload(result)
-            if args.exact_k is not None:
-                _assert_exact_k_target_names_and_values_match(
-                    current_target_surface,
-                    recorded_names_sha256=args.frozen_target_names_sha256,
-                    recorded_values_sha256=args.frozen_target_values_sha256,
-                )
-            _assert_incumbent_target_surface_matches(
+            _assert_exact_k_target_names_and_values_match(
                 current_target_surface,
-                incumbent_payload,
-                path=args.incumbent_diagnostics,
+                recorded_names_sha256=args.frozen_target_names_sha256,
+                recorded_values_sha256=args.frozen_target_values_sha256,
             )
-        incumbent_diagnostics = (
-            _diagnostics_by_target_name(
-                incumbent_payload,
-                path=args.incumbent_diagnostics,
+        except Exception as error:
+            # Degraded-mode guard (microcosm#547): with earlier terminal
+            # failures pending, a refused fingerprint records a line instead
+            # of masking the failures and destroying the diagnostics
+            # artifact. Without earlier failures it raises.
+            if not (early_terminal_gate_failures or pending_terminal_blocks):
+                raise
+            early_terminal_gate_failures.append(
+                "Exact-k target names and values check failed in degraded "
+                "mode; recorded instead of masking earlier failures: "
+                f"{error}"
             )
-            if args.incumbent_diagnostics is not None
-            else {}
-        )
-        incumbent_loss_basis = _incumbent_target_loss_basis(incumbent_payload)
-    except Exception as error:
-        # Degraded-mode guard (microcosm#547): with earlier terminal failures
-        # pending, an incumbent load/validation crash must record a line and
-        # fall back to the no-incumbent gate shape, not mask the failures
-        # and destroy the diagnostics artifact. Green path raises as before.
-        if not early_terminal_gate_failures:
-            raise
-        incumbent_diagnostics = {}
-        incumbent_diagnostics_path = None
-        incumbent_loss_basis = None
-        early_terminal_gate_failures.append(
-            "Incumbent diagnostics could not be loaded/validated in "
-            f"degraded mode; recorded instead of masking earlier failures: "
-            f"{error}"
-        )
     exact_k_ladder_provenance: Mapping[str, object] | None = None
-    exact_k_incumbent_fit_gate: GateResult | None = None
     if args.exact_k is not None:
         if (
             ladder_outcome is None
@@ -24715,21 +24375,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             )
         if current_target_surface is None:
             current_target_surface = target_surface_payload(result)
-        exact_k_incumbent_fit_gate = _national_batched_gate(
-            "us_national_exact_k_frozen_register_fit",
-            EvidenceContext(
-                artifacts={
-                    "calibration_result": result,
-                    "incumbent_diagnostics": incumbent_diagnostics,
-                    "target_registry": registry,
-                    "target_loss_weights": target_loss_weights,
-                    "configured_loss_basis": target_loss_basis,
-                    "incumbent_loss_basis": incumbent_loss_basis,
-                }
-            ),
-            sample_checks=sample_checks,
-            degraded=False,
-        ).verdict
         exact_k_ladder_provenance = _exact_k_ladder_manifest_payload(
             args=args,
             outcome=ladder_outcome,
@@ -24738,25 +24383,15 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             ledger_artifact=ledger_artifact.provenance(),
             target_surface=current_target_surface,
             target_loss_basis=target_loss_basis,
-            incumbent_diagnostics_sha256=pinned_incumbent_sha256,
-            incumbent_fit_gate=exact_k_incumbent_fit_gate,
             puf_tail_gate=exact_k_puf_tail_gate,
         )
-    # The release checks read a stage's verdict only when the battery blocks
-    # on it: a waived or informational failure joins no release line.
-    enforced_ecps_parity_gate = _national_enforced(
-        "us_national_ecps_parity", ecps_parity_gate
-    )
-    enforced_degenerate_input_gate = _national_enforced(
-        "us_national_degenerate_input", degenerate_input_gate
-    )
     # The summary the manifests' calibration gate block carries, recorded for
-    # certification (microcosm#1585 item 11, PR 4a); None when it crashed.
-    release_gate_summary: list[str] | None = None
-    # A sample build's evaluation records the three target-fit parts as
-    # information (sample_checks), and the rest of the checks still fail it.
-    release_gates = _national_batched_gate(
-        "us_national_release_gates",
+    # certification (microcosm#1585 item 11, PR 4a); None when one crashed.
+    (
+        release_gate_summary,
+        gate_failures,
+        release_gate_crashes,
+    ) = _evaluate_release_checks(
         EvidenceContext(
             artifacts={
                 "calibration_result": result,
@@ -24767,8 +24402,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         "target_profile_gate": target_profile_gate,
                         "health_input_gate": health_input_gate,
                         "base_population_gate": base_population_gate,
-                        "incumbent_diagnostics": incumbent_diagnostics,
-                        "immigration_gate": immigration_gate,
+                        "immigration_gate": enforced_final_immigration_gate,
                         "degenerate_input_gate": enforced_degenerate_input_gate,
                         "ecps_parity_gate": enforced_ecps_parity_gate,
                         "hours_worked_gate": hours_worked_gate,
@@ -24782,44 +24416,19 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                             snap_discretionary_exemption_gate
                         ),
                         "target_registry": registry,
-                        "sample_checks": sample_checks,
                     }.items()
                 },
             }
         ),
-        sample_checks=sample_checks,
-        degraded=bool(early_terminal_gate_failures),
+        degraded=_failures_on_record(early_terminal_gate_failures)
+        or pending_terminal_blocks,
     )
-    if release_gates.error is not None:
-        # Degraded-mode guard (microcosm#547): the batch must still form and
-        # the diagnostics artifact must still be written when earlier
-        # terminal failures are pending. Green path raises as before.
-        gate_failures = []
-        early_terminal_gate_failures.append(
-            "Release gate evaluation crashed in degraded mode; recorded "
-            f"instead of masking earlier failures: {release_gates.error_message}"
-        )
-    else:
-        release_gate_summary = list(release_gates.verdict.failures)
-        gate_failures = release_gate_summary if release_gates.blocks else []
+    early_terminal_gate_failures.extend(release_gate_crashes)
     # The early terminal failures (SSI gates, other-health signal, degraded-
     # mode guard lines) ride the same list as every other gate group, so the
     # diagnostics artifact records them and the terminal batch aborts on
     # them (microcosm#547).
-    exact_k_fit_failures = (
-        []
-        if exact_k_incumbent_fit_gate is None
-        or not _national_blocks("us_national_exact_k_frozen_register_fit")
-        else [
-            f"Exact-k frozen-register fit failed: {failure}"
-            for failure in exact_k_incumbent_fit_gate.failures
-        ]
-    )
-    gate_failures = [
-        *early_terminal_gate_failures,
-        *exact_k_fit_failures,
-        *gate_failures,
-    ]
+    gate_failures = [*early_terminal_gate_failures, *gate_failures]
     # microcosm#956: how the written H5 will be scored. The baseline plans come
     # from engine-free dry runs of the post-export consumers, so they are
     # fixed here and recorded in the calibration diagnostics; the post-export
@@ -24843,7 +24452,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         target_profile_gate=target_profile_gate,
         health_input_gate=health_input_gate,
         base_population_gate=base_population_gate,
-        immigration_gate=immigration_gate,
+        immigration_gate=final_immigration_gate,
         hours_worked_gate=hours_worked_gate,
         snap_take_up_gate=snap_take_up_gate,
         eligibility_inputs_gate=eligibility_inputs_gate,
@@ -24859,9 +24468,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         audit_export_targets=bool(args.audit_export_targets),
         gate_failures=gate_failures,
         timing=timing,
-        incumbent_diagnostics_path=incumbent_diagnostics_path,
-        incumbent_diagnostics_sha256=pinned_incumbent_sha256,
-        incumbent_diagnostics=incumbent_diagnostics,
         default_dataset=default_dataset,
         degenerate_input_gate=degenerate_input_gate,
         ecps_parity_gate=ecps_parity_gate,
@@ -24873,6 +24479,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         calibration_runtime=calibration_runtime,
         post_export_scoring=post_export_scoring_plan.record(),
         input_run_workers=input_run_pooling.records,
+        target_loss_target_multipliers=getattr(args, "target_loss_multipliers", None),
     )
     # Terminal-gate batching: evaluate EVERY terminal gate
     # group and raise once with the full failure list, instead of aborting at
@@ -24924,8 +24531,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # owner-checked, manifest-recorded choice an evidence release makes about
     # any pre-export gate, not a hole here.
     spm_composition_value = GateReturnValue()
-    spm_composition = _national_batched_gate(
-        "us_national_spm_composition",
+    spm_composition = _national_waiting_check(
+        "national.spm_composition",
         EvidenceContext(
             frame=export_frame,
             artifacts={
@@ -24933,10 +24540,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 GATE_RETURN_VALUE: spm_composition_value,
             },
         ),
-        sample_checks=sample_checks,
         degraded=False,
     )
-    export_frame_spm_composition = spm_composition_value.value[1]
+    export_frame_spm_composition = (
+        spm_composition_value.value[1]
+        if spm_composition_value.returned
+        else {"evaluated": False, "reason": "skipped"}
+    )
     spm_composition_failures = (
         list(spm_composition.verdict.failures) if spm_composition.blocks else []
     )
@@ -24974,8 +24584,8 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # the verdict joins the one batched pre-export raise below, so a refusal
     # names every other failing gate too and mints no H5.
     stored_inputs_value = GateReturnValue()
-    stored_inputs = _national_batched_gate(
-        "us_national_stored_inputs",
+    stored_inputs = _national_waiting_check(
+        "national.stored_inputs",
         EvidenceContext(
             frame=export_frame,
             artifacts={
@@ -24983,10 +24593,13 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 GATE_RETURN_VALUE: stored_inputs_value,
             },
         ),
-        sample_checks=sample_checks,
         degraded=False,
     )
-    export_frame_stored_inputs = stored_inputs_value.value[1]
+    export_frame_stored_inputs = (
+        stored_inputs_value.value[1]
+        if stored_inputs_value.returned
+        else {"evaluated": False, "reason": "skipped"}
+    )
     stored_input_failures_ = (
         list(stored_inputs.verdict.failures) if stored_inputs.blocks else []
     )
@@ -25042,13 +24655,12 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # asset inputs ship as hard requirements with no exclusion, so this gate is
     # RED on today's asset-less artifacts by design (Deliverable 2 turns it
     # green); that is the gate doing its job, not a bug.
-    input_coverage = _national_batched_gate(
-        "us_national_release_input_coverage",
+    input_coverage = _national_waiting_check(
+        "national.release_input_coverage",
         EvidenceContext(
             frame=export_frame, artifacts={"release_engine": release_engine}
         ),
-        sample_checks=sample_checks,
-        degraded=bool(terminal_gate_failures),
+        degraded=_failures_on_record(terminal_gate_failures),
     )
     input_coverage_gate: GateResult | None = input_coverage.verdict
     if input_coverage.error is not None:
@@ -25072,8 +24684,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             json.dumps(
                 {
                     "schema_version": 1,
-                    "enforced": not args.allow_input_coverage_gaps
-                    and not sample_checks.is_informational(
+                    "enforced": not _national_lets_through(
                         "us_national_release_input_coverage"
                     ),
                     "input_coverage": {
@@ -25105,11 +24716,10 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # sparse default paths; the verdict ships as the esi_premiums gate
     # evidence, with the base and export signal verdicts beside it so a waived
     # assignment failure stays on the record.
-    esi_premiums_anchor = _national_batched_gate(
-        "us_national_esi_premiums_anchor",
+    esi_premiums_anchor = _national_waiting_check(
+        "national.esi_premiums_anchor",
         EvidenceContext(frame=export_frame, artifacts={"time_period": PERIOD}),
-        sample_checks=sample_checks,
-        degraded=bool(terminal_gate_failures),
+        degraded=_failures_on_record(terminal_gate_failures),
     )
     esi_premiums_anchor_gate: GateResult | None = esi_premiums_anchor.verdict
     if esi_premiums_anchor.error is not None:
@@ -25130,8 +24740,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             json.dumps(
                 {
                     "schema_version": 3,
-                    "enforced": not args.allow_esi_premium_gaps
-                    and not sample_checks.is_informational(
+                    "enforced": not _national_lets_through(
                         "us_national_esi_premiums_anchor"
                     ),
                     "esi_premiums": {
@@ -25141,9 +24750,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                     },
                     "anchor_feed": _esi_anchor_feed_evidence(
                         esi_anchor_feed_mismatches,
-                        enforced=not (
-                            args.allow_unpinned_feed or args.allow_esi_premium_gaps
-                        ),
+                        enforced=not args.allow_unpinned_feed,
                     ),
                     "signal": {
                         "base_frame": _esi_premiums_signal_evidence(
@@ -25181,7 +24788,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
         reference=export_mass_reference,
         reviewed_exclusions=export_mass_receipts,
         terminal_gate_failures=terminal_gate_failures,
-        sample_checks=sample_checks,
     )
     # A reference the gate never evaluated is still named, but marked so no
     # reader takes its bytes as what the parity verdict saw.
@@ -25199,8 +24805,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             json.dumps(
                 {
                     "schema_version": 1,
-                    "enforced": not args.allow_input_mass_drift
-                    and not sample_checks.is_informational(
+                    "enforced": not _national_lets_through(
                         "us_national_export_input_mass"
                     ),
                     # The base-versus-reference check is gone (microcosm#1585
@@ -25236,20 +24841,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # $594,484 donor-ceiling value — is invisible to support clipping (every
     # draw inside donor range), count targets (carrier count exact), and mass
     # parity (column excluded from the reference band), but is unmistakable as
-    # top-k weighted-mass share. A per-run register that does not match the
-    # checked surface is a batched failure (never an early raise), so the
-    # measured tail evidence and the #568 weight sidecar survive it.
-    # A register mismatch is recorded like any other terminal failure; an
-    # evidence-tier certification refuses to own it (microcosm#1585 item 11).
+    # top-k weighted-mass share. Receipts of the committed list for this base
+    # that do not match the checked surface are a batched failure (never an
+    # early raise), so the measured tail evidence and the #568 weight sidecar
+    # survive it. A list mismatch is recorded like any other terminal failure;
+    # an evidence-tier certification refuses to own it (microcosm#1585 item 11).
     _record_qrf_tail_concentration_gate(
         export_frame,
         base_frame=base_frame,
-        exclusions_path=args.qrf_tail_concentration_exclusions,
-        allow_concentration=args.allow_qrf_tail_concentration,
+        base_dataset_sha256=base_dataset_sha256,
         terminal_gate_failures=terminal_gate_failures,
         release_dir=release_dir,
         telemetry=terminal_batch_telemetry,
-        sample_checks=sample_checks,
     )
     # The tail gate above is base_frame's last reader; the export frame and the
     # written H5 carry everything later stages read. Rebinding the name frees
@@ -25268,15 +24871,17 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # certified tier while its failures stand, and only an evidence-tier
     # certification, which needs an owner for every failure, can ship them.
     build_refusal: RuntimeError | None = None
-    # An entry the build never evaluated, where the battery's rule blocks on
-    # its absent evidence, fails the build here with the others, so its
-    # weight evidence is written as every failed build's is. The written
-    # file's own check runs after the write.
+    # An entry whose stage the build never ran, where its absent evidence
+    # blocks, fails the build here with the others, so its weight evidence is
+    # written as every failed build's is. The written file's own check, the
+    # part's last stage, runs after the write.
     terminal_gate_failures.extend(
-        _national_absent_evidence_lines(
-            excluding=("us_national_stored_inputs_written",)
-        )
+        current_check_run(US_NATIONAL_PART).absent_evidence_lines(US_NATIONAL_END_STAGE)
     )
+    # A --checks report build went on past the stages that would have stopped
+    # an enforcing build where they ran; their lines fail it here with the
+    # others, so its record marks it failed.
+    terminal_gate_failures.extend(_reported_national_failures())
     if terminal_gate_failures:
         # Gate-failure path ONLY (microcosm#568 review): the exact calibrated
         # weight vector — with the ordered household ids it aligns to, bound
@@ -25331,23 +24936,18 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     # writer's output; the written bytes are graded whatever the gate reached
     # and must earn the same verdict (no refusal, if the gate could not
     # evaluate).
-    stored_inputs_written = _national_batched_gate(
-        "us_national_stored_inputs_written",
+    # It is the part's last stage: its call decides every stage that waited,
+    # writes the check results and keeps its block for the refusal below.
+    written_file_failures, check_block = _decide_national_checks(
         EvidenceContext(
             artifacts={
                 "dataset_path": dataset_path,
                 "pre_export_stored_inputs": export_frame_stored_inputs,
             }
-        ),
-        sample_checks=sample_checks,
-        degraded=False,
+        )
     )
-    if stored_inputs_written.blocks:
-        artifact_integrity_failures.extend(stored_inputs_written.verdict.failures)
-        terminal_gate_failures.extend(stored_inputs_written.verdict.failures)
-    # The build's last gate has run: the battery records every phase and
-    # writes its report, and keeps its block for the refusal below.
-    gate_battery_block = _finish_national_gate_battery()
+    artifact_integrity_failures.extend(written_file_failures)
+    terminal_gate_failures.extend(written_file_failures)
     # The writer was the engine's last use; post-export scoring builds its own.
     # It is released here, not between the write and the written file's check,
     # which stays right after the write; that check reads column names and the
@@ -25395,23 +24995,21 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     if (
         build_refusal is not None
         or artifact_integrity_failures
-        or gate_battery_block is not None
+        or check_block is not None
     ):
         # The refusal names every failure the record carries, those found
-        # after the H5 write included, after the battery's block: its entry
-        # ids, their lines and its report. A build whose written file failed
+        # after the H5 write included, after the check run's block: its entry
+        # ids, their lines and its results. A build whose written file failed
         # its own checks exits as a refusal (exit 1), not with
         # US_BUILD_FAILED_RELEASE_GATES_EXIT: no tier certifies it, so a
         # driver must not keep it for certification.
         build_refusal = (
             RuntimeError(
-                _release_gate_refusal_message(
-                    terminal_gate_failures, gate_battery_block
-                )
+                _release_gate_refusal_message(terminal_gate_failures, check_block)
             )
             if artifact_integrity_failures
             else _BuildFailedReleaseGatesError(
-                terminal_gate_failures, blocked=gate_battery_block
+                terminal_gate_failures, blocked=check_block
             )
         )
     timing["build_seconds"] = time.perf_counter() - build_started
@@ -25444,7 +25042,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                 "ssi_take_up_delivery_gate_result": ssi_take_up_delivery_gate_result,
                 "health_input_gate": health_input_gate,
                 "base_population_gate": base_population_gate,
-                "immigration_gate": immigration_gate,
+                "immigration_gate": final_immigration_gate,
                 "degenerate_input_gate": degenerate_input_gate,
                 "ecps_parity_gate": enforced_ecps_parity_gate,
                 "hours_worked_gate": hours_worked_gate,
@@ -25489,6 +25087,7 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
             },
             stage_resource_use=_ACTIVE_EMITTER.completed_stage_resource_use(),
             ledger_facts_path=str(Path(args.ledger_facts).expanduser().resolve()),
+            check_parts=_built_check_parts(args),
             sample=(
                 None
                 if args.sample is None
@@ -25498,7 +25097,6 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
                         args.maximum_microsim_batch_size
                     ),
                     "state_targets": sample_state_targets,
-                    "informational_checks": sample_checks.record(),
                 }
             ),
         ),
@@ -25520,6 +25118,153 @@ def _main(argv: Sequence[str] | None = None) -> int | None:
     )
     if build_refusal is not None:
         raise build_refusal
+
+
+#: The part of us/checks.json that certification decides, and its one stage
+#: (2.1 · 5): the checks certification makes itself, after the build.
+US_NATIONAL_RELEASE_PART = "national_release"
+US_NATIONAL_RELEASE_STAGE = "national_release.final"
+
+
+def _reform_coverage_probe_verdict(
+    reform_coverage_smoke_gate: GateResult,
+) -> GateResult:
+    """The reform-coverage probes' verdict, which certification scored on the
+    written H5 before it decides its part (``us_reform_coverage_probes``)."""
+
+    return reform_coverage_smoke_gate
+
+
+def _source_coverage_failures(source_coverage_gate: Mapping[str, object]) -> list[str]:
+    """The failure lines of the source-coverage gate ``us_source_coverage.json``
+    records, as certification records them (``us_release_source_coverage``)."""
+
+    return [
+        f"Source coverage failed: {failure}"
+        for failure in (source_coverage_gate.get("failures") or ())
+    ]
+
+
+def _stale_count_calibrated_failures(
+    take_up_participation: Mapping[str, object],
+) -> list[str]:
+    """One line naming the count-calibrated take-up columns that ship at the
+    engine default on the export frame, or none
+    (``us_release_take_up_not_count_calibrated``).
+
+    The stage check ran on the stage's output; this re-checks the export frame,
+    so a later transform that drops or flattens a count-calibrated column
+    cannot ship the engine default with only a field of the participation
+    record saying so.
+    """
+
+    stale = [
+        str(row["variable"])
+        for row in take_up_participation["programs"]
+        if row.get("populace_treatment") == "count_calibrated"
+        and row.get("ships_at_engine_default")
+    ]
+    if not stale:
+        return []
+    return [
+        "count-calibrated take-up column(s) "
+        f"{stale} ship at the engine default on the "
+        "export frame despite the stage having run."
+    ]
+
+
+def _decide_national_release_checks(
+    *,
+    build_id: str,
+    release_dir: Path,
+    evidence_release: bool,
+    report: bool = False,
+    reform_coverage_smoke_gate: GateResult,
+    source_coverage_gate: Mapping[str, object],
+    take_up_participation: Mapping[str, object],
+) -> StageResult:
+    """Decide certification's own checks, the entries of the
+    ``national_release`` part, and write the part's file in the release
+    directory (``national_release.check_results.json``).
+
+    Both tiers publish the build, so the run is a release candidate. The
+    certified tier's run enforces, unless certification runs in report mode
+    (``report``, ``--checks report``); the evidence tier's records in report
+    mode, since that tier publishes failed builds. Either way this returns
+    the stage's result once the file is written, and certification refuses
+    or owner-checks each blocking entry's lines where it did before
+    (:func:`_national_release_lines`).
+    """
+
+    artifacts: dict[str, object] = {
+        "reform_coverage_smoke_gate": reform_coverage_smoke_gate,
+        "source_coverage_gate": dict(source_coverage_gate),
+        "take_up_participation": take_up_participation,
+    }
+    with open_check_run(
+        us_part_manifest(US_NATIONAL_RELEASE_PART),
+        US_NATIONAL_RELEASE_PART,
+        release_id=build_id,
+        results_path=release_dir
+        / f"{US_NATIONAL_RELEASE_PART}.{CHECK_RESULTS_FILENAME}",
+        tool=globals(),
+        release_candidate=True,
+        mode="report" if evidence_release or report else "enforce",
+    ) as run:
+        try:
+            checked = run.run_stage(
+                US_NATIONAL_RELEASE_STAGE, EvidenceContext(artifacts=artifacts)
+            )
+        except StageBlockedError as blocked:
+            (checked,) = [
+                one for one in blocked.results if one.stage == US_NATIONAL_RELEASE_STAGE
+            ]
+        else:
+            run.finish()
+    return checked
+
+
+def _built_check_parts(args: argparse.Namespace) -> dict[str, str] | None:
+    """The ``national`` part's policy digest, as the part file the build
+    wrote records it (:func:`_national_check_results_path`), for the build
+    record; None when the build wrote no part file.
+
+    The run writes the part file finished whether its checks passed or
+    blocked, before the record is written.
+    """
+
+    part_path = _national_check_results_path(args)
+    if not part_path.is_file():
+        return None
+    _, policy_sha256 = recorded_part_policy(part_path, part=US_NATIONAL_PART)
+    return {US_NATIONAL_PART: policy_sha256}
+
+
+def _certified_check_parts(
+    record: _USBuildRecord, release_dir: Path
+) -> dict[str, str] | None:
+    """The build manifest's ``code.check_parts``: the record's ``national``
+    digest and the ``national_release`` part's, from the file
+    :func:`_decide_national_release_checks` wrote in ``release_dir``. None
+    for a record from a build made before records carried it, whose
+    manifest then names none, as before (tracker task 2.1 · 6).
+    """
+
+    if record.check_parts is None:
+        return None
+    _, policy_sha256 = recorded_part_policy(
+        release_dir / f"{US_NATIONAL_RELEASE_PART}.{CHECK_RESULTS_FILENAME}",
+        part=US_NATIONAL_RELEASE_PART,
+    )
+    return {**record.check_parts, US_NATIONAL_RELEASE_PART: policy_sha256}
+
+
+def _national_release_lines(checked: StageResult, entry_id: str) -> list[str]:
+    """``entry_id``'s failure lines when it blocks, else none."""
+
+    if entry_id not in checked.blocking:
+        return []
+    return list(checked.verdicts[entry_id].failures)
 
 
 def _record_certification_failures(
@@ -25699,7 +25444,11 @@ def _comparison_worker_options(
     post_export_pooling: _PostExportPooling,
 ) -> dict[str, int | None]:
     """The scoring tool's worker options under certification's pool settings:
-    its worker count, each worker's memory cap and replacement interval."""
+    its worker count, each worker's memory cap and replacement interval. The
+    post-export plan (:func:`_post_export_worker_plan_from_environment`)
+    holds these workers to those that fit beside the comparison's two large
+    processes, the certifying process and the scoring tool's own, and at
+    least one (microcosm#2355)."""
 
     settings = post_export_pooling.settings
     return {
@@ -25799,7 +25548,8 @@ def _score_against_comparison_build(
     scores the targets of at most one JCT tax-expenditure reform at a time,
     as a post-export reform unit does. Measured on the national release's
     current build, a comparison worker's peak was 2.87 to 3.68 GiB, under
-    the post-export checks' 6 GiB cap (``docs/us-release-build-rule.md``).
+    the post-export checks' cap, at least 4.0 GiB at batches of 2,000
+    households (``docs/us-release-build-rule.md``).
     A rerun reuses a kept scorecard that scored the same two H5s, feed,
     crosswalk, target options and filing units at this commit. The
     scorecard is copied into the release directory, which the release
@@ -25912,9 +25662,14 @@ def _certify_us_build(
     resource plans, which both manifests record as run metadata (tracker
     task 1.8 · 4).
 
-    A build made with ``--skip-reform-validation`` or
-    ``--skip-out-of-sample-reforms`` is refused before anything is scored,
-    unless ``certification`` was told to go on. Once both manifests are
+    Certification's own checks (the reform-coverage probes, source coverage
+    and the count-calibrated take-up columns) are the entries of the
+    ``national_release`` part of ``us/checks.json``, decided together once
+    their evidence exists and written to ``national_release.check_results.json``
+    in the release directory (:func:`_decide_national_release_checks`).
+
+    A build made with ``--checks skip`` is refused before anything is
+    scored: none of its national checks ran. Once both manifests are
     written, the build checks run on the release directory
     (:func:`~microcosm.data.build_checks.complete_build_checks`): the
     reform-validation and staging refusals, the release contract of the
@@ -25932,13 +25687,17 @@ def _certify_us_build(
 
     certify_started = time.perf_counter()
     args = record.certify_args(evidence_release=certification.evidence_release)
-    _refuse_an_incomplete_reform_validation(
-        record.build,
-        args,
-        allowed=certification.allow_incomplete_reform_validation,
-    )
+    if args.checks == "skip":
+        raise SystemExit(
+            f"Build {record.build} ran with --checks skip, so none of its "
+            "national checks ran and no tier certifies it. Build it again with "
+            "--checks enforce, or --checks report for a build to inspect."
+        )
     release_id = certification.build
     release_dir = certification.release_dir
+    # Certification in report mode records each failure and certifies the
+    # build into the national release (tracker task 3.1 · 6).
+    report_mode = certification.checks == "report" and not args.evidence_release
     artifact_root = record.artifact_root
     dataset_key = record.dataset_key
     dataset_filename = record.dataset_filename
@@ -25962,7 +25721,7 @@ def _certify_us_build(
     ssi_take_up_delivery_gate_result = gates["ssi_take_up_delivery_gate_result"]
     health_input_gate = gates["health_input_gate"]
     base_population_gate = gates["base_population_gate"]
-    immigration_gate = gates["immigration_gate"]
+    final_immigration_gate = gates["immigration_gate"]
     degenerate_input_gate = gates["degenerate_input_gate"]
     enforced_ecps_parity_gate = gates["ecps_parity_gate"]
     hours_worked_gate = gates["hours_worked_gate"]
@@ -25972,8 +25731,6 @@ def _certify_us_build(
     reported_coverage_vintage_gate = gates["reported_coverage_vintage_gate"]
     snap_discretionary_exemption_gate = gates["snap_discretionary_exemption_gate"]
     infant_support_gate = gates["infant_support_gate"]
-    # Read only by the gate summary, which the build recorded.
-    incumbent_diagnostics = None
     current_target_surface = inputs["target_surface"]
     compilation = inputs["dropped"]
     warm_start_calibration = inputs["warm_start_calibration"]
@@ -26038,105 +25795,94 @@ def _certify_us_build(
         # gate checks the written H5. An error while the smoke scores still
         # stops certification, as any error here does. Runs on both dense and
         # sparse default paths (both reach this line).
-        if not args.skip_reform_coverage_smoke:
-            if telemetry is not None:
-                telemetry.stage(
-                    "reform_coverage_smoke",
-                    message="Scoring pinned bound-reform probes on the written H5.",
-                )
-            smoke_scoring = post_export_scorer.open_consumer(
+        if telemetry is not None:
+            telemetry.stage(
                 "reform_coverage_smoke",
-                post_export_scoring_plan.baseline_plan("reform_coverage_smoke"),
-                planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
-                    "reform_coverage_smoke"
-                ),
+                message="Scoring pinned bound-reform probes on the written H5.",
             )
-            reform_coverage_smoke_gate = us_reform_coverage_smoke_gate(
-                simulate=smoke_scoring.simulate,
-                period=PERIOD,
-            )
-            smoke_scoring_record = post_export_scorer.finish_consumer(smoke_scoring)
-            reform_coverage_smoke_path = release_dir / "reform_coverage_smoke.json"
-            reform_coverage_smoke_path.write_text(
-                json.dumps(
-                    {
-                        "schema_version": 1,
-                        "enforced": False,
-                        "reform_coverage_smoke": {
-                            "passed": reform_coverage_smoke_gate.passed,
-                            "failures": list(reform_coverage_smoke_gate.failures),
-                            "details": dict(reform_coverage_smoke_gate.details),
-                        },
-                        "post_export_scoring": smoke_scoring_record,
+        smoke_scoring = post_export_scorer.open_consumer(
+            "reform_coverage_smoke",
+            post_export_scoring_plan.baseline_plan("reform_coverage_smoke"),
+            planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
+                "reform_coverage_smoke"
+            ),
+        )
+        reform_coverage_smoke_gate = us_reform_coverage_smoke_gate(
+            simulate=smoke_scoring.simulate,
+            period=PERIOD,
+        )
+        smoke_scoring_record = post_export_scorer.finish_consumer(smoke_scoring)
+        reform_coverage_smoke_path = release_dir / "reform_coverage_smoke.json"
+        reform_coverage_smoke_path.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "enforced": False,
+                    "reform_coverage_smoke": {
+                        "passed": reform_coverage_smoke_gate.passed,
+                        "failures": list(reform_coverage_smoke_gate.failures),
+                        "details": dict(reform_coverage_smoke_gate.details),
                     },
-                    indent=2,
-                    sort_keys=True,
-                )
-                + "\n"
+                    "post_export_scoring": smoke_scoring_record,
+                },
+                indent=2,
+                sort_keys=True,
             )
-            # The smoke's record is written; free its reform results before reform
-            # validation runs. Its baseline values stay with the scorer only while
-            # a consumer still to be served planned them.
-            del smoke_scoring
-            if telemetry is not None:
-                telemetry.attach_artifact(
-                    "reform_coverage_smoke", reform_coverage_smoke_path
-                )
-            if not reform_coverage_smoke_gate.passed:
-                # A diagnostic (see above): nothing joins the build's
-                # certification failures or the terminal set.
-                print(
-                    "Reform-coverage smoke: "
-                    f"{len(reform_coverage_smoke_gate.failures)} probe(s) below "
-                    "their floor, recorded as diagnostics in "
-                    "reform_coverage_smoke.json; certification goes on.",
-                    flush=True,
-                )
-        if not args.skip_reform_validation:
-            if telemetry is not None:
-                telemetry.stage(
-                    "reform_validation",
-                    message="Writing reform validation diagnostics.",
-                )
-            _write_reform_validation(
-                release_dir=release_dir,
-                dataset_path=dataset_path,
-                result=result,
-                registry=registry,
-                release_id=release_id,
-                simulate_out_of_sample=not args.skip_out_of_sample_reforms,
-                post_export_scorer=post_export_scorer,
-                baseline_plan=(
-                    None
-                    if args.skip_out_of_sample_reforms
-                    else post_export_scoring_plan.baseline_plan("reform_validation")
-                ),
-                planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
-                    "reform_validation"
-                ),
+            + "\n"
+        )
+        # The smoke's record is written; free its reform results before reform
+        # validation runs. Its baseline values stay with the scorer only while
+        # a consumer still to be served planned them.
+        del smoke_scoring
+        if telemetry is not None:
+            telemetry.attach_artifact(
+                "reform_coverage_smoke", reform_coverage_smoke_path
             )
-            if telemetry is not None:
-                telemetry.attach_artifact(
-                    "reform_validation",
-                    release_dir / "reform_validation.json",
-                )
+        if not reform_coverage_smoke_gate.passed:
+            # A diagnostic (see above): nothing joins the build's
+            # certification failures or the terminal set.
+            print(
+                "Reform-coverage smoke: "
+                f"{len(reform_coverage_smoke_gate.failures)} probe(s) below "
+                "their floor, recorded as diagnostics in "
+                "reform_coverage_smoke.json; certification goes on.",
+                flush=True,
+            )
+        if telemetry is not None:
+            telemetry.stage(
+                "reform_validation",
+                message="Writing reform validation diagnostics.",
+            )
+        _write_reform_validation(
+            release_dir=release_dir,
+            dataset_path=dataset_path,
+            result=result,
+            registry=registry,
+            release_id=release_id,
+            simulate_out_of_sample=True,
+            post_export_scorer=post_export_scorer,
+            baseline_plan=post_export_scoring_plan.baseline_plan("reform_validation"),
+            planned_reform_passes=post_export_scoring_plan.planned_reform_passes(
+                "reform_validation"
+            ),
+        )
+        if telemetry is not None:
+            telemetry.attach_artifact(
+                "reform_validation",
+                release_dir / "reform_validation.json",
+            )
 
-        if not args.skip_demographics:
-            if telemetry is not None:
-                telemetry.stage(
-                    "demographics", message="Writing demographics diagnostics."
-                )
-            _write_demographics(
-                release_dir=release_dir,
-                dataset_path=dataset_path,
-                release_id=release_id,
-                post_export_scorer=post_export_scorer,
-                baseline_plan=post_export_scoring_plan.baseline_plan("demographics"),
-            )
-            if telemetry is not None:
-                telemetry.attach_artifact(
-                    "demographics", release_dir / "demographics.json"
-                )
+        if telemetry is not None:
+            telemetry.stage("demographics", message="Writing demographics diagnostics.")
+        _write_demographics(
+            release_dir=release_dir,
+            dataset_path=dataset_path,
+            release_id=release_id,
+            post_export_scorer=post_export_scorer,
+            baseline_plan=post_export_scoring_plan.baseline_plan("demographics"),
+        )
+        if telemetry is not None:
+            telemetry.attach_artifact("demographics", release_dir / "demographics.json")
         if telemetry is not None:
             telemetry.stage(
                 "ssi_social_security_holdout",
@@ -26276,11 +26022,21 @@ def _certify_us_build(
     # verdict but binds gate.failures into known_failures, so the evidence
     # tier records them, owner-checked immediately, or its manifest would be
     # unpublishable by construction.
-    coverage_gate = coverage.get("gate") or {}
-    coverage_gate_failures = [
-        f"Source coverage failed: {failure}"
-        for failure in (coverage_gate.get("failures") or ())
-    ]
+    # Certification's own checks are the entries of the national_release
+    # part (2.1 · 5), decided together here and written beside the release;
+    # each refusal below reads its entry's lines.
+    release_checks = _decide_national_release_checks(
+        build_id=release_id,
+        release_dir=release_dir,
+        evidence_release=args.evidence_release,
+        report=report_mode,
+        reform_coverage_smoke_gate=reform_coverage_smoke_gate,
+        source_coverage_gate=coverage.get("gate") or {},
+        take_up_participation=record.take_up["participation"],
+    )
+    coverage_gate_failures = _national_release_lines(
+        release_checks, "us_national_release_source_coverage"
+    )
     if coverage_gate_failures:
         if telemetry is not None:
             telemetry.stage(
@@ -26291,14 +26047,15 @@ def _certify_us_build(
                 force_upload=True,
             )
         _record_certification_failures(record, certification, coverage_gate_failures)
-        if not args.evidence_release:
+        if not args.evidence_release and not report_mode:
             raise RuntimeError(
                 "Release gates failed: " + "; ".join(coverage_gate_failures)
             )
         terminal_gate_failures.extend(coverage_gate_failures)
-        _evidence_known_failures(
-            terminal_gate_failures, evidence_failure_owner_patterns
-        )
+        if args.evidence_release:
+            _evidence_known_failures(
+                terminal_gate_failures, evidence_failure_owner_patterns
+            )
     if telemetry is not None:
         telemetry.stage(
             "take_up_participation",
@@ -26325,35 +26082,26 @@ def _certify_us_build(
         snap_state_take_up_diagnostics,
         release_dir / "us_snap_state_take_up.json",
     )
-    # The stage gate ran on the stage output; this re-checks the EXPORT frame
-    # so a downstream transform that drops or flattens a count-calibrated
-    # column cannot ship the engine-default landmine with only an
-    # observational JSON field recording it.
-    stale_count_calibrated = [
-        str(row["variable"])
-        for row in take_up_participation["programs"]
-        if row.get("populace_treatment") == "count_calibrated"
-        and row.get("ships_at_engine_default")
-    ]
-    if stale_count_calibrated:
-        stale_count_calibrated_failure = (
-            "count-calibrated take-up column(s) "
-            f"{stale_count_calibrated} ship at the engine default on the "
-            "export frame despite the stage having run."
-        )
+    # The stage gate ran on the stage output; its entry re-checked the export
+    # frame (_stale_count_calibrated_failures).
+    stale_count_calibrated_failures = _national_release_lines(
+        release_checks, "us_national_release_take_up_not_count_calibrated"
+    )
+    if stale_count_calibrated_failures:
         _record_certification_failures(
-            record, certification, [stale_count_calibrated_failure]
+            record, certification, stale_count_calibrated_failures
         )
-        if not args.evidence_release:
+        if not args.evidence_release and not report_mode:
             raise RuntimeError(
-                "Release gates failed: " + stale_count_calibrated_failure
+                "Release gates failed: " + "; ".join(stale_count_calibrated_failures)
             )
-        # Evidence tier: recorded like every other terminal verdict, with
-        # the same immediate owner check.
-        terminal_gate_failures.append(stale_count_calibrated_failure)
-        _evidence_known_failures(
-            terminal_gate_failures, evidence_failure_owner_patterns
-        )
+        # Evidence tier and report mode: recorded like every other terminal
+        # verdict; the evidence tier makes the same immediate owner check.
+        terminal_gate_failures.extend(stale_count_calibrated_failures)
+        if args.evidence_release:
+            _evidence_known_failures(
+                terminal_gate_failures, evidence_failure_owner_patterns
+            )
     if telemetry is not None:
         telemetry.attach_artifact(
             "us_take_up_participation",
@@ -26427,8 +26175,7 @@ def _certify_us_build(
         ssi_take_up_delivery_gate_result=ssi_take_up_delivery_gate_result,
         health_input_gate=health_input_gate,
         base_population_gate=base_population_gate,
-        incumbent_diagnostics=incumbent_diagnostics,
-        immigration_gate=immigration_gate,
+        immigration_gate=final_immigration_gate,
         degenerate_input_gate=degenerate_input_gate,
         ecps_parity_gate=enforced_ecps_parity_gate,
         hours_worked_gate=hours_worked_gate,
@@ -26460,9 +26207,6 @@ def _certify_us_build(
         evidence_known_failures=evidence_known_failures,
         export_input_mass_reference=export_input_mass_reference,
         calibration_runtime=calibration_runtime,
-        skipped_gates=(
-            ("reform_coverage_smoke",) if args.skip_reform_coverage_smoke else ()
-        ),
         scored_dataset_sha256=scored_dataset_sha256,
         post_export_scoring=post_export_scoring,
         diagnostics_outcome=diagnostics_outcome,
@@ -26474,6 +26218,7 @@ def _certify_us_build(
         runtime_versions=record.runtime,
         resource_plan=resource_plan,
         stage_resource_use=_certified_stage_resource_use(record, telemetry),
+        check_parts=_certified_check_parts(record, release_dir),
     )
     # Both manifests name the release and this build, in the build-folder
     # layout, before telemetry attaches them; the directory must then pass
@@ -26543,22 +26288,38 @@ def _certify_us_build(
         if not isinstance(stopped, ReleaseContractError):
             raise
         refused = stopped
-        raise SystemExit(
-            f"Build {release_id}: its checks refused it once it was scored. "
-            f"{refused} Both manifests stay, without the record that its "
-            "checks ran (build_checks in build_manifest.json), so the build "
-            "needs no new certification or scoring: "
-            "microcosm-publish-release-build runs these checks again when it "
-            "publishes the build, once the file or the release contract at "
-            f"fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
-            f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
-            "staging refusals; it records the checks in the build manifest, "
-            "with those overrides and the ones given here: "
-            f"{publication['publish_command']}. To certify "
-            "the build again instead, at the same tier (the other tier "
-            "refuses it), remove both manifests deliberately; that scores it "
-            "again."
-        ) from refused
+        # In report mode a build whose own checks failed is certified with
+        # its failures, and the contract's refusal is one of them, recorded
+        # above: verification's report fails, so the build is staged and not
+        # uploaded. A refusal no check part records would leave a passing
+        # report, so it stops certification as in enforce mode.
+        build_checks_failed = bool(terminal_gate_failures or release_checks.blocking)
+        if not (report_mode and build_checks_failed):
+            raise SystemExit(
+                f"Build {release_id}: its checks refused it once it was scored. "
+                f"{refused} Both manifests stay, without the record that its "
+                "checks ran (build_checks in build_manifest.json), so the build "
+                "needs no new certification or scoring: "
+                "microcosm-publish-release-build runs these checks again when "
+                "it publishes the build, once the file or the release contract "
+                f"at fault is fixed, and takes {ALLOW_INCOMPLETE_REFORM_VALIDATION} "
+                f"and {ALLOW_MISSING_STAGING} for its reform-validation and "
+                "staging refusals; it records the checks in the build manifest, "
+                "with those overrides and the ones given here: "
+                f"{publication['publish_command']}. To certify "
+                "the build again instead, at the same tier (the other tier "
+                "refuses it), remove both manifests deliberately; that scores "
+                "it again."
+            ) from refused
+        print(
+            f"Build {release_id}: certified with --checks report into "
+            f"{release_dir} with its failed checks. Its verification report "
+            "fails, so the build is staged with its report and not uploaded. "
+            "The release contract refused it, as recorded in "
+            f"{US_CERTIFICATION_FAILURES_FILENAME}:\n{refused}",
+            file=sys.stderr,
+        )
+        contract_warnings = []
     for contract_warning in contract_warnings:
         print(f"warning: release contract: {contract_warning}", file=sys.stderr)
     if telemetry is not None:
@@ -26575,34 +26336,6 @@ def _certify_us_build(
         artifact_root=artifact_root,
         publication=publication,
     )
-
-
-def _refuse_an_incomplete_reform_validation(
-    build: str, args: argparse.Namespace, *, allowed: bool
-) -> None:
-    """Refuse, before scoring, a build whose reform validation would be
-    missing (``--skip-reform-validation``) or would skip its out-of-sample
-    reforms (``--skip-out-of-sample-reforms``), unless ``allowed``."""
-
-    if allowed:
-        return
-    if args.skip_reform_validation:
-        raise SystemExit(
-            f"Build {build} was built with --skip-reform-validation, so its "
-            "release would carry no reform_validation.json and the dashboard "
-            "no reform rows. Build it again without the skip, or certify it "
-            f"with {ALLOW_INCOMPLETE_REFORM_VALIDATION}, which the build "
-            "manifest records."
-        )
-    if args.skip_out_of_sample_reforms:
-        raise SystemExit(
-            f"Build {build} was built with --skip-out-of-sample-reforms, so its "
-            "reform_validation.json would record out_of_sample_simulated=false "
-            "and the dashboard would show blank out-of-sample reforms. Build it "
-            "again without the skip, or certify it with "
-            f"{ALLOW_INCOMPLETE_REFORM_VALIDATION}, which the build manifest "
-            "records."
-        )
 
 
 def _run_as_script() -> None:

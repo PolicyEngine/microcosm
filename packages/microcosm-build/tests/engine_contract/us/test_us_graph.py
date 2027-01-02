@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
+from microcosm.build import graph_frames
 from microcosm.build.us_runtime.graph import us_post_transfer_graph, us_registry
+from microcosm.frame import table_copies
 from microcosm.graph import (
     Graph,
     KernelRegistry,
@@ -154,6 +160,48 @@ def test_us_registry_covers_exact_graph_refs_and_hashes_real_modules() -> None:
         "us.post_transfer.prepare@1"
     ) != registry.implementation_hash("us.post_transfer.derive@1")
     assert all(len(registry.implementation_hash(ref)) == 64 for ref in registry.refs())
+
+
+@pytest.mark.parametrize(
+    ("module", "moved"),
+    [
+        (
+            graph_frames,
+            {
+                "us.post_transfer.create@1",
+                "us.post_transfer.prepare@1",
+                "us.post_transfer.derive@1",
+                "us.post_transfer.seed@1",
+                "us.post_transfer.materialize@1",
+            },
+        ),
+        (table_copies, {"us.post_transfer.create@1"}),
+    ],
+    ids=["graph_frames", "table_copies"],
+)
+def test_a_change_to_shared_frame_code_moves_the_hashes_of_the_us_kernels_using_it(
+    monkeypatch, module, moved
+) -> None:
+    """``source_hash`` does not follow imports, so each kernel names the modules
+    it builds its frame or its columns through. An edit to one must move the keys
+    of those kernels' nodes, so a graph store built before the edit cannot serve
+    them."""
+
+    registry = us_registry(engine=_StubEngine())
+    before = {ref: registry.implementation_hash(ref) for ref in registry.refs()}
+    changed_file = Path(module.__file__).resolve()
+    original_read_bytes = Path.read_bytes
+
+    def changed_bytes(path: Path) -> bytes:
+        content = original_read_bytes(path)
+        return (
+            content + b"\n# Changed.\n" if path.resolve() == changed_file else content
+        )
+
+    monkeypatch.setattr(Path, "read_bytes", changed_bytes)
+
+    after = {ref: registry.implementation_hash(ref) for ref in registry.refs()}
+    assert {ref for ref in before if after[ref] != before[ref]} == moved
 
 
 def test_us_post_transfer_graph_json_round_trip_is_canonical() -> None:

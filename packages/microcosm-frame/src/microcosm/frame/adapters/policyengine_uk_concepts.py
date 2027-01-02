@@ -1054,6 +1054,26 @@ POLICYENGINE_UK_CONCEPT_MAPPING = ConceptMapping(
             "is formula-owned: the loader accepts it as an override, but it is "
             "not an input."
         ),
+        "fact:person.weeks_looking_for_work": (
+            "policyengine-uk has no input for weeks spent looking for work."
+        ),
+        "fact:person.labour_force_status": (
+            "employment_status is the nearest input, and this concept cannot "
+            "fill it. The enum splits employment into full-time, part-time, "
+            "employee and self-employed, and inactivity into students, carers "
+            "and long-term and short-term sickness, none of which the concept "
+            "separates. The UK build writes employment_status from the FRS "
+            "(frs_employment.py)."
+        ),
+        "fact:person.us_pension_record": (
+            "policyengine-uk has no input for a US benefit. The concept only "
+            "chooses and orders people, so no input may be bound to it."
+        ),
+        "fact:person.us_pension_rank": (
+            "policyengine-uk has no input for a place among recipients of a US "
+            "benefit. The concept only orders people, so no input may be bound "
+            "to it."
+        ),
     },
     structural_inputs=(
         "person_id",

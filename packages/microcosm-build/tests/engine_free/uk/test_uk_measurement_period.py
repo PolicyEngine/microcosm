@@ -84,6 +84,13 @@ class PeriodFrameStub:
     def link(self, name):
         raise KeyError(name)
 
+    def replace_tables(self):
+        """The adapter's frame. ``Frame.replace_tables`` called with no
+        arguments returns a frame over the same tables and records the
+        digests of their columns; the stub records none and is that frame."""
+
+        return self
+
 
 class SimulationStub:
     def __init__(self, values):
@@ -481,7 +488,7 @@ def test_a_member_reduction_reads_a_count_as_the_frame_stores_it(metadata):
     the frame's period, or is read as it is on a frame without one."""
 
     frame = _frame(metadata)
-    frame.table("person")["person_count"] = [7.0, 9.0, 4.0]
+    frame._tables["person"]["person_count"] = [7.0, 9.0, 4.0]
     binding = {
         "kind": "baseline_flag_crosstab",
         "affected_flag_variable": "household_count",
@@ -541,9 +548,9 @@ def _held(variable, *, through_column, metadata, calibration):
 
 def _provider_adapter(metadata, adapter_class=UKFrameTargetAdapter):
     frame = _frame(metadata)
-    frame.table("person")["person_count"] = [7.0, 9.0, 4.0]
-    frame.table("person")["household_count"] = [2.0, 2.0, 1.0]
-    frame.table("household")["household_count"] = [3.0, 5.0]
+    frame._tables["person"]["person_count"] = [7.0, 9.0, 4.0]
+    frame._tables["person"]["household_count"] = [2.0, 2.0, 1.0]
+    frame._tables["household"]["household_count"] = [3.0, 5.0]
     adapter = adapter_class(frame)
     for variable in _PROVIDER_READS[3:]:
         adapter.set_column("person", variable, [0.0, 5_000.0, 50_000.0])
@@ -715,7 +722,7 @@ def test_the_named_loss_relief_terms_keep_the_resolvers_floats(year):
     """
 
     frame = PeriodFrameStub(time_period="2024")
-    person = frame.table("person")
+    person = frame._tables["person"]
     # Amounts no float32 holds exactly, so a read from the wrong source shows.
     person["self_employment_income"] = [10_700.37, 2_140.11, 5_350.93]
     person[LOSS_RELIEF_COLUMN] = [3_000.29, 5_000.0, 0.0]

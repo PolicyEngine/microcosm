@@ -424,9 +424,15 @@ def test_region_99_passes_absolute_bound_and_uses_national_erp_growth_once(
 
 def test_all_51_family_bindings_use_matching_regions_and_prepared_type_measures():
     bindings = _document("calibration_bindings.json")
-    # G8-r2c G's person interval outputs need the stand-in columns and the
-    # effective interval document; this household check prepares the rest.
-    bindings["columns"] = [row for row in bindings["columns"] if "interval" not in row]
+    # This Census household fixture has no WFF benefit units or measured
+    # income. Omit the interval outputs and their family-only inputs.
+    bindings["required_inputs"].pop("family")
+    bindings["input_domains"].pop("family")
+    bindings["columns"] = [
+        row
+        for row in bindings["columns"]
+        if "interval" not in row and "interval_bands" not in row
+    ]
     household = pd.DataFrame(
         {
             "household_id": range(17),
@@ -443,7 +449,9 @@ def test_all_51_family_bindings_use_matching_regions_and_prepared_type_measures(
             "parent_1_person_id": [pd.NA] * 17,
             "parent_2_person_id": [pd.NA] * 17,
             "age": [30] * 17,
+            "sex": ["female"] * 17,
             "region_code": _REGIONS,
+            "person_ta_code": ["001"] * 17,
         }
     )
     tables = prepare_calibration_columns(

@@ -1,6 +1,7 @@
 import json
 from copy import deepcopy
 from dataclasses import asdict, replace
+from pathlib import Path
 
 import pytest
 
@@ -35,6 +36,7 @@ from microcosm.build.ledger_targets import (
 from microcosm.calibrate import (
     CalibrationHierarchySeed,
     HierarchyCategory,
+    HierarchyDimension,
     HierarchyNode,
     TargetRegistry,
     TargetSpec,
@@ -3858,6 +3860,45 @@ def test_a_derived_fact_gives_no_value_rank() -> None:
     assert spec.hierarchy.dimensions[0].value_rank is None
 
 
+def test_a_derived_fact_keeps_its_own_value_not_its_source_rows() -> None:
+    derived = _hierarchy_member_fact(
+        "derived",
+        value=10.0,
+        dimensions={"district": "current_0102"},
+        dimension_labels={"district": "Congressional district"},
+        dimension_value_labels={"district": {"current_0102": "Alabama 2"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "district",
+            "groupby_dimension_label": "Congressional district",
+            "groupby_ordinal": 1,
+            "groupby_value_id": "former_0101",
+            "groupby_value_label": "Alabama 1",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    source_keyed = {**derived}
+    derived["aggregate_fact_key"] = "microcosm.derived_fact.example.v1:first"
+
+    (spec,) = compile_ledger_target_references(
+        [derived], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="district",
+            label="Congressional district",
+            value_id="current_0102",
+            value_label="Alabama 2",
+        ),
+    )
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            [source_keyed], [_sum_hierarchy_reference()], country="us"
+        )
+
+
 def test_multi_fact_hierarchy_keeps_only_constant_dimensions() -> None:
     first = _consumer_fact_row(
         value=10.0,
@@ -3908,6 +3949,1126 @@ def test_multi_fact_hierarchy_keeps_only_constant_dimensions() -> None:
         "sex",
     ]
     assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["band"]'
+
+
+def _sum_hierarchy_reference(**overrides) -> LedgerTargetReference:
+    selector = {
+        "source_name": "irs_soi",
+        "source_measure_id": "adjusted_gross_income",
+        "period_type": "tax_year",
+        "geography_level": "country",
+        "geography_id": "0100000US",
+        "entity_name": "tax_unit",
+    }
+    return _exact_agi_reference(
+        ledger_selector=selector,
+        value_operation="sum",
+        **overrides,
+    )
+
+
+def _hierarchy_member_fact(key: str, *, value: float, **overrides) -> dict:
+    return _consumer_fact_row(
+        aggregate_fact_key=f"ledger.aggregate_fact.v2:{key}",
+        legacy_fact_key=f"ledger.fact.v1:{key}",
+        semantic_fact_key=f"ledger.semantic_fact.v2:{key}",
+        lineage={
+            "source_record_id": f"irs_soi.ty2023.table_1_1.{key}.adjusted_gross_income",
+            "source_cell_keys": [f"ledger.source_cell.v1:{key}"],
+            "source_row_keys": [],
+        },
+        value=value,
+        **overrides,
+    )
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_multi_fact_hierarchy_inherits_dimension_split_across_dimensions_and_layout(
+    reverse_order: bool,
+) -> None:
+    """Issue #1515: matching value split across ``dimensions`` and ``layout``."""
+    explicit = _hierarchy_member_fact(
+        "a-explicit",
+        value=10.0,
+        dimensions={"loan_type": "a", "sex": "female"},
+        dimension_labels={"loan_type": "Loan type", "sex": "Sex"},
+        dimension_value_labels={
+            "loan_type": {"a": "Type A"},
+            "sex": {"female": "Female"},
+        },
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+    layout_fact = _hierarchy_member_fact(
+        "b-layout",
+        value=20.0,
+        dimensions={"sex": "male"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"male": "Male"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "a",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type A",
+            "groupby_ordinal": 2,
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    facts = [layout_fact, explicit] if reverse_order else [explicit, layout_fact]
+
+    (spec,) = compile_ledger_target_references(
+        facts, [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.value == 30.0
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="loan_type",
+            label="Loan type",
+            value_id="a",
+            value_label="Type A",
+            value_rank=None,
+        ),
+    )
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["sex"]'
+
+
+def test_multi_fact_hierarchy_marks_differing_mixed_and_layout_dimensions_as_varying() -> (
+    None
+):
+    explicit = _hierarchy_member_fact(
+        "mixed-diff-a",
+        value=10.0,
+        dimensions={"loan_type": "a", "sex": "all"},
+        dimension_labels={"loan_type": "Loan type", "sex": "Sex"},
+        dimension_value_labels={
+            "loan_type": {"a": "Type A"},
+            "sex": {"all": "All people"},
+        },
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+    layout_other = _hierarchy_member_fact(
+        "mixed-diff-b",
+        value=20.0,
+        dimensions={"sex": "all"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"all": "All people"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "b",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type B",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+
+    (mixed_spec,) = compile_ledger_target_references(
+        [explicit, layout_other], [_sum_hierarchy_reference()], country="us"
+    ).specs
+    assert mixed_spec.hierarchy is not None
+    assert mixed_spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="sex", label="Sex", value_id="all", value_label="All people"
+        ),
+    )
+    assert (
+        mixed_spec.metadata["ledger_aggregation_varying_dimensions"] == '["loan_type"]'
+    )
+
+    layout_a = _hierarchy_member_fact(
+        "layout-diff-a",
+        value=10.0,
+        dimensions={"sex": "all"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"all": "All people"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "a",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type A",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    (both_layout_spec,) = compile_ledger_target_references(
+        [layout_a, layout_other], [_sum_hierarchy_reference()], country="us"
+    ).specs
+    assert both_layout_spec.hierarchy is not None
+    assert both_layout_spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="sex", label="Sex", value_id="all", value_label="All people"
+        ),
+    )
+    assert (
+        both_layout_spec.metadata["ledger_aggregation_varying_dimensions"]
+        == '["loan_type"]'
+    )
+
+
+def test_multi_fact_hierarchy_marks_layout_only_subset_dimension_as_varying() -> None:
+    with_layout = _hierarchy_member_fact(
+        "subset-layout",
+        value=10.0,
+        dimensions={"sex": "all"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"all": "All people"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "a",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type A",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    without_layout = _hierarchy_member_fact(
+        "subset-plain",
+        value=20.0,
+        dimensions={"sex": "all"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"all": "All people"}},
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+
+    (spec,) = compile_ledger_target_references(
+        [with_layout, without_layout], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="sex", label="Sex", value_id="all", value_label="All people"
+        ),
+    )
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["loan_type"]'
+
+
+def test_hierarchy_rejects_same_fact_conflicting_dimension_and_layout_groupby_value() -> (
+    None
+):
+    conflicting = _hierarchy_member_fact(
+        "conflict",
+        value=10.0,
+        dimensions={"loan_type": "a"},
+        dimension_labels={"loan_type": "Loan type"},
+        dimension_value_labels={"loan_type": {"a": "Type A", "b": "Type B"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": "b",
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": "Type B",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    single_ref = _exact_agi_reference(
+        ledger_selector={
+            "source_name": "irs_soi",
+            "source_measure_id": "adjusted_gross_income",
+            "period_type": "tax_year",
+            "geography_level": "country",
+            "geography_id": "0100000US",
+            "entity_name": "tax_unit",
+        }
+    )
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references([conflicting], [single_ref], country="us")
+
+    plain = _hierarchy_member_fact(
+        "plain",
+        value=20.0,
+        dimensions={"loan_type": "a"},
+        dimension_labels={"loan_type": "Loan type"},
+        dimension_value_labels={"loan_type": {"a": "Type A"}},
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            [conflicting, plain],
+            [_sum_hierarchy_reference(hierarchy=None)],
+            country="us",
+        )
+
+
+def _loan_type_fact(
+    key: str, *, own: str, row: str, value_labels: dict[str, str], **overrides
+) -> dict:
+    return _hierarchy_member_fact(
+        key,
+        value=10.0,
+        dimensions={"loan_type": own, **overrides.pop("dimensions", {})},
+        dimension_labels=overrides.pop(
+            "dimension_labels", {"loan_type": "Loan type", "sex": "Sex"}
+        ),
+        dimension_value_labels={
+            "loan_type": value_labels,
+            **overrides.pop("dimension_value_labels", {}),
+        },
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "loan_type",
+            "groupby_value_id": row,
+            "groupby_dimension_label": "Loan type",
+            "groupby_value_label": overrides.pop("row_label", f"Type {row}"),
+            "measure_id": "adjusted_gross_income",
+        },
+        **overrides,
+    )
+
+
+@pytest.mark.parametrize(
+    "conflicting",
+    [
+        # Nothing ties the row to the value, whether or not the fact lists it.
+        _loan_type_fact("sparse", own="a", row="b", value_labels={"a": "Type A"}),
+        # The row ends in the value, but not after the fact's own area.
+        _loan_type_fact(
+            "other-area", own="aged", row="ohio_aged", value_labels={"aged": "Aged"}
+        ),
+        _loan_type_fact(
+            "negated", own="direct", row="not_direct", value_labels={"direct": "Direct"}
+        ),
+        # Another dimension has the row's id, under another label.
+        _loan_type_fact(
+            "other-dimension",
+            own="a",
+            row="all",
+            row_label="All loans",
+            value_labels={"a": "Type A"},
+            dimensions={"sex": "all"},
+            dimension_value_labels={"sex": {"all": "All people"}},
+        ),
+        # The same id and label in another dimension, which nothing pairs with
+        # this one.
+        _loan_type_fact(
+            "unpaired-dimension",
+            own="a",
+            row="all",
+            row_label="All",
+            value_labels={"a": "Type A"},
+            dimensions={"sex": "all"},
+            dimension_value_labels={"sex": {"all": "All"}},
+        ),
+        # Case alone tells two listed values apart.
+        _loan_type_fact(
+            "case", own="M", row="m", value_labels={"M": "Mortgage", "m": "Medical"}
+        ),
+        # The two spellings have different labels, though only one is listed.
+        _loan_type_fact(
+            "case-labels",
+            own="M",
+            row="m",
+            row_label="Medical",
+            value_labels={"M": "Mortgage"},
+        ),
+        # The row is listed as a value of its own, without a label.
+        _loan_type_fact(
+            "listed-without-label",
+            own="M",
+            row="m",
+            row_label="Mortgage",
+            value_labels={"M": "Mortgage", "m": None},
+        ),
+        # "All areas" is the whole country only.
+        _loan_type_fact(
+            "all-areas",
+            own="aged",
+            row="all_areas_aged",
+            value_labels={"aged": "Aged"},
+            geography={"level": "state", "id": "0400000US39", "name": "Ohio"},
+        ),
+        _loan_type_fact(
+            "area-named-all-areas",
+            own="aged",
+            row="all_areas_aged",
+            value_labels={"aged": "Aged"},
+            geography={"level": "state", "id": "0400000US39", "name": "All Areas"},
+        ),
+    ],
+    ids=lambda fact: fact["legacy_fact_key"].rsplit(":")[-1],
+)
+def test_a_row_name_the_fact_does_not_explain_is_refused(conflicting: dict) -> None:
+    reference = _sum_hierarchy_reference()
+    selector = {
+        **reference.ledger_selector,
+        "geography_level": conflicting["geography"]["level"],
+        "geography_id": conflicting["geography"]["id"],
+    }
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            [conflicting], [replace(reference, ledger_selector=selector)], country="us"
+        )
+
+
+def test_an_unpaired_dimension_cannot_name_the_rows_of_an_aggregate() -> None:
+    """Both rows are "all", but the facts measure different loan types."""
+    facts = [
+        _loan_type_fact(
+            own,
+            own=own,
+            row="all",
+            row_label="All",
+            value_labels={own: own.title()},
+            dimensions={"sex": "all"},
+            dimension_value_labels={"sex": {"all": "All"}},
+        )
+        for own in ("direct", "private")
+    ]
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            facts, [_sum_hierarchy_reference(hierarchy=None)], country="us"
+        )
+
+
+#: Three facts as Chronicle writes them, where the row's name in the source
+#: table differs from what the fact measures: dimensions, their labels and
+#: their value labels, then the layout.
+_ROW_NAMED_FACTS = {
+    "ssi_area_and_category": (
+        {"ssi_category": "aged"},
+        {"ssi_category": "SSI eligibility category"},
+        {"ssi_category": {"aged": "Aged"}},
+        {
+            "groupby_dimension": "ssi_category",
+            "groupby_dimension_label": "SSI eligibility category",
+            "groupby_ordinal": 0,
+            "groupby_value_id": "all_areas_aged",
+            "groupby_value_label": "All areas aged SSI",
+        },
+    ),
+    "bea_series_code_case": (
+        {"bea_nipa.series_code": "A038RC"},
+        {"bea_nipa.series_code": "BEA NIPA series code"},
+        {"bea_nipa.series_code": {"A038RC": "A038RC"}},
+        {
+            "groupby_dimension": "bea_nipa.series_code",
+            "groupby_dimension_label": "BEA NIPA series code",
+            "groupby_ordinal": 0,
+            "groupby_value_id": "a038rc",
+            "groupby_value_label": "A038RC",
+        },
+    ),
+    "liheap_state_programs": (
+        {"administering_entity": "state_programs", "program": "liheap"},
+        {"administering_entity": "State programs", "program": "LIHEAP"},
+        {
+            "administering_entity": {"state_programs": "State programs"},
+            "program": {"liheap": "LIHEAP"},
+        },
+        {
+            "groupby_dimension": "program",
+            "groupby_dimension_label": "LIHEAP",
+            "groupby_ordinal": 0,
+            "groupby_value_id": "state_programs",
+            "groupby_value_label": "State programs",
+        },
+    ),
+}
+
+
+def _row_named_fact(shape: str, *, key: str, value: float, **layout) -> dict:
+    dimensions, labels, value_labels, groupby = _ROW_NAMED_FACTS[shape]
+    return _hierarchy_member_fact(
+        key,
+        value=value,
+        dimensions=dimensions,
+        dimension_labels=labels,
+        dimension_value_labels=value_labels,
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "measure_id": "adjusted_gross_income",
+            **groupby,
+            **layout,
+        },
+    )
+
+
+@pytest.mark.parametrize("shape", sorted(_ROW_NAMED_FACTS))
+def test_hierarchy_takes_the_source_rows_name_for_the_groupby_value(shape: str) -> None:
+    """The pinned US feed has 346 such facts, and microcosm#2206 refused them."""
+    dimensions, labels, value_labels, layout = _ROW_NAMED_FACTS[shape]
+
+    (spec,) = compile_ledger_target_references(
+        [_row_named_fact(shape, key=shape, value=10.0)],
+        [_sum_hierarchy_reference()],
+        country="us",
+    ).specs
+
+    assert spec.hierarchy is not None
+    groupby_id = layout["groupby_dimension"]
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id=groupby_id,
+            label=layout["groupby_dimension_label"],
+            value_id=layout["groupby_value_id"],
+            value_label=layout["groupby_value_label"],
+            value_rank=layout["groupby_ordinal"],
+        ),
+        *(
+            HierarchyDimension(
+                id=other,
+                label=labels[other],
+                value_id=dimensions[other],
+                value_label=value_labels[other][dimensions[other]],
+            )
+            for other in sorted(set(dimensions) - {groupby_id})
+        ),
+    )
+
+
+@pytest.mark.parametrize("change", ["row label", "entity label", "entity"])
+def test_a_program_row_takes_only_its_administering_entitys_name(change: str) -> None:
+    fact = _row_named_fact("liheap_state_programs", key="liheap", value=10.0)
+    if change == "row label":
+        fact["layout"] = {**fact["layout"], "groupby_value_label": "Tribal programs"}
+    elif change == "entity label":
+        fact["dimension_value_labels"] = {
+            **fact["dimension_value_labels"],
+            "administering_entity": {"state_programs": "Tribal programs"},
+        }
+    else:
+        fact["dimensions"] = {
+            **fact["dimensions"],
+            "administering_entity": "tribal_programs",
+        }
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            [fact], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+def _state_ssi_fact(state: str, category: str, *, ordinal: int, key: str = "") -> dict:
+    """One state row of the SSI table, with the feed's own ids and ordinals."""
+    fips = {"Hawaii": "15", "Ohio": "39"}[state]
+    fact = _row_named_fact(
+        "ssi_area_and_category",
+        key=f"{state}-{category}{key}",
+        value=10.0,
+        groupby_ordinal=ordinal,
+        groupby_value_id=f"{state.lower()}_{category}",
+        groupby_value_label=f"{state} {category} SSI",
+    )
+    fact["geography"] = {"level": "state", "id": f"0400000US{fips}", "name": state}
+    fact["dimensions"] = {"ssi_category": category}
+    fact["dimension_value_labels"] = {"ssi_category": {category: category.title()}}
+    return fact
+
+
+def _state_reference(geography_id: str | None, **overrides) -> LedgerTargetReference:
+    reference = _sum_hierarchy_reference(**overrides)
+    selector = {**reference.ledger_selector, "geography_level": "state"}
+    if geography_id is None:
+        del selector["geography_id"]
+    else:
+        selector["geography_id"] = geography_id
+    return replace(reference, ledger_selector=selector)
+
+
+def test_state_rows_vary_only_when_they_measure_different_values() -> None:
+    aged = [
+        _state_ssi_fact("Hawaii", "aged", ordinal=49),
+        _state_ssi_fact("Ohio", "aged", ordinal=145),
+    ]
+    blind = _state_ssi_fact("Hawaii", "blind", ordinal=50)
+    key = "ledger_aggregation_varying_dimensions"
+
+    def metadata(facts: list[dict]) -> dict:
+        (spec,) = compile_ledger_target_references(
+            facts, [_state_reference(None, hierarchy=None)], country="us"
+        ).specs
+        return dict(spec.metadata)
+
+    assert key not in metadata(aged)
+    assert key not in metadata(aged[::-1])
+    assert metadata([*aged, blind])[key] == '["ssi_category"]'
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_facts_from_two_rows_share_what_both_measure(reverse: bool) -> None:
+    facts = [
+        _row_named_fact("ssi_area_and_category", key="all-areas", value=10.0),
+        _row_named_fact(
+            "ssi_area_and_category",
+            key="united-states",
+            value=20.0,
+            groupby_ordinal=7,
+            groupby_value_id="united_states_aged",
+            groupby_value_label="United States aged SSI",
+        ),
+    ]
+
+    (spec,) = compile_ledger_target_references(
+        facts[::-1] if reverse else facts, [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="ssi_category",
+            label="SSI eligibility category",
+            value_id="aged",
+            value_label="Aged",
+        ),
+    )
+    assert "ledger_aggregation_varying_dimensions" not in spec.metadata
+
+
+def test_facts_from_one_row_share_its_name_and_position() -> None:
+    facts = [
+        _state_ssi_fact("Hawaii", "aged", ordinal=49),
+        _state_ssi_fact("Hawaii", "aged", ordinal=49, key="-again"),
+    ]
+
+    (spec,) = compile_ledger_target_references(
+        facts, [_state_reference("0400000US15")], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="ssi_category",
+            label="SSI eligibility category",
+            value_id="hawaii_aged",
+            value_label="Hawaii aged SSI",
+            value_rank=49,
+        ),
+    )
+    assert "ledger_aggregation_varying_dimensions" not in spec.metadata
+
+
+@pytest.mark.parametrize("named_in", ["dimensions", "layout"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_row_named_fact_matches_a_fact_with_one_name(
+    named_in: str, reverse: bool
+) -> None:
+    both = _row_named_fact("ssi_area_and_category", key="both", value=10.0)
+    one = _row_named_fact("ssi_area_and_category", key="one", value=20.0)
+    if named_in == "dimensions":
+        one["layout"] = {"record_set_id": "irs_soi.ty2023.table_1_1"}
+    else:
+        one["dimensions"] = {}
+        one["dimension_value_labels"] = {}
+        one["layout"] = {
+            **one["layout"],
+            "groupby_value_id": "aged",
+            "groupby_value_label": "Aged",
+        }
+
+    (spec,) = compile_ledger_target_references(
+        [one, both] if reverse else [both, one],
+        [_sum_hierarchy_reference()],
+        country="us",
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="ssi_category",
+            label="SSI eligibility category",
+            value_id="aged",
+            value_label="Aged",
+        ),
+    )
+    assert "ledger_aggregation_varying_dimensions" not in spec.metadata
+
+
+def test_two_facts_that_swap_their_names_give_the_same_value_in_either_order() -> None:
+    def swapped(key: str, own: str, row: str) -> dict:
+        fact = _row_named_fact(
+            "bea_series_code_case", key=key, value=10.0, groupby_value_id=row
+        )
+        fact["dimensions"] = {"bea_nipa.series_code": own}
+        fact["dimension_value_labels"] = {"bea_nipa.series_code": {own: "A038RC"}}
+        return fact
+
+    facts = [swapped("upper", "A038RC", "a038rc"), swapped("lower", "a038rc", "A038RC")]
+    # The resolver sorts the facts it passes on, so compile each order directly.
+    names = [
+        target_spec_from_ledger_reference(
+            tuple(order), _sum_hierarchy_reference(), country="us"
+        )
+        .hierarchy.dimensions[0]
+        .value_id
+        for order in (facts, facts[::-1])
+    ]
+
+    assert names == ["A038RC", "A038RC"]
+
+
+@pytest.mark.parametrize("missing", ["row", "measure"])
+def test_a_row_named_fact_must_label_both_of_its_names(missing: str) -> None:
+    fact = _row_named_fact("ssi_area_and_category", key="unlabelled", value=10.0)
+    if missing == "row":
+        fact["layout"] = {**fact["layout"], "groupby_value_label": None}
+    else:
+        fact["dimension_value_labels"] = {"ssi_category": {}}
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="requires exactly one"):
+        compile_ledger_target_references(
+            [fact], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+@pytest.mark.parametrize("missing", ["row", "measure"])
+def test_every_row_named_fact_must_label_both_of_its_names(missing: str) -> None:
+    """The facts share "aged", so nothing else reads the missing label."""
+    labelled = _row_named_fact("ssi_area_and_category", key="all-areas", value=10.0)
+    unlabelled = _row_named_fact(
+        "ssi_area_and_category",
+        key="united-states",
+        value=20.0,
+        groupby_value_id="united_states_aged",
+        groupby_value_label=None if missing == "row" else "United States aged SSI",
+    )
+    if missing == "measure":
+        unlabelled["dimension_value_labels"] = {"ssi_category": {}}
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="requires exactly one"):
+        compile_ledger_target_references(
+            [labelled, unlabelled], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+def test_one_facts_row_name_cannot_relabel_what_another_measures() -> None:
+    row_named = _row_named_fact("bea_series_code_case", key="row", value=10.0)
+    measured = _row_named_fact("bea_series_code_case", key="measured", value=20.0)
+    measured["dimensions"] = {"bea_nipa.series_code": "a038rc"}
+    measured["dimension_value_labels"] = {
+        "bea_nipa.series_code": {"a038rc": "Another series"}
+    }
+    measured["layout"] = {"record_set_id": "irs_soi.ty2023.table_1_1"}
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting labels"):
+        compile_ledger_target_references(
+            [row_named, measured], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+#: Facts exactly as Chronicle builds them. Two are from Belgium's pinned feed:
+#: Eurostat's household income tax and one SFPD pension amount band. The third is
+#: the ONS count of five-year-olds in the North East, from the UK's pinned
+#: packages. Their rows' names say nothing about what they measure.
+_ROW_ID_FACTS = {
+    fact["layout"]["source_row_id"]: fact
+    for fact in json.loads(
+        (
+            Path(__file__).resolve().parents[2]
+            / "fixtures"
+            / "chronicle_row_id_facts.json"
+        ).read_text(encoding="utf-8")
+    )
+}
+
+
+@pytest.mark.parametrize(
+    ("country", "row_id", "groupby_id", "value_id", "label"),
+    [
+        (
+            "be",
+            "d51a_c1_be",
+            "na_item",
+            "D51A_C1",
+            "National accounts indicator (ESA 2010)",
+        ),
+        (
+            "be",
+            "p58.panel1.row2.category1",
+            "sfpd.monthly_amount_band",
+            "0,01 - 124,99",
+            "Schijf van maandbedrag (EUR)",
+        ),
+        ("uk", "e12000001", "age", "5", "Age"),
+    ],
+)
+def test_a_real_fact_whose_row_name_is_only_an_id_takes_its_measured_value(
+    country: str, row_id: str, groupby_id: str, value_id: str, label: str
+) -> None:
+    """microcosm#2280: 31,446 of the 87,112 facts in Belgium's feed are like these.
+
+    So are the ONS facts by area for 2023 and 2024. Without this rule, 171 UK
+    population targets can't compile for those years.
+    """
+    fact = _ROW_ID_FACTS[row_id]
+    assert fact["layout"]["groupby_value_id"] == row_id
+    assert fact["layout"]["groupby_ordinal"] is not None
+
+    (spec,) = compile_ledger_target_references(
+        [fact],
+        [
+            _exact_agi_reference(
+                name=row_id,
+                ledger_selector={},
+                ledger_fact_key=fact["aggregate_fact_key"],
+                entity=fact["entity"]["name"],
+                measure="amount",
+                period=fact["period"]["value"],
+            )
+        ],
+        country=country,
+    ).specs
+
+    assert spec.value == fact["value"]
+    assert spec.hierarchy is not None
+    # Readers of the metadata get what the fact measures. The row stays on record.
+    assert spec.metadata["ledger_layout_groupby_value_id"] == value_id
+    assert spec.metadata["ledger_layout_groupby_value_label"] == value_id
+    assert f".{row_id}." in spec.metadata["ledger_source_record_id"]
+    first, *others = spec.hierarchy.dimensions
+    # The row's position says nothing about the value, so it has no rank.
+    assert first == HierarchyDimension(
+        id=groupby_id, label=label, value_id=value_id, value_label=value_id
+    )
+    assert [dimension.id for dimension in others] == sorted(
+        set(fact["dimensions"]) - {groupby_id}
+    )
+
+
+def _row_id_fact(
+    key: str,
+    *,
+    own: str,
+    row: str | int,
+    source_row_id: str | int | None,
+    **overrides,
+) -> dict:
+    fact = _loan_type_fact(
+        key,
+        own=own,
+        row=row,
+        value_labels=overrides.pop("value_labels", {own: f"Type {own}"}),
+        **overrides,
+    )
+    fact["layout"] = {**fact["layout"], "groupby_ordinal": 3}
+    if source_row_id is not None:
+        fact["layout"]["source_row_id"] = source_row_id
+    return fact
+
+
+@pytest.mark.parametrize(
+    "conflicting",
+    [
+        _row_id_fact("no-source-row", own="a", row="r1", source_row_id=None),
+        _row_id_fact("blank-source-row", own="a", row="r1", source_row_id=" "),
+        _row_id_fact("another-source-row", own="a", row="r1", source_row_id="r2"),
+        _row_id_fact(
+            "listed",
+            own="a",
+            row="b",
+            source_row_id="b",
+            value_labels={"a": "Type a", "b": "Type b"},
+        ),
+        _row_id_fact(
+            "listed-without-label",
+            own="a",
+            row="b",
+            source_row_id="b",
+            value_labels={"a": "Type a", "b": None},
+        ),
+        _row_id_fact(
+            "listed-with-spaces",
+            own="a",
+            row=" b ",
+            source_row_id=" b ",
+            value_labels={"a": "Type a", " b ": "Type b"},
+        ),
+        _row_id_fact(
+            "listed-without-spaces",
+            own="a",
+            row=" b ",
+            source_row_id=" b ",
+            value_labels={"a": "Type a", "b": "Type b"},
+        ),
+        _row_id_fact("spaced-source-row", own="a", row="b", source_row_id=" b "),
+        _row_id_fact("numeric-row", own="a", row=1, source_row_id="1"),
+        _row_id_fact("numeric-source-row", own="a", row="1", source_row_id=1),
+        _row_id_fact("numeric-ids", own="a", row=1, source_row_id=1),
+    ],
+    ids=lambda fact: fact["legacy_fact_key"].rsplit(":")[-1],
+)
+def test_a_row_name_that_is_not_only_an_id_is_still_refused(conflicting: dict) -> None:
+    with pytest.raises(LedgerHierarchyMetadataError, match="conflicting values"):
+        compile_ledger_target_references(
+            [conflicting], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+@pytest.mark.parametrize("blank", ["", " "])
+def test_a_blank_row_id_names_nothing_and_changes_no_metadata(blank: str) -> None:
+    """Such a fact compiled before microcosm#2281, with its layout's own metadata."""
+
+    fact = _row_id_fact("blank-ids", own="a", row=blank, source_row_id=blank)
+    (spec,) = compile_ledger_target_references(
+        [fact], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.metadata.get("ledger_layout_groupby_value_id", "") == blank
+    label = fact["layout"]["groupby_value_label"]
+    assert label != "Type a"
+    assert spec.metadata["ledger_layout_groupby_value_label"] == label
+
+
+@pytest.mark.parametrize("shape", sorted(_ROW_NAMED_FACTS))
+def test_a_row_name_that_fits_wins_even_when_it_is_the_rows_id(shape: str) -> None:
+    """In all 346 such facts of the pinned US feed, it is."""
+    layout = _ROW_NAMED_FACTS[shape][3]
+    plain = _row_named_fact(shape, key=shape, value=10.0)
+    with_id = _row_named_fact(
+        shape, key=shape, value=10.0, source_row_id=layout["groupby_value_id"]
+    )
+
+    specs = [
+        compile_ledger_target_references(
+            [fact], [_sum_hierarchy_reference()], country="us"
+        ).specs
+        for fact in (plain, with_id)
+    ]
+
+    assert specs[0] == specs[1]
+    (spec,) = specs[1]
+    assert spec.hierarchy.dimensions[0].value_id == layout["groupby_value_id"]
+    assert spec.hierarchy.dimensions[0].value_rank == layout["groupby_ordinal"]
+    assert spec.metadata["ledger_layout_groupby_value_id"] == layout["groupby_value_id"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("rows", [("r1", "r2"), ("r1", "r1")])
+@pytest.mark.parametrize("second", ["a", "b"])
+def test_facts_named_by_row_ids_share_only_what_they_measure(
+    rows: tuple[str, str], second: str, reverse: bool
+) -> None:
+    facts = [
+        _row_id_fact("first", own="a", row=rows[0], source_row_id=rows[0]),
+        _row_id_fact("second", own=second, row=rows[1], source_row_id=rows[1]),
+    ]
+
+    # The resolver sorts the facts it passes on, so compile each order directly.
+    spec = target_spec_from_ledger_reference(
+        tuple(facts[::-1] if reverse else facts),
+        _sum_hierarchy_reference(),
+        country="us",
+    )
+
+    assert spec.value == 20.0
+    assert spec.hierarchy is not None
+    varying = spec.metadata.get("ledger_aggregation_varying_dimensions")
+    if second == "a":
+        assert spec.hierarchy.dimensions == (
+            HierarchyDimension(
+                id="loan_type", label="Loan type", value_id="a", value_label="Type a"
+            ),
+        )
+        assert varying is None
+    else:
+        assert spec.hierarchy.dimensions == ()
+        assert varying == '["loan_type"]'
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("second_row", "order"),
+    [("r1", ["loan_type", "area"]), ("r2", ["area", "loan_type"])],
+)
+def test_the_group_by_dimension_comes_first_only_when_the_rows_share_an_id(
+    second_row: str, order: list[str], reverse: bool
+) -> None:
+    facts = [
+        _row_id_fact(
+            key,
+            own="a",
+            row=row,
+            source_row_id=row,
+            dimensions={"area": "north"},
+            dimension_labels={"loan_type": "Loan type", "area": "Area"},
+            dimension_value_labels={"area": {"north": "North"}},
+        )
+        for key, row in (("first", "r1"), ("second", second_row))
+    ]
+
+    spec = target_spec_from_ledger_reference(
+        tuple(facts[::-1] if reverse else facts),
+        _sum_hierarchy_reference(),
+        country="us",
+    )
+
+    assert spec.hierarchy is not None
+    assert [dimension.id for dimension in spec.hierarchy.dimensions] == order
+    assert {dimension.value_rank for dimension in spec.hierarchy.dimensions} == {None}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_row_id_fact_and_a_row_named_fact_share_what_both_measure(
+    reverse: bool,
+) -> None:
+    named = _row_named_fact("ssi_area_and_category", key="named", value=10.0)
+    by_id = _row_named_fact(
+        "ssi_area_and_category",
+        key="by-id",
+        value=20.0,
+        groupby_value_id="table3.row9",
+        groupby_value_label="Row 9",
+        source_row_id="table3.row9",
+    )
+
+    spec = target_spec_from_ledger_reference(
+        (by_id, named) if reverse else (named, by_id),
+        _sum_hierarchy_reference(),
+        country="us",
+    )
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="ssi_category",
+            label="SSI eligibility category",
+            value_id="aged",
+            value_label="Aged",
+        ),
+    )
+    assert "ledger_aggregation_varying_dimensions" not in spec.metadata
+
+
+@pytest.mark.parametrize(("own", "row"), [("aged", "ohio_aged"), ("M", "m")])
+def test_a_misleading_row_name_yields_to_the_measured_value(own: str, row: str) -> None:
+    """The cost of the rule: without ``source_row_id``, both facts are refused."""
+    fact = _row_id_fact("misleading", own=own, row=row, source_row_id=row)
+
+    (spec,) = compile_ledger_target_references(
+        [fact], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="loan_type", label="Loan type", value_id=own, value_label=f"Type {own}"
+        ),
+    )
+
+
+def test_a_row_id_fact_must_label_what_it_measures() -> None:
+    fact = _row_id_fact(
+        "unlabelled", own="a", row="r1", source_row_id="r1", value_labels={}
+    )
+
+    with pytest.raises(LedgerHierarchyMetadataError, match="requires exactly one"):
+        compile_ledger_target_references(
+            [fact], [_sum_hierarchy_reference()], country="us"
+        )
+
+
+def test_multi_fact_hierarchy_merges_canonical_scalar_dimension_and_layout_value() -> (
+    None
+):
+    int_fact = _hierarchy_member_fact(
+        "scalar-int",
+        value=10.0,
+        dimensions={"tier": 1, "sex": "female"},
+        dimension_labels={"tier": "Tier", "sex": "Sex"},
+        dimension_value_labels={"tier": {"1": "Tier 1"}, "sex": {"female": "Female"}},
+        layout={"record_set_id": "irs_soi.ty2023.table_1_1"},
+    )
+    layout_fact = _hierarchy_member_fact(
+        "scalar-layout",
+        value=20.0,
+        dimensions={"sex": "male"},
+        dimension_labels={"sex": "Sex"},
+        dimension_value_labels={"sex": {"male": "Male"}},
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "tier",
+            "groupby_value_id": "1",
+            "groupby_dimension_label": "Tier",
+            "groupby_value_label": "Tier 1",
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+
+    (spec,) = compile_ledger_target_references(
+        [int_fact, layout_fact], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="tier",
+            label="Tier",
+            value_id="1",
+            value_label="Tier 1",
+            value_rank=None,
+        ),
+    )
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["sex"]'
+
+
+def test_multi_fact_hierarchy_preserves_groupby_order_rank_and_layout_only_labels() -> (
+    None
+):
+    first = _hierarchy_member_fact(
+        "rank-first",
+        value=10.0,
+        dimensions={"aaa_common": "x", "sex": "female"},
+        dimension_labels={"aaa_common": "Common", "sex": "Sex"},
+        dimension_value_labels={
+            "aaa_common": {"x": "Value X"},
+            "sex": {"female": "Female"},
+        },
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "zzz_band",
+            "groupby_value_id": "b1",
+            "groupby_dimension_label": "Band",
+            "groupby_value_label": "Band 1",
+            "groupby_ordinal": 2,
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+    second = _hierarchy_member_fact(
+        "rank-second",
+        value=20.0,
+        dimensions={"aaa_common": "x", "sex": "male"},
+        dimension_labels={"aaa_common": "Common", "sex": "Sex"},
+        dimension_value_labels={
+            "aaa_common": {"x": "Value X"},
+            "sex": {"male": "Male"},
+        },
+        layout={
+            "record_set_id": "irs_soi.ty2023.table_1_1",
+            "groupby_dimension": "zzz_band",
+            "groupby_value_id": "b1",
+            "groupby_dimension_label": "Band",
+            "groupby_value_label": "Band 1",
+            "groupby_ordinal": 2,
+            "measure_id": "adjusted_gross_income",
+        },
+    )
+
+    (spec,) = compile_ledger_target_references(
+        [first, second], [_sum_hierarchy_reference()], country="us"
+    ).specs
+
+    assert spec.hierarchy is not None
+    assert spec.hierarchy.dimensions == (
+        HierarchyDimension(
+            id="zzz_band",
+            label="Band",
+            value_id="b1",
+            value_label="Band 1",
+            value_rank=2,
+        ),
+        HierarchyDimension(
+            id="aaa_common",
+            label="Common",
+            value_id="x",
+            value_label="Value X",
+            value_rank=None,
+        ),
+    )
+    assert spec.metadata["ledger_aggregation_varying_dimensions"] == '["sex"]'
 
 
 def test_direct_hierarchy_requires_chronicle_fact_label() -> None:
@@ -5184,6 +6345,39 @@ def test__given_ratio_outside_a_subset_share__then_scaled_by_ratio_refuses(
         compile_ledger_target_references(facts, [_ratio_reference()], country="uk")
 
 
+def test__given_explicit_max_ratio__then_scaled_by_ratio_reconciles_within_bound() -> (
+    None
+):
+    facts = _ratio_facts(numerator=560_000, denominator=550_000)
+    operands = (
+        {"role": "base", "max_ratio": 1.05},
+        *_ratio_reference().value_operands[1:],
+    )
+    reg = compile_ledger_target_references(
+        facts, [_ratio_reference(value_operands=operands)], country="uk"
+    )
+    spec = reg.specs[0]
+    assert spec.value == pytest.approx(113_000 * (560_000 / 550_000))
+    assert spec.metadata["ledger_value_max_ratio"] == repr(1.05)
+
+    # Exceeding the declared max_ratio still refuses.
+    too_large = _ratio_facts(numerator=600_000, denominator=550_000)
+    with pytest.raises(ValueError, match=r"must lie in \(0, 1\.05\]"):
+        compile_ledger_target_references(
+            too_large, [_ratio_reference(value_operands=operands)], country="uk"
+        )
+
+
+@pytest.mark.parametrize("bad_max", [1.0, 0.5, 2.5, True, "1.05"])
+def test__given_invalid_max_ratio__then_scaled_by_ratio_refuses(bad_max) -> None:
+    operands = (
+        {"role": "base", "max_ratio": bad_max},
+        *_ratio_reference().value_operands[1:],
+    )
+    with pytest.raises(ValueError, match="max_ratio must be a finite number"):
+        _ratio_reference(value_operands=operands)
+
+
 def test__given_operand_without_a_fact__then_scaled_by_ratio_refuses() -> None:
     facts = _ratio_facts()[:2]
     with pytest.raises(ValueError, match="'denominator' did not resolve exactly once"):
@@ -5240,6 +6434,168 @@ def test__given_malformed_scaled_by_ratio_operands__then_reference_refuses(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         _ratio_reference(value_operands=operands)
+
+
+def test__given_pinned_period_summed_numerator_scaled_by_ratio__then_cross_publisher_ratio_resolves() -> (
+    None
+):
+    base = _ratio_fact(
+        key="treasury-nzs-fy2026",
+        measure_id="published_expenses_nzd",
+        value=26_481_340_000,
+        level="country",
+        geography_id="NZ",
+        period=2026,
+    )
+    base["period"] = {"type": "fiscal_year", "value": 2026}
+    base["source"] = {**base["source"], "source_name": "treasury"}
+    base["observed_measure"] = {
+        **base["observed_measure"],
+        "source_name": "treasury",
+        "source_measure_id": "published_expenses_nzd",
+    }
+    base["entity"] = {**base["entity"], "name": "government"}
+    base["dimensions"] = {}
+    ta1 = _ratio_fact(
+        key="msd-nzs-ta1",
+        measure_id="nzs_recipients",
+        value=500_000,
+        level="local_authority",
+        geography_id="nz-ta-001",
+        period=2026,
+    )
+    ta2 = _ratio_fact(
+        key="msd-nzs-ta2",
+        measure_id="nzs_recipients",
+        value=400_000,
+        level="local_authority",
+        geography_id="nz-ta-002",
+        period=2026,
+    )
+    nat = _ratio_fact(
+        key="msd-nzs-nat",
+        measure_id="nzs_recipients",
+        value=1_000_000,
+        level="country",
+        geography_id="NZ",
+        period=2026,
+    )
+    for row in (ta1, ta2, nat):
+        row["period"] = {"type": "month", "value": "2026-06"}
+        row["source"] = {**row["source"], "source_name": "msd"}
+        row["observed_measure"] = {
+            **row["observed_measure"],
+            "source_name": "msd",
+            "source_measure_id": "nzs_recipients",
+        }
+        row["entity"] = {**row["entity"], "name": "person"}
+        row["dimensions"] = {}
+    ref = LedgerTargetReference(
+        name="treasury_nz_super_expenditure",
+        ledger_selector={
+            "source_name": "treasury",
+            "source_measure_id": "published_expenses_nzd",
+            "entity_name": "government",
+            "period_type": "fiscal_year",
+            "period_value": 2026,
+            "geography_level": "country",
+            "geography_id": "NZ",
+            "aggregate_fact_key": base["aggregate_fact_key"],
+        },
+        value_operation="scaled_by_ratio",
+        value_operands=(
+            {"role": "base"},
+            {
+                "role": "numerator",
+                "expected_member_count": 2,
+                "source_name": "msd",
+                "source_measure_id": "nzs_recipients",
+                "entity_name": "person",
+                "period_type": "month",
+                "period_value": "2026-06",
+                "geography_level": "local_authority",
+                "geography_id": ["nz-ta-001", "nz-ta-002"],
+                "aggregate_fact_key": [
+                    ta1["aggregate_fact_key"],
+                    ta2["aggregate_fact_key"],
+                ],
+            },
+            {
+                "role": "denominator",
+                "source_name": "msd",
+                "source_measure_id": "nzs_recipients",
+                "entity_name": "person",
+                "period_type": "month",
+                "period_value": "2026-06",
+                "geography_level": "country",
+                "geography_id": "NZ",
+                "aggregate_fact_key": nat["aggregate_fact_key"],
+            },
+        ),
+        entity="person",
+        measure="nz_super_annual_gross_transfer_nzd",
+        period=2026,
+        family="benefit_expenditure",
+    )
+    registry = compile_ledger_target_references(
+        [base, ta1, ta2, nat], [ref], country="nz"
+    )
+    assert len(registry.specs) == 1
+    assert registry.specs[0].value == pytest.approx(26_481_340_000 * 0.9)
+    # Wrong expected_member_count must refuse.
+    bad_ops = (
+        ref.value_operands[0],
+        {**ref.value_operands[1], "expected_member_count": 3},
+        ref.value_operands[2],
+    )
+    bad_ref = replace(ref, value_operands=bad_ops)
+    with pytest.raises(ValueError, match="expected 3 facts, got 2"):
+        compile_ledger_target_references([base, ta1, ta2, nat], [bad_ref], country="nz")
+    # Duplicate TA (two facts for nz-ta-002, zero for nz-ta-001) must refuse.
+    ta2_dup = {**ta2, "aggregate_fact_key": "ledger.aggregate_fact.v2:msd-nzs-ta2-dup"}
+    dup_ops = (
+        ref.value_operands[0],
+        {
+            **ref.value_operands[1],
+            "aggregate_fact_key": [
+                ta2["aggregate_fact_key"],
+                ta2_dup["aggregate_fact_key"],
+            ],
+        },
+        ref.value_operands[2],
+    )
+    dup_ref = replace(ref, value_operands=dup_ops)
+    with pytest.raises(ValueError, match="matched 0 facts"):
+        compile_ledger_target_references(
+            [base, ta2, ta2_dup, nat], [dup_ref], country="nz"
+        )
+    # Mismatched pinned ratio periods must refuse at construction.
+    mismatch_ops = (
+        ref.value_operands[0],
+        ref.value_operands[1],
+        {**ref.value_operands[2], "period_value": "2026-05"},
+    )
+    with pytest.raises(ValueError, match="must pin the same period"):
+        replace(ref, value_operands=mismatch_ops)
+    # Half-pinned ratio period (only numerator pins 2026-06, denominator inherits FY2026)
+    # must refuse at compilation because operands do not resolve at the base cell's period.
+    half_ops = (
+        ref.value_operands[0],
+        ref.value_operands[1],
+        {
+            k: v
+            for k, v in ref.value_operands[2].items()
+            if k not in {"period_type", "period_value"}
+        },
+    )
+    half_ref = replace(ref, value_operands=half_ops)
+    with pytest.raises(ValueError, match="did not resolve exactly once|same period"):
+        compile_ledger_target_references(
+            [base, ta1, ta2, nat], [half_ref], country="nz"
+        )
+    # Direct target_spec_from_ledger_reference call with wrong fact count must refuse.
+    with pytest.raises(ValueError, match="requires 4 facts"):
+        target_spec_from_ledger_reference((base, ta1, nat), ref, country="nz")
 
 
 def _cy_window_fact(
@@ -6809,3 +8165,212 @@ def test__given_a_year_its_type_cannot_read__then_a_shift_refuses() -> None:
     assert _shift_period_years(2026, 1, declared_type="fiscal_year") == 2027
     with pytest.raises(ValueError, match="cannot move the period 2026"):
         _shift_period_years(2026, 1, declared_type="month")
+
+
+def test_scaled_by_ratio_supports_summed_base_and_denominator_members() -> None:
+    def _fact(key: str, rs: str, geo: str, dim_val: str | None, value: float) -> dict:
+        dims = {"group": dim_val} if dim_val is not None else {}
+        return {
+            "aggregate_fact_key": key,
+            "aggregation": {"method": "sum"},
+            "assertion": "observation",
+            "dimensions": dims,
+            "dimension_labels": {"group": "Group"} if dim_val is not None else {},
+            "dimension_value_labels": (
+                {"group": {dim_val: dim_val}} if dim_val is not None else {}
+            ),
+            "entity": {"name": "person"},
+            "geography": {"level": "country", "id": geo, "vintage": "v1"},
+            "label": f"Fact {key}",
+            "layout": {"record_set_id": rs},
+            "observed_measure": {
+                "source_name": "msd",
+                "source_concept": "recipients",
+                "source_measure_id": "recipients",
+                "unit": "count",
+            },
+            "period": {"type": "month", "value": "2026-06"},
+            "value": value,
+        }
+
+    facts = [
+        _fact("k_a1", "rs_age", "NZ", "80_84", 100.0),
+        _fact("k_a2", "rs_age", "NZ", "85_89", 50.0),
+        _fact("k_a3", "rs_age", "NZ", "65_79", 350.0),
+        _fact("k_t1", "rs_ta", "ta-1", None, 200.0),
+        _fact("k_t2", "rs_ta", "ta-2", None, 250.0),
+    ]
+    ref = LedgerTargetReference(
+        name="nzs_80_plus_domestic",
+        entity="person",
+        measure="receives_nz_super",
+        period="2026-06",
+        family="superannuation",
+        ledger_selector={
+            "source_name": "msd",
+            "source_measure_id": "recipients",
+            "source_concept": "recipients",
+            "entity_name": "person",
+            "period_type": "month",
+            "period_value": "2026-06",
+            "geography_level": "country",
+            "geography_id": "NZ",
+            "geography_vintage": "v1",
+            "record_set_id": "rs_age",
+            "dimensions": ["group"],
+            "dimension_values": {"group": ["80_84", "85_89"]},
+        },
+        value_operation="scaled_by_ratio",
+        value_operands=(
+            {"role": "base", "expected_member_count": 2},
+            {
+                "role": "numerator",
+                "expected_member_count": 2,
+                "record_set_id": "rs_ta",
+                "geography_id": ["ta-1", "ta-2"],
+                "aggregate_fact_key": ["k_t1", "k_t2"],
+                "dimensions": [],
+            },
+            {
+                "role": "denominator",
+                "expected_member_count": 3,
+                "record_set_id": "rs_age",
+                "geography_id": "NZ",
+                "dimensions": ["group"],
+                "dimension_values": {"group": ["65_79", "80_84", "85_89"]},
+            },
+        ),
+    )
+    reg = compile_ledger_target_references(facts, [ref], country="nz")
+    # base = 100 + 50 = 150; numerator = 200 + 250 = 450; denominator = 500 -> 135.0
+    assert reg.specs[0].value == pytest.approx(135.0)
+
+    # Inherited period works across distinct geography vintages and entities.
+    cross_facts = [
+        {
+            **_fact("k_a1", "rs_age", "NZ", "80_84", 100.0),
+            "geography": {"level": "country", "id": "NZ", "vintage": "nz_v1"},
+        },
+        {
+            **_fact("k_a2", "rs_age", "NZ", "85_89", 50.0),
+            "geography": {"level": "country", "id": "NZ", "vintage": "nz_v1"},
+        },
+        {
+            **_fact("k_a3", "rs_age", "NZ", "65_79", 350.0),
+            "geography": {"level": "country", "id": "NZ", "vintage": "nz_v1"},
+        },
+        {
+            **_fact("k_t1", "rs_ta", "ta-1", None, 200.0),
+            "geography": {
+                "level": "local_authority",
+                "id": "ta-1",
+                "vintage": "ta_2025",
+            },
+            "entity": {"name": "household"},
+        },
+        {
+            **_fact("k_t2", "rs_ta", "ta-2", None, 250.0),
+            "geography": {
+                "level": "local_authority",
+                "id": "ta-2",
+                "vintage": "ta_2025",
+            },
+            "entity": {"name": "household"},
+        },
+    ]
+    inherited_ref = replace(
+        ref,
+        ledger_selector={**ref.ledger_selector, "geography_vintage": "nz_v1"},
+        value_operands=(
+            {"role": "base", "expected_member_count": 2},
+            {
+                "role": "numerator",
+                "expected_member_count": 2,
+                "record_set_id": "rs_ta",
+                "geography_id": ["ta-1", "ta-2"],
+                "geography_vintage": "ta_2025",
+                "entity_name": "household",
+                "aggregate_fact_key": ["k_t1", "k_t2"],
+                "dimensions": [],
+            },
+            {
+                "role": "denominator",
+                "expected_member_count": 3,
+                "record_set_id": "rs_age",
+                "geography_id": "NZ",
+                "geography_vintage": "nz_v1",
+                "dimensions": ["group"],
+                "dimension_values": {"group": ["65_79", "80_84", "85_89"]},
+            },
+        ),
+    )
+    assert compile_ledger_target_references(
+        cross_facts, [inherited_ref], country="nz"
+    ).specs[0].value == pytest.approx(135.0)
+
+    # Direct target_spec_from_ledger_reference refuses duplicate members and period mismatch.
+    with pytest.raises(ValueError, match="matched 2 facts"):
+        target_spec_from_ledger_reference(
+            (facts[0], facts[0], facts[3], facts[4], facts[0], facts[1], facts[2]),
+            ref,
+            country="nz",
+        )
+    wrong_period = {**facts[3], "period": {"type": "month", "value": "2026-07"}}
+    with pytest.raises(ValueError, match="disagrees with its declared selector"):
+        target_spec_from_ledger_reference(
+            (facts[0], facts[1], wrong_period, facts[4], facts[0], facts[1], facts[2]),
+            ref,
+            country="nz",
+        )
+    unpinned_ref = replace(
+        ref,
+        ledger_selector={
+            k: v
+            for k, v in ref.ledger_selector.items()
+            if k not in {"period_type", "period_value"}
+        },
+        period="2026-07",
+    )
+    with pytest.raises(ValueError, match="same period"):
+        target_spec_from_ledger_reference(
+            (facts[0], facts[1], wrong_period, facts[4], facts[0], facts[1], facts[2]),
+            unpinned_ref,
+            country="nz",
+        )
+
+    # Refuses top-level expected_member_count and non-positive/boolean operand counts.
+    with pytest.raises(ValueError, match="not on the top-level reference"):
+        replace(ref, expected_member_count=2)
+    with pytest.raises(ValueError, match="positive integer"):
+        replace(
+            ref,
+            value_operands=(
+                {"role": "base", "expected_member_count": True},
+                *ref.value_operands[1:],
+            ),
+        )
+    with pytest.raises(ValueError, match="positive integer"):
+        replace(
+            ref,
+            value_operands=(
+                *ref.value_operands[:2],
+                {**ref.value_operands[2], "expected_member_count": 0},
+            ),
+        )
+
+    # Under-pinned multi-member operand without a list-valued pin refuses.
+    wildcard_ref = replace(
+        ref,
+        value_operands=(
+            {"role": "base", "expected_member_count": 2},
+            ref.value_operands[1],
+            {
+                "role": "denominator",
+                "expected_member_count": 3,
+                "record_set_id": "rs_age",
+                "geography_id": "NZ",
+            },
+        ),
+    )
+    with pytest.raises(ValueError, match="at least one list-valued member pin"):
+        compile_ledger_target_references(facts, [wildcard_ref], country="nz")

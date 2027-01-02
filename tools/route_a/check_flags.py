@@ -16,13 +16,42 @@ import sys
 from collections.abc import Iterable
 
 
+def option_constants(tree: ast.Module) -> dict[str, set[str]]:
+    """The names the source assigns an option string to at its top level,
+    such as host_resources' ``MAX_CORES_OPTION: Final = "--max-cores"``,
+    each with every option it is assigned (a name two modules assign
+    differently has both). A name a function or class assigns is not read:
+    the same name can hold another option elsewhere."""
+    constants: dict[str, set[str]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if not (
+            isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+            and value.value.startswith("-")
+        ):
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                constants.setdefault(target.id, set()).add(value.value)
+    return constants
+
+
 def declared_flags(source: str, *, function: str | None = None) -> set[str]:
-    """Read literal option names from the tool's argument parser.
+    """Read the option names the tool's argument parser declares: literal
+    ones, and those an ``add_argument`` call names by a constant the source
+    assigns an option string to.
 
     With ``function``, only the ``add_argument`` calls inside that function
     count; a source without it declares nothing.
     """
-    tree: ast.AST = ast.parse(source)
+    tree = ast.parse(source)
+    constants = option_constants(tree)
     if function is not None:
         scopes = [
             node
@@ -32,18 +61,25 @@ def declared_flags(source: str, *, function: str | None = None) -> set[str]:
         ]
     else:
         scopes = [tree]
-    return {
-        argument.value
-        for scope in scopes
-        for node in ast.walk(scope)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "add_argument"
-        for argument in node.args
-        if isinstance(argument, ast.Constant)
-        and isinstance(argument.value, str)
-        and argument.value.startswith("-")
-    }
+    declared: set[str] = set()
+    for scope in scopes:
+        for node in ast.walk(scope):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_argument"
+            ):
+                continue
+            for argument in node.args:
+                if (
+                    isinstance(argument, ast.Constant)
+                    and isinstance(argument.value, str)
+                    and argument.value.startswith("-")
+                ):
+                    declared.add(argument.value)
+                elif isinstance(argument, ast.Name):
+                    declared |= constants.get(argument.id, set())
+    return declared
 
 
 def defines_function(source: str, function: str) -> bool:

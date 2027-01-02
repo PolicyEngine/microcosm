@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "country": "be",
+  "policy_year": 2025,
+  "decided_by": "Belgium session",
+  "decided_on": "2026-12-22",
+  "review": {
+    "file": "choices-review.md",
+    "sha256": "1153b6ca0abf5404c187bed2d49ac7ca39295386b71af162d5d46a7bddbd10ea"
+  },
+  "entries": [
+    {
+      "choice": "D1",
+      "review_verdict": "CHANGE",
+      "input": "belgium_worker_work_bonus_supplied_reference_annual_remuneration",
+      "value": {"kind": "scale", "days": 260, "annual_factor": "224.1"},
+      "decision": {"card": "d4552", "decided_by": "Max", "decided_on": "2026-12-23", "covers": "annual_factor"},
+      "scope": "Diagnostic only. The session decided the 260 days, a labelled assumption: no legal basis found. The 224.1 is the pay map's factor, which Max decided with the pay map.",
+      "gap": "Everyone gets the average work time. No part-time fraction scales the bonus, and pay that ONSS leaves out of reference pay stays in.",
+      "sensitivity": "reference_pay_251"
+    },
+    {
+      "choice": "D2",
+      "review_verdict": "CHANGE",
+      "input": "belgium_self_employed_receives_retirement_or_survivor_pension",
+      "value": {"receipt": "all_past_pension_age", "pension_age_on_1_january": 65},
+      "scope": "Diagnostic only. A scenario, not a finding: everyone past pension age receives a pension.",
+      "gap": "People can postpone a pension or take one early. The donor doesn't say who receives a Belgian pension.",
+      "sensitivity": "no_pension_receipt"
+    }
+  ]
+}

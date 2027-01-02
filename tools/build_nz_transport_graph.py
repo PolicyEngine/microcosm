@@ -32,6 +32,7 @@ from microcosm.build.transport.income_evidence_kernels import (
 )
 from microcosm.build.transport.terminal_kernels import EXPORT_SOURCE_CODEC
 from microcosm.frame import EntitySchema
+from microcosm.frame.concept_mapping import UnitRole
 from microcosm.frame.concepts import (
     CONCEPT_FRAME_SCHEMA,
     SOURCE_HOUSEHOLD_ID_COLUMN,
@@ -40,6 +41,11 @@ from microcosm.frame.concepts import (
     concept_schema_sha256,
 )
 from microcosm.frame.unit_construction import BenefitUnitRule
+
+if __package__:
+    from . import generate_nz_target_references as target_refs
+else:  # Direct invocation or imported by build_nz_entitlement_graph.py.
+    import generate_nz_target_references as target_refs
 
 ROOT = Path(__file__).resolve().parents[1]
 NZ = ROOT / "packages/microcosm-build/src/microcosm/build/nz"
@@ -126,12 +132,45 @@ def artifact_output(name, kind):
 
 
 def mapping_document():
-    return json.loads(
+    mapping = json.loads(
         (
             ROOT
             / "packages/microcosm-frame/src/microcosm/frame/adapters/axiom_concept_mappings/nz.json"
         ).read_text()
     )
+
+    # The transport receipt layer owns keyed draws. Donation credits are
+    # unreached, and the closure assumes no winter-payment opt-out.
+    dropped_take_up_inputs = {
+        "charitable_or_public_benefit_gift_refund_application_made",
+        "winter_energy_payment_valid_election_not_to_receive_in_force",
+    }
+    found_take_up_inputs = {
+        row["engine_input"]
+        for row in mapping["bindings"]
+        if row["transform"]["kind"] == "take_up_threshold"
+        and row["engine_input"] in dropped_take_up_inputs
+    }
+    if found_take_up_inputs != dropped_take_up_inputs:
+        raise ValueError(
+            "Expected take_up_threshold bindings missing from axiom:nz mapping: "
+            f"{sorted(dropped_take_up_inputs - found_take_up_inputs)!r}."
+        )
+    mapping["bindings"] = [
+        row
+        for row in mapping["bindings"]
+        if not (
+            row["transform"]["kind"] == "take_up_threshold"
+            and row["engine_input"] in dropped_take_up_inputs
+        )
+    ]
+    if not any(
+        "fact:person.take_up_seed" in row["concepts"] for row in mapping["bindings"]
+    ):
+        mapping["unmapped"]["fact:person.take_up_seed"] = (
+            "The transport receipt contract supplies take-up draws separately."
+        )
+    return mapping
 
 
 def raw_slices():
@@ -293,17 +332,40 @@ AGING_PROFILES = ("low", "central", "high")
 TAIL_ANCHORS = {"central": 500_000, "vpt": 300_000}
 TAIL_BRACKET = ["1.00000095367431640625", "64"]
 TAIL_ITERATIONS = 64
-EARNINGS_CENTS = {
-    "columns": [
-        {
-            "output_column": "employment_income_cents",
-            "quantum": "0.01",
-            "rounding": "half_even",
-            "source_column": "employment_income",
-        }
-    ],
-    "entity": "person",
-}
+WAGE_MEASUREMENT_ID = "ird_wage_salary_ty2027_v1"
+WAGE_CENTS_OUTPUT = "employment_income_cents"
+WAGE_UNIVERSE_OUTPUT = "employment_income_universe_status"
+
+
+def income_cents_node(
+    id, population, entity, source, cents, universe, measurement, *, include_zero=False
+):
+    """Provide the measured income and its universe to interval preparation."""
+    return node(
+        id,
+        "money.minor_units@1",
+        population=population,
+        inputs=[slice_(entity, [source])],
+        outputs=[owned(entity, cents, "int64"), owned(entity, universe, "string")],
+        params={
+            "declaration": _canonical(
+                {
+                    "entity": entity,
+                    "columns": [
+                        {
+                            "source_column": source,
+                            "output_column": cents,
+                            "universe_output_column": universe,
+                            "quantum": "0.01",
+                            "rounding": "half_even",
+                            **({"include_zero": True} if include_zero else {}),
+                        }
+                    ],
+                }
+            ),
+            "measurement_id": measurement,
+        },
+    )
 
 
 def _sha256_json(document):
@@ -447,17 +509,14 @@ def earnings_nodes(population, prefix, profile="central", tail="central"):
             },
             artifact_inputs=[edge("surface", "nz.facts.precal")],
         ),
-        node(
+        income_cents_node(
             f"{prefix}.earnings.cents",
-            "money.minor_units@1",
-            population=population,
-            inputs=[slice_("person", ["employment_income"])],
-            outputs=[owned("person", "employment_income_cents", "int64")],
-            params={
-                "declaration": json.dumps(
-                    EARNINGS_CENTS, sort_keys=True, separators=(",", ":")
-                )
-            },
+            population,
+            "person",
+            "employment_income",
+            WAGE_CENTS_OUTPUT,
+            WAGE_UNIVERSE_OUTPUT,
+            WAGE_MEASUREMENT_ID,
         ),
     ]
 
@@ -514,6 +573,13 @@ TRANSFER_COMPONENTS = (
     "supported_living_payment_annual_gross_transfer_cents",
     "nz_super_annual_gross_transfer_cents",
 )
+TRANSFER_NZD_COLUMNS = (
+    "jobseeker_support_annual_gross_transfer_nzd",
+    "sole_parent_support_annual_gross_transfer_nzd",
+    "supported_living_payment_annual_gross_transfer_nzd",
+    "nz_super_annual_gross_transfer_nzd",
+)
+TAX_SCHEDULE_1_OUTPUT = "individual_income_tax_before_credits"
 
 
 def measure_declaration(components):
@@ -757,6 +823,636 @@ def standin_node(population, prefix, measure="central"):
     )
 
 
+def tax_schedule_1_node(population, prefix):
+    """Evaluate Schedule 1 personal income tax on the stand-in income measure."""
+    return node(
+        f"{prefix}.tax.schedule_1",
+        "simulate.counterfactual@1",
+        population=population,
+        sources=["rulespec_nz"],
+        inputs=[slice_("person", [MEASURE_OUTPUTS["unit"]])],
+        outputs=[owned("person", TAX_SCHEDULE_1_OUTPUT, "float64")],
+        params={
+            "engine_ref": {"binding": "income_tax_schedule_1", "field": "engine_ref"},
+            "period": {"binding": "income_tax_schedule_1", "field": "period"},
+            "variables": [TAX_SCHEDULE_1_OUTPUT],
+            "input_overrides": _canonical(
+                [
+                    {
+                        "entity": "person",
+                        "column": "taxable_income",
+                        "source_entity": "person",
+                        "source_column": MEASURE_OUTPUTS["unit"],
+                    }
+                ]
+            ),
+            "output_coefficients": _canonical(
+                [
+                    {
+                        "variable": TAX_SCHEDULE_1_OUTPUT,
+                        "coefficient": 1,
+                        "entity": "person",
+                        "column": TAX_SCHEDULE_1_OUTPUT,
+                    }
+                ]
+            ),
+        },
+    )
+
+
+IETC = "independent_earner_tax_credit"
+AFTER_IETC = target_refs.IRD_STANDIN_TAX_MEASURE
+WEP = "winter_energy_payment_amount_per_winter_period"
+BEST_START = "best_start_tax_credit"
+# Frame flattens columns across entities, so the aggregate has a distinct name.
+FAMILY_BEST_START = "family_best_start_tax_credit"
+WFF_TOTAL = "wff_total_entitlement_nzd"
+WFF_CREDITS = {
+    "ftc": "family_tax_credit_after_abatement",
+    "iwtc": "in_work_or_child_tax_credit_after_abatement",
+    "bstc": FAMILY_BEST_START,
+    "mftc": "minimum_family_tax_credit",
+    "wff": WFF_TOTAL,
+}
+# Published WFF take-up parameters for non-benefit families:
+# - McLeod & Wilson (2022) [M5] find 75-85% WFF take-up among non-benefit
+#   families (80% midpoint) and ~100% among MSD main-benefit recipients
+#   (~87% overall).
+# - MSD's Best Start evaluation finds ~97% take-up for Best Start.
+WFF_NON_BENEFIT_CORE_TAKE_UP = 0.80
+WFF_NON_BENEFIT_BEST_START_TAKE_UP = 0.97
+WFF_PAID_CREDITS = {
+    "ftc": "family_tax_credit_paid",
+    "iwtc": "in_work_tax_credit_paid",
+    "bstc": "best_start_tax_credit_paid",
+    "mftc": "minimum_family_tax_credit_paid",
+}
+WFF_PAID_TARGET_COLUMNS = (
+    WFF_PAID_CREDITS["ftc"],
+    WFF_PAID_CREDITS["iwtc"],
+    WFF_PAID_CREDITS["bstc"],
+)
+
+
+def group_columns(id, population, person, family, columns):
+    """Declare the ordered inputs to a rules call or classifications of its outputs."""
+    return node(
+        id,
+        "transport.group_columns@1",
+        population=population,
+        inputs=[slice_("person", person), slice_("family", family)],
+        outputs=[owned(entity, name, dtype) for entity, name, dtype, _ in columns],
+        params={
+            "group": "family",
+            "declaration": _canonical(
+                {
+                    "columns": [
+                        {"entity": entity, "column": name, "expression": expression}
+                        for entity, name, _, expression in columns
+                    ]
+                }
+            ),
+        },
+    )
+
+
+def col(name):
+    return ["column", name]
+
+
+def wff_prep(population, prefix):
+    """Annual family income and eligibility proxies from the assigned receipts."""
+    main_benefits = [f"receives_{program}" for program in target_refs.PROGRAMS]
+    children = col("n_dependent_children")
+    has_children = col("has_dependent_children")
+    adult = col("is_family_adult")
+    # Per IRD guidance, working NZ Super recipients may receive IWTC and MFTC;
+    # only main-benefit receipt excludes a family here (Student Allowance is
+    # unmodelled).
+    no_benefit = ["eq", col("family_has_main_benefit"), False]
+    hours = col("family_full_time_hours")
+    income = col(target_refs.WFF_INCOME_COLUMN)
+    full_time = col("minimum_family_full_time_earner")
+    return group_columns(
+        f"{prefix}.wff.prep",
+        population,
+        [
+            MEASURE_OUTPUTS["unit"],
+            TAX_SCHEDULE_1_OUTPUT,
+            "age",
+            "family_role",
+            "usual_weekly_hours",
+            "acc_earnings_for_earners_levy",
+            "take_up_seed",
+            *main_benefits,
+        ],
+        ["n_dependent_children", "is_sole_parent", "is_partnered"],
+        [
+            (
+                "person",
+                "wff_head_take_up_seed",
+                "float64",
+                [
+                    "where",
+                    ["eq", col("family_role"), UnitRole.HEAD.value],
+                    col("take_up_seed"),
+                    0.0,
+                ],
+            ),
+            (
+                "family",
+                "family_take_up_seed",
+                "float64",
+                ["sum", "wff_head_take_up_seed"],
+            ),
+            (
+                "person",
+                "receives_any_main_benefit",
+                "bool",
+                ["or", *map(col, main_benefits)],
+            ),
+            (
+                "person",
+                "is_family_adult",
+                "bool",
+                [
+                    "or",
+                    ["eq", col("family_role"), UnitRole.HEAD.value],
+                    ["eq", col("family_role"), UnitRole.PARTNER.value],
+                ],
+            ),
+            *(
+                ("person", name, "float64", ["where", adult, col(source), 0.0])
+                for name, source in (
+                    ("wff_adult_income", MEASURE_OUTPUTS["unit"]),
+                    ("wff_adult_hours", "usual_weekly_hours"),
+                    ("wff_adult_tax", TAX_SCHEDULE_1_OUTPUT),
+                )
+            ),
+            (
+                "person",
+                "wff_adult_has_earnings",
+                "bool",
+                ["and", adult, ["gt", col("acc_earnings_for_earners_levy"), 0]],
+            ),
+            (
+                "person",
+                "wff_adult_has_main_benefit",
+                "bool",
+                ["and", adult, col("receives_any_main_benefit")],
+            ),
+            (
+                "family",
+                target_refs.WFF_INCOME_COLUMN,
+                "float64",
+                ["sum", "wff_adult_income"],
+            ),
+            (
+                "family",
+                "family_has_main_benefit",
+                "bool",
+                ["max", "wff_adult_has_main_benefit"],
+            ),
+            (
+                "family",
+                "family_has_earnings",
+                "bool",
+                ["max", "wff_adult_has_earnings"],
+            ),
+            (
+                "family",
+                "family_full_time_hours",
+                "float64",
+                ["sum", "wff_adult_hours"],
+            ),
+            (
+                "family",
+                "family_income_tax_before_credits",
+                "float64",
+                ["sum", "wff_adult_tax"],
+            ),
+            ("family", "has_dependent_children", "bool", ["ge", children, 1]),
+            (
+                "family",
+                "family_tax_credit_eldest_dependent_child_care_units",
+                "int64",
+                ["where", has_children, 1, 0],
+            ),
+            (
+                "family",
+                "family_tax_credit_subsequent_dependent_child_care_units",
+                "int64",
+                ["where", has_children, ["subtract", children, 1], 0],
+            ),
+            (
+                "family",
+                "entitled_to_in_work_tax_credit",
+                "bool",
+                ["and", has_children, col("family_has_earnings"), no_benefit],
+            ),
+            (
+                "family",
+                "wff_family_scheme_income_for_relationship_period",
+                "float64",
+                income,
+            ),
+            (
+                "family",
+                "minimum_family_full_time_earner",
+                "bool",
+                [
+                    "and",
+                    has_children,
+                    no_benefit,
+                    [
+                        "or",
+                        ["and", col("is_sole_parent"), ["ge", hours, 20]],
+                        ["and", col("is_partnered"), ["ge", hours, 30]],
+                    ],
+                ],
+            ),
+            (
+                "family",
+                "minimum_family_full_time_earner_weeks",
+                "int64",
+                ["where", full_time, 52, 0],
+            ),
+            (
+                "family",
+                "minimum_family_tax_credit_weekly_periods",
+                "int64",
+                col("minimum_family_full_time_earner_weeks"),
+            ),
+            (
+                "family",
+                "minimum_family_scheme_income_attributable_to_full_time_weeks",
+                "float64",
+                ["where", full_time, income, 0],
+            ),
+            (
+                "family",
+                "minimum_family_adjusted_income_tax_liability",
+                "float64",
+                col("family_income_tax_before_credits"),
+            ),
+            ("person", "is_best_start_child", "bool", ["le", col("age"), 2]),
+            ("person", "best_start_entitlement_days", "int64", 365),
+            ("person", "best_start_child_care_fraction", "float64", 1.0),
+            (
+                "person",
+                "best_start_family_scheme_income_for_relationship_period",
+                "float64",
+                ["broadcast", target_refs.WFF_INCOME_COLUMN],
+            ),
+            ("person", "best_start_abatement_days", "int64", 365),
+        ],
+    )
+
+
+def wff_flags(population, prefix):
+    """Apply deterministic WFF take-up, derive paid amounts, and flag receipt."""
+    columns = [
+        (
+            "family",
+            "claims_wff_core",
+            "bool",
+            [
+                "or",
+                col("family_has_main_benefit"),
+                ["gt", WFF_NON_BENEFIT_CORE_TAKE_UP, col("family_take_up_seed")],
+            ],
+        ),
+        (
+            "family",
+            "claims_wff_best_start",
+            "bool",
+            [
+                "or",
+                col("family_has_main_benefit"),
+                [
+                    "gt",
+                    WFF_NON_BENEFIT_BEST_START_TAKE_UP,
+                    col("family_take_up_seed"),
+                ],
+            ],
+        ),
+        (
+            "family",
+            WFF_PAID_CREDITS["ftc"],
+            "float64",
+            ["where", col("claims_wff_core"), col(WFF_CREDITS["ftc"]), 0.0],
+        ),
+        (
+            "family",
+            WFF_PAID_CREDITS["iwtc"],
+            "float64",
+            ["where", col("claims_wff_core"), col(WFF_CREDITS["iwtc"]), 0.0],
+        ),
+        (
+            "family",
+            WFF_PAID_CREDITS["bstc"],
+            "float64",
+            ["where", col("claims_wff_best_start"), col(WFF_CREDITS["bstc"]), 0.0],
+        ),
+        (
+            "family",
+            WFF_PAID_CREDITS["mftc"],
+            "float64",
+            ["where", col("claims_wff_core"), col(WFF_CREDITS["mftc"]), 0.0],
+        ),
+        *(
+            ("family", f"receives_{credit}", "bool", ["gt", col(paid), 0])
+            for credit, paid in WFF_PAID_CREDITS.items()
+        ),
+        (
+            "family",
+            "receives_wff",
+            "bool",
+            ["or", *(col(f"receives_{credit}") for credit in WFF_PAID_CREDITS)],
+        ),
+        (
+            "person",
+            "wff_supported_child",
+            "bool",
+            [
+                "and",
+                ["eq", col("family_role"), UnitRole.DEPENDENT_CHILD.value],
+                ["broadcast", "receives_wff"],
+            ],
+        ),
+    ]
+    for name, (source, lower, upper) in target_refs.wff_child_filters().items():
+        bounds = []
+        if lower is not None:
+            bounds.append(["gt", col(source), lower])
+        if upper is not None:
+            bounds.append(["le", col(source), upper])
+        columns.append(
+            (
+                "family",
+                name,
+                "bool",
+                bounds[0] if len(bounds) == 1 else ["and", *bounds],
+            )
+        )
+    return group_columns(
+        f"{prefix}.wff.flags",
+        population,
+        ["family_role"],
+        [
+            *(WFF_CREDITS[credit] for credit in WFF_PAID_CREDITS),
+            "family_has_main_benefit",
+            "family_take_up_seed",
+            "n_dependent_children",
+        ],
+        columns,
+    )
+
+
+def component(binding, variables, overrides):
+    return {
+        "engine_ref": {"binding": binding, "field": "engine_ref"},
+        "period": {"binding": binding, "field": "period"},
+        "variables": variables,
+        "input_overrides": overrides,
+    }
+
+
+def override(column, source, entity="person"):
+    return {
+        "entity": "person",
+        "column": column,
+        "source_entity": entity,
+        "source_column": source,
+    }
+
+
+def counterfactual(id, population, primary, inputs, terms):
+    outputs = dict.fromkeys((term["entity"], term["column"]) for term in terms)
+    return node(
+        id,
+        "simulate.counterfactual@1",
+        population=population,
+        sources=["rulespec_nz"],
+        inputs=inputs,
+        outputs=[owned(entity, column, "float64") for entity, column in outputs],
+        params={
+            **primary,
+            "output_coefficients": terms,
+        },
+    )
+
+
+def term(entity, variable, column=None, coefficient=1, **kwargs):
+    return {
+        "variable": variable,
+        "coefficient": coefficient,
+        "entity": entity,
+        "column": column or variable,
+        **kwargs,
+    }
+
+
+def source_term(entity, source, column):
+    return {
+        "source_entity": entity,
+        "source_column": source,
+        "entity": entity,
+        "column": column,
+        "coefficient": 1,
+    }
+
+
+def wff_nodes(population, prefix, bindings):
+    path = bindings["family_tax_credits"]["rulespec_path"]
+    yield node(
+        f"{prefix}.wff.encode",
+        "concepts.encode_groups@1",
+        population=population,
+        inputs=raw_slices(),
+        outputs=encoder_outputs([path], "Family"),
+        params={
+            **document("mapping", "concept_mapping"),
+            **document("closure", "axiom_input_closure"),
+            **document("unit_rule", "benefit_unit_rule"),
+            "engine_entity": "Family",
+            "rulespec_paths": [path],
+        },
+    )
+    yield wff_prep(population, prefix)
+    child = "family_tax_credits_best_start"
+    yield counterfactual(
+        f"{prefix}.wff.best_start",
+        population,
+        component(child, [BEST_START], []),
+        [slice_("person", ["is_best_start_child", *closure_inputs(child, "Child")])],
+        [
+            term("person", BEST_START),
+            term("family", BEST_START, FAMILY_BEST_START, aggregation="sum"),
+        ],
+    )
+    # Reg 17 continues to request only the prescribed amount on the AS branch.
+    family = "family_tax_credits"
+    abating = "abating_wff_tax_credit"
+    variables = [WFF_CREDITS["ftc"], WFF_CREDITS["iwtc"], abating, WFF_CREDITS["mftc"]]
+    yield counterfactual(
+        f"{prefix}.wff.calc",
+        population,
+        component(family, variables, []),
+        [
+            slice_("person", ["age"]),
+            slice_("family", [*closure_inputs(family, "Family"), FAMILY_BEST_START]),
+        ],
+        [
+            *(term("family", variable) for variable in variables),
+            term("family", abating, WFF_TOTAL),
+            term("family", WFF_CREDITS["mftc"], WFF_TOTAL),
+            source_term("family", FAMILY_BEST_START, WFF_TOTAL),
+        ],
+    )
+    yield wff_flags(population, prefix)
+
+
+def credit_and_winter_nodes(population, prefix):
+    """Use WFF in the IETC status test and pay at most one couple winter rate."""
+    receipts = ["receives_any_main_benefit", "receives_nz_super"]
+    income = MEASURE_OUTPUTS["unit"]
+    credits = "individual_credits"
+    ietc = component(
+        credits,
+        [IETC],
+        [
+            override(f"{IETC}_net_income", income),
+            override(f"{IETC}_receives_main_benefit", receipts[0]),
+            override(f"{IETC}_receives_new_zealand_superannuation", receipts[1]),
+            override(
+                f"{IETC}_entitled_to_or_receives_wff_tax_credit",
+                "receives_wff",
+                "family",
+            ),
+            override(
+                f"{IETC}_partner_entitled_to_and_receives_wff_tax_credit",
+                "receives_wff",
+                "family",
+            ),
+        ],
+    )
+    defaults = set(closure_inputs(credits, "Person")) - {
+        row["column"] for row in ietc["input_overrides"]
+    }
+    yield counterfactual(
+        f"{prefix}.tax.after_ietc",
+        population,
+        ietc,
+        [
+            slice_(
+                "person", [income, TAX_SCHEDULE_1_OUTPUT, *receipts, *sorted(defaults)]
+            ),
+            slice_("family", ["receives_wff"]),
+        ],
+        [
+            term("person", IETC),
+            source_term("person", TAX_SCHEDULE_1_OUTPUT, AFTER_IETC),
+            term("person", IETC, AFTER_IETC, -1),
+        ],
+    )
+
+    yield group_columns(
+        f"{prefix}.wep.prep",
+        population,
+        ["family_role", "is_family_adult", *receipts],
+        ["is_partnered", "is_single", "has_dependent_children"],
+        [
+            (
+                "person",
+                "qualifying_benefit_payable",
+                "bool",
+                ["or", *map(col, receipts)],
+            ),
+            (
+                "person",
+                "qualifying_wep_head",
+                "bool",
+                [
+                    "and",
+                    ["eq", col("family_role"), UnitRole.HEAD.value],
+                    col("qualifying_benefit_payable"),
+                ],
+            ),
+            (
+                "family",
+                "head_qualifies_for_wep",
+                "bool",
+                ["max", "qualifying_wep_head"],
+            ),
+            (
+                "person",
+                "partner_already_paid",
+                "bool",
+                [
+                    "and",
+                    ["eq", col("family_role"), UnitRole.PARTNER.value],
+                    ["broadcast", "head_qualifies_for_wep"],
+                ],
+            ),
+            (
+                "person",
+                "wep_single_rate",
+                "bool",
+                [
+                    "or",
+                    ["broadcast", "is_single"],
+                    ["eq", col("is_family_adult"), False],
+                ],
+            ),
+            (
+                "person",
+                "wep_has_dependent_children",
+                "bool",
+                [
+                    "and",
+                    ["broadcast", "has_dependent_children"],
+                    col("is_family_adult"),
+                ],
+            ),
+        ],
+    )
+    winter = "winter_energy_payment"
+    overrides = [
+        override(f"{winter}_receiving_main_benefit", receipts[0]),
+        override(f"{winter}_receiving_new_zealand_superannuation", receipts[1]),
+        override(f"{winter}_qualifying_benefit_payable", "qualifying_benefit_payable"),
+        override(
+            f"{winter}_partnered_rate_and_partner_determined_entitled",
+            "partner_already_paid",
+        ),
+        override(f"{winter}_single", "wep_single_rate"),
+        override(f"{winter}_has_dependent_children", "wep_has_dependent_children"),
+    ]
+    defaults = set(closure_inputs(winter, "Person")) - {
+        row["column"] for row in overrides
+    }
+    yield counterfactual(
+        f"{prefix}.wep.calc",
+        population,
+        component(winter, [WEP], overrides),
+        [
+            slice_(
+                "person",
+                [
+                    *receipts,
+                    "qualifying_benefit_payable",
+                    "partner_already_paid",
+                    "wep_single_rate",
+                    "wep_has_dependent_children",
+                    *sorted(defaults),
+                ],
+            ),
+        ],
+        [term("person", WEP)],
+    )
+
+
 def calibration_nodes(
     population="nz.central",
     prefix="nz",
@@ -773,7 +1469,14 @@ def calibration_nodes(
     bindings = {row["id"]: row for row in read("axiom_rules_bindings")["bindings"]}
     paths = [
         bindings[name]["rulespec_path"]
-        for name in ("main_benefits_entitlement", "main_benefits_rates", "nz_super")
+        for name in (
+            "main_benefits_entitlement",
+            "main_benefits_rates",
+            "nz_super",
+            "individual_credits",
+            "acc_earners_levy",
+            "winter_energy_payment",
+        )
     ]
     rows = [
         node(
@@ -815,14 +1518,15 @@ def calibration_nodes(
             },
         ),
     ]
-    for short, binding in (
-        ("entitlement", "main_benefits_entitlement"),
-        ("super", "nz_super"),
+    for suffix, binding in (
+        ("benefits.entitlement", "main_benefits_entitlement"),
+        ("benefits.super", "nz_super"),
+        ("acc.earners_levy", "acc_earners_levy"),
     ):
         variables = bindings[binding]["variables"]
         rows.append(
             node(
-                f"{prefix}.benefits.{short}",
+                f"{prefix}.{suffix}",
                 "simulate.rules_by_ref@1",
                 population=population,
                 sources=["rulespec_nz"],
@@ -881,6 +1585,9 @@ def calibration_nodes(
         annual["params"]["declaration"] = _canonical(declaration)
     rows.append(annual)
     rows.append(standin_node(population, prefix, measure))
+    rows.append(tax_schedule_1_node(population, prefix))
+    rows.extend(wff_nodes(population, prefix, bindings))
+    rows.extend(credit_and_winter_nodes(population, prefix))
     prep = read("calibration_bindings")
     required = {
         entity: list(names) for entity, names in prep["required_inputs"].items()
@@ -900,13 +1607,21 @@ def calibration_nodes(
     for entry in prep.get("census_family_counts", ()):
         for column_name in entry["outputs"].values():
             outputs.append(owned(entry["entity"], column_name, "int64"))
-    # Interval outputs read their table's income and universe columns.
+    # Preparation and the problem must see the same measured interval inputs.
+    # These are downstream of receipt assignment, unlike required_inputs.
+    interval_ids = {
+        entry[key]["table"]
+        for entry in prep["columns"]
+        for key in ("interval", "interval_bands")
+        if key in entry
+    }
     interval_inputs = [
-        MEASURE_OUTPUTS["measure"],
-        MEASURE_OUTPUTS["universe_status"],
+        (table["entity"], [table["income_column"], table["universe_column"]])
+        for table in read("reference_intervals")["tables"]
+        if table["id"] in interval_ids
     ]
-    if any("interval" in entry for entry in prep["columns"]):
-        required["person"].extend(interval_inputs)
+    for entity, columns in interval_inputs:
+        required[entity].extend(columns)
     rows.append(
         node(
             f"{prefix}.targets.prepare",
@@ -935,15 +1650,19 @@ def calibration_nodes(
     problem_inputs["person"].extend(
         program["output"] for program in receipt["programs"]
     )
-    if any("interval" in entry for entry in prep["columns"]):
-        # The interval diagnostics read the table's columns on the problem
-        # frame, and per-band support groups by source household (hunk D).
-        problem_inputs["person"].extend(interval_inputs)
+    for entity, columns in interval_inputs:
+        problem_inputs[entity].extend(columns)
+    if interval_inputs:
         problem_inputs["household"].append(SOURCE_HOUSEHOLD_ID_COLUMN)
-        # The 12 amount rows measure the unit column; targets.problem@1
-        # refuses a target whose measure the node doesn't slice
-        # (T/target_kernels.py _compiled_problem).
-        problem_inputs["person"].append(MEASURE_OUTPUTS["unit"])
+        problem_inputs["person"].extend(
+            [MEASURE_OUTPUTS["unit"], AFTER_IETC, "employment_income"]
+        )
+    # These payments depend on assigned receipts. Only the problem consumes
+    # them, keeping the receipt assignment inputs independent.
+    problem_inputs["person"].extend(
+        [*TRANSFER_NZD_COLUMNS, WEP, "receives_any_main_benefit"]
+    )
+    problem_inputs["family"].extend(WFF_PAID_TARGET_COLUMNS)
     rows.append(
         node(
             f"{prefix}.targets.problem",
@@ -974,7 +1693,10 @@ def calibration_nodes(
                     "mass",
                     "max_weight_ratio",
                     "weight_anchor",
+                    "l2_lambda",
+                    "l2_basis",
                 )
+                if name in read("calibration_settings")
             },
             artifact_inputs=[edge("problem", f"{prefix}.targets.problem")],
         )
@@ -1169,13 +1891,19 @@ def documents():
                 "geography.person_location@1",
                 population="nz.open",
                 inputs=[
-                    slice_("household", ["household_region_code"]),
+                    slice_("household", ["household_region_code", "ta_code"]),
                     slice_("person", ["person_id", "person_household_id"]),
                 ],
-                outputs=[owned("person", "region_code", "string")],
+                outputs=[
+                    owned("person", "region_code", "string"),
+                    owned("person", "person_ta_code", "string"),
+                ],
                 params={
                     "columns": json.dumps(
-                        {"household_region_code": "region_code"},
+                        {
+                            "household_region_code": "region_code",
+                            "ta_code": "person_ta_code",
+                        },
                         sort_keys=True,
                         separators=(",", ":"),
                     )
@@ -1214,6 +1942,7 @@ def documents():
                     ),
                 ],
                 outputs=[
+                    owned("person", "family_role", "string"),
                     owned("family", "family_type", "string"),
                     owned("family", "n_dependent_children", "int64"),
                     owned("family", "is_sole_parent", "bool"),
@@ -1299,8 +2028,20 @@ def documents():
     # The entitlement graph's gated payment is a formula output like the
     # engine's own; the closed export never carries it.
     export["formula_owned_excluded"] = sorted(
-        set(export["formula_owned_excluded"]) | {ENTITLED_PAYMENT}
+        {
+            variable
+            for binding in read("axiom_rules_bindings")["bindings"]
+            for variable in binding["variables"]
+        }
+        | {ENTITLED_PAYMENT}
     )
+    checks = read("checks")
+    (formula_check,) = (
+        row for row in checks["checks"] if row["check"] == "formula_owned_export"
+    )
+    formula_check["parameters"]["formula_owned_columns"] = export[
+        "formula_owned_excluded"
+    ]
     export["entity_slices"] = {"export": roster, "gates": roster}
     export["_description"] = (
         "The graph enforces this closed entity-qualified roster at composition. The export and terminal gate slices retain replay inputs and assigned receipt flags and exclude formula outputs, scratch cents and reporting state. Frame projection supplies structural identifiers and memberships automatically."
@@ -1331,8 +2072,8 @@ def documents():
                 inputs=population,
                 params={
                     "country": "nz",
-                    **document("gates", "gates"),
-                    "phase": "terminal",
+                    **document("gates", "checks"),
+                    "phase": "build.end",
                     "release_candidate": False,
                     "entities": list(ENTITIES),
                     "weight_entity": "household",
@@ -1432,6 +2173,7 @@ def documents():
         "geography_assignment.json": assignment,
         "money_normalization_hold_fixed.json": hold,
         "export_contract.json": export,
+        "checks.json": checks,
         "transport_graph.json": graph,
         "earnings_bands.json": earnings_bands_document(),
         "income_measurements.json": income_measurements_document(),
@@ -1443,8 +2185,7 @@ def closure_slices():
 
     The closure's concept, state and default entries feed their entities'
     columns, and every declared relation input's physical column and role
-    column feed the person slice, where the producer reads them (NZ
-    declares no relation today).
+    column feed the person slice, along with binding-local view selectors.
     """
     from microcosm.build.transport.evidence_contract import binding_relation_inputs
 
@@ -1457,6 +2198,8 @@ def closure_slices():
             continue
         columns.setdefault(to_frame[entry["entity"]], []).append(entry["input"])
     for row in bindings["bindings"]:
+        for view in row.get("views", []):
+            columns.setdefault("person", []).append(view["selector"]["column"])
         for item in binding_relation_inputs(row):
             for column in (item.column, item.role_column):
                 if column is not None:

@@ -140,7 +140,12 @@ from microcosm.build.uk_runtime.national_frame import (
     uk_time_period,
     validate_uk_national_frame,
 )
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "CGT_ASSET_TYPE_COLUMN",
@@ -1403,6 +1408,7 @@ class UKCGTAssetTypeSummary:
         }
 
 
+@fragmentation_warnings_silenced()
 def assign_uk_cgt_asset_types(
     frame: Frame,
     facts: HMRCCGTAssetTypeFacts,
@@ -1859,7 +1865,7 @@ def assign_uk_cgt_asset_types(
         seeds={"badr_flag": badr_seed},
     )
 
-    new_person = person.copy()
+    new_person = copy_for_pandas_writes(person)
     new_person[CGT_ASSET_TYPE_COLUMN] = asset_type
     new_person[CGT_BADR_GAINS_COLUMN] = qualifying
     weights = frame.weights_for("household")

@@ -164,7 +164,7 @@ def us_salt_refund_income_summary(
 
 
 # The gate takes ``overall_positive_share_band`` and
-# ``puf_positive_share_band`` from its entry in us/gates.json.
+# ``puf_positive_share_band`` from its entry in us/checks.json.
 # The pinned processed PUF donor has a 10.74% weighted positive person share
 # (13.58% at tax-unit grain).  The broad bounds reject a default-only column
 # and QRF smearing while allowing support sampling and composition changes.

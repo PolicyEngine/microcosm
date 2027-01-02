@@ -97,6 +97,7 @@ from microcosm.build.uk_runtime.spi_housing_council_tax import (
     uk_spi_housing_council_tax_inputs,
     uk_spi_housing_council_tax_verify_parameters,
 )
+from microcosm.frame import copy_for_pandas_writes, fragmentation_warnings_silenced
 
 __all__ = [
     "HOUSING_AMOUNT_COLUMNS",
@@ -173,6 +174,7 @@ _INVESTMENT_COLUMNS = (
 _ADULT_AGE = 18
 
 
+@fragmentation_warnings_silenced()
 def household_housing_predictors(
     person: pd.DataFrame, household: pd.DataFrame
 ) -> pd.DataFrame:
@@ -182,7 +184,7 @@ def household_housing_predictors(
     missing = sorted(required - set(person.columns))
     if missing:
         raise ValueError(f"Housing predictors need person columns {missing}.")
-    people = person.copy()
+    people = copy_for_pandas_writes(person)
     age = pd.to_numeric(people["age"], errors="raise")
     people["_adult"] = (age >= _ADULT_AGE).astype(float)
     people["_child"] = (age < _ADULT_AGE).astype(float)
@@ -814,7 +816,7 @@ def impute_spi_housing_shell(
     fired.update(cap_fired)
     fired.update(band_redraws)
 
-    household_out = household.copy()
+    household_out = copy_for_pandas_writes(household)
     recipients = household_out["household_id"].isin(recipient_ids).to_numpy()
     aligned = draws.reindex(household_out.loc[recipients, "household_id"].to_numpy())
     for column in (*HOUSING_CATEGORICAL_COLUMNS, *HOUSING_AMOUNT_COLUMNS):
@@ -826,7 +828,7 @@ def impute_spi_housing_shell(
         "council_tax_benefit_hrp"
     ].to_numpy(dtype=float)
 
-    person_out = person.copy()
+    person_out = copy_for_pandas_writes(person)
     spi_people = person_out["person_household_id"].isin(recipient_ids).to_numpy()
     hrp = spi_people & person_out["is_household_head"].astype(bool).to_numpy()
     for target, column in HOUSING_BENEFIT_TARGETS.items():
@@ -1073,7 +1075,7 @@ class UKSPIHousingShellStageTransform:
         _assert_invariants(frame.table("person"), household, person_out, household_out)
         result = uk_national_frame(
             person=person_out,
-            benunit=frame.table("benunit").copy(),
+            benunit=frame.table("benunit"),
             household=household_out,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),

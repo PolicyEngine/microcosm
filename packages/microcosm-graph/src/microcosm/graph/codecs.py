@@ -24,7 +24,13 @@ Three codecs ship with the graph runtime:
 
 ``frame-store`` (Frame)
     Loads a content-verified Frame from the path of a ``ContentStore`` frame
-    object directory.
+    object directory, ``<store root>/objects/<key[:2]>/<key>``. The folder
+    holds only ``meta.json``; the payload files it names by SHA-256 are read
+    from the same store's ``payloads/``, so a folder copied out of its store
+    is refused. The source's content key hashes the folder, ``meta.json``
+    alone, which records each payload's SHA-256 and size. Converting the
+    store between formats rewrites ``meta.json``'s ``format`` field, which
+    changes the content key and so the keys of the steps that read it.
 
 ``csv-tables`` (Frame)
     Loads one CSV per entity using ``schema.json``.  The schema may give a
@@ -259,7 +265,7 @@ class SourceCodecRegistry:
 def load_frame_store(path: Path, *, store: ContentStore | None = None) -> Frame:
     """Load a verified frame object from its content-store directory."""
 
-    del store  # the object path is self-describing and may belong to another store
+    del store  # the object path names its own store, which may be another one
     return ContentStore.load_frame_path(path)
 
 

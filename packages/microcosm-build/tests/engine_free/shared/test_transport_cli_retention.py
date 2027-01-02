@@ -77,9 +77,9 @@ class _Recorder:
         )
         self.tables.append(
             [
-                weakref.ref(view.entity(entity))
+                weakref.ref(stored)
                 for view in manifest.populations.values()
-                for entity in view.entities
+                for stored in view._tables.values()
             ]
         )
         return manifest

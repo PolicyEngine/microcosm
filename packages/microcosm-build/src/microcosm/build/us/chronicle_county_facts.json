@@ -3,8 +3,8 @@
   "country": "us",
   "scope": "us_county_facts",
   "source_repo": "PolicyEngine/chronicle",
-  "source_commit": "b3e7b412fafea1b480a7741db7e59079f85ea02f",
-  "build": "tools/build_us_chronicle_feed.py --skip-artifact --scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_county_facts_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key, at Chronicle main b3e7b412, the commit of the main pin; the rows are byte for byte those built at e24e290e and 00151520. County rows only (IRS SOI county TY2023, the tax year of the SOI state rows that the county rows nest in (microcosm#1760), Census PEP county vintage 2024, seven ACS 2020-2024 5-year county tables), read only by the ACS-local county rung through --county-facts (microcosm#922); no fiscal compile reads them. Bare facts file; see docs/us-chronicle-feed-repin.md.",
+  "source_commit": "54378082153bd53c80a3edb230e3bab53cd5372d",
+  "build": "tools/build_us_chronicle_feed.py --skip-artifact --scope packages/microcosm-build/src/microcosm/build/us/chronicle_county_facts_scope.json: one `chronicle build-bundle --year Y --source <package>` per build year in chronicle_county_facts_scope.json, rows kept for exactly the scope's (record set, period) pairs and sorted by aggregate_fact_key, at Chronicle main 54378082, the commit of the main pin; the rows are byte for byte those built at 00151520 and b3e7b412. County rows only (IRS SOI county TY2023, the tax year of the SOI state rows that the county rows nest in (microcosm#1760), Census PEP county vintage 2024, seven ACS 2020-2024 5-year county tables), read only by the ACS-local county rung through --county-facts (microcosm#922); no fiscal compile reads them. Bare facts file; see docs/us-chronicle-feed-repin.md.",
   "artifact_schema_version": null,
   "consumer_fact_schema_versions": [
     "chronicle.consumer_fact.v5"
@@ -13,5 +13,5 @@
   "fact_row_count": 180326,
   "facts_sha256": "d5c7b63e57b2ad7d8f2da84b1ccc9703f641052aa4e6eb766b7d08cd2a10abfa",
   "manifest_sha256": null,
-  "scope_sha256": "848fe143600f6e3065e8e9c974280d86c6df1faf7e5191761db2ad816955f8e6"
+  "scope_sha256": "57b71811729ef9f6caa051e241beb608a9669dc64b139f91a15bb4c2a3bbc7dc"
 }

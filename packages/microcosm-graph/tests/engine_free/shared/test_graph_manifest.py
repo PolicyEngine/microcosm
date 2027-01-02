@@ -176,11 +176,12 @@ def test_manifest_json_round_trip_and_population_view() -> None:
     assert manifest.population("survey") is survey
     assert type(raw) is Frame
     assert not hasattr(raw, "household")
-    assert survey.person is raw.person
-    assert survey.household is raw.table("household")
-    assert survey.table("household") is raw.table("household")
+    assert all(survey._tables[name] is raw._tables[name] for name in raw.entities)
+    pd.testing.assert_frame_equal(survey.person, raw.person)
+    pd.testing.assert_frame_equal(survey.household, raw.table("household"))
+    pd.testing.assert_frame_equal(survey.table("household"), raw.table("household"))
     assert survey.weights_for("household") is raw.weights_for("household")
-    assert survey.strata is raw.strata
+    assert survey._strata is raw._strata
     with pytest.raises(AttributeError, match="PopulationView.*missing"):
         _ = survey.missing
 
@@ -205,10 +206,10 @@ def test_population_view_entity_accessor_handles_frame_attribute_collisions(
         populations={"survey": raw},
     ).population("survey")
 
-    assert view.entity(entity_name) is raw.table(entity_name)
+    pd.testing.assert_frame_equal(view.entity(entity_name), raw.table(entity_name))
     # The colliding name resolves to the Frame member, exactly as on a Frame,
     # and inherited Frame operations keep working on the view.
-    assert getattr(view, entity_name) is not raw.table(entity_name)
+    assert not isinstance(getattr(view, entity_name), pd.DataFrame)
     assert view.n("person") == raw.n("person")
     assert list(view.entities) == list(raw.entities)
 

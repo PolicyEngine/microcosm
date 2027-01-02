@@ -23,6 +23,10 @@ import pytest
 
 from microcosm.calibrate.target_rows import household_values
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.adapters import policyengine_us as policyengine_us_adapter
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    staging_households_of,
+)
 from test_support.microcosm_build.us_batched_target_materialization import (
     ACA_INPUTS,
     _load_builder_module,
@@ -489,7 +493,13 @@ def test_r2s_own_agi_pass_stores_the_soi_rows_agi(tmp_path) -> None:
         )
     )
 
-    agi = release._household_agi(_frame(with_nulls=True), summary, hh_chunk=2)
+    # The pass reads each chunk's other columns from the staging H5 (tracker
+    # task 3.1 · 8); the frame holds every column it stores.
+    frame = _frame(with_nulls=True)
+    with staging_households_of(release, frame, tmp_path) as (staging, staging_h5):
+        agi = release._household_agi(
+            frame, staging, summary, staging_h5=staging_h5, hh_chunk=2
+        )
 
     np.testing.assert_array_equal(agi, _EXPECTED_AGI)
 
@@ -504,17 +514,26 @@ def test_both_agi_passes_require_filer_inputs(tmp_path, monkeypatch, missing):
     release = check._release_tool()
     frame = _frame(with_nulls=False)
     if missing == "files_return_for_aca_ptc":
+        # A system of the test's own without the input: policyengine-us's own
+        # system is shared by every reader in the process.
         system = policyengine_us.CountryTaxBenefitSystem()
         monkeypatch.delitem(system.variables, missing)
-        monkeypatch.setattr(policyengine_us, "CountryTaxBenefitSystem", lambda: system)
+        monkeypatch.setattr(
+            policyengine_us_adapter,
+            "policyengine_us_current_law_system",
+            lambda: system,
+        )
     else:
         frame = frame.replace_tables(
             tax_unit=frame.table("tax_unit").drop(columns=missing)
         )
     summary = tmp_path / "summary.json"
     summary.write_text("{}")
-    with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
-        release._household_agi(frame, summary)
+    with (
+        staging_households_of(release, frame, tmp_path) as (staging, staging_h5),
+        pytest.raises(RuntimeError, match=rf"{missing}.*#1644"),
+    ):
+        release._household_agi(frame, staging, summary, staging_h5=staging_h5)
     with pytest.raises(RuntimeError, match=rf"{missing}.*#1644"):
         check.household_agi(frame, summary, release=release)
 
@@ -530,7 +549,9 @@ def test_soi_counts_a_ptc_only_return_but_not_zero_credit_take_up():
         employment_income_before_lsr=np.zeros(3),
         taxable_interest_income=[200.0, 100.0, 0.0],
     ).with_columns("tax_unit", takes_up_aca_if_eligible=[True, True])
-    sim = Microsimulation(dataset=builder._dataset_from_frame(frame, period_only=True))
+    sim = Microsimulation(
+        dataset=builder._dataset_from_frame(frame, through_year=builder.PERIOD)
+    )
     # Isolate the filing decision from the premium schedule.
     sim.set_input("aca_ptc_before_filing_gate", builder.PERIOD, np.array([500.0, 0.0]))
     np.testing.assert_array_equal(

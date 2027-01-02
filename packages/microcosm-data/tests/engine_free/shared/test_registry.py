@@ -208,6 +208,8 @@ def test_each_registry_entry_names_its_release():
 
 #: The repository that receives staged bundles of the US releases' builds.
 US_STAGING_REPOSITORY = "policyengine/populace-us-staging"
+#: The repository that receives staged bundles of the UK releases' builds.
+UK_STAGING_REPOSITORY = "policyengine/populace-uk-staging"
 
 
 def test_each_us_release_stages_its_bundles_in_the_us_staging_repository():
@@ -224,12 +226,23 @@ def test_each_us_release_stages_its_bundles_in_the_us_staging_repository():
     }
 
 
-def test_each_uk_release_stages_its_bundles_in_its_own_release_repository():
-    """The UK releases keep the repository UK builds staged their bundles in
-    before the registry named one: each release's own repository."""
-    uk_entries = [spec for spec in REGISTRY.values() if spec.country == "uk"]
-    assert len(uk_entries) == 3
-    assert all(spec.staged_bundle_repo == spec.hf_repo for spec in uk_entries)
+def test_staged_bundles_go_to_the_staging_repositories():
+    """Every US and UK entry names its country's staging repository, never a
+    release repository, so the daily cleanup job, whose token writes only
+    the staging repositories, can delete every expired bundle."""
+    entries = {
+        spec.release: spec.staged_bundle_repo
+        for spec in REGISTRY.values()
+        if spec.country in ("us", "uk")
+    }
+    assert entries == {
+        "populace-uk-2023": UK_STAGING_REPOSITORY,
+        "microcosm-uk-2024-25-national": UK_STAGING_REPOSITORY,
+        "microcosm-uk-2024-25-dense": UK_STAGING_REPOSITORY,
+        "microcosm-us-2024-national": US_STAGING_REPOSITORY,
+        "microcosm-us-2024-local": US_STAGING_REPOSITORY,
+    }
+    assert not {spec.hf_repo for spec in REGISTRY.values()} & set(entries.values())
 
 
 def test_every_registry_entry_names_a_staged_bundle_repository():
