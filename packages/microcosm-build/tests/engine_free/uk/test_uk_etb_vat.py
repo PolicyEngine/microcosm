@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import dataclasses
+from types import SimpleNamespace
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime.etb_vat import (
     UK_ETB_VAT_DONOR_RATE_RECEIPT,
     UK_ETB_VAT_FIT_NAME,
@@ -15,6 +19,19 @@ from microcosm.build.uk_runtime.etb_vat import (
     etb_vat_configuration,
     impute_etb_vat,
     support_clip_to_donor,
+)
+from microcosm.build.uk_runtime.national_frame import uk_national_frame
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
 )
 
 
@@ -424,3 +441,163 @@ def test_stage_transform_records_its_mass_conservation_receipt(
     assert receipt.reason == module.UK_ETB_VAT_MASS_CONSERVATION_REASON
     assert receipt.old_total == receipt.new_total == 40.0
     assert receipt.declared_factor == 1.0
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+#: The engine variables the stand-in engine below answers per household; it
+#: answers every other one per person.
+_SHARING_HOUSEHOLD_VARIABLES = frozenset(
+    {
+        "hbai_household_net_income_before_reset_to_zero",
+        "council_tax",
+        "domestic_rates",
+        "LVT",
+    }
+)
+
+
+class _SharingEngine:
+    """Answers the stage's predictors from the frame's own columns."""
+
+    country = "uk"
+
+    def variable_metadata(self, name):
+        entity = "household" if name in _SHARING_HOUSEHOLD_VARIABLES else "person"
+        return SimpleNamespace(entity=entity)
+
+    def materialize(self, frame, variables, period):
+        person = frame.table("person")
+        household = frame.table("household")
+        answers = {
+            "is_SP_age": person["age"].to_numpy() >= 66,
+            "hbai_household_net_income_before_reset_to_zero": (
+                8_000.0 + 1_500.0 * (household["household_id"].to_numpy() % 17)
+            ),
+            "income_tax": 0.125 * person["employment_income"].to_numpy(),
+            "council_tax": household["council_tax"].to_numpy(),
+        }
+        return {
+            name: answers.get(
+                name,
+                np.zeros(
+                    len(household if name in _SHARING_HOUSEHOLD_VARIABLES else person)
+                ),
+            )
+            for name in variables
+        }
+
+
+def _sharing_stage():
+    """The committed stage without its donor aging, which needs policyengine-uk."""
+
+    committed = load_country_spec("uk").sources.stage_map()["etb_vat"]
+    return dataclasses.replace(
+        committed,
+        operations=tuple(
+            operation
+            for operation in committed.operations
+            if operation.kind != "age_donor_columns"
+        ),
+    )
+
+
+def _sharing_donor() -> pd.DataFrame:
+    """Sixty ETB households of 2023, and one of 2022 the cleaning leaves out."""
+
+    rows = np.arange(61)
+    return pd.DataFrame(
+        {
+            "year": np.where(rows == 60, 2022, 2023),
+            "adults": 1 + rows % 3,
+            "childs": rows % 4 % 3,
+            "noretd": (rows % 5 == 0).astype(int),
+            "disinc": 150.0 + 25.0 * (rows % 20),
+            "totvat": 10.0 + 2.0 * (rows % 9),
+            "expdis": 200.0 + 20.0 * (rows % 11),
+            "hhold_adj_weight": 1.0 + (rows % 4) / 4.0,
+        }
+    )
+
+
+def _sharing_frame():
+    """Forty households of two people each, the first of them a claimant."""
+
+    households = 40
+    household_ids = np.arange(1, households + 1)
+    members = np.arange(2 * households)
+    person = pd.DataFrame(
+        {
+            "person_id": members + 1,
+            "person_benunit_id": np.repeat(household_ids, 2),
+            "person_household_id": np.repeat(household_ids, 2),
+            "age": np.where(members % 2 == 0, 25 + members % 60, members % 17),
+            "is_uc_claimant": (members % 2 == 0) | (members % 6 == 1),
+            "employment_income": 1_000.0 * (members % 23),
+        }
+    )
+    benunit = pd.DataFrame(
+        {"benunit_id": household_ids, "is_married": household_ids % 3 == 0}
+    )
+    household = pd.DataFrame(
+        {
+            "household_id": household_ids,
+            "region": np.array(["LONDON", "WALES", "SCOTLAND", "NORTH_WEST"])[
+                household_ids % 4
+            ],
+            "council_tax": 900.0 + 50.0 * (household_ids % 9),
+        }
+    )
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=person,
+                benunit=benunit,
+                household=household,
+                household_weights=100.0 + 10.0 * (household_ids % 7),
+                time_period="2024",
+            )
+        )
+    )
+
+
+def _impute_vat_rates(frame):
+    return UKETBVATStageTransform(
+        stage=_sharing_stage(), engine=_SharingEngine(), donor=_sharing_donor()
+    )(frame)
+
+
+#: The stage, which fits a model, so its digest is recorded per machine. It
+#: adds its one column to the household table.
+_SHARING_STEPS = {
+    "etb_vat.UKETBVATStageTransform.__call__": SharingStep(
+        run=_impute_vat_rates,
+        source=_sharing_frame,
+        digest=on_this_machine(
+            "400349498edd5372af16189f5afd4ee6600bf23ab018913ecb8c0f63d7f4eea8"
+        ),
+        written_entities=("household",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

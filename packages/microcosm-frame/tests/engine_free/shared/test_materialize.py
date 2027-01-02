@@ -7,6 +7,8 @@ is overwritten in place (preserving its position), an absent one is appended,
 and a stale column can never override calibrated weights on export.
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -21,7 +23,10 @@ from microcosm.frame import (
     nullable_boolean_values_and_mask,
     put_frame_table,
     read_frame_table,
+    table_with_weights,
 )
+from test_support.microcosm_build.fragmented_tables import with_fragmented_table
+from test_support.microcosm_frame.table_layouts import shares_memory
 
 
 def _uk_frame(*, stale_weight_column: bool) -> Frame:
@@ -103,6 +108,57 @@ def test_weighted_entities_pin_rejects_unweighted_entity() -> None:
     # without its own explicit vector raises, exactly as weights_for does.
     with pytest.raises(ValueError):
         engine_tables(frame, weighted_entities=("person",))
+
+
+@pytest.mark.parametrize("stale_weight_column", [True, False])
+def test_table_with_weights_is_the_table_engine_tables_gives(
+    stale_weight_column: bool,
+) -> None:
+    frame = _uk_frame(stale_weight_column=stale_weight_column)
+
+    household = table_with_weights(frame, "household")
+
+    pd.testing.assert_frame_equal(
+        household, engine_tables(frame)["household"], check_exact=True
+    )
+    # Only the weight column is new; the others are the frame's memory. The text
+    # column is left out: pandas may hold it in pyarrow buffers, which even a
+    # deep copy shares.
+    compared = household.drop(columns="region")
+    assert shares_memory(compared, frame.table("household")) == ["household_id"]
+
+
+def test_table_with_weights_leaves_the_frame_unchanged() -> None:
+    frame = _uk_frame(stale_weight_column=True)
+    before = frame.table("household").copy(deep=True)
+
+    household = table_with_weights(frame, "household")
+    household["region"] = "London"
+    household.loc[0, "household_weight"] = -1.0
+
+    pd.testing.assert_frame_equal(frame.table("household"), before)
+    np.testing.assert_array_equal(
+        frame.weights_for("household").values, np.array([120.0, 250.0])
+    )
+
+
+def test_table_with_weights_resolves_an_inherited_weight() -> None:
+    frame = _uk_frame(stale_weight_column=False)
+
+    person = table_with_weights(frame, "person")
+
+    assert person["person_weight"].tolist() == [120.0, 120.0, 250.0]
+    assert "person_weight" not in frame.table("person")
+
+
+def test_table_with_weights_adds_to_a_fragmented_table_without_a_warning() -> None:
+    frame = with_fragmented_table(_uk_frame(stale_weight_column=False), "household")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.PerformanceWarning)
+        weighted = table_with_weights(frame, "household")
+
+    assert weighted["household_weight"].tolist() == [120.0, 250.0]
 
 
 def test_simple_schema_bundle_matches_typed_weights(make_bundle) -> None:

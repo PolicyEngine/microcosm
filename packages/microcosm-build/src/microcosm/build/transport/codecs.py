@@ -80,10 +80,13 @@ def load_populace_us_h5(path: Path, *, store: ContentStore | None = None) -> Fra
 def load_ledger_consumer_bytes(
     path: Path, *, store: ContentStore | None = None
 ) -> bytes:
-    """Validate a Chronicle artifact and return its unchanged fact-file bytes."""
+    """Validate a Chronicle artifact and return its unchanged fact-file bytes.
+
+    Every row is read and checked, but none is kept: only the bytes are used.
+    """
 
     path = Path(path)
-    load_ledger_consumer_artifact(path)
+    load_ledger_consumer_artifact(path, keep_fact=lambda _fact: False)
     facts_path = path / "consumer_facts.jsonl" if path.is_dir() else path
     return facts_path.read_bytes()
 

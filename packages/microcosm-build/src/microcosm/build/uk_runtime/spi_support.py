@@ -42,6 +42,8 @@ from microcosm.frame import (
     MassChangeRecord,
     WeightKind,
     Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
 )
 
 BASE_FRS_SUPPORT_CHANNEL = "frs"
@@ -310,6 +312,7 @@ class UKSPISupportResult:
         return len(self.spi_household_ids)
 
 
+@fragmentation_warnings_silenced()
 def create_uk_spi_support_tables(
     *,
     person: pd.DataFrame,
@@ -353,10 +356,13 @@ def create_uk_spi_support_tables(
     so every incoming id must sit below it (microcosm#931).
     """
 
-    person_frame = person.copy()
-    benunit_frame = benunit.copy()
+    # The person and benefit-unit tables are only read: each channel's rows
+    # are cloned and joined below. The lineage helper copies the households
+    # it adds source columns to.
+    person_frame = person
+    benunit_frame = benunit
     household_frame = _prepare_household_lineage(
-        household.copy(),
+        household,
         source_year=source_year,
     )
     _validate_uk_support_inputs(person_frame, benunit_frame, household_frame)
@@ -526,9 +532,10 @@ def replace_uk_spi_support_tables(
     if not isinstance(seed, int):
         raise ValueError("seed must be an integer.")
 
-    person_frame = person.copy()
-    benunit_frame = benunit.copy()
-    household_frame = household.copy()
+    # The tables are only read: their surviving rows are selected below.
+    person_frame = person
+    benunit_frame = benunit
+    household_frame = household
     _validate_uk_support_inputs(person_frame, benunit_frame, household_frame)
     if HOUSEHOLD_IS_SPI_SYNTHETIC_COLUMN not in household_frame:
         raise ValueError(
@@ -611,6 +618,7 @@ def replace_uk_spi_support_tables(
     )
 
 
+@fragmentation_warnings_silenced()
 def build_uk_spi_support_channel(
     person: pd.DataFrame,
     benunit: pd.DataFrame,
@@ -751,6 +759,7 @@ def _households_with_member_at_or_over(
     return household["household_id"].isin(members).to_numpy(dtype=bool)
 
 
+@fragmentation_warnings_silenced()
 def fill_support_channel_from_source(
     frame: pd.DataFrame,
     donor: pd.DataFrame,
@@ -800,7 +809,7 @@ def fill_support_channel_from_source(
             f"frame is missing support metadata column(s): {missing_frame}."
         )
 
-    out = frame.copy()
+    out = copy_for_pandas_writes(frame)
     for column in values:
         if column not in out.columns:
             out[column] = fill_missing_columns_with
@@ -954,6 +963,7 @@ def support_source_id_column(entity: str) -> str:
     return f"{_require_entity(entity)}_source_id"
 
 
+@fragmentation_warnings_silenced()
 def _clone_support_frame(
     frame: pd.DataFrame,
     *,
@@ -970,7 +980,7 @@ def _clone_support_frame(
     one and an int64 overflow; ``{entity}_source_id`` keeps the row's own id.
     """
 
-    clone = frame.copy()
+    clone = copy_for_pandas_writes(frame)
     source_id = support_source_id_column(entity)
     clone[source_id] = clone[_entity_id_column(entity)].to_numpy()
     clone[support_channel_column(entity)] = channel
@@ -980,6 +990,7 @@ def _clone_support_frame(
     return clone
 
 
+@fragmentation_warnings_silenced()
 def _prepare_household_lineage(
     household: pd.DataFrame,
     *,
@@ -996,7 +1007,7 @@ def _prepare_household_lineage(
     ids, as before: each household its own source.
     """
 
-    frame = household.copy()
+    frame = copy_for_pandas_writes(household)
     if ladder_clone_index_column("household") in frame.columns:
         missing = [
             column
@@ -1237,7 +1248,7 @@ def _allocate_spi_prior_mass(
     one-year table, or one without the column, allocates exactly as before.
     """
 
-    household = result.household.copy()
+    household = copy_for_pandas_writes(result.household)
     channels = household[support_channel_column("household")]
     base_mask = channels.eq(BASE_FRS_SUPPORT_CHANNEL).to_numpy()
     spi_mask = channels.eq(SPI_SYNTHETIC_SUPPORT_CHANNEL).to_numpy()

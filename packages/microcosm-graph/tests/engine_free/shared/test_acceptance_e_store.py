@@ -45,25 +45,17 @@ def _files_under(root: Path) -> dict[str, int]:
 
 
 def _file_holding(root: Path, key: str) -> Path:
-    """The stored file whose name carries ``key``.
+    """The stored file that holds ``key``'s value payload.
 
-    A content-addressed store names an artifact after its key; this locates
-    the bytes E1 then alters. If the runtime lane names artifacts some other
-    way, this assertion is where that shows up.
+    The store's ``meta.json`` for an artifact names each of its payloads with
+    the payload's SHA-256, and ``payload_path`` finds the file that holds one.
+    The bytes E1 then alters are the value payload, which no other artifact
+    of the toy run shares.
     """
-    # The store files each artifact under a directory named by its key
-    # (``objects/<key[:2]>/<key>/``); the bytes to alter are the largest
-    # file inside it, which is the value payload.
-    holders = [path for path in root.rglob("*") if key in path.name]
-    assert holders, f"no stored path carries the artifact key {key}"
-    files = [
-        path
-        for holder in holders
-        for path in ([holder] if holder.is_file() else holder.rglob("*"))
-        if path.is_file()
-    ]
-    assert files, f"the store holds nothing under the artifact key {key}"
-    return max(files, key=lambda path: path.stat().st_size)
+    store = ContentStore(root, create=False)
+    payloads = store.metadata(key)["payloads"]
+    assert "values.npy" in payloads, f"artifact {key} has no value payload"
+    return store.payload_path(key, "values.npy")
 
 
 def test_e1_content_validation_on_load(tmp_path: Path) -> None:

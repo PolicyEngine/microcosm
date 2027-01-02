@@ -4,21 +4,21 @@
   "use": "test_be_create_inputs.py runs transport.create@1 on these facts with Belgium's mass_references.json.",
   "source": {
     "artifact": "Belgium's pinned Chronicle consumer artifact (be/chronicle_feed.json)",
-    "chronicle_source_commit": "14181d7cdf42a846c256019c1fbfbba45054d88a",
-    "facts_sha256": "607ea9b210eb366110826ed6a8317cc317d1c99c2828d142ce11b21f793aedfc",
-    "manifest_sha256": "e40d48b4157473e2aa454bac08a2815c04d165c906c8f3e515c6d461f1c119b3"
+    "chronicle_source_commit": "a20a69fa765f6e9ae24e82a9706ee184db7c124a",
+    "facts_sha256": "e03caa3517c36efc05fc7e2a32bf46a60834eb6ca94d41212ae7721a3699dfe4",
+    "manifest_sha256": "ce4dd833c95b307fdc8259c2b97f967024b9ac474bc2cd11e6bed38070a4ae73"
   },
   "selection": "The artifact's two consumer_facts.jsonl lines whose layout.record_set_id is fpb.economic_outlook_2026_2031.cy2025 or cy2026 .labour_market.levels.total_population, copied byte for byte in artifact order.",
   "lines": [
     {
-      "artifact_line": 572,
+      "artifact_line": 730,
       "period": 2025,
       "assertion": "observation",
       "value": 11850400,
       "sha256": "b588e3b0d646a43afd1daf81069fe1f16e568da8be747653b4fe2188289c4068"
     },
     {
-      "artifact_line": 671,
+      "artifact_line": 829,
       "period": 2026,
       "assertion": "source_projection",
       "value": 11896000,

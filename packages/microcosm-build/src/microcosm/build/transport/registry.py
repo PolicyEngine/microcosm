@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
+from microcosm.build.check_registry import shared_check_bindings
 from microcosm.build.graph_atomic_geography import register_atomic_geography_kernels
 from microcosm.calibrate.ordered_kernels import CALIBRATE_ORDERED_ADAM
 from microcosm.frame import EntitySchema
@@ -49,14 +50,17 @@ from microcosm.graph.codecs import SourceCodecRegistry
 from .codecs import register_transport_codecs
 from .column_kernels import register_column_kernels
 from .evidence_kernels import register_evidence_kernels
-from .gate_bindings import TRANSPORT_GATE_REGISTRY
+from .flagged_quantile_kernels import register_flagged_quantile_kernels
 from .gate_kernels import register_gate_kernel
 from .geography_kernels import register_geography_kernels
 from .income_evidence_kernels import register_income_evidence_kernels
 from .measure_kernels import register_measure_kernels
 from .money_kernels import register_money_kernels
+from .ordered_take_up import register_ordered_take_up_kernel
+from .pension_kernels import register_pension_kernels
 from .person_location_kernels import register_person_location_kernels
 from .population_kernels import register_population_kernels
+from .positive_flags import register_positive_flags_kernel
 from .quantile_kernels import register_quantile_kernels
 from .reporting_kernels import register_reporting_kernels
 from .takeup_kernels import register_takeup_kernels
@@ -681,7 +685,7 @@ def build_transport_registry(
     register_person_location_kernels(kernels)
     register_target_kernels(kernels)
     kernels.register(CALIBRATE_ORDERED_ADAM)
-    register_gate_kernel(kernels, TRANSPORT_GATE_REGISTRY)
+    register_gate_kernel(kernels, shared_check_bindings())
     register_terminal_kernels(kernels, codecs=codecs)
     kernels.register(SimulateRulesByRefKernel(engine_mapping, dependencies))
     kernels.register(SimulateCounterfactualKernel(engine_mapping, dependencies))
@@ -696,7 +700,7 @@ def build_transport_registry(
 
 
 def register_transport_population_kernels(registry: KernelRegistry) -> KernelRegistry:
-    """Install the sixteen population kernels without import-time side effects.
+    """Install the population kernels without import-time side effects.
 
     Source codecs are separately installed with ``register_transport_codecs``;
     target, solver and terminal kernels keep their own registration functions.
@@ -704,7 +708,11 @@ def register_transport_population_kernels(registry: KernelRegistry) -> KernelReg
     """
     register_population_kernels(registry)
     register_quantile_kernels(registry)
+    register_flagged_quantile_kernels(registry)
     register_column_kernels(registry)
+    register_positive_flags_kernel(registry)
+    register_ordered_take_up_kernel(registry)
+    register_pension_kernels(registry)
     register_geography_kernels(registry)
     register_money_kernels(registry)
     register_measure_kernels(registry)

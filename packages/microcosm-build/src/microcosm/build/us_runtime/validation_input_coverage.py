@@ -338,13 +338,16 @@ def assert_validation_leaf_registry_current(
         engine = _validation_leaf_engine()
     if engine is None:
         return
+    from microcosm.frame.adapters.policyengine_us import (
+        policyengine_us_current_law_system,
+    )
+
     try:
-        from policyengine_us import CountryTaxBenefitSystem
+        tax_benefit_system = policyengine_us_current_law_system()
     except ImportError:
         # Missing [us] extra at call time: same no-op as having no engine.
         return
 
-    tax_benefit_system = CountryTaxBenefitSystem()
     variables = tax_benefit_system.variables
     failures: list[str] = []
     leaves_by_provision: dict[str, set[str]] = {}

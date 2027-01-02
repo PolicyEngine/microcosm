@@ -64,6 +64,12 @@ MACHINE = {
     "memory_total_bytes": 128 * GIB,
 }
 UNMEASURED = "No full-size certification has run pooled post-export scoring yet."
+#: Certification's comparison with the national release, planned 25% above
+#: what it measured (microcosm#2355): its two large processes, the
+#: certifying process and the scoring tool's, at 10.50 GiB together, and one
+#: of its workers at 5.30 GiB, with 0.7 GiB for Linux added as it is.
+COMPARISON_PROCESSES = 11_274_289_153
+COMPARISON_WORKER = 5_690_831_667
 
 
 def _peak(value: int | None) -> dict[str, object] | None:
@@ -179,10 +185,13 @@ def _plan(
     ("memory", "cores", "workers"),
     [
         # The 128 GiB, 18-core build Mac: 96 GiB budget less this process's
-        # 5 GiB leaves room for 18 workers of 5 GiB; 17 cores for workers.
-        (128 * GIB, 18, 17),
-        # Anthony's 32 GiB, 10-core Mac: 24 GiB less 5 GiB is three workers.
-        (32 * GIB, 10, 3),
+        # 5 GiB leaves room for 18 workers of 5 GiB, and 17 cores for
+        # workers; less the comparison's 10.50 GiB it leaves room for 16 of
+        # the comparison's 5.30 GiB workers (microcosm#2355).
+        (128 * GIB, 18, 16),
+        # Anthony's 32 GiB, 10-core Mac: 24 GiB less 5 GiB is three workers,
+        # and 24 GiB less the comparison's 10.50 GiB is two of its workers.
+        (32 * GIB, 10, 2),
         # The cores term: usable cores less one, at least one.
         (128 * GIB, 3, 2),
         (32 * GIB, 1, 1),
@@ -203,8 +212,12 @@ def test_measured_figures_are_planned_a_quarter_above_them(
     assert not plan.serial
     assert plan.workers == workers
     assert plan.chosen_by == PLANNER
-    # Each worker's cap shares out the room left beside this process.
-    assert plan.memory_cap_bytes == max(5 * GIB, (budget - 5 * GIB) // workers)
+    # Each worker's cap shares out the room left beside the comparison's two
+    # processes, which is smaller than the room beside this process, and is
+    # at least the comparison's worker figure.
+    assert plan.memory_cap_bytes == max(
+        COMPARISON_WORKER, (budget - COMPARISON_PROCESSES) // workers
+    )
     assert plan.planned_peak_bytes == 5 * GIB + workers * 5 * GIB
     assert plan.planned_peak_bytes <= budget
     assert plan.max_units_per_worker == 2
@@ -222,33 +235,40 @@ def test_a_measured_figure_is_rounded_up_to_a_whole_byte() -> None:
         # Tracker decision 1.4 · 6 as amended on 30 November and 1 December:
         # 6 GiB for the certifying process, and per worker 6 GiB at batches
         # of up to 2,000 households (Route A's) and 8 GiB above, a whole-file
-        # batch (0) or a size not known; planned as they are.
-        (128 * GIB, 18, 2_000, 6, 15, 6 * GIB),
-        (128 * GIB, 18, 1, 6, 15, 6 * GIB),
-        (32 * GIB, 10, 2_000, 6, 3, 6 * GIB),
+        # batch (0) or a size not known; planned as they are. The count is
+        # held to the room beside the comparison's two processes, at the
+        # larger of these figures and the comparison's 5.30 GiB per worker,
+        # and each cap shares out that room (microcosm#2355).
+        (128 * GIB, 18, 2_000, 6, 14, (96 * GIB - COMPARISON_PROCESSES) // 14),
+        (128 * GIB, 18, 1, 6, 14, (96 * GIB - COMPARISON_PROCESSES) // 14),
+        (32 * GIB, 10, 2_000, 6, 2, (24 * GIB - COMPARISON_PROCESSES) // 2),
+        # 12 GiB less the comparison's 10.50 GiB has no room for a worker:
+        # the count stays at least one, capped at its own figure.
         (16 * GIB, 8, 2_000, 6, 1, 6 * GIB),
-        (128 * GIB, 18, 2_001, 8, 11, 90 * GIB // 11),
-        (128 * GIB, 18, 5_000, 8, 11, 90 * GIB // 11),
-        (32 * GIB, 10, 0, 8, 2, 9 * GIB),
+        (128 * GIB, 18, 2_001, 8, 10, (96 * GIB - COMPARISON_PROCESSES) // 10),
+        (128 * GIB, 18, 5_000, 8, 10, (96 * GIB - COMPARISON_PROCESSES) // 10),
+        (32 * GIB, 10, 0, 8, 1, 24 * GIB - COMPARISON_PROCESSES),
         # The 32 GiB, 6-core design target and Anthony's Mac at large batches.
-        (32 * GIB, 6, None, 8, 2, 9 * GIB),
-        (32 * GIB, 10, None, 8, 2, 9 * GIB),
-        # The memory term reaches 2 from about 29.3 GiB: a Linux host's 31.3
-        # GiB and a container given 32 * 10**9 bytes (29.8 GiB) get 2, and
-        # 29 GiB gets 1.
+        (32 * GIB, 6, None, 8, 1, 24 * GIB - COMPARISON_PROCESSES),
+        (32 * GIB, 10, None, 8, 1, 24 * GIB - COMPARISON_PROCESSES),
+        # At large batches the room beside the comparison's 10.50 GiB holds
+        # 8 GiB workers to one below about 35.3 GiB of memory, where the
+        # room beside this process's 6 GiB would hold two from about 29.3
+        # GiB: a Linux host's 31.3 GiB, a container given 32 * 10**9 bytes
+        # (29.8 GiB) and 29 GiB get 1, capped at the comparison's room.
         (
             int(31.3 * GIB),
             10,
             None,
             8,
-            2,
-            (3 * int(31.3 * GIB) // 4 - 6 * GIB) // 2,
+            1,
+            3 * int(31.3 * GIB) // 4 - COMPARISON_PROCESSES,
         ),
-        (32 * 10**9, 10, None, 8, 2, (3 * 32 * 10**9 // 4 - 6 * GIB) // 2),
-        (29 * GIB, 10, None, 8, 1, 3 * 29 * GIB // 4 - 6 * GIB),
+        (32 * 10**9, 10, None, 8, 1, 3 * 32 * 10**9 // 4 - COMPARISON_PROCESSES),
+        (29 * GIB, 10, None, 8, 1, 3 * 29 * GIB // 4 - COMPARISON_PROCESSES),
         # The cores term: usable cores less one, at least one.
-        (128 * GIB, 3, None, 8, 2, 90 * GIB // 2),
-        (32 * GIB, 1, None, 8, 1, 18 * GIB),
+        (128 * GIB, 3, None, 8, 2, (96 * GIB - COMPARISON_PROCESSES) // 2),
+        (32 * GIB, 1, None, 8, 1, 24 * GIB - COMPARISON_PROCESSES),
     ],
 )
 def test_figures_no_run_measured_are_the_stage_s_interim_figures(
@@ -335,23 +355,26 @@ def test_the_memory_budget_and_max_cores_set_the_two_terms() -> None:
     def build_mac(environment):
         return _plan(128 * GIB, 18, environment=environment, maximum_batch_size=None)
 
-    assert build_mac({}).workers == 11
+    # 96 GiB less the comparison's 10.50 GiB: ten 8 GiB workers
+    # (microcosm#2355).
+    assert build_mac({}).workers == 10
     amount = build_mac({"MICROCOSM_MEMORY_BUDGET": "24GiB"})
-    # 24 GiB less this process's 6 GiB leaves 18 GiB: two 8 GiB workers.
+    # 24 GiB less the comparison's 10.50 GiB leaves 13.50 GiB: one 8 GiB
+    # worker, capped at that room.
     assert (amount.workers, amount.budget_bytes, amount.memory_cap_bytes) == (
-        2,
+        1,
         24 * GIB,
-        9 * GIB,
+        24 * GIB - COMPARISON_PROCESSES,
     )
     assert amount.budget.memory_budget.text == "24GiB"
     share = build_mac({"MICROCOSM_MEMORY_BUDGET": "0.5"})
-    # 64 GiB less 6 GiB: seven workers.
-    assert (share.workers, share.budget_bytes) == (7, 64 * GIB)
+    # 64 GiB less the comparison's 10.50 GiB: six workers.
+    assert (share.workers, share.budget_bytes) == (6, 64 * GIB)
     assert "50% of memory" in share.describe()
     capped = build_mac({"MICROCOSM_MAX_CORES": "4"})
     assert capped.workers == 3
     assert (capped.usable_cores, capped.budget.max_cores) == (18, 4)
-    assert build_mac({"MICROCOSM_MAX_CORES": "64"}).workers == 11
+    assert build_mac({"MICROCOSM_MAX_CORES": "64"}).workers == 10
     assert build_mac({"MICROCOSM_MAX_CORES": "1"}).workers == 1
 
 
@@ -364,8 +387,10 @@ def test_each_figure_falls_back_to_its_interim_figure_on_its_own() -> None:
     assert plan.parent_peak.source == INTERIM
     assert plan.parent_peak.bytes == 6 * GIB
     assert "main_process_peak" in plan.parent_peak.reason
-    # 96 GiB less 6 GiB leaves room for 18 workers of 5 GiB; 17 cores.
-    assert plan.workers == 17
+    # 96 GiB less 6 GiB leaves room for 18 workers of 5 GiB, and there are
+    # 17 cores for workers; 96 GiB less the comparison's 10.50 GiB leaves
+    # room for 16 of its 5.30 GiB workers (microcosm#2355).
+    assert plan.workers == 16
 
 
 def test_a_sample_run_reads_its_own_figures_then_the_full_size_ones() -> None:
@@ -444,8 +469,14 @@ def test_a_measured_parent_peak_is_printed_with_what_it_covers() -> None:
 
 def test_the_stage_s_setting_names_a_count_or_serial() -> None:
     one = _plan(32 * GIB, 10, environment={SETTING: "1"})
-    # One pool worker, a process of its own with the cap and replacement.
-    assert (one.serial, one.workers, one.memory_cap_bytes) == (False, 1, 18 * GIB)
+    # One pool worker, a process of its own with the cap and replacement,
+    # capped at the room beside the comparison's two processes
+    # (microcosm#2355), which is smaller than the 18 GiB beside this one.
+    assert (one.serial, one.workers, one.memory_cap_bytes) == (
+        False,
+        1,
+        24 * GIB - COMPARISON_PROCESSES,
+    )
     many = _plan(32 * GIB, 10, environment={SETTING: "12"})
     assert (many.workers, many.memory_cap_bytes) == (12, 6 * GIB)
     serial = _plan(32 * GIB, 10, environment={SETTING: SERIAL})
@@ -503,13 +534,19 @@ def test_the_plan_records_its_figures_and_where_they_came_from() -> None:
         "stage": "post_export_scoring",
         "mode": "pooled",
         "chosen_by": PLANNER,
-        "workers": 3,
+        "workers": 2,
         "maximum_batch_size": 2_000,
         "parent_peak_bytes": 6 * GIB,
         "worker_peak_bytes": 6 * GIB,
-        "planned_peak_bytes": 24 * GIB,
-        "memory_cap_bytes": 6 * GIB,
+        "planned_peak_bytes": 18 * GIB,
+        "memory_cap_bytes": (24 * GIB - COMPARISON_PROCESSES) // 2,
         "max_units_per_worker": 2,
+        # The comparison's planned figures, with the worker figure the plan
+        # used: this stage's 6 GiB, the larger (microcosm#2355).
+        "comparison": {
+            "processes_peak_bytes": COMPARISON_PROCESSES,
+            "worker_peak_bytes": 6 * GIB,
+        },
         "figures": {
             "margin": "1/4",
             "sample_fraction": 1.0,
@@ -536,14 +573,14 @@ def test_the_plan_records_its_figures_and_where_they_came_from() -> None:
     json.dumps(plan.record(), allow_nan=False)
     line = plan.describe()
     for text in (
-        "Post-export scoring: up to 3 pool workers",
+        "Post-export scoring: up to 2 pool workers",
         PLANNER,
         "24.00 GiB",
         "6.00 GiB for this process",
         "6.00 GiB per worker for batches of up to 2,000 households",
         "interim figures, tracker decision 1.4 · 6",
         "within the budget of 24.00 GiB",
-        "capped at 6.00 GiB",
+        "capped at 6.75 GiB",
         "runs with this process's thread settings",
         "replaced after 2 units",
         "New units and worker starts wait while this machine's free memory",
@@ -576,6 +613,145 @@ def test_the_plan_records_its_figures_and_where_they_came_from() -> None:
         "memory_cap_bytes": None,
         "max_units_per_worker": None,
     }
+
+
+# ---------------------------------------------------------------------------
+# Room for certification's comparison with the national release
+# (microcosm#2355)
+# ---------------------------------------------------------------------------
+
+#: The certification of 16 December 2026 of a dense build of 345,942
+#: households: the certifying process's and one post-export worker's peaks.
+DENSE_CERTIFICATION_PARENT = 4_613_020_656
+DENSE_CERTIFICATION_WORKER = 3_446_476_544
+
+
+@pytest.mark.parametrize(
+    ("memory_gib", "cores", "workers", "cap"),
+    [
+        # 12 GiB, and 13.50 GiB on an 18 GiB Mac, have no room for one
+        # comparison worker beside its two processes: at least one worker.
+        (16, 8, 1, 5_690_831_667),
+        (18, 12, 1, 5_690_831_667),
+        (24, 12, 1, 8_053_063_679),
+        (32, 16, 2, 7_247_757_311),
+        (64, 16, 7, 5_752_188_342),
+        # The 128 GiB, 18-core build Mac and 128 GiB Linux with 32 cores:
+        # the comparison's room, not the cores, holds them to 16.
+        (128, 18, 16, 5_737_807_871),
+        (128, 32, 16, 5_737_807_871),
+        # Modal's long container (128 GiB, 16 cores): the cores hold it to 15.
+        (128, 16, 15, 6_120_328_396),
+    ],
+)
+def test_certification_plans_room_for_the_comparison(
+    memory_gib, cores, workers, cap
+) -> None:
+    """Certification's comparison with the national release runs on the
+    post-export plan's pool settings, beside two large processes: the
+    certifying process and the scoring tool's. ``auto`` plans no more workers
+    than fit beside them, at least one, and each worker's cap shares out the
+    smaller room, at least the comparison's worker figure. With the figures
+    of the 16 December certification of a dense build, the default budget
+    and 2,000-household batches, issue #2355's 18 GiB, 24 GiB and 32 GiB
+    machines, and the release build rule's 64 GiB and 128 GiB Linux ones, get
+    no more workers than fit there."""
+    model = _measured(DENSE_CERTIFICATION_PARENT, DENSE_CERTIFICATION_WORKER)
+    plan = _plan(memory_gib * GIB, cores, model=model)
+    assert (plan.workers, plan.chosen_by) == (workers, PLANNER)
+    assert plan.memory_cap_bytes == cap
+    assert plan.record()["comparison"] == {
+        "processes_peak_bytes": COMPARISON_PROCESSES,
+        "worker_peak_bytes": COMPARISON_WORKER,
+    }
+    # One post-export worker's planned peak stays its own measured figure
+    # plus 25%: the pool's free-memory wait and the build driver's admission
+    # figure keep it.
+    assert plan.worker_peak.bytes == 4_308_095_680
+    assert plan.record()["worker_peak_bytes"] == 4_308_095_680
+    assert plan.pool_settings().planned_worker_peak_bytes == 4_308_095_680
+    comparison_peak = COMPARISON_PROCESSES + workers * COMPARISON_WORKER
+    against = "above" if comparison_peak > plan.budget_bytes else "within"
+    # The sentence names certification, which the export probe does not run,
+    # and says "above the budget" where one worker does not fit beside the
+    # comparison's two processes, as on 16 and 18 GiB (review round 1).
+    assert (
+        ". Certification's comparison with the national release runs "
+        "the same number of workers beside its two large processes, planned "
+        "at 10.50 GiB for those processes and 5.30 GiB per worker: a peak of "
+        f"{comparison_peak / GIB:.2f} GiB, {against} the budget. Each worker"
+    ) in plan.describe()
+    assert "leaves room" not in plan.describe()
+
+
+def test_the_comparison_s_room_holds_larger_batches_and_counts_set_by_hand() -> None:
+    """At larger batches post-export scoring's own interim 8 GiB per worker
+    is larger than the comparison's 5.30 GiB, and is the comparison's worker
+    figure; a count set by hand stays as given, capped at no less than the
+    comparison's worker figure; a serial plan runs no comparison workers and
+    records no comparison block."""
+    model = _measured(DENSE_CERTIFICATION_PARENT, DENSE_CERTIFICATION_WORKER)
+    larger = _plan(128 * GIB, 18, model=model, maximum_batch_size=5_000)
+    assert larger.workers == 10
+    assert larger.worker_peak.bytes == 8 * GIB
+    assert larger.record()["comparison"] == {
+        "processes_peak_bytes": COMPARISON_PROCESSES,
+        "worker_peak_bytes": 8 * GIB,
+    }
+    named = _plan(24 * GIB, 12, model=model, environment={SETTING: "4"})
+    assert (named.workers, named.chosen_by) == (4, f"{SETTING}=4")
+    assert named.memory_cap_bytes == COMPARISON_WORKER
+    assert named.record()["comparison"]["worker_peak_bytes"] == COMPARISON_WORKER
+    serial = _plan(24 * GIB, 12, model=model, environment={SETTING: SERIAL})
+    assert serial.serial
+    assert "comparison" not in serial.record()
+    assert "comparison" not in serial.describe()
+
+
+def test_a_stage_s_comparison_figures_come_together_on_a_stage_its_command_plans() -> (
+    None
+):
+    """A stage takes both comparison figures or neither, each a positive whole
+    number of bytes, and a stage that plans when it starts takes none; only
+    post-export scoring has them."""
+    assert {
+        "comparison_processes_peak_bytes",
+        "comparison_worker_peak_bytes",
+    } <= set(PooledStage.__dataclass_fields__)
+    fields = _stage_fields(POST_EXPORT_SCORING)
+    assert (
+        POST_EXPORT_SCORING.comparison_processes_peak_bytes,
+        POST_EXPORT_SCORING.comparison_worker_peak_bytes,
+    ) == (COMPARISON_PROCESSES, COMPARISON_WORKER)
+    neither = {
+        "comparison_processes_peak_bytes": None,
+        "comparison_worker_peak_bytes": None,
+    }
+    assert PooledStage(**{**fields, **neither}).comparison_worker_peak_bytes is None
+    for change in (
+        {"comparison_worker_peak_bytes": None},
+        {"comparison_processes_peak_bytes": None},
+        {"comparison_processes_peak_bytes": 0},
+        {"comparison_worker_peak_bytes": -1},
+        {"comparison_worker_peak_bytes": True},
+        {"comparison_processes_peak_bytes": 10.5 * GIB},
+    ):
+        with pytest.raises(ValueError, match="comparison"):
+            PooledStage(**{**fields, **change})
+    with pytest.raises(ValueError, match="comparison"):
+        PooledStage(
+            **{
+                **_stage_fields(TARGET_COMPILATION),
+                "comparison_processes_peak_bytes": COMPARISON_PROCESSES,
+                "comparison_worker_peak_bytes": COMPARISON_WORKER,
+            }
+        )
+    for stage in (
+        *STAGES_PLANNED_WHEN_THEY_START.values(),
+        *pool_planner.LOCAL_AREA_STAGES.values(),
+    ):
+        assert stage.comparison_processes_peak_bytes is None
+        assert stage.comparison_worker_peak_bytes is None
 
 
 # ---------------------------------------------------------------------------
@@ -654,6 +830,14 @@ def test_a_stage_the_model_has_no_entry_for_plans_with_its_interim_figures() -> 
             assert f"batches {batch_band(size)}" in peak.reason
         # 96 GiB less this process's 2 GiB: two workers of 40 or 44 GiB.
         assert plan.workers == 2
+        # A stage without comparison figures is planned as before
+        # microcosm#2355: no comparison in its record or its line, and each
+        # worker capped at max(W, (budget - P) / workers) (review round 1).
+        assert "comparison" not in plan.record()
+        assert "national release" not in plan.describe()
+        assert plan.memory_cap_bytes == max(
+            per_worker, (plan.budget_bytes - 2 * GIB) // plan.workers
+        )
     sample = plan_pooled_stage(
         OTHER_STAGE,
         budget=budget,
@@ -727,8 +911,9 @@ def test_the_environment_supplies_the_budget_the_setting_and_the_model() -> None
         model=_model(),
     )
     plan = plans["post_export_scoring"]
-    # 24 GiB less this process's 6 GiB: three 6 GiB workers.
-    assert (plan.workers, plan.budget_bytes) == (3, 24 * GIB)
+    # 24 GiB less the comparison's 10.50 GiB: two 6 GiB workers
+    # (microcosm#2355).
+    assert (plan.workers, plan.budget_bytes) == (2, 24 * GIB)
     assert "24.00 GiB set by --memory-budget" in plan.describe()
     # Without a model, the packaged one is read.
     packaged = plan_pooled_stages_from_environment(
@@ -1247,7 +1432,7 @@ def test_the_environment_supplies_the_budget_and_the_model_at_stage_start() -> N
         maximum_batch_size=2_000,
     )
     # The plan of the same budget from the packaged model, whatever it holds
-    # (64 GiB less 22.03 GiB leaves six 6 GiB workers while it is unmeasured).
+    # (64 GiB less 22.03 GiB leaves six workers at a planned 6.4 GiB).
     assert plan.budget_bytes == 64 * GIB
     assert (
         plan.record()
@@ -1291,9 +1476,12 @@ LOCAL_AREA_STAGE_NAMES = (
     "materialize_chunks",
     "december_ssi_amounts",
     "medicaid_eligibility",
+    "aca_source_inputs",
     "snap_eligibility",
 )
-#: The local-area stages of the take-up steps' engine runs.
+#: The local-area stages of the take-up steps' engine runs, named as the
+#: national build names its runs of the same pass (tracker tasks 3.1 · 2 and
+#: 3.1 · 5).
 LOCAL_AREA_TAKE_UP_STAGE_NAMES = LOCAL_AREA_STAGE_NAMES[1:]
 
 
@@ -1306,16 +1494,16 @@ def _local_parent(footprint: int | None = 20 * GIB) -> ParentAtStart:
 
 def test_the_local_area_build_s_stages_plan_when_they_start() -> None:
     """The shared planner plans the pools of the local-area release build's
-    ``materialize`` stage when each starts: the matrix chunks, the SSI and
-    Medicaid take-up step's engine runs, and the SNAP take-up step's
-    (microcosm#1712 part B), named as the national build names its runs of
-    the same pass. They read ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``,
-    replace a worker after two units, and with no room for one worker run
-    in the build process. Until a build measures them, a chunk worker is
-    planned at post-export scoring's 6 GiB and 8 GiB, a take-up worker at
-    6 GiB and 16 GiB. They are kept apart from ``POOLED_STAGES`` and from
-    ``STAGES_PLANNED_WHEN_THEY_START``, where the take-up stages' names are
-    the national input runs'."""
+    ``materialize`` stage when each starts: the matrix chunks, and the
+    take-up steps' engine runs (the SSI and Medicaid step's, the ACA step's
+    since tracker task 3.1 · 5, and the SNAP step's, microcosm#1712 part B),
+    named as the national build names its runs of the same pass. They read
+    ``MICROCOSM_LOCAL_MATERIALIZE_WORKERS``, replace a worker after two
+    units, and with no room for one worker run in the build process. Until a
+    build measures them, a chunk worker is planned at post-export scoring's
+    6 GiB and 8 GiB, a take-up worker at 6 GiB and 16 GiB. They are kept
+    apart from ``POOLED_STAGES`` and from ``STAGES_PLANNED_WHEN_THEY_START``,
+    where the take-up stages' names are the national input runs'."""
     local_area_stages = pool_planner.LOCAL_AREA_STAGES
     assert "LOCAL_AREA_STAGES" in pool_planner.__all__
     assert tuple(local_area_stages) == LOCAL_AREA_STAGE_NAMES
@@ -1346,6 +1534,9 @@ def test_the_local_area_build_s_stages_plan_when_they_start() -> None:
         }
         assert take_up.unit_name == "household batch"
         assert take_up != INPUT_RUN_STAGES[name]
+    assert local_area_stages["aca_source_inputs"].description == (
+        "the local-area ACA source-input run"
+    )
     # One setting for them all, named as the materialize stage names it.
     with pytest.raises(
         PoolPlanError,
@@ -1361,13 +1552,26 @@ def test_the_local_area_build_s_stages_plan_when_they_start() -> None:
         )
 
 
-def test_a_local_area_take_up_run_is_planned_from_the_build_process_then() -> None:
+@pytest.mark.parametrize(
+    ("name", "run_label"),
+    [
+        ("december_ssi_amounts", "The local-area December SSI run"),
+        ("medicaid_eligibility", "The local-area Medicaid eligibility run"),
+        ("aca_source_inputs", "The local-area ACA source-input run"),
+        ("snap_eligibility", "The local-area SNAP eligibility run"),
+    ],
+)
+def test_a_local_area_take_up_run_is_planned_from_the_build_process_then(
+    name, run_label
+) -> None:
     """On the 128 GiB, 18-core build Mac the budget is 96 GiB. With the build
     process at 20 GiB and 1 GiB for the run's results, 75 GiB remain: four
     take-up workers of 16 GiB for batches of 40,000 households, each capped
     at a quarter of 75 GiB and replaced after two batches. With 4 cores, the
-    cores bound the count at three."""
-    stage = pool_planner.LOCAL_AREA_STAGES["december_ssi_amounts"]
+    cores bound the count at three. Each take-up run, the ACA step's since
+    tracker task 3.1 · 5, is planned so."""
+    assert name in LOCAL_AREA_TAKE_UP_STAGE_NAMES
+    stage = pool_planner.LOCAL_AREA_STAGES[name]
     plan = _plan_at_start(
         128 * GIB,
         18,
@@ -1387,12 +1591,12 @@ def test_a_local_area_take_up_run_is_planned_from_the_build_process_then() -> No
         planned_worker_peak_bytes=16 * GIB,
     )
     record = plan.record()
-    assert record["stage"] == "december_ssi_amounts"
+    assert record["stage"] == name
     assert record["maximum_batch_size"] == 40_000
     assert record["max_units_per_worker"] == 2
     line = plan.describe()
     assert line.startswith(
-        "The local-area December SSI run: 9 household batches on up to 4 pool "
+        f"{run_label}: 9 household batches on up to 4 pool "
         "workers (planner; 18 usable core(s), 128.00 GiB of memory)."
     )
     assert "replaced after 2 household batches" in line

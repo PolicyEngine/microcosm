@@ -135,6 +135,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     distinct_count,
     source_household_ids,
 )
+from microcosm.frame import copy_for_pandas_writes, fragmentation_warnings_silenced
 
 __all__ = [
     "AFTER_REDUCTION",
@@ -1294,8 +1295,9 @@ def with_council_tax_after_reduction(
         raise ValueError(f"The household table carries no {missing}.")
     bill = household[bill_column].to_numpy(dtype=float)
     rebate = household[rebate_column].to_numpy(dtype=float)
-    out = household.copy()
-    out[out_column] = np.maximum(bill - rebate, 0.0)
+    out = copy_for_pandas_writes(household)
+    with fragmentation_warnings_silenced():
+        out[out_column] = np.maximum(bill - rebate, 0.0)
     return out
 
 

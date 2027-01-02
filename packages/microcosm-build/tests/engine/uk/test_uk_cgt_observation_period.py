@@ -33,7 +33,7 @@ def test_actual_engine_resolves_observed_cgt_without_relabelling_source(tmp_path
 def test_actual_engine_resolves_the_dated_cgt_taxable_income(tmp_path):
     """Table 3's banding measure comes from engine arrays at the disposal year."""
     frame = _frame()
-    frame.table("person")["employment_income"] = [0.0, 30_000.0, 110_000.0]
+    frame = frame.with_columns("person", employment_income=[0.0, 30_000.0, 110_000.0])
     resolver = UKMeasureResolver(
         simulation_source=None, frame=frame, scratch_dir=tmp_path, year=2025
     )

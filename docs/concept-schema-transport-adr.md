@@ -50,7 +50,7 @@ working through the same layer.
 ### 1. Primitive facts are the neutral layer
 
 `microcosm.frame.concepts` declares the record-level facts a household survey
-observes and that keep their meaning across countries. There are 30, on two
+observes and that keep their meaning across countries. There are 34, on two
 entities. Engine group entities (tax units, benefit units, SPM units,
 families) are engine constructs built from relationships. Today the US unit
 operator builds them from raw CPS roster columns, and the UK adapter requires
@@ -66,8 +66,9 @@ not yet built from them.
 | Labour income | `employment_income`, `nonfarm_self_employment_income`, `farm_self_employment_income` |
 | Capital income | `interest_income`, `dividend_income`, `rental_income`, `realized_capital_gains` |
 | Financial wealth | `liquid_financial_assets` |
-| Pensions | `private_pension_income`, `public_pension_income` |
+| Pensions | `private_pension_income`, `public_pension_income`, `us_pension_record`, `us_pension_rank` |
 | Work intensity | `usual_weekly_hours`, `weeks_worked` |
+| Job search | `weeks_looking_for_work`, `labour_force_status` |
 | Disability and education | `has_disability`, `educational_attainment`, `education_enrollment`, `enrolled_full_time` |
 | Take-up | `take_up_seed` |
 | Housing | household `tenure`, `rent`, `mortgage_interest`, `mortgage_principal`, `property_tax` |
@@ -89,7 +90,8 @@ Each concept declares:
 - **Provenance class.** `observed` (the survey asks), `derived` (a neutral
   function of observed items, such as pointers from a roster) or `generated`
   (Microcosm's own randomness, such as the take-up seed).
-- **Transport rule.** `carry`, `quantile_map` or `drop`.
+- **Transport rule.** `carry`, `quantile_map`, `drop` or `rank_only`. A
+  `rank_only` column is kept only to choose and order people.
 
 Definitions follow international standards where they exist: the Canberra
 Group Handbook for income components and ISCED 2011 for education. Disability
@@ -610,6 +612,171 @@ These hold for every input and are tested (Hypothesis properties unless noted):
   | 34 | `us_runtime/graph_kernels.py`:343 | US kernels | no |
   | 35 | `us_runtime/graph_kernels.py`:402 | US kernels | no |
   | 36 | `us_runtime/graph_kernels.py`:441 | US kernels | no |
+- Version 4 of `populace-us-cps-asec` declares version 2's six choices and one
+  more, `weeks_looking_not_asked`. It is built on version 2, not version 3, so
+  it has no rent fill; a profile that wants both takes a later version. It
+  stages what version 2 stages, and two more person concepts:
+
+  - `weeks_looking_for_work` from raw `LKWEEKS`: whole weeks, 0 to 52. The
+    survey asks this only of people who worked part of the year. So a staged
+    zero means "none, or not asked".
+  - `labour_force_status` from raw `PEMLR`, the status at the interview:
+    1 and 2 `employed`, 3 and 4 `unemployed`, 5 `retired`, 6 `disabled`,
+    7 `other_inactive`, 0 `not_classified`.
+
+  `LKWEEKS` -1 is the "not asked" code. But a donor can hold 0 for people who
+  were not asked, and the real donor does: its `LKWEEKS` runs from 0 to 51 and
+  never holds -1. The column then cannot tell "looked for no weeks" from "was
+  not asked". So the choice covers 0 as well as -1:
+
+  - `read_zero` stages both as 0. A country that picks it accepts that 0 means
+    "none, or not asked".
+  - `refuse` refuses a donor that has any -1 or any 0. The message says why and
+    gives the counts of each by source year. So `refuse` refuses the real donor.
+
+  Under either value the reader refuses a blank, any other negative, a value
+  over 52, a fraction, and a `PEMLR` code outside 0 to 7.
+
+  Versions 4 and 5 both write two job-search entries under `donor_profile`
+  in CREATE's receipt, by source year. `weeks_looking_for_work` counts the raw
+  codes -1, 0 and above 0 separately, and the persons with positive weeks and
+  zero usual hours. `labour_force_status` counts each status. The usual hours
+  are raw `HRSWK`, which feeds two counts and never refuses a donor. One is
+  that count of zero usual hours. The other is
+  `unusable_usual_hours_by_source_year`: persons whose `HRSWK` is blank or not
+  a whole number from 0 to 99. They are left out of the first. Without the
+  column both counts read `not_measured`.
+
+  Neither new concept uses a US benefit column or `weeks_unemployed`. Both come
+  from the raw survey columns. The US build predicts `weeks_unemployed` on part
+  of the donor from US unemployment compensation. For the same reason the US
+  mapping lists `weeks_looking_for_work` as unmapped, so `decode` cannot fill
+  it from `weeks_unemployed`.
+
+  A mapping's product multiplies usual hours by weeks. It now refuses
+  `weeks_looking_for_work`, because nobody works their usual hours in weeks
+  they spent looking for work.
+
+  A donor must carry `LKWEEKS` and `PEMLR`, or version 4 refuses it.
+  Older US builds do not carry `PEMLR`.
+
+  Versions 1 to 3 keep their frames and records byte for byte. New Zealand's
+  CREATE, under its own packaged parameters on a synthetic donor, is frozen in
+  `packages/microcosm-build/tests/fixtures/transport_create_nz_baseline/`.
+  Refusal text changes in one place: the unknown-profile refusal now lists
+  version 4. No graph selects version 4.
+
+  This change edits the reader's module, the concept schema and the mappings,
+  so more moves than when version 3 landed. The schema goes to version 4 and
+  its digest changes. Both transport graphs carry the new digest as CREATE's
+  `concept_schema_sha256`. So CREATE and every node after it re-key, and a
+  stored CREATE inventory stops matching. The implementation hashes of 18
+  shared kernels move: `transport.create@1` and `@2`,
+  `transport.currency@1`, `transport.quantile_map@1`, `@2` and `@3`,
+  `transport.support_bounds@1`, `transport.native_band_report@1`,
+  `transport.scenario_override@1`, `transport.unit_attributes@1`,
+  `concepts.encode@1`, `concepts.encode_groups@1`, `money.normalize@1`,
+  `takeup.assign@1`, `takeup.assign_ordered@1`, `targets.problem@1`,
+  `gates.battery@1` and `transport.input_closure@1`. No US or UK kernel
+  hashes an edited module.
+- Version 5 of `populace-us-cps-asec` declares version 4's seven choices and no
+  other. It stages what version 4 stages, and two more person concepts from raw
+  `SS_VAL`, `RESNSS1` and `RESNSS2`. They help a country whose state pensions
+  aren't a mapped US amount to choose and order the people who have one:
+
+  - `us_pension_record`: why the person received US Social Security. The first
+    that either reason gives: 1 `retirement`; 3 and 5 `survivor`; 4, 6 and 7
+    `dependent`; 8 `no_reason`. Code 2, disability, is skipped, so a person with
+    only that code is `none`, like a person without a reason.
+  - `us_pension_rank`: the weighted mid-rank of `SS_VAL` within source year, sex
+    and five-year age band, among `retirement`, `survivor` and `no_reason`
+    records of people aged 60 or over. 85 and over is one band. Everyone else
+    has 0. Equal amounts share a rank. The weights are the donor's design
+    weights, read before CREATE scales them or spreads them evenly over source
+    households.
+
+  Both concepts have the new transport rule `rank_only`. Transport keeps the
+  column, the concept can't hold money, and no rules input may be bound to it. A
+  concept mapping refuses such a binding, and so do a state binding, a knob that
+  puts one state column in another's place, and a closure that lists such a
+  column as a knob's value. All four engine mappings list both concepts as
+  unmapped, with a reason.
+
+  A counterfactual's override or mask, an output coefficient or a relation
+  could also bring a rank to a rule, a target or a gate. Composition checks
+  every mention of either concept in the spec and composed graph, including
+  JSON text. It reports the path of each mention outside the following uses.
+
+  - CREATE declares the two outputs.
+  - The country's own nodes may slice the columns for group expressions
+    (`transport.group_columns@1`) and ordered predicates and their input
+    domains (`takeup.assign_ordered@1`). A quantile map may read and rewrite
+    the rank. Belgium's `pensions.boundary@1` reads the record in `record`.
+  - The concept mapping lists both under `unmapped`. Composition may list
+    them as sources in the support roster.
+
+  Composition also follows the rank through group expressions. Each output
+  whose expression reads the rank or a copy is itself a rank column, even a
+  boolean flag. Composition checks slices and resolved parameters against the
+  writer in the reader's population. It names the reader, column and writer
+  when it refuses a copy. The country's own group expressions, ordered
+  choices and `transport.quantile_map@1`, `@2` and `@3` may read copies.
+  The one other reader is Belgium's amount boundary, which reads the flag
+  `pension_order_is_us` in `order_is_us`. An extension cannot read the rank
+  or its copies.
+
+  An ordered choice writes the class it reads, for people it doesn't choose
+  too. So its class is a copy if the class column is one. Its flag and its
+  draw carry no rank. Belgium's map rewrites `pension_standin_order` with euros,
+  so the amount boundary can read those euros. A branch without the map
+  still sees a rank under that name. Composition deliberately leaves copies
+  of `us_pension_record` to the country builder because a rule may read a
+  flag for having a pension by record. The check cannot see names constructed
+  inside kernel code or values in runtime sources and artifacts.
+
+  No producer gives evidence for a rank-only column yet. So the support roster
+  classes both concepts `uncovered` and never `copied`, and a column derived from
+  one fails the support gate.
+  The roster and the gate still refuse every declaration of the evidence class
+  `rank_only`.
+
+  The reader refuses a blank, a negative amount and a reason outside 0 to 8. It
+  also refuses a reason without an amount, and an amount without a reason. It
+  checks everybody, at any age. A group to be ranked that has no weight at all
+  refuses. Copies of one source person, by source year, household and person,
+  must agree on sex and on age band if their record is ranked, and must get one
+  record and one rank. One donor person whose copies differ refuses the whole
+  donor. The US build's four split columns (`social_security_retirement` and the
+  others) are taken out before the US mapping decodes the donor. So under version
+  5 `public_pension_income` isn't in the donor tables, and CREATE's receipt
+  doesn't list it as dropped.
+
+  CREATE's receipt gains two entries under `donor_profile`, only under version 5.
+  `us_pension_record` counts each value by source year. `us_pension_rank` gives
+  the first age, the ranked persons by source year, the number of groups and the
+  size of the smallest. No amount reaches a column, a message or the receipt.
+
+  A donor must carry the three raw columns, `is_female`, `source_year`,
+  `source_household_id` and `source_person_id`, or version 5 refuses it.
+
+  Versions 1 to 4 keep their frames and records byte for byte. The unknown-profile
+  refusal now lists version 5. No graph selects version 5. A test compares New
+  Zealand's two quantile maps, on a made-up frame, with a capture from the base
+  commit. `test_support/microcosm_build/transport_nz_maps_baseline.py` writes the
+  values and their provenance file together, and refuses to run where version 5
+  exists. The test fails without both files.
+
+  The schema goes to version 5 and its digest changes, so both transport graphs
+  carry a new `concept_schema_sha256`, and CREATE and every node after it re-key.
+  The implementation hashes of 19 shared kernels move. The 18 listed for
+  version 4 hash the reader, schema, mapping, closure or US mapping modules.
+  `takeup.draw@1` also hashes the schema module. No US or UK kernel hashes
+  one of the five. Other US digests move, including the primary-QRF worker's
+  import digest, the environment code digest and the worker identity that
+  contain it, the frame sources that the static aging build records, and
+  `builder_code_identity`, which hashes every source and JSON file of all
+  packages. So a US support build can't resume across this change. No kernel
+  hashes `transport/compose.py`.
 - The consuming builder supplies the destination frame declaration after
   transport. New Zealand's group bindings now execute on benefit units built
   from the concept pointers. Belgium's 39 `person_role` bindings on `Child`

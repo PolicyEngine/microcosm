@@ -910,10 +910,12 @@ def _finite_nonnegative(values: np.ndarray | pd.Series) -> np.ndarray:
 
 
 def _flsa_policy(year: int) -> tuple[float, float, float, float, float]:
-    from policyengine_us import CountryTaxBenefitSystem
+    from microcosm.frame.adapters.policyengine_us import (
+        policyengine_us_current_law_system,
+    )
 
     overtime = (
-        CountryTaxBenefitSystem()
+        policyengine_us_current_law_system()
         .parameters(f"{int(year)}-01-01")
         .gov.irs.income.exemption.overtime
     )

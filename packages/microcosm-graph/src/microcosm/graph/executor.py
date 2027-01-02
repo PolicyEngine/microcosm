@@ -8,7 +8,6 @@ import pickle
 import socket
 import stat
 import time
-import weakref
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
@@ -19,9 +18,17 @@ from types import MappingProxyType
 import numpy as np
 import pandas as pd
 
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, Weights
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    SharedColumnChangedError,
+    WeightKind,
+    Weights,
+)
+from microcosm.frame.read_only import read_only_strata, read_only_table
 
 from . import keys as graph_keys
+from . import text_buffers
 from .artifact_edges import scope_payload, typed_contracts, value_from_descriptor
 from .availability import (
     EXECUTION_SCHEMA,
@@ -82,7 +89,9 @@ from .store import (
     StoreCorrupt,
     StoreMiss,
     StoreUnavailable,
+    _array_payload_sha256,
     _encode_frame_metadata,
+    _require_key,
 )
 
 __all__ = ["NodeRejected", "NodeRejectedError", "run_graph"]
@@ -328,242 +337,6 @@ def _owned_ids(frame: Frame, owned: Owned, *, node_id: str) -> pd.Index:
     return pd.Index(selected[id_column].to_numpy(copy=True), name=id_column)
 
 
-def _set_read_only(array: object) -> None:
-    if isinstance(array, np.ndarray):
-        try:
-            array.setflags(write=False)
-        except ValueError:
-            pass
-
-
-def _freeze_series(series: pd.Series) -> None:
-    """Make every discoverable backing buffer read-only in place."""
-
-    extension = series.array
-    for attribute in ("_data", "_mask", "_ndarray"):
-        _set_read_only(getattr(extension, attribute, None))
-    try:
-        _set_read_only(series.to_numpy(copy=False))
-    except (TypeError, ValueError):
-        pass
-
-
-# Kernel inputs (amendment 31). A kernel's tables and strata are new pandas
-# objects over read-only views of the memory they are projected from: the
-# population's own for a node that reads every row, and the single copy
-# ``.loc`` makes of the selected rows otherwise. Nothing else is copied. The
-# same two rules hold for every column type and layout: pandas copies a column
-# before writing into it, so a pandas write lands only in the kernel's own
-# table, where the before/after context digest sees it; and an item write into
-# an array a column hands out, into its ``.base``, or after
-# ``setflags(write=True)`` raises. ``np.<ufunc>.at`` writes even into a
-# read-only array, so such a write reaches the population's memory; the digest
-# then rejects the node before its result is applied or stored.
-
-_MASKED_ARRAY_TYPES = (
-    pd.arrays.BooleanArray,
-    pd.arrays.FloatingArray,
-    pd.arrays.IntegerArray,
-)
-
-
-class _ReadOnlyMemory:
-    """Memory another array owns, offered to NumPy as read-only.
-
-    ``ndarray.view()`` keeps the array it views as its ``base``. For a kernel
-    input that base is the population's own writable array, often the whole
-    block holding every column of one dtype, so a kernel could write through
-    ``view.base`` into columns it never declared, or make the view writable
-    again with ``setflags(write=True)``. An array NumPy builds from this
-    object's array interface has this object as its ``base`` instead. It
-    exposes no array, so NumPy refuses both.
-    """
-
-    __slots__ = ("__array_interface__", "_owner")
-
-    def __init__(self, owner: np.ndarray) -> None:
-        interface = dict(owner.__array_interface__)
-        interface["data"] = (interface["data"][0], True)
-        self.__array_interface__ = interface
-        self._owner = owner  # keeps the memory alive
-
-
-class _StridedMemoryError(Exception):
-    """Raised for memory that is not one contiguous run.
-
-    The deep copy kernels got before #1679 held each dtype's columns in one
-    contiguous block, and BLAS products such as ``np.dot`` can round
-    differently when an operand's layout or alignment changes. A table with
-    a strided column is therefore deep-copied as before, and viewed.
-    """
-
-
-def _read_only_view(values: np.ndarray) -> np.ndarray:
-    """An array over the memory of ``values`` that cannot be written or unlocked.
-
-    Raises :class:`_StridedMemoryError` for a strided ``values``.
-    """
-
-    if not values.flags.c_contiguous:
-        raise _StridedMemoryError
-    return np.asarray(_ReadOnlyMemory(values))
-
-
-def _read_only_masked(values: pd.api.extensions.ExtensionArray) -> object:
-    """A nullable array over read-only views of its values and its mask.
-
-    pandas has no public access to these buffers that does not convert a
-    column with missing values, so they are read here, and only viewed.
-    """
-
-    return type(values)(_read_only_view(values._data), _read_only_view(values._mask))
-
-
-def _read_only_values(series: pd.Series) -> object | None:
-    """A new array object over read-only views of the column's own memory.
-
-    Returns ``None`` for storage with no known view, which the caller copies.
-    """
-
-    values = series.array
-    if isinstance(series.dtype, np.dtype) and isinstance(
-        values, pd.arrays.NumpyExtensionArray
-    ):
-        return _read_only_view(np.asarray(values))
-    if isinstance(values, _MASKED_ARRAY_TYPES):
-        return _read_only_masked(values)
-    if isinstance(values, pd.Categorical):
-        # The categories are copied: the population's would be reachable, and
-        # writable, through ``.cat.categories``, and there are few of them.
-        dtype = pd.CategoricalDtype(
-            values.categories.copy(deep=True), ordered=values.ordered
-        )
-        return pd.Categorical.from_codes(
-            _read_only_view(values.codes), dtype=dtype, validate=False
-        )
-    if isinstance(values, pd.arrays.StringArray):
-        # The public constructor validates by writing into the array it is
-        # given, which a read-only view refuses; these values are valid.
-        return values._from_backing_data(_read_only_view(np.asarray(values)))
-    if isinstance(values, pd.arrays.ArrowExtensionArray):
-        # pyarrow buffers are immutable, and copy() wraps the same buffers in
-        # a new array object, so an item write rebinds only that object.
-        return values.copy()
-    return None
-
-
-def _read_only_index(index: pd.Index) -> pd.Index:
-    """A new index object over read-only views of the memory of ``index``."""
-
-    if isinstance(index, pd.RangeIndex):
-        # A view of a RangeIndex shares the cache that holds its values once
-        # materialized, and np.asarray(index) returns that cached array
-        # writable, so a write into it would change the population's index.
-        return pd.RangeIndex(index.start, index.stop, index.step, name=index.name)
-    if (
-        not isinstance(index, pd.MultiIndex)
-        and isinstance(index.dtype, np.dtype)
-        and index.dtype.kind in "biufO"
-    ):
-        return pd.Index(
-            _read_only_view(np.asarray(index)),
-            dtype=index.dtype,
-            name=index.name,
-            copy=False,
-        )
-    return index.copy(deep=True)
-
-
-def _frozen_copy(table: pd.DataFrame) -> pd.DataFrame:
-    """A deep copy with its buffers marked read-only, as kernels got before."""
-
-    frozen = table.copy(deep=True)
-    for column in frozen.columns:
-        _freeze_series(frozen[column])
-    _set_read_only(frozen.index.to_numpy(copy=False))
-    return frozen
-
-
-def _read_only_series(series: pd.Series, index: pd.Index) -> pd.Series:
-    values = _read_only_values(series)
-    if values is None:
-        copied = pd.Series(
-            series.array.copy(), index=index, name=series.name, copy=False
-        )
-        _freeze_series(copied)
-        return copied
-    return pd.Series(
-        values, index=index, name=series.name, dtype=values.dtype, copy=False
-    )
-
-
-def _keep_until_freed(_held: object) -> None:
-    """``weakref.finalize`` callback; holding its argument was the purpose."""
-
-
-def _copied_before_written(built: pd.DataFrame | pd.Series):
-    """A shallow copy of ``built`` that pandas copies before writing into.
-
-    pandas writes in place into memory no other live object shares, which
-    over read-only views raises. The copy shares its memory with ``built``,
-    which is kept alive until the copy is freed, so pandas copies a column
-    first and the write lands in the kernel's own table, as a write into the
-    deep copy kernels got before did.
-    """
-
-    shared = built.copy(deep=False)
-    weakref.finalize(shared, _keep_until_freed, built)
-    return shared
-
-
-def _views_of(table: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
-    index = _read_only_index(table.index)
-    projected = pd.DataFrame(
-        {column: _read_only_series(table[column], index) for column in columns},
-        index=index,
-        copy=False,
-    )
-    projected.columns = table.columns[table.columns.get_indexer(columns)]
-    return projected
-
-
-def _read_only_table(table: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
-    """``table[columns]`` over read-only views of the memory of ``table``.
-
-    A table with a strided column is viewed through the deep copy kernels got
-    before, whose blocks keep that copy's layout and alignment, so a write
-    has the same outcome whatever the population's layout.
-    """
-
-    if type(table) is not pd.DataFrame:
-        # A pandas subclass keeps its type and metadata only through its own
-        # methods, so it is copied as before.
-        return _frozen_copy(table.loc[:, columns])
-    try:
-        projected = _views_of(table, columns)
-    except _StridedMemoryError:
-        contiguous = table.loc[:, columns].copy(deep=True)
-        contiguous.index = contiguous.index.copy(deep=True)
-        projected = _views_of(contiguous, columns)
-    return _copied_before_written(projected.__finalize__(table))
-
-
-def _read_only_strata(strata: pd.Series) -> pd.Series:
-    """The strata over read-only views, through a deep copy if strided."""
-
-    if type(strata) is not pd.Series:
-        copied = strata.copy()
-        _freeze_series(copied)
-        return copied
-    try:
-        viewed = _read_only_series(strata, _read_only_index(strata.index))
-    except _StridedMemoryError:
-        contiguous = strata.copy(deep=True)
-        contiguous.index = contiguous.index.copy(deep=True)
-        viewed = _read_only_series(contiguous, _read_only_index(contiguous.index))
-    return _copied_before_written(viewed.__finalize__(strata))
-
-
 def _detached_record(record):
     """Rebuild one frozen record with independently copied field values.
 
@@ -665,133 +438,153 @@ def _update_array(digest: hashlib._Hash, values: object) -> None:
         for value in array.ravel(order="C"):
             _update_scalar(digest, value)
     else:
-        digest.update(np.ascontiguousarray(array).tobytes())
+        digest.update(_memory_bytes(np.ascontiguousarray(array)))
 
 
-def _framed(payloads: np.ndarray) -> bytes:
-    """Frame equal-width payload rows exactly as ``_update_scalar`` frames one."""
-
-    rows, width = payloads.shape
-    prefix = np.frombuffer(
-        np.full(rows, width, dtype="<u8").tobytes(), dtype=np.uint8
-    ).reshape(rows, 8)
-    return np.concatenate([prefix, payloads], axis=1).tobytes()
+#: Values in each contiguous piece a strided column is copied into while
+#: ``_update_memory`` hashes it: 8 MiB of float64.
+_STRIDED_PIECE_VALUES = 2**20
 
 
-def _object_stream(series: pd.Series) -> bytes | None:
-    """The bytes ``_update_array`` writes for this column's object projection.
+def _update_framed(digest: hashlib._Hash, payload: bytes) -> None:
+    """Add ``payload`` after its length, as 8 bytes, little-endian."""
 
-    ``to_numpy(dtype=object)`` boxes a plain numpy column into one Python object
-    per value, and ``_update_scalar`` then frames each box.  For the three kinds
-    that dominate a survey frame the boxed value is always the same exact type,
-    so the whole framed stream is a pure function of the column's bytes and can
-    be built at C speed.  Byte-for-byte identical output is the contract; any
-    column this cannot reproduce exactly returns None and takes the loop.
+    digest.update(len(payload).to_bytes(8, "little"))
+    digest.update(payload)
+
+
+def _memory_bytes(array: np.ndarray) -> memoryview:
+    """The bytes a C-contiguous array stores, without copying them.
+
+    ``memoryview`` refuses ``datetime64`` and ``timedelta64`` arrays, so those
+    are read through a ``uint8`` view of the same memory.
     """
 
-    dtype = series.dtype
-    if not isinstance(dtype, np.dtype) or dtype.kind not in "fiub":
-        return None
-    values = np.ascontiguousarray(series.to_numpy(copy=False))
-    if values.ndim != 1 or values.dtype != dtype:
-        return None
-    rows = values.shape[0]
-    if rows == 0:
-        return b""
-    if dtype.kind == "b":
-        # bool -> b"b1" / b"b0"; np.bool_ boxes to bool, checked before int.
-        payloads = np.empty((rows, 2), dtype=np.uint8)
-        payloads[:, 0] = ord("b")
-        payloads[:, 1] = np.where(values, ord("1"), ord("0"))
-        return _framed(payloads)
-    if dtype.kind == "f":
-        # Every float width boxes to an exact Python float, which packs to the
-        # same eight native-order IEEE-754 bytes as the float64 cast, NaN
-        # payload, signed zero and infinities included. The cast is to
-        # `np.float64`, whose byte order is the host's, because the loop this
-        # replaces packs `np.asarray([value], dtype=np.float64).tobytes()`: an
-        # explicit `<f8` would agree with it on every little-endian host and
-        # disagree on any other. The length prefixes stay explicitly
-        # little-endian, because the loop writes them with
-        # `int.to_bytes(8, "little")`.
-        wide = np.ascontiguousarray(values, dtype=np.float64)
-        payloads = np.empty((rows, 9), dtype=np.uint8)
-        payloads[:, 0] = ord("f")
-        payloads[:, 1:] = np.frombuffer(wide.tobytes(), dtype=np.uint8).reshape(rows, 8)
-        return _framed(payloads)
-    # Signed and unsigned integers box to Python ints, whose decimal rendering
-    # numpy reproduces exactly; payload width therefore varies per value.
-    text = values.astype("S")
-    width = text.dtype.itemsize
-    raw = np.frombuffer(text.tobytes(), dtype=np.uint8).reshape(rows, width)
-    filled = raw != 0  # 'S' pads the short renderings on the right with NUL
-    # The cast is the last step, not the first: a ufunc result carries the
-    # host's byte order whatever its operands carried, so casting the sum and
-    # then adding the type byte's length would emit big-endian prefixes on a
-    # big-endian host, while the loop this reproduces writes them with
-    # `int.to_bytes(8, "little")`. Casting the finished length pins the order.
-    lengths = (filled.sum(axis=1) + 1).astype("<u8")
-    block = np.empty((rows, 9 + width), dtype=np.uint8)
-    block[:, :8] = np.frombuffer(lengths.tobytes(), dtype=np.uint8).reshape(rows, 8)
-    block[:, 8] = ord("i")
-    block[:, 9:] = raw
-    keep = np.ones((rows, 9 + width), dtype=bool)
-    keep[:, 9:] = filled
-    return block[keep].tobytes()
+    if array.dtype.kind in "mM":
+        array = array.view(np.uint8)
+    return memoryview(array).cast("B")
+
+
+def _update_memory(digest: hashlib._Hash, array: np.ndarray) -> None:
+    """Add the bytes a NumPy array stores, in C order, whatever its layout.
+
+    A C-contiguous array is hashed where it lies. A strided one is copied in
+    contiguous pieces of at most ``_STRIDED_PIECE_VALUES`` values, so it adds
+    the same bytes as its contiguous copy without holding a second copy of the
+    whole column.
+    """
+
+    if array.flags.c_contiguous:
+        digest.update(_memory_bytes(array))
+        return
+    for start in range(0, len(array), _STRIDED_PIECE_VALUES):
+        # No name holds the piece, so it is freed before the next one is made.
+        digest.update(
+            _memory_bytes(
+                np.ascontiguousarray(array[start : start + _STRIDED_PIECE_VALUES])
+            )
+        )
+
+
+def _update_dtype(digest: hashlib._Hash, dtype: object) -> None:
+    """Add a column's dtype: its ``repr``, or a categorical's parts.
+
+    A dtype's ``repr`` names what its ``str`` leaves out, such as a
+    ``StringDtype``'s storage. A categorical dtype's ``repr`` is pandas
+    display text instead, which wraps at ``display.width`` and leaves out
+    categories past ``display.max_seq_items``, so a kernel that sets either
+    option would change it. That dtype adds whether it is ordered, its
+    categories' dtype and every category.
+    """
+
+    if isinstance(dtype, pd.CategoricalDtype):
+        _update_framed(digest, f"category ordered={dtype.ordered}".encode())
+        if dtype.categories is not None:
+            _update_framed(digest, repr(dtype.categories.dtype).encode("utf-8"))
+            _update_array(digest, dtype.categories.to_numpy(copy=False))
+        return
+    _update_framed(digest, repr(dtype).encode("utf-8"))
+
+
+#: What ``_update_series`` adds before a text column's buffers, after the
+#: column's dtype and length. A column hashed one value at a time adds an
+#: array's header there instead, which starts with its dtype's name, so the
+#: two never read alike.
+_TEXT_BUFFERS_MARKER = b"\x01"
 
 
 def _update_series(digest: hashlib._Hash, series: pd.Series) -> None:
-    digest.update(str(series.dtype).encode("utf-8"))
-    digest.update(b"\0")
+    """Add one column's dtype, its length and its values, but not its index.
+
+    ``_update_dtype`` adds the dtype. A column of a NumPy dtype other than
+    object adds the memory it stores, and a masked column (``Int64``,
+    ``boolean``, ``Float64``) the memories of its values and its mask, so a
+    NaN's payload, the sign of a zero, a value under a null and a bool byte
+    other than 0 or 1 all enter; for these the dtype and the length fix how
+    many bytes follow. A text column, a ``StringDtype`` column or an object
+    column of strings alone, adds a marker byte and the arrays of
+    ``text_buffers.column_text_buffers``: its offsets, the UTF-8 bytes the
+    store writes and, for a ``StringDtype``, its null mask. Every other
+    column (object, categorical, a datetime with a time zone) adds its values
+    one at a time through ``_update_scalar``, which writes each value after
+    its own length. ``_context_digest`` adds each table's index once, before
+    its columns.
+    """
+
+    _update_dtype(digest, series.dtype)
+    digest.update(len(series).to_bytes(8, "little"))
     extension = series.array
     data = getattr(extension, "_data", None)
     mask = getattr(extension, "_mask", None)
     if isinstance(data, np.ndarray) and isinstance(mask, np.ndarray):
-        _update_array(digest, data)
-        _update_array(digest, mask)
+        _update_memory(digest, data)
+        _update_memory(digest, mask)
+    elif isinstance(series.dtype, np.dtype) and not series.dtype.hasobject:
+        _update_memory(digest, series.to_numpy(copy=False))
+    elif (
+        buffers := text_buffers.column_text_buffers(series, as_written=True)
+    ) is not None:
+        # A text column adds its offsets, bytes and (for a StringDtype) null
+        # mask, each value's bytes as the store writes them. Each array's size
+        # follows from the length and the last offset, so the stored column
+        # can be read back from what is hashed.
+        digest.update(_TEXT_BUFFERS_MARKER)
+        for buffer in buffers:
+            _update_memory(digest, buffer)
     else:
-        stream = _object_stream(series)
-        if stream is None:
-            _update_array(digest, series.to_numpy(dtype=object, copy=False))
-        else:
-            # The header the object projection would have written: its dtype is
-            # "object" and its shape is the column's own one-dimensional shape.
-            digest.update(b"object\0")
-            digest.update(f"({len(series)},)".encode("ascii"))
-            digest.update(b"\0")
-            digest.update(stream)
-    _update_array(digest, series.index.to_numpy(copy=False))
-
-
-def _update_bool_bytes(digest: hashlib._Hash, series: pd.Series) -> None:
-    """Add a NumPy bool column's stored bytes, which its value stream loses.
-
-    ``_update_series`` boxes each value, so every non-zero byte reads as
-    ``True``. A kernel input shares the population's memory (amendment 31),
-    and ``np.add.at`` through a ``uint8`` view of it can store a 2 that the
-    value stream would not see.
-    """
-
-    if series.dtype == np.bool_:
-        digest.update(np.ascontiguousarray(series.to_numpy()).view(np.uint8).tobytes())
+        _update_array(digest, series.to_numpy(dtype=object, copy=False))
 
 
 def _context_digest(context: KernelContext) -> bytes:
-    digest = hashlib.sha256(b"microcosm-graph/kernel-context/1\0")
+    """Hash a kernel's input data, to compare before and after its run.
+
+    The digest covers the context's tables, weights, strata, artifacts, frame
+    metadata, frame column order and frame mass log; not its node, params,
+    random generator, source paths, tolerances or numeric scopes. A kernel
+    input shares the population's memory (amendment 31), and ``np.add.at``
+    writes even into a read-only array, so the executor compares this digest
+    before and after each step's ``run`` and refuses the step when they
+    differ. Each entity name and column name is added after its length, each
+    table's column count and row index before its columns, and each column
+    through ``_update_series``.
+    """
+
+    digest = hashlib.sha256(b"microcosm-graph/kernel-context/2\0")
     for entity in sorted(context.tables):
         table = context.tables[entity]
-        digest.update(entity.encode("utf-8") + b"\0")
+        _update_framed(digest, entity.encode("utf-8"))
+        digest.update(len(table.columns).to_bytes(8, "little"))
+        _update_array(digest, table.index.to_numpy(copy=False))
         for column in table.columns:
-            digest.update(str(column).encode("utf-8") + b"\0")
+            _update_framed(digest, str(column).encode("utf-8"))
             _update_series(digest, table[column])
-            _update_bool_bytes(digest, table[column])
     for entity in sorted(context.weights):
         weights = context.weights[entity]
         digest.update(entity.encode("utf-8") + b"\0")
         digest.update(weights.kind.value.encode("ascii") + b"\0")
         _update_array(digest, weights.values)
+    _update_array(digest, context.strata.index.to_numpy(copy=False))
     _update_series(digest, context.strata)
-    _update_bool_bytes(digest, context.strata)
     for name, value in sorted(context.artifacts.items()):
         digest.update(
             canonical_json(
@@ -992,10 +785,17 @@ def _project_context(
         else:
             mask = np.ones(len(table), dtype=np.bool_)
         entity_masks[entity] = mask
-        # Every row: views of the population's own memory. A row mask: views
-        # of the one copy of the selected rows that ``.loc`` makes.
+        # Kernel inputs (amendment 31). A kernel's tables and strata are new
+        # pandas objects over read-only views (``microcosm.frame.read_only``):
+        # of the population's own memory for a node that reads every row, and
+        # of the one copy ``.loc`` makes of the selected rows otherwise. A
+        # pandas write lands only in the kernel's own table, where the
+        # before/after context digest sees it, and an item write raises.
+        # ``np.<ufunc>.at`` writes even into a read-only array, so such a write
+        # reaches the population's memory; the digest then rejects the node
+        # before its result is applied or stored.
         selected = table if mask.all() else table.loc[mask, columns]
-        tables[entity] = _read_only_table(selected, columns)
+        tables[entity] = read_only_table(selected, columns)
 
     weights: dict[str, Weights] = {}
     for entity in sorted(projected_entities):
@@ -1017,7 +817,7 @@ def _project_context(
         np.ones(frame.n(frame.schema.person_entity), dtype=np.bool_),
     )
     strata_source = frame.strata if person_mask.all() else frame.strata.loc[person_mask]
-    strata = _read_only_strata(strata_source)
+    strata = read_only_strata(strata_source)
     # The projection above orders each table by declaration, not by the
     # version's own layout, so a consumer rebuilding the version's tables
     # needs that layout separately -- restricted to what it was given, so it
@@ -1701,7 +1501,8 @@ def _validate_entrant_materialization_contract(
             and compiled.graph.mass_partition[0] == entity
         ):
             structural.add(compiled.graph.mass_partition[1])
-        for column in frame.table(entity).columns:
+        table = frame.table(entity)
+        for column in table.columns:
             column = str(column)
             if column in structural:
                 continue
@@ -1740,7 +1541,7 @@ def _validate_entrant_materialization_contract(
                     f"through masked rows {output.rows!r}; materialization bridge "
                     "claims must use rows='all'."
                 )
-            carried_dtype = _dtype_token(frame.table(entity)[column])
+            carried_dtype = _dtype_token(table[column])
             if output.dtype != carried_dtype:
                 raise NodeRejected(
                     f"EXPAND node {node.id!r} entrant cell {spelling} is claimed "
@@ -1889,8 +1690,8 @@ def _version_series(
 
     tokens = {
         entity: {
-            column: _dtype_token(frame.table(entity)[column])
-            for column in frame.table(entity).columns
+            column: _dtype_token(values)
+            for column, values in frame.table(entity).items()
         }
         for entity in frame.entities
     }
@@ -2253,18 +2054,87 @@ def _require_tolerance_writer_receipt(
 
 
 def _preflight_record(store: ContentStore, record: Mapping[str, object]) -> None:
+    """Check that every object a cached record names is there and well formed.
+
+    It reads no payload: under ``resume="require"`` every step is a hit, and
+    each step's hit reads and checks its objects' contents once, before any
+    kernel could run.
+    """
+
     for entry in _record_entries(record, "columns"):
-        store.load_column(str(entry.get("key")))
+        store.check_metadata(str(entry.get("key")), kind="column")
     frame_artifact = record["frame_key"]
     if frame_artifact is not None:
-        store.load_frame(str(frame_artifact))
+        store.check_metadata(str(frame_artifact), kind="frame")
     weight = record["weight"]
     if weight is not None:
         if not isinstance(weight, dict) or "key" not in weight:
             raise StoreCorrupt("Cached node weight entry is malformed.")
-        store.load_column(str(weight["key"]))
+        store.check_metadata(str(weight["key"]), kind="column")
     for entry in _record_entries(record, "opaque"):
-        store.load_bytes(str(entry.get("key")))
+        store.check_metadata(str(entry.get("key")), kind="bytes")
+
+
+def _check_beside_frame(
+    store: ContentStore,
+    key: str,
+    frame_files: frozenset[str],
+    checked: Mapping[str, object] | None = None,
+) -> Mapping[str, object]:
+    """Check a column object that a step stored beside its frame.
+
+    ``check_metadata`` reads its ``meta.json`` and checks its payload files'
+    sizes; ``checked`` is that result when the caller already has it. Each
+    file whose SHA-256 the frame's payload table records was read and checked
+    when the frame was loaded, so only an object that names a payload the
+    frame lacks is hashed, with ``metadata``.
+    """
+
+    metadata = (
+        checked if checked is not None else store.check_metadata(key, kind="column")
+    )
+    payloads = metadata["payloads"]
+    if not isinstance(payloads, Mapping) or any(
+        not isinstance(payload, Mapping) or payload.get("sha256") not in frame_files
+        for payload in payloads.values()
+    ):
+        metadata = store.metadata(key, kind="column")
+    return metadata
+
+
+def _cached_weight_values(
+    store: ContentStore,
+    key: str,
+    entity: str,
+    frame: Frame | None,
+    frame_files: frozenset[str],
+) -> np.ndarray:
+    """The weight values a step's cache hit returns, read once.
+
+    A step that changes rows stores its weights twice: as a column object,
+    and in its frame, into which ``patch`` puts the step's own ``Weights``.
+    When the column's ``values.npy`` holds the bytes of the frame's weights
+    for ``entity``, the values come from the loaded frame and the column is
+    only checked. Otherwise the column is loaded, as for a kernel whose
+    returned frame holds weights equal to its returned weights under
+    ``np.array_equal`` but not byte for byte, such as a ``-0.0``.
+    """
+
+    if frame is not None and entity in frame.weighted_entities:
+        frame_weights = frame.weights_for(entity).values
+        metadata = store.check_metadata(key, kind="column")
+        payloads = metadata["payloads"]
+        values_record = (
+            payloads.get("values.npy") if isinstance(payloads, Mapping) else None
+        )
+        if (
+            metadata.get("declared_dtype") == "float64"
+            and isinstance(values_record, Mapping)
+            and values_record.get("sha256") == _array_payload_sha256(frame_weights)
+        ):
+            _check_beside_frame(store, key, frame_files, metadata)
+            return np.array(frame_weights, dtype=np.float64, copy=True)
+    return store.load_column(key).to_numpy(dtype=np.float64, copy=True)
 
 
 def _load_cached_result(
@@ -2273,6 +2143,21 @@ def _load_cached_result(
     population: Population | None,
     record: Mapping[str, object],
 ) -> tuple[KernelResult, dict[tuple[str, str], str]]:
+    # A step that changes rows comes back whole from its frame, which is
+    # loaded first: the load reads and checks each of the frame's files once.
+    # Its column objects and its weights name those same files.
+    loaded_frame: Frame | None = None
+    frame_files: frozenset[str] = frozenset()
+    frame_artifact = record["frame_key"]
+    if frame_artifact is not None:
+        frame_metadata = store.check_metadata(str(frame_artifact), kind="frame")
+        frame_files = frozenset(
+            str(payload["sha256"]) for payload in frame_metadata["payloads"].values()
+        )
+        loaded_frame = store.load_frame(str(frame_artifact))
+    if node.structural is not StructuralDelta.NONE and loaded_frame is None:
+        raise StoreMiss(f"Cached structural node {node.id!r} has no frame artifact.")
+
     stored_columns: dict[tuple[str, str], pd.Series] = {}
     manifest_artifacts: dict[tuple[str, str], str] = {}
     for entry in _record_entries(record, "columns"):
@@ -2288,9 +2173,10 @@ def _load_cached_result(
         if node.structural is StructuralDelta.NONE:
             stored_columns[coordinate] = store.load_column(output_key)
         else:
-            # A structural version comes back whole from its frame below, so
-            # each of its columns is only checked here and none is kept.
-            store.load_column(output_key)
+            # A structural version came back whole from its frame above, so
+            # each of its column objects is only checked here, and nothing
+            # is decoded or kept.
+            _check_beside_frame(store, output_key, frame_files)
         manifest_artifacts[coordinate] = output_key
 
     result_columns: dict[tuple[str, str], pd.Series] = {}
@@ -2304,13 +2190,6 @@ def _load_cached_result(
                     f"Cached node {node.id!r} is missing {owned.entity}.{owned.column}."
                 ) from error
 
-    loaded_frame: Frame | None = None
-    frame_artifact = record["frame_key"]
-    if frame_artifact is not None:
-        loaded_frame = store.load_frame(str(frame_artifact))
-    if node.structural is not StructuralDelta.NONE and loaded_frame is None:
-        raise StoreMiss(f"Cached structural node {node.id!r} has no frame artifact.")
-
     loaded_weights: Weights | None = None
     weight = record["weight"]
     if weight is not None:
@@ -2319,7 +2198,7 @@ def _load_cached_result(
         try:
             entity = str(weight["entity"])
             kind = WeightKind(str(weight["kind"]))
-            weight_series = store.load_column(str(weight["key"]))
+            stored_weights_key = _require_key(weight["key"])
         except (KeyError, ValueError) as error:
             raise StoreCorrupt(
                 f"Cached node {node.id!r} weight entry is malformed."
@@ -2336,7 +2215,10 @@ def _load_cached_result(
                 f"Cached node {node.id!r} carries undeclared weights for {entity!r}."
             )
         loaded_weights = Weights(
-            values=weight_series.to_numpy(dtype=np.float64, copy=True), kind=kind
+            values=_cached_weight_values(
+                store, stored_weights_key, entity, loaded_frame, frame_files
+            ),
+            kind=kind,
         )
     elif node.weights is not None or node.structural is StructuralDelta.EXPAND:
         raise StoreMiss(f"Cached node {node.id!r} is missing its weights artifact.")
@@ -2845,14 +2727,16 @@ class _RunSources:
     """What a failing run needs in order to decide whether its writes stand.
 
     ``_execute_graph`` binds the run-start paths, keys and identity cache here
-    as soon as they exist, and marks the record ``settled`` once its own
-    run-end pass has decided -- either way. ``run_graph`` reads it only when
-    the run is leaving by exception.
+    as soon as they exist, binds the populations it holds as soon as it starts
+    holding them, and marks the record ``settled`` once its own run-end pass
+    has decided -- either way. ``run_graph`` reads it only when the run is
+    leaving by exception.
     """
 
     paths: Mapping[str, Path] | None = None
     keys: Mapping[str, str] | None = None
     identities: _SourceIdentities | None = None
+    populations: Mapping[str, Population] | None = None
     settled: bool = False
 
 
@@ -2877,10 +2761,37 @@ def _settle_failed_run(
     run had any source key to compare against evicts everything the run
     wrote. The original error is never replaced: what happened here is added
     to it as a note.
+
+    A :class:`~microcosm.frame.SharedColumnChangedError` evicts everything the
+    run wrote too, whether ``Frame.replace_tables`` raised it while a step's
+    result was stored, a kernel's ``Frame`` raised it, or the end-of-run
+    comparison raised it: nodes that ran after the raw write computed from the
+    changed memory and stored their results under the keys a clean run
+    computes. A run that leaves by any other error before its sources are
+    settled, including one stopped during the end-of-run comparison, is
+    compared here first, on the populations it still holds, before the
+    sources are re-derived: a raw write found there, or a comparison that
+    cannot finish, evicts everything the run wrote.
     """
 
     written = set(written)
-    if run_sources.settled or not written:
+    if not written:
+        return
+    if isinstance(error, SharedColumnChangedError):
+        _evict_and_note(
+            store,
+            written,
+            error,
+            reason="a raw write changed memory its populations share",
+            derived_from="the changed memory",
+        )
+        return
+    if run_sources.settled:
+        return
+    change = _shared_memory_change(run_sources)
+    if change is not None:
+        reason, derived_from = change
+        _evict_and_note(store, written, error, reason=reason, derived_from=derived_from)
         return
     moved: list[str] = []
     unverified = ""
@@ -2903,19 +2814,66 @@ def _settle_failed_run(
             )
     if not moved and not unverified:
         return
-    stranded = _evict_run_writes(store, written)
     reason = (
         "source " + ", ".join(repr(name) for name in moved) + " changed while it ran"
         if moved
         else unverified
     )
+    _evict_and_note(
+        store, written, error, reason=reason, derived_from="a changed source"
+    )
+
+
+def _shared_memory_change(run_sources: _RunSources) -> tuple[str, str] | None:
+    """Compare the populations a failing run holds with their shared digests.
+
+    Returns why the run's writes cannot stay -- a raw write into memory the
+    populations share, or a comparison that could not finish -- and what work
+    that could not be evicted may be derived from, or ``None`` when every
+    population still matches.
+    """
+
+    if run_sources.populations is None:
+        return None
+    try:
+        for population in tuple(run_sources.populations.values()):
+            population.frame.check_shared_columns()
+    except SharedColumnChangedError as changed:
+        columns = ", ".join(
+            f"column {column!r} of table {table!r}"
+            for table, column in changed.changed_columns
+        )
+        return (
+            f"a raw write changed memory its populations share, in {columns}",
+            "the changed memory",
+        )
+    except BaseException as comparison_error:
+        return (
+            "its populations' shared memory could not be compared "
+            f"({type(comparison_error).__name__}: {comparison_error})",
+            "memory a raw write may have changed",
+        )
+    return None
+
+
+def _evict_and_note(
+    store: ContentStore,
+    written: Iterable[str],
+    error: BaseException,
+    *,
+    reason: str,
+    derived_from: str,
+) -> None:
+    """Evict everything a refused run wrote, and say so in a note on ``error``."""
+
+    stranded = _evict_run_writes(store, written)
     note = f"Everything this run wrote was evicted, because {reason}."
     if stranded:
         note = (
             f"Everything this run wrote was evicted, because {reason}, except "
             + ", ".join(stranded)
-            + ", which could not be evicted and may hold work derived from a"
-            " changed source."
+            + f", which could not be evicted and may hold work derived from"
+            f" {derived_from}."
         )
     error.add_note(note)
 
@@ -2946,6 +2904,27 @@ def run_graph(
     reached. A name that is not a version of the graph is refused before any
     work. Each node reads the same population with or without the keyword,
     and it enters no key, no receipt and no cache record.
+
+    A step's population shares the memory of every column and weight vector
+    the step leaves alone with the population it was built from. Once every
+    node has run, and before any population leaves the run, each kept
+    population's frame is compared with the digests recorded when frames
+    began sharing that memory (``Frame.check_shared_columns``). A raw write
+    into it, such as ``np.<ufunc>.at``, which a read-only table does not stop,
+    raises :class:`~microcosm.frame.SharedColumnChangedError` and fails the
+    run, and everything the run wrote is evicted from the store, so a resumed
+    run computes again what was derived from the changed memory. The same
+    refusal, and the same eviction, comes earlier when a step replaces a
+    shared column or weight vector that a raw write changed, or when a kernel
+    builds a ``Frame`` over memory that a raw write changed, whatever the
+    kernel's role. A run that fails for any other reason first compares the
+    populations it still holds the same way, and a raw write found there
+    evicts everything the run wrote too, while the run's own error is raised. A
+    write made before a column was first shared, such as one into the column
+    a node just wrote, becomes its recorded value and is not found. The
+    comparison costs about a second per GiB of the kept populations' shared
+    columns; a run that succeeds and keeps no population compares nothing,
+    while a failing run compares every population it still holds.
 
     The private population observer exposes a detached snapshot of each node's
     admitted population, design anchors included, to an integrating verifier.
@@ -2990,7 +2969,10 @@ def run_graph(
     objects back out before the refusal reaches this caller. A run that leaves
     by any other exception never reaches that pass, so the same re-derivation
     runs on its way out (:func:`_settle_failed_run`): unchanged sources keep
-    the run's work for a later resume, anything else evicts it.
+    the run's work for a later resume, anything else evicts it. A
+    :class:`~microcosm.frame.SharedColumnChangedError` evicts it whatever the
+    sources, and so does a raw write that the comparison of the run's
+    populations finds on that way out.
 
     What no in-process check can cover is a process that stops without
     unwinding -- SIGKILL, a power loss -- after a rewrite that left every stat
@@ -3083,6 +3065,7 @@ def _execute_graph(
     # attaches all.
     releases = {} if retained is None else _population_releases(compiled, retained)
     populations: dict[str, Population] = {}
+    run_sources.populations = populations
     # Each structural version's ``Frame`` mass log as that version was
     # admitted.  ``populations`` cannot answer this: an ordinary member
     # replaces its version's entry there, so by the time a later member runs
@@ -3256,6 +3239,14 @@ def _execute_graph(
                     "run refuses and stores nothing for that node (graph "
                     "amendment 29)."
                 )
+                raise
+            except SharedColumnChangedError as error:
+                # A Frame the kernel built found a raw write into memory the
+                # populations share. Nodes after that write computed from the
+                # changed memory, so this is neither the node's failure nor a
+                # verdict: it leaves the run unchanged, whatever the kernel's
+                # role, and run_graph evicts everything the run wrote.
+                error.add_note(f"Raised by node {node.id!r} (kernel {node.kernel!r}).")
                 raise
             except Exception as error:
                 if kernel.capabilities.role is KernelRole.GATE:
@@ -3489,6 +3480,24 @@ def _execute_graph(
         # ``opaque``. They go here, so neither a later node nor the run-end
         # pass holds them.
         del updated, result, opaque
+
+    # Populations share the memory of the columns and weight vectors a step
+    # leaves alone. Their tables refuse item writes, but ``np.<ufunc>.at`` and
+    # private attributes still reach that memory, so each kept population is
+    # compared with the digests recorded when frames began sharing it, once,
+    # before any leaves the run. A write into a population the run did not
+    # keep is found too where a kept one shares the memory. A digest is
+    # recorded when a column is first shared, so a write made before that,
+    # such as one into the column the observed node just wrote, is not found.
+    # With no population kept, nothing is compared here.
+    #
+    # A refusal evicts everything the run wrote, in _settle_failed_run, as one
+    # raised while a step's result is stored does. This comes before the run
+    # settles its sources below, so a run stopped here for another reason, an
+    # interrupt or a MemoryError, is compared again in _settle_failed_run on
+    # the populations it still holds, as a run that fails earlier is.
+    for population in populations.values():
+        population.frame.check_shared_columns()
 
     # Every source is re-derived in full, cache bypassed, before any caller
     # receives a manifest. This closes the two cases a stat signature cannot

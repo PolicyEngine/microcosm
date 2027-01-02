@@ -26,11 +26,28 @@ from microcosm.build.uk_runtime import (
     support_clone_index_column,
     support_source_id_column,
 )
+from microcosm.build.uk_runtime.national_frame import (
+    uk_household_weight_kind,
+    uk_national_frame,
+    uk_time_period,
+)
 from microcosm.build.uk_runtime.terminal_gates import (
     UKZeroWeightStratumDeclaration,
     uk_zero_weight_strata_gate,
 )
 from microcosm.frame import MassChangeRecord, WeightKind
+from microcosm.frame.materialize import table_with_weights
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+)
 from test_support.microcosm_build.uk_clone_first_frames import (
     assert_copy_ids_follow_lineage,
 )
@@ -2000,3 +2017,155 @@ def test_a_partly_dated_table_is_refused_by_its_column() -> None:
         "Household rows carry no source_year; the SPI share counts the survey "
         "years the households pool."
     )
+
+
+# --- the functions no stage reaches share the columns they leave unchanged ---
+
+
+def _dead_channel_source():
+    """``_certified_like_dead_spi_support``'s tables, a base with a dead SPI
+    channel, as a frame."""
+
+    dead = _certified_like_dead_spi_support()
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=dead.person,
+                benunit=dead.benunit,
+                household=dead.household,
+                time_period="2023",
+                weight_kind=WeightKind.CALIBRATED,
+            )
+        )
+    )
+
+
+def _replace_dead_channel(frame):
+    result = replace_uk_spi_support_tables(
+        person=frame.table("person"),
+        benunit=frame.table("benunit"),
+        household=table_with_weights(frame, "household"),
+        seed=7,
+        source_year=2023,
+        input_weight_kind=uk_household_weight_kind(frame),
+        mass_log=frame.mass_log,
+    )
+    return uk_national_frame(
+        person=result.person,
+        benunit=result.benunit,
+        household=result.household,
+        time_period=uk_time_period(frame),
+        weight_kind=result.household_weight_kind,
+        mass_log=result.mass_log,
+    )
+
+
+def _support_channel_source():
+    """Every household of the three-household tables and its SPI copy."""
+
+    support = build_uk_spi_support_channel(
+        person=person_frame(),
+        benunit=benunit_frame(),
+        household=household_frame(),
+        expected_spi_households=3,
+        seed=42,
+        source_year=2023,
+    )
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=support.person,
+                benunit=support.benunit,
+                household=support.household,
+                time_period="2023",
+                weight_kind=support.household_weight_kind,
+                mass_log=support.mass_log,
+            )
+        )
+    )
+
+
+def _fill_channel_from_twins(frame):
+    """The SPI copies take twice their twin's employment income and a new
+    gift_aid column of a quarter of it; the FRS rows keep theirs."""
+
+    person = frame.table("person")
+    twins = person.loc[
+        person[support_channel_column("person")].eq(BASE_FRS_SUPPORT_CHANNEL),
+        ["person_id", "employment_income"],
+    ]
+    donor = twins.assign(
+        employment_income=twins["employment_income"] * 2.0,
+        gift_aid=twins["employment_income"] / 4.0,
+    )
+    filled = fill_support_channel_from_source(
+        person,
+        donor,
+        entity="person",
+        columns=["employment_income", "gift_aid"],
+    )
+    return uk_national_frame(
+        person=filled,
+        benunit=frame.table("benunit"),
+        household=frame.table("household"),
+        time_period=uk_time_period(frame),
+        weight_kind=uk_household_weight_kind(frame),
+        household_weights=frame.weights_for("household").values,
+        mass_log=frame.mass_log,
+    )
+
+
+#: The two listed functions no stage's step shows. No build calls
+#: ``replace_uk_spi_support_tables``; it also runs
+#: ``create_uk_spi_support_tables``, ``_prepare_household_lineage``,
+#: ``_clone_support_frame`` and ``_allocate_spi_prior_mass``, which the
+#: support channel's stage step in test_uk_spi_spine.py runs too.
+#: ``spi_benefit_coherence`` calls ``fill_support_channel_from_source`` and
+#: reads only the columns it fills, so its stage's result never holds the
+#: filled table. Neither fits a model or computes a matrix product.
+_SHARING_STEPS = {
+    "spi_support.replace_uk_spi_support_tables": SharingStep(
+        run=_replace_dead_channel,
+        source=_dead_channel_source,
+        digest="24f4c46c8fb8a6fbeec5181d99f5b51f5c784e9f448b9694c7a1fe324f8e09c4",
+        written_entities=("person", "benunit", "household"),
+    ),
+    "spi_support.fill_support_channel_from_source": SharingStep(
+        run=_fill_channel_from_twins,
+        source=_support_channel_source,
+        digest="fdfd3553b7dbce4d0f1d3647eda77cf7675465937dc759304ee866eefac306bd",
+        written_entities=("person",),
+    ),
+}
+
+
+#: ``replace_uk_spi_support_tables`` drops the dead copies and joins the
+#: surviving rows to new copies with ``pd.concat``, which puts every column in
+#: new memory, so its result shares no column with its input whatever it
+#: copies. It replaces as many copies as it drops, in the same strata, so
+#: columns such as the support channel's clone index come out equal to the
+#: input's in other memory, which the sharing check would report as copied.
+#: The sharing check is not run on it.
+_ROWS_REBUILT = frozenset({"spi_support.replace_uk_spi_support_tables"})
+
+
+@pytest.mark.parametrize("step_name", sorted(set(_SHARING_STEPS) - _ROWS_REBUILT))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

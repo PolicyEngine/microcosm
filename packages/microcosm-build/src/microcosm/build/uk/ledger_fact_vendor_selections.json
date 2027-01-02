@@ -1619,6 +1619,120 @@
       ]
     },
     {
+      "resource": "hmrc_stamp_tax_purchaser_facts.json",
+      "purpose": "HMRC Annual Stamp Tax Statistics 2024 to 2025 (corrected 11 March 2026), the 2024-25 rows the main-home purchase probability reads (microcosm#1521, workstream 6): Table 7 individuals' residential transactions by price band and the first-listed purchaser's age band; Table 5a residential transactions, property value and receipts, every buyer, by price band and by country and region; Table 9a First Time Buyers' Relief claims and amounts by country and region; and Table 9d First Time Buyers' Relief claims by the first-listed purchaser's age band. Every fact covers England and Northern Ireland and transactions of GBP 40,000 or above. The property purchases spine stage fits each owner household's yearly purchase probability and first purchase share to these rows and draws the two main-home purchase flags from them, and the dense line's report after the solve compares the solved frame with them. A resource of its own, beside hmrc_stamp_tax_facts.json, which holds the rows of the stage's two other purchase kinds. No value is derived here.",
+      "consumers": [
+        "uk_runtime.purchase_probability"
+      ],
+      "planned_consumers": [],
+      "selections": [
+        {
+          "label": "table7_fy2024_individuals_by_age",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_7.individuals.fy2024"
+          },
+          "expected_row_count": 105
+        },
+        {
+          "label": "table5a_fy2024_gbp_250k_or_less_by_region",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_5a.gbp_250k_or_less.fy2024"
+          },
+          "expected_row_count": 36
+        },
+        {
+          "label": "table5a_fy2024_gbp_250k_to_500k_by_region",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_5a.gbp_250k_to_500k.fy2024"
+          },
+          "expected_row_count": 36
+        },
+        {
+          "label": "table5a_fy2024_gbp_500k_to_1m_by_region",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_5a.gbp_500k_to_1m.fy2024"
+          },
+          "expected_row_count": 36
+        },
+        {
+          "label": "table5a_fy2024_gbp_1m_to_1_5m_by_region",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_5a.gbp_1m_to_1_5m.fy2024"
+          },
+          "expected_row_count": 33
+        },
+        {
+          "label": "table5a_fy2024_gbp_1m_to_1_5m_by_region_part_published",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_5a.gbp_1m_to_1_5m.fy2024.subset_1"
+          },
+          "expected_row_count": 2
+        },
+        {
+          "label": "table5a_fy2024_gbp_1_5m_to_2m_by_region",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_5a.gbp_1_5m_to_2m.fy2024"
+          },
+          "expected_row_count": 30
+        },
+        {
+          "label": "table5a_fy2024_gbp_1_5m_to_2m_by_region_part_published",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_5a.gbp_1_5m_to_2m.fy2024.subset_1"
+          },
+          "expected_row_count": 2
+        },
+        {
+          "label": "table5a_fy2024_over_gbp_2m_by_region",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_5a.over_gbp_2m.fy2024"
+          },
+          "expected_row_count": 30
+        },
+        {
+          "label": "table5a_fy2024_over_gbp_2m_by_region_part_published",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_5a.over_gbp_2m.fy2024.subset_1"
+          },
+          "expected_row_count": 2
+        },
+        {
+          "label": "table9a_fy2024_first_time_buyers_relief_by_region",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_9a.ftbr.fy2024"
+          },
+          "expected_row_count": 60
+        },
+        {
+          "label": "table9d_fy2024_first_time_buyers_relief_by_age",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_9d.ftbr.fy2024.subset_0"
+          },
+          "expected_row_count": 28
+        },
+        {
+          "label": "table9d_fy2024_first_time_buyers_relief_by_age_part_published",
+          "selector": {
+            "source_name": "hmrc",
+            "record_set_id": "hmrc.stamp_taxes_2024_25.table_9d.ftbr.fy2024.subset_1"
+          },
+          "expected_row_count": 12
+        }
+      ]
+    },
+    {
       "resource": "dwp_move_to_uc_facts.json",
       "purpose": "DWP Stat-Xplore, households sent a Move to Universal Credit migration notice in Great Britain, notices July 2022 to June 2026, by the legacy benefits they received and their move status (claimed Universal Credit, did not claim as the legacy benefit closed, in progress), with the totals by combination and by status (uk-data#534, microcosm#1095): the uc_legacy_closure_take_up stage's claim rate for a combination is claimed / (claimed + did not claim). No value is derived here.",
       "consumers": [

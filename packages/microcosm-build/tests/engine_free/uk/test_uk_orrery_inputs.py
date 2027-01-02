@@ -120,7 +120,6 @@ def synthetic_full_build(tmp_path, monkeypatch, failure=None):
     """Run a synthetic dense build that records execution; return its
     arguments and exit status."""
     pytest.importorskip("tables")
-    full_build_support.patch_certification(monkeypatch)
     args = full_build_support.arguments(tmp_path)
     build = full_build_support.prepared(tmp_path, failure)
     return args, full_build_support.cli.execute_full_build(build, args)
@@ -533,7 +532,6 @@ def test_failed_build_keeps_its_execution_overlay_in_the_failure_bundle(
     tmp_path, monkeypatch
 ):
     pytest.importorskip("tables")
-    full_build_support.patch_certification(monkeypatch)
     args = full_build_support.arguments(tmp_path)
     build = full_build_support.prepared(tmp_path)
 

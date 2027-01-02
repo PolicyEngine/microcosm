@@ -33,9 +33,23 @@ the same functions, so there is no calibrator-vs-scorer objective mismatch.
 
 How gates are *selected, batched, reported, and enforced* per country is the
 country-agnostic gate battery (`gate_battery.py`), with gate policy declared
-as data in each country package's `gates.json`. The consumer contract — what
+as data in each country package's `checks.json`. The consumer contract — what
 a country declares and what its build supplies — is
 [docs/gate-battery-contract.md](../../docs/gate-battery-contract.md).
+
+## Commands
+
+- `microcosm-verify-release-build` writes a build's `check_results.json` and
+  `verification_report.json` into its release folder, after running the
+  release's promotion part
+  ([docs/build-verification.md](../../docs/build-verification.md)).
+- `microcosm-stage-release-build` stages a verified build folder as one
+  bundle, and `microcosm-delete-expired-bundles` deletes staged bundles whose
+  expiry has passed
+  ([docs/staged-bundles.md](../../docs/staged-bundles.md)).
+- `microcosm-publish-release-build`, `microcosm-promote-release-build` and
+  `microcosm-withdraw-release-build` publish a build into its own folder,
+  make it its release's current build, and withdraw it.
 
 ## Target source contract
 

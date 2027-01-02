@@ -1,0 +1,75 @@
+{
+  "national_accounts_2024": {
+    "title": "National Health Expenditure Accounts, personal health care by source of funds, calendar year 2024",
+    "publisher": "Centers for Medicare & Medicaid Services, Office of the Actuary",
+    "url": "https://www.cms.gov/files/zip/national-health-expenditures-type-service-source-funds-cy-1960-2025.zip",
+    "member": "NHE2025.csv",
+    "sha256": "552069fa315fdab84ba866b9169958cd1390e78773d3c2342839b7ced49af404",
+    "released": "2026-12",
+    "retrieved": "2027-01-01",
+    "note": "Medicaid (Title XIX) 853.666 and CHIP (Titles XIX and XXI) 25.658 are added together because MEPS counts CHIP as Medicaid. Other is the Department of Defense 46.582, the Department of Veterans Affairs 144.333 and other third-party payers and programs 405.207.",
+    "billions": {
+      "out_of_pocket": 556.018,
+      "private": 1457.033,
+      "medicare": 1053.248,
+      "medicaid_and_chip": 879.324,
+      "chip": 25.658,
+      "other": 596.122
+    },
+    "published_total_billions": 4541.746
+  },
+  "national_accounts_by_age_2020": {
+    "title": "National Health Expenditure Accounts, personal health care by age group and payer, calendar year 2020",
+    "publisher": "Centers for Medicare & Medicaid Services, Office of the Actuary",
+    "url": "https://www.cms.gov/research-statistics-data-and-systems/statistics-trends-and-reports/nationalhealthexpenddata/downloads/ageandgendercsvfiles.zip",
+    "member": "age and Sex.csv",
+    "sha256": "aaa567d332becefd47ed897fc5441309d45fa781a1033d9755cfb49f8b5098be",
+    "released": "2024-09-10",
+    "retrieved": "2027-01-01",
+    "note": "2020 is the latest year CMS has published by age. Age groups are 0-18, 19-44, 45-64, 65-84 and 85 and over. The Medicaid series excludes CHIP, which the file counts under other payers.",
+    "millions": {
+      "out_of_pocket": [30456, 77986, 119272, 123608, 40969],
+      "private": [108299, 295374, 429781, 137091, 25088],
+      "medicare": [105, 23534, 112052, 516574, 107325],
+      "medicaid_and_chip": [114486, 186042, 164507, 88142, 34570],
+      "other": [70896, 177024, 214225, 138118, 31450]
+    }
+  },
+  "ahrq_reconciliation_2012": {
+    "title": "Reconciling Medical Expenditure Estimates from the MEPS and the NHEA, 2012 (Working Paper 17003), Tables 1, 5 and 6",
+    "publisher": "Agency for Healthcare Research and Quality",
+    "url": "https://meps.ahrq.gov/data_files/publications/workingpapers/wp_17003.pdf",
+    "sha256": "2314ed8071edddf12c1f4444dbf4c47f668768265239ef82f1fb6f8f3978c342",
+    "retrieved": "2027-01-01",
+    "note": "The paper's Medicaid column includes CHIP: 399.1 equals the accounts' 2012 Medicaid 388.3 plus CHIP 10.7 to rounding. Other is defense, veterans affairs, workers' compensation, other federal, other state and private non-patient. The paper puts MEPS below the adjusted accounts by 9.0 percent for out-of-pocket, 20.9 private, 21.9 Medicare and 35.2 Medicaid.",
+    "unadjusted_billions": {
+      "out_of_pocket": 318.3,
+      "private": 815.2,
+      "medicare": 534.9,
+      "medicaid_and_chip": 399.1,
+      "other": 299.3
+    },
+    "adjusted_billions": {
+      "out_of_pocket": 210.0,
+      "private": 742.8,
+      "medicare": 424.2,
+      "medicaid_and_chip": 226.2,
+      "other": 114.8
+    }
+  },
+  "macpac_fiscal_year_2024": {
+    "title": "MACStats: Medicaid and CHIP Data Book, December 2026, Exhibits 18 and 20",
+    "publisher": "Medicaid and CHIP Payment and Access Commission",
+    "url": "https://www.macpac.gov/wp-content/uploads/2026/12/MACSTATS_Dec2026_WEB-508.pdf",
+    "sha256": "2db25da7c34da597a6c43f0a88e5e67f00b20911e4032fb2a2a5392db30289a4",
+    "retrieved": "2027-01-01",
+    "note": "Medicaid benefit spending by eligibility group in fiscal year 2024 (Exhibit 18). It excludes Medicaid-expansion CHIP, administration, the territories and disproportionate share payments, and includes institutional care. Adult is the new adult group 186.9 plus other adults 97.5. Exhibit 20 gives spending for people who used long-term services.",
+    "billions": {
+      "child": 135.0,
+      "adult": 284.4,
+      "disabled": 265.3,
+      "aged": 203.9
+    },
+    "long_term_services_users_billions": 374.6
+  }
+}

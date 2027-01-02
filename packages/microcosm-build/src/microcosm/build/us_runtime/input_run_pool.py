@@ -42,14 +42,15 @@ stage (named after the run) when the run starts, from the machine, the build
 process's memory footprint then, the cost model and the operator's
 ``MICROCOSM_BUILD_ENGINE_WORKERS``, which target compilation shares. The
 local-area release tool plans its pools with it too, from the planner's
-local-area stages (``stages=LOCAL_AREA_STAGES``, tracker task 3.1 · 2).
+local-area stages (``stages=LOCAL_AREA_STAGES``, tracker tasks 3.1 · 2 and
+3.1 · 5).
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from microcosm.build.pool_planner import (
@@ -118,12 +119,22 @@ class InputRunUnit:
         refuse_population_aggregates: Whether the batch engine is refused
             when it computed a population-aggregate variable, as the run's
             plan says.
+        columns: Cells the worker sets on the batch before the run, by table
+            and column, in the batch's row order; ``None`` for none. The
+            national runs carry none; a local-area take-up run that reads the
+            batch files an earlier run of its step wrote carries the columns
+            the step handed it: the ACS Medicaid run the SSI and Medicaid
+            take-up of each batch's persons (tracker tasks 3.1 · 4a and
+            3.1 · 5).
     """
 
     run: str
     batch: int
     n_batches: int
     refuse_population_aggregates: bool
+    # Not part of the unit's equality or hash: arrays have neither, and a
+    # unit names its batch by its other fields.
+    columns: Mapping[str, Mapping[str, Any]] | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.run not in INPUT_RUN_LABELS:
@@ -138,6 +149,17 @@ class InputRunUnit:
             )
         if not isinstance(self.refuse_population_aggregates, bool):
             raise TypeError("InputRunUnit.refuse_population_aggregates must be a bool.")
+        if self.columns is not None:
+            if not isinstance(self.columns, Mapping) or not all(
+                isinstance(table, str)
+                and isinstance(cells_by_column, Mapping)
+                and all(isinstance(column, str) for column in cells_by_column)
+                for table, cells_by_column in self.columns.items()
+            ):
+                raise TypeError(
+                    "InputRunUnit.columns must map table names to mappings of "
+                    "column names to cells."
+                )
 
     def describe(self) -> str:
         """The unit's name in the pool's messages."""

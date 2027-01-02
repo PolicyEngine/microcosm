@@ -209,7 +209,7 @@ def test_the_build_and_the_certifier_refuse_an_unpinned_engine(monkeypatch) -> N
 
     from microcosm.build.uk_runtime import hmrc_uprating, spine_build
     from microcosm.build.uk_runtime.release_certification import (
-        run_uk_release_cut_battery,
+        run_uk_national_part,
     )
 
     # The import check passes (a stand-in where the tier carries no engine);
@@ -222,11 +222,12 @@ def test_the_build_and_the_certifier_refuse_an_unpinned_engine(monkeypatch) -> N
     # prepare_national_build also call before they solve.
     with pytest.raises(RuntimeError, match="9.9.9 is installed"):
         spine_build._rules_engine()
-    # The release-cut battery the certifier runs refuses before any gate.
+    # The national part the certifier runs refuses before any check.
     with pytest.raises(RuntimeError, match="9.9.9 is installed"):
-        run_uk_release_cut_battery(
+        run_uk_national_part(
             None,
             report_path=Path("unused.json"),
+            results_path=Path("unused.check_results.json"),
             release_id="unused",
             diagnostics_sha256="0" * 64,
             coverage_engine=None,

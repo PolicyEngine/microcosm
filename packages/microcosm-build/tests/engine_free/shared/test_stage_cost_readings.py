@@ -930,7 +930,7 @@ def _stage_start_pool_events(*, batch_size: int | None = 2_000) -> _Events:
             pool_records={
                 "pooled_target_compilation": {
                     "plan": compilation,
-                    "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                    "units": {"batches": 177},
                     "pool": _pool_report(6 * GIB),
                 }
             },
@@ -1076,9 +1076,10 @@ def _local_plan(
 def _local_pool_events(*, materialize_ends: str = "completed") -> _Events:
     """A local-area release build's ``materialize``: the SSI and Medicaid
     take-up step's four engine runs (the donor households', then the ACS
-    households'), the SNAP take-up step's two, then the matrix chunks, each
-    reporting its plan and, once its pool has closed, its plan and report as
-    progress of the stage."""
+    households'), the ACA step's two (tracker task 3.1 · 5), the SNAP
+    take-up step's two, then the matrix chunks, each reporting its plan and,
+    once its pool has closed, its plan and report as progress of the
+    stage."""
     events = _Events().stage("materialize", "started", 0)
     seconds = 10
     for name, peak_gib in (
@@ -1086,6 +1087,8 @@ def _local_pool_events(*, materialize_ends: str = "completed") -> _Events:
         ("medicaid_eligibility", 4),
         ("december_ssi_amounts", 6),
         ("medicaid_eligibility", 3),
+        ("aca_source_inputs", 2),
+        ("aca_source_inputs", 7),
         ("snap_eligibility", 2),
         ("snap_eligibility", 7),
         ("materialize_chunks", 9),
@@ -1159,6 +1162,7 @@ def test_each_local_area_pool_gives_its_own_reading() -> None:
     for name, band, worker_gib, batch_size in (
         ("december_ssi_amounts", LARGE_BATCHES, 6, 40_000),
         ("medicaid_eligibility", LARGE_BATCHES, 4, 40_000),
+        ("aca_source_inputs", LARGE_BATCHES, 7, 40_000),
         ("snap_eligibility", LARGE_BATCHES, 7, 40_000),
         ("materialize_chunks", SMALL_BATCHES, 9, 2_000),
     ):
@@ -1200,6 +1204,7 @@ def test_a_pool_is_looked_up_among_its_own_run_s_stages() -> None:
     assert set(pools) == {
         "december_ssi_amounts",
         "medicaid_eligibility",
+        "aca_source_inputs",
         "snap_eligibility",
     }
     assert {keyed.key.pipeline for keyed in pools.values()} == {"us_fiscal_refresh"}
@@ -1219,7 +1224,8 @@ def test_a_pool_is_looked_up_among_its_own_run_s_stages() -> None:
 
 def test_a_local_area_pool_gives_no_reading_unless_its_report_and_stage_ended() -> None:
     """No reading for a plan that ran in the build process, a name that is
-    not a local-area stage's, or a ``materialize`` that failed."""
+    not a local-area stage's (a national input run's only), or a
+    ``materialize`` that failed."""
     events = (
         _Events()
         .stage("materialize", "started", 0)
@@ -1239,8 +1245,8 @@ def test_a_local_area_pool_gives_no_reading_unless_its_report_and_stage_ended() 
             "progress",
             20,
             pool_records={
-                "aca_source_inputs": {
-                    "plan": _local_plan("aca_source_inputs"),
+                "other_health_insurance_premiums": {
+                    "plan": _local_plan("other_health_insurance_premiums"),
                     "pool": _pool_report(4 * GIB),
                 }
             },
@@ -1257,10 +1263,10 @@ def test_a_local_area_pool_gives_no_reading_unless_its_report_and_stage_ended() 
 
 def test_the_keys_pools_reported_under_before_are_not_read() -> None:
     """The release build's ``input_run_workers`` and
-    ``target_compilation_workers`` give no pool reading. The packaged model's
-    national pooled entries have no readings, and on 16 December 2026 the
-    collector held no US release run newer than the five December local-area
-    runs, so no reading is lost."""
+    ``target_compilation_workers`` give no pool reading. The collector holds
+    one full-size release run whose pools reported under them, which finished
+    on 16 December 2026 at 01:02 UTC. Tracker task 4.1 · 1 read its pools
+    into the packaged model from a saved copy with the two keys renamed."""
     ssi = _stage_start_plan("december_ssi_amounts")
     compilation = _stage_start_plan("pooled_target_compilation")
     national = (
@@ -1322,7 +1328,7 @@ def _add_compilation_pool(
             pool_records={
                 "pooled_target_compilation": {
                     "plan": plan,
-                    "units": {"base": 177, "reform": 46, "reform_unit_batches": 8},
+                    "units": {"batches": 177},
                     "pool": _pool_report(worker_gib * GIB),
                 }
             },
@@ -1459,6 +1465,130 @@ def test_a_run_with_a_household_limit_is_skipped() -> None:
     assert result.readings == ()
     assert result.skipped is not None
     assert "--asec-max-households" in result.skipped
+
+
+# ---------------------------------------------------------------------------
+# Modal runs whose figures do not say threads were left out (tracker task
+# 5.2 · 3)
+# ---------------------------------------------------------------------------
+
+#: What ``materialize`` sent when it ended in
+#: ``us-steps-sample-local-area-15dab735d.materialize``, a Modal run of
+#: 25 December 2026 at sample fraction 0.04 (tracker task 4.2 · 4). gVisor,
+#: which runs Modal's containers, listed each worker's threads as children of
+#: the build process, and the recorder then read each of them as a process:
+#: the tree peak counts each worker once for each of its threads.
+MODAL_MATERIALIZE_FIGURES = _figures(
+    tree=802_722_066_432,
+    main=10_660_839_424,
+    child=4_466_307_072,
+    cpu_user=8544.78,
+    cpu_system=2003.15,
+    wall=5534.517,
+)
+
+
+def _materialize_run(
+    environment: dict[str, object],
+    *,
+    run_id: str = "us-acs-local-release-20261206T090000Z-0a1b2c3d",
+    resource_plan: dict[str, object] | None = None,
+    **figures: object,
+) -> dict:
+    """A local-area release build, at sample fraction 0.04 unless
+    ``resource_plan`` says otherwise, whose one stage, ``materialize``, ends
+    with :data:`MODAL_MATERIALIZE_FIGURES` and ``figures``, on
+    ``environment``'s machine."""
+    events = (
+        _Events()
+        .stage("materialize", "started", 0)
+        .stage(
+            "materialize",
+            "completed",
+            5_535,
+            **MODAL_MATERIALIZE_FIGURES,
+            **figures,
+        )
+    )
+    return _run(
+        events,
+        pipeline="us_acs_local_release",
+        run_kind="build",
+        run_id=run_id,
+        environment=environment,
+        resource_plan=(
+            {"schema_version": 1, "sample": {"fraction": 0.04}}
+            if resource_plan is None
+            else resource_plan
+        ),
+    )
+
+
+def test_a_modal_run_recorded_before_threads_were_left_out_is_skipped() -> None:
+    """Since ac7dd7c76 the recorder's Linux process list keeps only
+    processes, and since tracker task 5.2 · 3 each stage's figures say so
+    (``linux_threads_left_out``). A Modal run whose figures do not say so
+    gives no readings, since they may be from before ac7dd7c76; one whose
+    figures say so is read, and so is a run off Modal without the field. A
+    run that an earlier check skips keeps that check's reason."""
+    for recorded_before in (
+        _materialize_run(LINUX),
+        _materialize_run(LINUX, linux_threads_left_out=False),
+    ):
+        skipped = readings_from_run(recorded_before)
+        assert skipped.readings == ()
+        assert skipped.skipped is not None
+        assert "ac7dd7c76" in skipped.skipped
+        assert "Modal container" in skipped.skipped
+
+    recorded_after = readings_from_run(
+        _materialize_run(LINUX, linux_threads_left_out=True)
+    )
+    assert recorded_after.skipped is None
+    keyed = _only(recorded_after.readings, "materialize")
+    assert keyed.key.sample_fraction == 0.04
+    assert (keyed.reading.tree_peak.bytes, keyed.reading.tree_peak.source) == (
+        802_722_066_432,
+        "stage_end_figures",
+    )
+
+    # A Mac, and a Linux machine outside Modal, list only processes, so their
+    # runs are read whatever commit recorded them.
+    for off_modal in (DARWIN, {**LINUX, "kind": "local"}):
+        result = readings_from_run(_materialize_run(off_modal))
+        assert result.skipped is None
+        assert len(result.readings) == 1
+
+    # 4.2 · 4's staging run: its run ID carries -sample- and its plan records
+    # no fraction, a check that comes before this one.
+    staging = readings_from_run(
+        _materialize_run(
+            LINUX,
+            run_id="us-steps-sample-staging-15dab735d.all",
+            resource_plan={"schema_version": 1},
+        )
+    )
+    assert staging.readings == ()
+    assert staging.skipped is not None
+    assert "-sample-" in staging.skipped
+    assert "ac7dd7c76" not in staging.skipped
+
+    # And the last of the earlier checks: a US run whose plan records a
+    # household recipe, which only a UK run records.
+    with_recipe = readings_from_run(
+        _materialize_run(
+            LINUX,
+            resource_plan={
+                "schema_version": 1,
+                "sample": {"fraction": 0.04},
+                "household_recipe": {"survey_years": 1, "household_copies": 1},
+            },
+        )
+    )
+    assert with_recipe.readings == ()
+    assert with_recipe.skipped is not None
+    assert "household_recipe" in with_recipe.skipped
+    assert "ac7dd7c76" not in with_recipe.skipped
 
 
 # ---------------------------------------------------------------------------

@@ -724,6 +724,131 @@ def test_a_build_folder_candidate_refuses(build_folder_candidate, change, refusa
         _validate((changed, parent, root))
 
 
+def _changing_a_preserved_value(release, root):
+    h5 = root / US_RELEASE_DATASET_FILES[US_NATIONAL_RELEASE_ID]
+    with h5py.File(h5, "r+") as handle:
+        table = handle["person/table"]
+        row = table[0]
+        row["person_weight"] += 1
+        table[0] = row
+    return release
+
+
+def _relabelling_the_diagnostics(release, root):
+    _write(
+        release / "calibration_diagnostics.json", {"schema_version": 6, "targets": []}
+    )
+    _refresh(release, "calibration_diagnostics.json")
+    return release
+
+
+def _misdeclaring_the_added_column(release, root):
+    _edit(
+        release,
+        enrichment.SOURCE_ENRICHMENT_FILE,
+        lambda report: report["added_variable"].update(dtype="int8"),
+    )
+    return release
+
+
+def _forging_the_role_evidence(release, root):
+    evidence = release / enrichment.SOURCE_EVIDENCE_FILE
+    evidence.write_text(evidence.read_text().replace("1,1,False", "1,1,True"))
+    _refresh(release, evidence.name)
+    _edit(
+        release,
+        enrichment.SOURCE_ENRICHMENT_FILE,
+        lambda report: report["source"].update(
+            person_evidence_sha256=enrichment.sha256_file(evidence)
+        ),
+    )
+    return release
+
+
+# The checks checks.json runs as part source_enrichment, in file order.
+_SOURCE_ENRICHMENT_CHECKS = (
+    enrichment.check_release_layout,
+    enrichment.check_parent_pins,
+    enrichment.check_added_columns,
+    enrichment.check_preservation,
+    enrichment.check_receipt_qualification,
+    enrichment.check_spm_role_evidence,
+    enrichment.check_compatibility_status,
+    enrichment.check_producer_identity,
+)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        _tag_form_parent,
+        _in_the_receipt_donor_release,
+        _with_the_tagged_dataset_name,
+        _with_an_artifact_revision,
+        _declaring_the_build_manifest,
+        _naming_another_build_in_the_build_manifest,
+        _with_a_retired_build_id,
+        _as_the_parent_build,
+        _copying_a_built_with_claim,
+        _changing_a_preserved_value,
+        _relabelling_the_diagnostics,
+        _misdeclaring_the_added_column,
+        _forging_the_role_evidence,
+    ],
+    ids=lambda change: "unchanged" if change is None else change.__name__.strip("_"),
+)
+def test_the_checks_report_exactly_the_validators_failures(
+    build_folder_candidate, change
+):
+    """Moving the validator's checks into entries changes no result: on the
+    same candidate, the eight checks together report the validator's
+    failures, each once."""
+
+    release, parent, root = build_folder_candidate
+    if change is not None:
+        release = change(release, root)
+
+    try:
+        _validate((release, parent, root))
+    except ReleaseContractError as error:
+        validator_failures = error.failures
+    else:
+        validator_failures = []
+    context = enrichment.SourceEnrichmentContext.read(
+        release, parent_h5=parent, artifact_root=root
+    )
+    check_failures = [
+        failure for check in _SOURCE_ENRICHMENT_CHECKS for failure in check(context)
+    ]
+
+    assert sorted(check_failures) == sorted(validator_failures)
+    assert (change is None) == (validator_failures == [])
+
+
+def test_after_the_validators_early_stop_the_checks_fail_too(build_folder_candidate):
+    """An H5 inside the release folder stops the validator at once; the
+    checks report the same failures and go on, so both fail. (The other
+    early stop, an annual projection extension that does not validate, is
+    the layout check's only failure, as it is the validator's.)"""
+
+    release, parent, root = build_folder_candidate
+    dataset = US_RELEASE_DATASET_FILES[US_NATIONAL_RELEASE_ID]
+    shutil.copyfile(root / dataset, release / dataset)
+
+    with pytest.raises(ReleaseContractError, match="release-local H5") as stopped:
+        _validate((release, parent, root))
+    context = enrichment.SourceEnrichmentContext.read(
+        release, parent_h5=parent, artifact_root=root
+    )
+    check_failures = [
+        failure for check in _SOURCE_ENRICHMENT_CHECKS for failure in check(context)
+    ]
+
+    assert stopped.value.failures
+    assert all(failure in check_failures for failure in stopped.value.failures)
+
+
 def test_certification_records_a_build_folders_built_with_packages_at_its_top_level(
     build_folder_candidate, tmp_path, monkeypatch
 ):
@@ -2344,3 +2469,186 @@ def test_the_producer_inventories_cover_the_build_folder_rewrite() -> None:
 
     assert helper in enrichment.PRODUCER_SOURCE_FILES
     assert helper in enrichment.RECEIPT_RELEASE_PRODUCER_FILES
+
+
+# --------------------------------------------------------------------------
+# The build's check results and verification report (tracker task 3.1 · 10)
+# --------------------------------------------------------------------------
+
+
+def _sha256_bytes(data: bytes) -> str:
+    import hashlib
+
+    return hashlib.sha256(data).hexdigest()
+
+
+def _ship_check_results_and_report(
+    release, *, check_parts=None, edit_report=None
+) -> None:
+    """Write the build's ``check_results.json`` and ``verification_report.json``
+    as ``microcosm-verify-release-build`` writes them for a source enrichment
+    (one ``source_enrichment`` part, its promotion group skipped), list both
+    in the release manifest and record the part in ``code.check_parts``."""
+
+    policy = _sha256_bytes(b"source_enrichment policy")
+    check_results = {
+        "schema_version": 1,
+        "kind": "microcosm_check_results",
+        "country": "us",
+        "parts": [
+            {
+                "part": "source_enrichment",
+                "checks_file": {
+                    "path": "packages/microcosm-build/src/microcosm/build/us/checks.json",
+                    "sha256": _sha256_bytes(b"us/checks.json"),
+                    "version": 1,
+                },
+                "run": {
+                    "release_candidate": True,
+                    "reduced_build": None,
+                    "synthetic_smoke": False,
+                    "mode": "enforce",
+                    "conditions": {
+                        "receipt_operation": False,
+                        "spm_role_operation": True,
+                    },
+                    "waivers": {},
+                    "policy_sha256": policy,
+                },
+                "finished": True,
+                "stopped_at": None,
+                "stages": [
+                    {
+                        "stage": "source_enrichment.candidate",
+                        "status": "passed",
+                        "decided_at": None,
+                        "outcomes": [
+                            {
+                                "entry": "us_source_enrichment_release_layout",
+                                "check": "us_source_enrichment_release_layout",
+                                "criticality": "release_blocking",
+                                "status": "passed",
+                                "blocking": False,
+                                "waived": False,
+                                "reduced_build_record": None,
+                                "reason": None,
+                                "failures": [],
+                                "details": {},
+                                "evidence_sha256": None,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    build_path = release / "build_manifest.json"
+    build = json.loads(build_path.read_text())
+    commit = "a" * 40
+    build["code"] = {
+        **build.get("code", {}),
+        "git_commit": commit,
+        "check_parts": (
+            {"source_enrichment": policy} if check_parts is None else check_parts
+        ),
+    }
+    _write(build_path, build)
+    results_bytes = json.dumps(check_results, indent=1).encode()
+    (release / "check_results.json").write_bytes(results_bytes)
+    manifest_path = release / "release_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    report = {
+        "schema_version": 1,
+        "kind": "microcosm_verification_report",
+        "country": "us",
+        "release": release.name,
+        "build": manifest["build"],
+        "build_commit": commit,
+        "verification_commit": "b" * 40,
+        "verified_at": "2026-12-30T12:00:00Z",
+        "verdict": "failed",
+        "release_candidate": True,
+        "reduced_parts": {},
+        "groups": {
+            "build": {
+                "mode": "enforce",
+                "verdict": "passed",
+                "entries": 1,
+                "blocking": [],
+                "waived": [],
+            },
+            "promotion": {
+                "mode": "skip",
+                "verdict": "failed",
+                "entries": 0,
+                "blocking": [],
+                "waived": [],
+            },
+        },
+        "check_results": {
+            "path": "check_results.json",
+            "sha256": _sha256_bytes(results_bytes),
+        },
+        "data_files": [
+            {"path": entry["path"], "sha256": entry["sha256"]}
+            for entry in manifest["artifacts"].values()
+            if entry.get("kind") == "microdata"
+            or entry.get("path") == "calibration_diagnostics.json"
+        ],
+    }
+    if edit_report is not None:
+        edit_report(report)
+    _write(release / "verification_report.json", report)
+    for key in ("check_results", "verification_report"):
+        manifest["artifacts"][key] = {
+            "kind": "diagnostics",
+            "path": f"{key}.json",
+            "repo_id": enrichment.REPO_ID,
+            "role": key,
+            "sha256": enrichment.sha256_file(release / f"{key}.json"),
+        }
+    _write(manifest_path, manifest)
+
+
+def _fail_the_build_group(report) -> None:
+    report["groups"]["build"].update(verdict="failed", blocking=["an_entry"])
+
+
+@pytest.mark.parametrize(
+    ("ship", "refusal"),
+    [
+        ({}, None),
+        (
+            {"edit_report": _fail_the_build_group},
+            "groups.build.verdict is 'failed'",
+        ),
+        (
+            {"check_parts": {"national": "c" * 64}},
+            r"code.check_parts must name exactly the parts \['source_enrichment'\]",
+        ),
+    ],
+)
+def test_the_contract_checks_an_enrichments_report(
+    build_folder_candidate, tmp_path, monkeypatch, ship, refusal
+):
+    """A certified enrichment that ships its check results and verification
+    report is checked against them, as other builds are: its one part is
+    ``source_enrichment``, and its build group passed."""
+
+    _, parent, root = build_folder_candidate
+    release, _ = _qualify_candidate(build_folder_candidate, tmp_path, monkeypatch)
+    _ship_check_results_and_report(release, **ship)
+
+    def validate():
+        return validate_release_dir(
+            release,
+            parent_h5=parent,
+            artifact_root=root,
+            compatibility_wheels=(tmp_path / "country.whl",),
+        )
+
+    if refusal is None:
+        assert validate() == []
+    else:
+        with pytest.raises(ReleaseContractError, match=refusal):
+            validate()

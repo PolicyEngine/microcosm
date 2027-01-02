@@ -84,6 +84,7 @@ __all__ = [
     "CONCEPT_SCHEMA_VERSION",
     "ENROLLMENT_DOMAIN",
     "HOUSEHOLD_ID_COLUMN",
+    "LABOUR_FORCE_STATUS_DOMAIN",
     "MARITAL_STATUS_DOMAIN",
     "PERSON_HOUSEHOLD_ID_COLUMN",
     "PERSON_ID_COLUMN",
@@ -91,6 +92,9 @@ __all__ = [
     "SEX_DOMAIN",
     "SOURCE_HOUSEHOLD_ID_COLUMN",
     "TENURE_DOMAIN",
+    "US_PENSION_FIRST_AGE",
+    "US_PENSION_RANKED_RECORDS",
+    "US_PENSION_RECORD_DOMAIN",
     "AlignmentRelation",
     "CanonicalConceptKind",
     "Concept",
@@ -118,7 +122,7 @@ __all__ = [
 #: concept is added, removed or changes any declared field, so artifacts that
 #: pin :func:`concept_schema_sha256` can say which schema they were written
 #: against.
-CONCEPT_SCHEMA_VERSION = 3
+CONCEPT_SCHEMA_VERSION = 5
 
 #: The two entities concept content lives on. Engine group entities (tax
 #: units, benefit units, SPM units, families) are engine constructs built
@@ -222,6 +226,10 @@ class TransportRule(StrEnum):
     #: A donor-country program receipt. Transport drops it; the target
     #: country's own rules compute the target program.
     DROP = "drop"
+    #: A donor-country record kept only to choose and order people. Transport
+    #: keeps the column, which never holds an amount. No rules input may be
+    #: bound to it, in a concept mapping or through a state binding.
+    RANK_ONLY = "rank_only"
 
 
 class IndexFamily(StrEnum):
@@ -694,6 +702,10 @@ class Concept:
             raise ValueError(
                 f"Only amounts can be quantile-mapped; {self.id!r} is not one."
             )
+        if self.transport is TransportRule.RANK_ONLY and self.monetary is not None:
+            raise ValueError(
+                f"A rank-only concept holds no amount, and {self.id!r} is one."
+            )
         if self.provenance is ProvenanceClass.GENERATED and (
             self.transport is not TransportRule.CARRY
         ):
@@ -832,6 +844,32 @@ MARITAL_STATUS_DOMAIN: tuple[str, ...] = (
     "divorced",
     "widowed",
 )
+
+#: Labour force status at the interview. ``retired``, ``disabled`` and
+#: ``other_inactive`` are the reasons for being outside the labour force;
+#: ``not_classified`` is a person the survey does not classify, such as a
+#: child or a member of the armed forces.
+LABOUR_FORCE_STATUS_DOMAIN: tuple[str, ...] = (
+    "employed",
+    "unemployed",
+    "retired",
+    "disabled",
+    "other_inactive",
+    "not_classified",
+)
+
+#: What a US Social Security record says of its reason; ``none`` is no record.
+US_PENSION_RECORD_DOMAIN: tuple[str, ...] = (
+    "none",
+    "retirement",
+    "survivor",
+    "dependent",
+    "no_reason",
+)
+
+#: The first age and records that a US Social Security rank covers.
+US_PENSION_FIRST_AGE = 60
+US_PENSION_RANKED_RECORDS: tuple[str, ...] = ("retirement", "survivor", "no_reason")
 
 SEX_DOMAIN: tuple[str, ...] = ("female", "male")
 
@@ -1071,6 +1109,52 @@ CONCEPTS: tuple[Concept, ...] = (
         transport=TransportRule.DROP,
         standard=f"{_CANBERRA}: social-security pensions",
     ),
+    Concept(
+        id="fact:person.us_pension_record",
+        label="US Social Security record",
+        definition=(
+            "Why the person received US Social Security in the reference "
+            "year, from the survey's two answers on the reason. The first of "
+            "these that applies: 'retirement'; 'survivor', as a widow or "
+            "widower or a surviving child; 'dependent', as a spouse, as a "
+            "dependent child or on behalf of a child; 'no_reason', when the "
+            "survey gives another reason and doesn't name it. 'none' is "
+            "everyone else, and a person whose only reason is disability is "
+            "among them: this concept never says that somebody received a US "
+            "disability benefit. It is a donor-country receipt and not a "
+            "pension of the target country, so it only helps to choose and "
+            "order people, and no rules input reads it."
+        ),
+        dtype="str",
+        unit=Unit.CATEGORY,
+        period="year",
+        temporal_basis=TemporalBasis.REFERENCE_STATE,
+        provenance=ProvenanceClass.DERIVED,
+        transport=TransportRule.RANK_ONLY,
+        domain=US_PENSION_RECORD_DOMAIN,
+    ),
+    Concept(
+        id="fact:person.us_pension_rank",
+        label="US Social Security rank",
+        definition=(
+            "The person's place, from 0 to 1, among people of the same source "
+            "year, sex and five-year age band by the US Social Security they "
+            "received. It is a weighted mid-rank at the donor's design "
+            "weights, among people aged 60 or over whose us_pension_record is "
+            "'retirement', 'survivor' or 'no_reason'. A higher rank is a "
+            "higher amount, and equal amounts share one rank. Everyone else "
+            "has 0, and nobody who is ranked does. It holds no amount. Like "
+            "the record, it only orders people, and no rules input reads it."
+        ),
+        dtype="float",
+        unit=Unit.UNIT_INTERVAL,
+        period="year",
+        temporal_basis=TemporalBasis.REFERENCE_STATE,
+        provenance=ProvenanceClass.DERIVED,
+        transport=TransportRule.RANK_ONLY,
+        lower=0.0,
+        upper=1.0,
+    ),
     # --- Work intensity ---------------------------------------------------
     Concept(
         id="fact:person.usual_weekly_hours",
@@ -1104,6 +1188,50 @@ CONCEPTS: tuple[Concept, ...] = (
         transport=TransportRule.CARRY,
         lower=0.0,
         upper=53.0,
+    ),
+    Concept(
+        id="fact:person.weeks_looking_for_work",
+        label="Weeks looking for work",
+        definition=(
+            "Weeks in the reference year in which the person was looking for "
+            "work or on layoff from a job, as the source survey records them. "
+            "Zero means none or not asked, and it does not say which: the US "
+            "survey (CPS ASEC) asks this question only of people who worked "
+            "part of the year, so everyone else has zero, including a person "
+            "who looked all year without working. "
+            "It is survey-reported search, not benefit receipt and not "
+            "registered unemployment."
+        ),
+        dtype="int",
+        unit=Unit.WEEKS,
+        period="year",
+        temporal_basis=TemporalBasis.ANNUAL_FLOW,
+        provenance=ProvenanceClass.OBSERVED,
+        transport=TransportRule.CARRY,
+        lower=0.0,
+        upper=52.0,
+    ),
+    Concept(
+        id="fact:person.labour_force_status",
+        label="Labour force status",
+        definition=(
+            "Labour force status at the interview, as the source survey "
+            "classifies it. 'employed' includes people with a job who were "
+            "absent from it; 'unemployed' includes people on layoff. "
+            "'retired', 'disabled' and 'other_inactive' are outside the "
+            "labour force; 'disabled' is the survey's reason for that, not "
+            "the functional limitation has_disability records. "
+            "'not_classified' is a person the survey does not classify, such "
+            "as a child. The interview falls after the reference year, so "
+            "the status can differ from that year's work."
+        ),
+        dtype="str",
+        unit=Unit.CATEGORY,
+        period="point",
+        temporal_basis=TemporalBasis.REFERENCE_STATE,
+        provenance=ProvenanceClass.OBSERVED,
+        transport=TransportRule.CARRY,
+        domain=LABOUR_FORCE_STATUS_DOMAIN,
     ),
     # --- Disability and education ----------------------------------------
     Concept(
@@ -1421,8 +1549,9 @@ def validate_concept_tables(
     household must have exactly one reference person among its members.
     The consistency rules the definitions state are checked across concepts:
     full-time enrollment needs an enrollment, weekly hours and weeks worked
-    are zero together, only renters pay rent, and only owners with a
-    mortgage pay mortgage interest or principal. Columns the schema does not
+    are zero together, only renters pay rent, only owners with a mortgage
+    pay mortgage interest or principal, and a US Social Security rank is
+    positive exactly when age and record qualify. Columns the schema does not
     describe are extensions and pass unchecked.
 
     Returns:
@@ -1506,6 +1635,25 @@ def _check_consistency(
             "usual_weekly_hours",
             known & (positive(hours) != positive(weeks)),
             "Weekly hours and weeks worked are zero together.",
+        )
+    if usable("person", person, "us_pension_record", "us_pension_rank"):
+        record = person["us_pension_record"].astype(object)
+        rank = person["us_pension_rank"]
+        ranked = record.isin(US_PENSION_RANKED_RECORDS).to_numpy()
+        has_rank = positive(rank)
+        wrong = has_rank & ~ranked
+        if usable("person", person, "age"):
+            age = person["age"]
+            old_enough = age.ge(US_PENSION_FIRST_AGE).to_numpy(
+                dtype=bool, na_value=False
+            )
+            wrong |= ranked & age.notna().to_numpy() & (old_enough != has_rank)
+        add(
+            "person",
+            "us_pension_rank",
+            wrong & (record.notna() & rank.notna()).to_numpy(),
+            "A rank is positive exactly for ranked records from age "
+            f"{US_PENSION_FIRST_AGE}.",
         )
     if usable("household", household, "tenure"):
         tenure = household["tenure"].astype(object)

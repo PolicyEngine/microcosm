@@ -68,6 +68,7 @@ from microcosm.fit import (
     out_of_fold_proba,
     stratified_folds,
 )
+from microcosm.frame import copy_for_pandas_writes
 
 __all__ = [
     "UK_SPI_EMPLOYMENT_SHELL_OPERATION",
@@ -642,7 +643,7 @@ def impute_spi_employment_shell(
     fitted = model.fit(
         train, list(OCCUPATION_PREDICTORS), [OCCUPATION_COLUMN], weights=train_weights
     )
-    person_out = person.copy()
+    person_out = copy_for_pandas_writes(person)
     recipients = table.loc[drawn].reset_index(drop=True)
     keys = integer_record_keys(
         recipients["person_id"].to_numpy(), label=f"{stage} person_id"
@@ -797,8 +798,8 @@ class UKSPIEmploymentShellStageTransform:
         _assert_invariants(person, person_out, drawn_rows(person))
         result = uk_national_frame(
             person=person_out,
-            benunit=frame.table("benunit").copy(),
-            household=frame.table("household").copy(),
+            benunit=frame.table("benunit"),
+            household=frame.table("household"),
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),
             household_weights=frame.weights_for("household").values,

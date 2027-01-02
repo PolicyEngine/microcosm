@@ -1,17 +1,16 @@
-"""The UK national calibration seam's contracts: scopes, sidecars, reports.
+"""The UK national calibration seam's contracts: sidecars, reports.
 
 The seam's in-process runner (``run_uk_calibration``, the attempt runner and
 its gate battery) retired when the national release role moved onto the
 shared executable graph (:mod:`.graph_national`, the driver's national path
 in :mod:`.full_build_cli`). What stays here is what both lines and the
 release-cut certifier still consume: the Logbook pipeline and attempt-id
-prefix, the gate scopes and their closed-world exclusions, the bound spine
-sidecar and checkpoint authentication, the spine provenance blocks, the CGT
-projection and admin-anchor artifacts, the Ledger and runtime provenance
-blocks, the register census and doctrine payloads, and the scoped-report
-fields. The spine and local gate scopes and the scoped gate manifest live
-in :mod:`.gate_scopes`, which the full build's gate battery hashes for them
-in place of this module, and are re-exported here.
+prefix, the bound spine sidecar and checkpoint authentication, the spine
+provenance blocks, the CGT projection and admin-anchor artifacts, the Ledger
+and runtime provenance blocks, the register census and doctrine payloads,
+and the part reports' fields. Which entries each battery evaluates is the
+part of ``uk/checks.json`` it runs
+(:func:`~microcosm.build.gate_battery.part_manifest`).
 """
 
 from __future__ import annotations
@@ -24,11 +23,12 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from microcosm.build.country_spec import GatesManifest, load_country_spec
+from microcosm.build.gate_battery import part_manifest
 from microcosm.build.uk_runtime.cgt_projection import (
     UKCGTProjection,
     uk_cgt_projection,
@@ -37,19 +37,6 @@ from microcosm.build.uk_runtime.cgt_projection import (
 )
 from microcosm.build.uk_runtime.etb_services import (
     UK_NHS_SPENDING_COMPONENT_COLUMNS,
-)
-
-# Moved to gate_scopes, which the full build's gate battery hashes, so the
-# full gate kernels' own hashes and the preflight's own code leave this
-# module out (microcosm#931, as microcosm#1492 moved the two functions
-# below): in the in-graph build an edit elsewhere in it re-keys only the
-# calibrated gates and what follows them. On a bound spine the checkpoint,
-# whose kernel hashes this module, still re-keys the preflight and the solve.
-# Kept importable from here for this module's other callers.
-from microcosm.build.uk_runtime.gate_scopes import (
-    UK_LOCAL_GATE_SCOPE,
-    UK_SPINE_GATE_SCOPE,
-    uk_scoped_gate_manifest,
 )
 from microcosm.build.uk_runtime.geographic_clones import geographic_clone_count
 
@@ -67,6 +54,14 @@ from microcosm.build.uk_runtime.national_frame import (
 from microcosm.calibrate import TargetRegistry
 from microcosm.frame import Frame
 
+if TYPE_CHECKING:
+    from microcosm.build.check_run import StageResult
+    from microcosm.build.gate_battery import (
+        EvidenceContext,
+        GateBinding,
+        ReducedBuild,
+    )
+
 _REPOSITORY = Path(__file__).resolve().parents[6]
 # The FRS line's spine, staging, imputation and calibration stages share one
 # hash chain (logbook/README.md): the dataset token names the base data, not
@@ -77,161 +72,6 @@ _REPOSITORY = Path(__file__).resolve().parents[6]
 UK_CALIBRATION_PIPELINE = "uk-frs-calibration"
 UK_CALIBRATION_ATTEMPT_ID_PREFIX = "uk-frs-calibration-attempt-"
 _PIPELINE = UK_CALIBRATION_PIPELINE
-
-
-UK_CALIBRATION_GATE_SCOPE = (
-    "uk_target_fit",
-    # Universal Credit benefit units and spend within ten percent of the
-    # figures the build calibrates to, read from the same relative errors as
-    # uk_target_fit; no reviewed exclusion applies.
-    "uk_universal_credit_coverage",
-    # The projection fence over sub-exempt gainers is a property of the
-    # calibrated frame under the engine's uprating; the seam owns it and the
-    # release cut inherits the seam's verdict (microcosm#970).
-    "uk_cgt_projection_entrants",
-    "uk_weight_ratio",
-    "uk_weight_ess",
-    "uk_zero_weight_strata",
-    "uk_aggregate_admin",
-    "uk_calibration_reference_coverage",
-)
-
-#: Report-only gates the dense battery evaluates on the calibrated pool beside
-#: the local battery; they are excluded from certification like the local scope.
-UK_LOCAL_DIAGNOSTIC_GATE_SCOPE = (
-    "uk_high_value_homes_benchmarks",
-    "uk_high_value_homes_support",
-)
-
-UK_NATIONAL_GATE_SCOPE = (
-    "uk_release_input_coverage_manifest_current",
-    "uk_release_family_build_stages",
-    "uk_ledger_compile_parity_incumbent_2025",
-    # The local-surface compile gates live with the same owner as the national
-    # parity gate: the UK release certification
-    # (uk_runtime.release_cut_certifier) compiles and supplies both registry
-    # artifacts — never the seam.
-    "uk_ledger_compile_parity_local_incumbent_2025",
-    "uk_target_surface_local_default_2025",
-    "uk_release_input_coverage",
-    "uk_degenerate_release_surface",
-    "uk_nonnegative_columns",
-    "uk_uc_capital_coherence",
-    "uk_uc_deduction_combination_enum_domain",
-    "uk_support",
-    "uk_aggregate_admin",
-    "uk_export_surface",
-    "uk_take_up_signal",
-    "uk_student_loan_plan_enum_domain",
-    "uk_soc2020_major_group_enum_domain",
-    "uk_soc2020_sub_major_group_enum_domain",
-    # The spine checks council_tax_band at the transferred boundary; this
-    # instance checks the release frame, after any later step that writes the
-    # band (microcosm#1278).
-    "uk_council_tax_band_domain_terminal",
-    "uk_target_surface",
-    "uk_input_mass_parity",
-    "uk_weights_audit",
-)
-
-_SWAP_ACCEPTANCE_GATE_IDS = frozenset({"uk_export_surface", "uk_target_surface"})
-
-#: Gate ids two batteries both own, on purpose. A release certification unions
-#: the scoped reports, so a gate appearing twice has to be a declared duplicate
-#: the union can reconcile — never an accident that silently double-counts.
-#:
-#: `uk_aggregate_admin` measures the same admin anchors on two different frames:
-#: the seam checks them on the frame it just calibrated, the national terminal
-#: battery re-checks them on the release frame. Both are real checks, so both
-#: keep the gate.
-UK_SHARED_GATE_IDS = frozenset({"uk_aggregate_admin"})
-
-
-def _scope_exclusions() -> dict[str, str]:
-    full = {entry.id for entry in load_country_spec("uk").gates.gates}
-    spine = set(UK_SPINE_GATE_SCOPE)
-    national = set(UK_NATIONAL_GATE_SCOPE)
-    calibration = set(UK_CALIBRATION_GATE_SCOPE)
-    local = set(UK_LOCAL_GATE_SCOPE)
-    # Closed-world means both halves: every gate owned by someone (below), and
-    # no gate owned twice without saying so. Coverage alone would let an
-    # accidental overlap through, and the certification union is exactly where
-    # that would be paid for.
-    for left_name, left, right_name, right in (
-        ("calibration", calibration, "spine", spine),
-        ("calibration", calibration, "national", national),
-        ("calibration", calibration, "local", local),
-        ("spine", spine, "national", national),
-        ("spine", spine, "local", local),
-        ("national", national, "local", local),
-    ):
-        undeclared = (left & right) - UK_SHARED_GATE_IDS
-        if undeclared:
-            raise RuntimeError(
-                f"UK gate scopes {left_name} and {right_name} both claim "
-                f"{sorted(undeclared)} without declaring them in "
-                "UK_SHARED_GATE_IDS."
-            )
-    classified = calibration | spine | national | local
-    rationales: dict[str, str] = {}
-    for gate_id in sorted(full - set(UK_CALIBRATION_GATE_SCOPE)):
-        if gate_id in spine:
-            reason = (
-                "spine-construction gate; owned by the spine build's scoped battery."
-            )
-        elif gate_id in national:
-            reason = (
-                "owned by the release-cut certification producer; runner lands "
-                "with the certification, June runner retired"
-            )
-        elif gate_id in local:
-            reason = (
-                "local-candidate gate; owned by the rowwise candidate's "
-                "scoped battery and certified on the local line, not the "
-                "national one (microcosm#146 shipped the local variant)."
-            )
-        elif gate_id in UK_LOCAL_DIAGNOSTIC_GATE_SCOPE:
-            reason = (
-                "local diagnostic gate; report-only on the dense battery's "
-                "calibrated pool and excluded from certification (microcosm#1240)."
-            )
-        elif "parity" in gate_id or gate_id in _SWAP_ACCEPTANCE_GATE_IDS:
-            reason = "swap-acceptance evidence; produced by the swap lane, not the calibration seam."
-        else:
-            reason = "outside the calibration seam's reviewed gate scope."
-        rationales[gate_id] = reason
-    if classified | set(rationales) != full:
-        raise RuntimeError("UK gate scope does not classify every gate id.")
-    return rationales
-
-
-UK_CALIBRATION_GATE_SCOPE_EXCLUSIONS = _scope_exclusions()
-
-
-def uk_local_gate_scope_exclusions() -> dict[str, str]:
-    """Classify every declared entry the local-candidate battery does not run."""
-
-    full = {entry.id for entry in load_country_spec("uk").gates.gates}
-    local = set(UK_LOCAL_GATE_SCOPE)
-    exclusions: dict[str, str] = {}
-    for gate_id in sorted(full - local):
-        if gate_id in UK_SPINE_GATE_SCOPE:
-            reason = "spine-construction gate; owned by the spine build."
-        elif gate_id in UK_CALIBRATION_GATE_SCOPE:
-            reason = "national calibration-seam gate; outside the local candidate."
-        elif gate_id in UK_NATIONAL_GATE_SCOPE:
-            reason = "national release-cut gate; outside the local candidate."
-        elif gate_id in UK_LOCAL_DIAGNOSTIC_GATE_SCOPE:
-            reason = (
-                "local diagnostic gate; evaluated by the dense battery but outside "
-                "the six-gate local release contract (microcosm#1240, #1262, #931)."
-            )
-        else:  # pragma: no cover - _scope_exclusions enforces closed-world ownership
-            raise RuntimeError(f"UK gate {gate_id!r} belongs to no declared scope.")
-        exclusions[gate_id] = reason
-    if local | set(exclusions) != full:
-        raise RuntimeError("UK local gate scope does not classify every gate id.")
-    return exclusions
 
 
 def new_uk_calibration_attempt_id(*, timestamp: datetime) -> str:
@@ -245,20 +85,6 @@ def new_uk_calibration_attempt_id(*, timestamp: datetime) -> str:
 
 
 _new_calibration_attempt_id = new_uk_calibration_attempt_id
-
-
-def load_bound_spine_sidecar(path: Path, frame: Frame) -> dict[str, object]:
-    if not path.is_file():
-        raise ValueError(f"input H5 build sidecar absent: {path}")
-    try:
-        sidecar = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"input H5 build sidecar is invalid JSON: {path}") from exc
-    if not isinstance(sidecar, dict):
-        raise ValueError(f"input H5 build sidecar must be a JSON object: {path}")
-    _assert_spine_sidecar_binds_frame(sidecar, frame)
-    _assert_spine_gate_report_passed(_spine_gate_report_path(path), sidecar)
-    return sidecar
 
 
 def _assert_spine_engine_is_pinned(sidecar: Mapping[str, object]) -> None:
@@ -337,8 +163,16 @@ def _strict_spine_gate_report(
     *,
     gate_report_path: Path | None = None,
 ) -> tuple[Path, dict[str, object]]:
-    if sidecar.get("spine_gate_bypass") is not None:
-        raise ValueError("Canonical spine checkpoints do not accept spine_gate_bypass.")
+    """Authenticate the household-base checks report the sidecar binds.
+
+    The sidecar must bind the report's SHA-256, and the report's bytes must
+    match it. Whether the household base's checks passed is no longer judged
+    here: entry ``uk_household_base_spine_checks_passed`` of stage
+    ``calibration.household_base`` judges the household-base part file
+    (``household_base_checks``), which the build runs on the sidecar this
+    authentication returns.
+    """
+
     report_path = (
         _spine_gate_report_path(Path(path))
         if gate_report_path is None
@@ -352,47 +186,138 @@ def _strict_spine_gate_report(
     report_bytes = report_path.read_bytes()
     if hashlib.sha256(report_bytes).hexdigest() != binding["sha256"]:
         raise ValueError("Spine checkpoint gate report SHA-256 mismatch.")
-    _assert_spine_gate_report_passed(report_path, sidecar)
-    report = json.loads(report_bytes)
-    for field, expected in uk_spine_checkpoint_gate_digests().items():
-        if report.get(field) != expected:
-            raise ValueError(
-                f"Spine checkpoint gate report {field} differs from current declarations."
-            )
-    gates = report["gates"]
-    expected = set(UK_SPINE_GATE_SCOPE)
-    if set(gates) != expected or any(
-        not isinstance(gates[gate_id], Mapping) for gate_id in gates
+    try:
+        report = json.loads(report_bytes)
+    except (json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError(
+            f"input H5 spine gate report is invalid JSON: {report_path}"
+        ) from exc
+    if not isinstance(report, dict):
+        raise ValueError(
+            f"input H5 spine gate report must be a JSON object: {report_path}"
+        )
+    return report_path, report
+
+
+def load_household_base_check_results(
+    path: Path, sidecar: Mapping[str, object]
+) -> dict[str, object] | None:
+    """The household-base (``spine``) part file the sidecar at ``path`` binds.
+
+    The sidecar binds the file by name, beside it, and by its bytes' SHA-256
+    (``spine_check_results``). A sidecar that binds none, as one written
+    before household bases wrote the file, gives ``None``: entry
+    ``uk_household_base_spine_checks_passed`` then has no evidence, which
+    blocks. Whether the checks it records passed is that entry's to judge.
+
+    Raises:
+        ValueError: The binding is not a file name and a digest, the bound
+            file is absent, its bytes differ from the digest, or it is not a
+            JSON object.
+    """
+
+    binding = sidecar.get("spine_check_results")
+    if binding is None:
+        return None
+    if (
+        not isinstance(binding, Mapping)
+        or not isinstance(binding.get("filename"), str)
+        or not binding["filename"]
+        or Path(binding["filename"]).name != binding["filename"]
+        or not isinstance(binding.get("sha256"), str)
     ):
         raise ValueError(
-            "Spine checkpoint gate report differs from the declared spine scope."
+            "input H5 build sidecar spine_check_results must name a file beside "
+            "it and its SHA-256."
         )
-    declared = {
-        entry.id: entry
-        for entry in load_country_spec("uk").gates.gates
-        if entry.id in expected
-    }
-    for gate_id, entry in declared.items():
-        outcome = gates[gate_id]
-        if outcome.get("criticality") != entry.criticality:
-            raise ValueError(f"Spine checkpoint gate {gate_id} criticality mismatch.")
-        if (
-            entry.criticality == "release_blocking"
-            and outcome.get("status") != "passed"
-        ):
-            raise ValueError(f"Spine checkpoint gate {gate_id} did not pass.")
-    return report_path, report
+    results_path = Path(path).with_name(binding["filename"])
+    if not results_path.is_file():
+        raise ValueError(f"input H5 spine check results absent: {results_path}")
+    results_bytes = results_path.read_bytes()
+    if hashlib.sha256(results_bytes).hexdigest() != binding["sha256"]:
+        raise ValueError("Spine checkpoint check results SHA-256 mismatch.")
+    try:
+        results = json.loads(results_bytes)
+    except (json.JSONDecodeError, UnicodeError) as exc:
+        raise ValueError(
+            f"input H5 spine check results are invalid JSON: {results_path}"
+        ) from exc
+    if not isinstance(results, dict):
+        raise ValueError(
+            f"input H5 spine check results must be a JSON object: {results_path}"
+        )
+    return results
+
+
+def run_household_base_stage(
+    evidence: EvidenceContext,
+    *,
+    release_id: str,
+    results_path: Path,
+    save_path: Path,
+    release_candidate: bool,
+    reduced_build: ReducedBuild | None,
+    conditions: Mapping[str, bool],
+    registry: Mapping[str, GateBinding] | None = None,
+) -> StageResult:
+    """Run stage ``calibration.household_base`` and save it.
+
+    The build runs it before its graph, on the evidence
+    ``household_base_checks.household_base_evidence`` gives: the household
+    base's authenticated sidecar and part file, its frame, and the build's
+    role and review date. The run enforces: a stage that blocks writes the
+    calibration part file at ``results_path``, stopped at the stage, and
+    raises. A stage that passes is saved to ``save_path``, for the run that
+    finishes the calibration part after the graph, which writes
+    ``results_path``.
+
+    Args:
+        evidence: The stage's evidence.
+        release_id: The build the stage belongs to.
+        results_path: The calibration part file the build finishes later.
+        save_path: Where the stage's results are saved.
+        release_candidate, reduced_build, conditions: The settings every run
+            of the build's calibration part states: the national build's
+            ``False``, ``None`` and ``graph_national.NATIONAL_CHECK_CONDITIONS``.
+        registry: The bindings of the part's checks, for a test that brings
+            its own; by default the UK's.
+
+    Returns:
+        The stage's :class:`~microcosm.build.check_run.StageResult`.
+
+    Raises:
+        StageBlockedError: An entry of the stage blocks.
+        ValueError: As ``open_check_run`` refuses the settings, such as a
+            reduced release candidate.
+    """
+
+    from microcosm.build.check_run import open_check_run
+    from microcosm.build.uk_runtime.household_base_checks import (
+        HOUSEHOLD_BASE_PART,
+        HOUSEHOLD_BASE_STAGE,
+    )
+
+    with open_check_run(
+        _calibration_gate_manifest(),
+        HOUSEHOLD_BASE_PART,
+        release_id=release_id,
+        results_path=results_path,
+        save_path=save_path,
+        release_candidate=release_candidate,
+        registry=registry,
+        reduced_build=reduced_build,
+        conditions=conditions,
+    ) as run:
+        result = run.run_stage(HOUSEHOLD_BASE_STAGE, evidence)
+        run.save()
+    return result
 
 
 def uk_spine_checkpoint_gate_digests() -> dict[str, str]:
     """Declare the current spine gate policy as part of checkpoint identity."""
-    from microcosm.build.uk_runtime.release_certification import _scoped_digests
+    from microcosm.build.uk_runtime.release_certification import _part_digests
 
-    return _scoped_digests(
-        frozenset(UK_SPINE_GATE_SCOPE),
-        phases=("assembled", "transferred"),
-        policy_suffix="spine_build_scope",
-    )
+    return _part_digests("spine")
 
 
 def strict_spine_provenance_from_sidecar(
@@ -469,51 +394,6 @@ def _spine_gate_report_path(sidecar_path: Path) -> Path:
     return sidecar_path.with_suffix(".spine_gates.json")
 
 
-def _assert_spine_gate_report_passed(
-    report_path: Path,
-    sidecar: Mapping[str, object],
-) -> None:
-    bypass = sidecar.get("spine_gate_bypass")
-    if bypass is not None:
-        if not isinstance(bypass, Mapping) or bypass.get("reviewed") is not True:
-            raise ValueError("spine_gate_bypass must be a reviewed bypass object.")
-        if not str(bypass.get("reason", "")).strip():
-            raise ValueError("spine_gate_bypass needs a non-empty reason.")
-        return
-    if not report_path.is_file():
-        raise ValueError(f"input H5 spine gate report absent: {report_path}")
-    try:
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ValueError(
-            f"input H5 spine gate report is invalid JSON: {report_path}"
-        ) from exc
-    if not isinstance(report, Mapping):
-        raise ValueError(
-            f"input H5 spine gate report must be a JSON object: {report_path}"
-        )
-    if report.get("blocked_at_phase") is not None:
-        raise ValueError(
-            "input H5 spine gate report blocked_at_phase must be null; "
-            f"got {report.get('blocked_at_phase')!r}."
-        )
-    gates = report.get("gates")
-    if not isinstance(gates, Mapping):
-        raise ValueError("input H5 spine gate report is missing gates.")
-    failing = sorted(
-        f"{gate_id}:{payload.get('status')}"
-        for gate_id, payload in gates.items()
-        if isinstance(payload, Mapping)
-        and payload.get("criticality") == "release_blocking"
-        and payload.get("status") != "passed"
-    )
-    if failing:
-        raise ValueError(
-            "input H5 spine gate report has non-passing release-blocking "
-            f"entries: {failing}."
-        )
-
-
 def spine_provenance_from_sidecar(
     path: Path,
     sidecar: Mapping[str, object],
@@ -564,11 +444,10 @@ def spine_provenance_from_sidecar(
 
 
 def _calibration_gate_manifest() -> GatesManifest:
-    return uk_scoped_gate_manifest(
-        UK_CALIBRATION_GATE_SCOPE,
-        phases=("terminal",),
-        policy_suffix="calibration_seam_scope",
-    )
+    """The ``calibration`` part of ``uk/checks.json``: stages
+    ``calibration.household_base`` and ``calibration.end``."""
+
+    return part_manifest(load_country_spec("uk").gates, "calibration")
 
 
 #: Admin anchors published against a concept the frame carries only in parts.
@@ -645,13 +524,27 @@ def uk_aggregate_admin_totals(
     means are hundreds of pounds, the NHS anchor is a national total — the
     same reviewed convention the first armed-run receipts used. Non-household
     entities carry their household's weight through the person linkage.
+
+    The anchors are those of the manifest's entries of the ``uk_aggregate_admin``
+    check: the national part's ``uk_aggregate_admin`` entry and the calibration
+    part's ``uk_calibration_aggregate_admin`` entry declare the same ones.
+
+    Raises:
+        ValueError: If two ``uk_aggregate_admin`` entries' anchors differ.
     """
 
-    anchors = []
-    for entry in manifest.gates:
-        if entry.id == "uk_aggregate_admin":
-            anchors = list(entry.parameters.get("anchors", ()))
-            break
+    declared = [
+        (entry.id, list(entry.parameters.get("anchors", ())))
+        for entry in manifest.gates
+        if entry.gate == "uk_aggregate_admin"
+    ]
+    if any(listed != declared[0][1] for _, listed in declared[1:]):
+        raise ValueError(
+            "The uk_aggregate_admin entries' anchors differ: "
+            f"{[entry_id for entry_id, _ in declared]}; they must declare the "
+            "same anchors."
+        )
+    anchors = declared[0][1] if declared else []
     household_weights = np.asarray(frame.weights_for("household").values, dtype=float)
     totals: dict[str, float] = {}
     receipt: list[dict[str, object]] = []
@@ -758,7 +651,6 @@ def runtime_provenance() -> dict[str, str]:
 
 
 # Compatibility aliases for the established internal call sites.
-_load_bound_spine_sidecar = load_bound_spine_sidecar
 _spine_provenance_from_sidecar = spine_provenance_from_sidecar
 _runtime_provenance = runtime_provenance
 
@@ -808,22 +700,19 @@ def finalize_uk_scoped_gate_report(
     payload: dict[str, object],
     *,
     posture: str,
-    scope_exclusions: Mapping[str, str],
     aggregate_admin_measurement: object,
 ) -> None:
-    """Graft the scoped-report trio onto a battery payload.
+    """Graft the part report's fields onto a battery payload.
 
-    Every scoped UK producer (the calibration seam, the release-cut
-    certification, the dense line's local battery) declares its posture,
-    the rationale for each gate it does not run, and its admin-anchor
-    measurement receipt. One implementation, shared, so the parts the
+    Every UK producer of one part's report (the calibration seam, the
+    release-cut certification, the dense line's local battery) declares its
+    posture and its admin-anchor measurement receipt. One implementation, shared, so the parts the
     certification composes over cannot drift apart in shape. The report
     carries no signature: the certification and the release manifest record
     the SHA-256 of the bytes written.
     """
 
     payload["posture"] = posture
-    payload["scope_exclusions"] = dict(scope_exclusions)
     payload["aggregate_admin_measurement"] = aggregate_admin_measurement
 
 

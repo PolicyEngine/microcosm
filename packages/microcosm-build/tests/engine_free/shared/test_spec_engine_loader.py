@@ -77,12 +77,40 @@ def test_semantic_hash_has_golden_vector_and_surface_separation(tmp_path) -> Non
     # immigration_arrival_year_draw (microcosm#776), move the immigration
     # stage's attested bytes and the seed protocol, and the clock's years
     # catalog unit moves the schema-set receipt.
-    # Taking the national gates' thresholds from us/gates.json alone
+    # Taking the national gates' thresholds from us/checks.json alone
     # (microcosm#1585 item 11) moves it again through the seed protocol.
     # microcosm#2040's regularised sign gate, with microcosm.fit.categorical
     # now attested, moves it again through the seed protocol.
+    # microcosm#1928's adult-band fence for the L0+refit arm, in ssi_take_up's
+    # docstring, moves it again through the seed protocol.
+    # The capital-gains tail reading its input tables without copying them moves
+    # it again through the seed protocol; no draw changes.
+    # One check file per country (microcosm#2174) moves it again: the package
+    # declares us/checks.json, and attested modules name it.
+    # Caching the sparse constraint transpose in microcosm.calibrate.solve moves it
+    # again through its attested bytes; no draw or solve changes.
+    # microcosm#2239's lock move to scikit-learn 1.10.0 moves it again through
+    # the seed protocol: each QRF seed site's rng_version names the installed
+    # scikit-learn.
+    # Multiplying the sparse constraint matrix by a vector in
+    # microcosm.calibrate.solve moves it again through its attested bytes. No
+    # draw changes. Calibrations on macOS arm64 keep their bytes. On Linux
+    # x86_64, where torch multiplies through MKL, weights move in their last
+    # bits and loss histories by at most 1e-5 of their largest value, which
+    # Anthony accepted on 2026-12-22.
+    # microcosm#2285's removal of the relaxed SSI fences from ssi_take_up moves
+    # it again through the seed protocol; no draw changes.
+    # Taking the log of the weight caps once per solve, and building the sparse
+    # transpose with SciPy, in microcosm.calibrate.solve (microcosm#2431) moves
+    # it again through its attested bytes; no draw or solve changes.
+    # Querying quantile-forest with the QRF's recipient rows sorted by their
+    # feature values, in microcosm.fit.qrf (microcosm#2453), moves it again: the
+    # seed protocol hashes that module's source. No imputed value changes.
+    # The SSI screen in ssi_disability_criteria reading policyengine-us's own
+    # current-law system (tracker task 6.2 · 3) moves it again through the seed
+    # protocol; no draw changes.
     assert first.spec_sha256 == (
-        '28ff25f25bf96f377c7ba03e06f70c8ff83b1baf9a0f9b45e9b6e761097ffbf5'
+        "375361c3e6fbfd0899c81e93b8eaeaf503620fa0b505e304af724f89d62bab17"
     )
 
     second_root = _rich_minimal(tmp_path / "xy", note="second", store="local:b")
