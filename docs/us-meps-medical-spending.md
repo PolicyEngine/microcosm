@@ -211,16 +211,16 @@ by matching class, which is not each survey's own coverage count: the rules unde
 | SSI | 6.6 | 8.2 | 7.8 |
 
 **The release has too many people with no coverage: 39.9 million, against 22.0 million
-in MEPS.** They draw the low spending of people uninsured all year. Of them, 16.4
-million told the CPS they had Medicaid in the year. In policyengine-us 2.145.3 that
-answer also keeps people from CHIP and from the premium tax credit. Both are fixed on
-main since 2 January 2027 (policyengine-us#15445, policyengine-us#15462), not in this
+in MEPS.** They draw the low spending of people uninsured all year. Of them, 17.0
+million told the CPS they had Medicaid or CHIP in the year. In policyengine-us 2.145.3
+that answer also keeps people from CHIP and from the premium tax credit. Both are fixed
+on main since 2 January 2027 (policyengine-us#15445, policyengine-us#15462), not in this
 version.
 
-The number of people with Medicaid or CHIP is close to MEPS's, but the people differ
-from those who report it. Of the 66.0 million who told the CPS they had Medicaid in
-the year, 43.1 million have Medicaid or CHIP in the model. And 20.2 million have it
-beside private coverage, against 13.9 million in MEPS.
+The number of people with Medicaid or CHIP is close to MEPS's, but many are not the
+people who report it. Of the 68.0 million who told the CPS they had it in the year, 44.4
+million have it in the model. And 20 million have it beside private coverage, against
+14 million in MEPS and 7 million by the CPS answers.
 
 ## Imputed totals against published totals
 
@@ -277,28 +277,46 @@ ratios cannot separate that from MEPS's undercount.
 ### Against the match on CPS answers
 
 The stage first matched people on the coverage and SSI they reported to the CPS
-(microcosm#2470). Each cell is that match → this one, in billions of dollars. The first
-six columns are one draw with the same seed; the last is the mean over donors, without
-the chance in a draw.
+(microcosm#2470). `reported_coverage.py` runs both matches and first checks that the
+earlier one still gives its merged totals. Each cell is that match → this one: the mean
+over donors, in billions of dollars, so chance in the draw plays no part.
 
-| | 0-18 | 19-44 | 45-64 | 65-84 | 85+ | All, drawn | All, mean |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Out of pocket | 39.4 → 34.6 | 100.6 → 99.7 | 118.5 → 112.8 | 107.5 → 104.3 | 20.7 → 19.4 | 386.7 → 370.8 | 381.9 → 366.6 |
-| Private insurance | 108.2 → 97.8 | 366.6 → 364.6 | 501.4 → 491.2 | 156.9 → 156.2 | 13.7 → 11.8 | 1,146.9 → 1,121.7 | 1,180.3 → 1,150.2 |
-| Medicare | too few | 27.9 → 2.7 | 70.5 → 10.4 | 510.7 → 516.2 | 89.4 → 88.2 | 698.8 → 618.0 | 698.1 → 604.2 |
-| Medicaid and CHIP | 118.2 → 133.6 | 112.9 → 117.2 | 121.9 → 112.7 | 21.5 → 26.6 | 2.3 → 3.7 | 376.7 → 393.8 | 370.2 → 390.1 |
-| Other payers | 11.5 → 8.0 | 30.8 → 27.5 | 41.0 → 39.9 | 47.6 → 47.0 | 12.8 → 12.0 | 143.8 → 134.5 | 140.1 → 132.6 |
-| Total | 277.6 → 274.5 | 638.9 → 611.7 | 853.3 → 767.0 | 844.2 → 850.4 | 138.8 → 135.2 | 2,752.8 → 2,638.8 | 2,770.5 → 2,643.7 |
+| | 0-18 | 19-44 | 45-64 | 65-84 | 85+ | All |
+|---|---:|---:|---:|---:|---:|---:|
+| Out of pocket | 39.7 → 35.4 | 99.7 → 96.3 | 116.1 → 111.2 | 108.7 → 106.7 | 17.8 → 16.9 | 381.9 → 366.6 |
+| Private insurance | 105.7 → 95.1 | 380.2 → 376.1 | 518.2 → 504.9 | 161.6 → 159.8 | 14.5 → 14.3 | 1,180.3 → 1,150.2 |
+| Medicare | too few | 27.3 → 2.5 | 79.5 → 11.5 | 500.2 → 499.4 | 90.8 → 90.5 | 698.1 → 604.2 |
+| Medicaid and CHIP | 119.1 → 131.1 | 112.2 → 116.8 | 116.6 → 113.1 | 19.4 → 24.6 | 2.9 → 4.5 | 370.2 → 390.1 |
+| Other payers | 10.1 → 7.3 | 29.5 → 26.8 | 41.8 → 40.3 | 47.6 → 47.5 | 11.1 → 10.6 | 140.1 → 132.6 |
+| Total | 275.0 → 269.2 | 648.8 → 618.5 | 872.2 → 781.0 | 837.4 → 838.0 | 137.1 → 137.0 | 2,770.5 → 2,643.7 |
+
+Switching one program at a time, in this order, shows where the change comes from:
+
+| | CPS answers | + Medicaid and CHIP | + Medicare | + Marketplace | + SSI |
+|---|---:|---:|---:|---:|---:|
+| Out of pocket | 381.9 | 372.7 | 369.0 | 366.9 | 366.6 |
+| Private insurance | 1,180.3 | 1,164.8 | 1,171.3 | 1,147.8 | 1,150.2 |
+| Medicare | 698.1 | 693.6 | 604.8 | 604.5 | 604.2 |
+| Medicaid and CHIP | 370.2 | 357.9 | 380.0 | 385.8 | 390.1 |
+| Other payers | 140.1 | 137.0 | 133.2 | 133.1 | 132.6 |
+| Total | 2,770.5 | 2,726.1 | 2,658.4 | 2,638.0 | 2,643.7 |
 
 - **Medicare under 65 almost disappears. Do not use it from this build.** Medicare
   through disability needs the number of months on SSDI, which the file lacks
   (policyengine-us#10457), so nobody under 65 has Medicare in the model. In MEPS about
-  7 million do. The $13.1 billion left at ages 19 to 64 comes from MEPS respondents who
+  7 million do. The $14 billion left at ages 19 to 64 comes from MEPS respondents who
   have Medicare payments but no Medicare coverage recorded.
-- **That is most of the fall in the total.** On the mean, the total falls by $127
-  billion and Medicare by $94 billion.
-- **Medicaid rises by $20 billion** on the mean, with 78.8 million people in place of
-  68.3 million.
+- **That is most of the fall in the total:** $94 billion of $127 billion.
+- **Having more people with Medicaid does not raise Medicaid spending here.** That step
+  alone lowers it by $12 billion. It adds 15 million people who also have private
+  coverage and takes 5 million out of Medicaid without private coverage. In MEPS,
+  Medicaid pays about $2,600 a year for someone with both and $5,000 for someone with
+  Medicaid alone.
+- **Losing Medicare under 65 raises it by $22 billion,** as people who had both are
+  left with Medicaid.
+
+`reported_coverage.md` also has one draw by payer and age, and how many people moved
+from each kind of coverage to each other.
 
 Match again once a build carries the SSDI months (microcosm#2245) and has its weights
 and take-up flags fitted to the new CHIP and credit rules (microcosm#2241). Running a
