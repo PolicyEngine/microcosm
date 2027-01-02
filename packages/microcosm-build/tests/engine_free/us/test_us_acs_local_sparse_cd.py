@@ -1104,6 +1104,44 @@ def test_checkpoint_refuses_changed_bytes_and_dense_predecessors(tmp_path) -> No
         module.load_checkpoint_surface(checkpoint, identity)
 
 
+def test_irs_rows_that_older_code_read_from_other_columns_are_refused(tmp_path) -> None:
+    """A saved IRS row names its model columns; today's code may read others."""
+
+    cd_surface = _load_tool_module().cd_surface
+
+    def check(concept, **columns):
+        metadata = {
+            "materializer": "irs_soi_slice",
+            "source_variable": concept,
+            **columns,
+        }
+        spec = TargetSpec(
+            name=concept,
+            entity="household",
+            measure=concept,
+            value=1.0,
+            source="x",
+            family="irs_soi",
+            metadata=metadata,
+        )
+        path = tmp_path / "target_registry.json"
+        TargetRegistry([spec], country="us").to_json(path)
+        saved = TargetRegistry.from_json(path).specs
+        cd_surface.refuse_targets_of_older_code(saved, where=path.name)
+
+    check("count")
+    check("employment_income", base_variable="irs_employment_income")
+    both = "taxable_ira_distributions,taxable_sep_distributions"
+    check("ira_distributions", base_variables=both)
+    for concept, column in (
+        ("ira_distributions", "taxable_ira_distributions"),
+        ("employment_income", "employment_income"),
+        ("a_concept_this_code_dropped", "x"),
+    ):
+        with pytest.raises(SystemExit, match=f"{concept} rows.*from {column}.*Re-run"):
+            check(concept, base_variable=column)
+
+
 def test_targets_and_receipts_of_older_code_are_refused() -> None:
     """A stage that resumes on files of older code must not read them in silence."""
 

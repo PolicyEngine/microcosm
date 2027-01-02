@@ -65,6 +65,8 @@ from microcosm.build.target_holdouts import (  # noqa: F401
     ROLE_TRAIN,
 )
 from microcosm.build.target_matrix import split_parent_rows
+from microcosm.build.us_runtime.fiscal_targets import _soi_base_variables
+from microcosm.build.us_runtime.ledger_filter_rules import SOI_MATERIALIZER
 from microcosm.build.us_runtime.local_target_construction import (
     DISTRICT_HOLDOUT,
     us_holdout_pass,
@@ -678,11 +680,27 @@ _OLDER_CODE = (
 )
 
 
-def refuse_targets_of_older_code(targets, *, where: str) -> None:
-    """Refuse saved targets that carry the retired nesting keys.
+def _reads_other_soi_columns(metadata: Mapping) -> bool:
+    """Whether a saved IRS row names other model columns than this code reads."""
 
-    ``targets`` are role records (mappings) or specs (their metadata is
-    read). ``where`` names the file, for the message.
+    if metadata.get("materializer") != SOI_MATERIALIZER:
+        return False
+    try:
+        current = ",".join(_soi_base_variables(metadata["source_variable"]))
+    except KeyError:  # This code no longer knows the concept.
+        return True
+    return current != (
+        metadata.get("base_variables") or metadata.get("base_variable", "")
+    )
+
+
+def refuse_targets_of_older_code(targets, *, where: str) -> None:
+    """Refuse saved targets that this code would misread or compute otherwise.
+
+    Those are targets with the retired nesting keys, and IRS rows that older
+    code read from other model columns: their saved matrix rows hold the old
+    amounts. ``targets`` are role records (mappings) or specs (their metadata
+    is read). ``where`` names the file, for the message.
     """
 
     for target in targets:
@@ -693,6 +711,13 @@ def refuse_targets_of_older_code(targets, *, where: str) -> None:
         if retired:
             raise SystemExit(
                 f"{where} holds the metadata key {retired[0]!r}: {_OLDER_CODE}"
+            )
+        if _reads_other_soi_columns(metadata):
+            columns = metadata.get("base_variables") or metadata.get("base_variable")
+            raise SystemExit(
+                f"{where} holds {metadata.get('source_variable')} rows that older "
+                f"code read from {columns}. Re-run --stage materialize with the "
+                "current tool."
             )
 
 

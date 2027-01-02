@@ -245,6 +245,9 @@ _EDUCATION_CREDIT_TOTALS = {
 #: Declared in ``us/fiscal_target_registers.json`` (``soi_variables``), with the notes on its entries.
 SOI_VARIABLE_MAP: dict[str, str] = us_fiscal_target_register("soi_variables")
 
+#: Declared in ``us/fiscal_target_registers.json`` (``soi_sum_concepts``): the
+#: columns added per tax unit for one IRS line. A concept here is never also a
+#: ``SOI_VARIABLE_MAP`` key.
 SOI_SUM_CONCEPTS: dict[str, tuple[str, ...]] = us_fiscal_target_register(
     "soi_sum_concepts"
 )

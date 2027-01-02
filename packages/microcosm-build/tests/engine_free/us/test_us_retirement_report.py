@@ -115,3 +115,45 @@ def test_published_totals_are_batch_invariant(tool):
     total = result["rows"]["total_pension_incomesum"]["estimates"]
     assert total["all"]["new"] == 11400.0000
     assert tool._publish({"records": 99, "tax_units": 500}) == "fewer than 100 records"
+
+
+@pytest.mark.parametrize(
+    "extra,column",
+    [
+        ({"itemized_only": "true"}, "tax_unit_itemizes"),
+        ({"ledger_filter_eitc_child_count": "1"}, "eitc_child_count"),
+        (
+            {
+                "ledger_domain": "individual_income_tax_returns_with_earned_income_credit"
+            },
+            "eitc",
+        ),
+    ],
+)
+def test_row_filters_reach_the_estimates(tool, extra, column):
+    target = next(specs(tool))
+    target.metadata.update(extra)
+
+    def filtered(batch, year):
+        values = calculate(batch, year)
+        # Keep the third of every four households, whose weight is 4.
+        keep = ((values["tax_unit_id"] - 1000) // 70) % 4 == 2
+        return values | {column: keep.astype(float)}
+
+    result = tool.report(households(100), 2024, [target], 400, filtered)
+    estimate = result["rows"][target.name]["estimates"]["all"]
+    # 100 households of weight 4 with a line of 10 and 7 more in accounts.
+    assert (estimate["records"], estimate["new"]) == (100, 6800.0000)
+
+
+def test_unknown_filters_and_files_without_roles_are_refused(tool):
+    tables = households(1)
+    target = next(specs(tool))
+    target.metadata["ledger_filter_amount_basis"] = "gross"
+    with pytest.raises(ValueError, match="Unsupported IRS filters"):
+        tool.report(tables, 2024, [target], 4, calculate)
+    del target.metadata["ledger_filter_amount_basis"]
+    roles = ["household_support_clone_index", "household_support_channel"]
+    tables["household"] = tables["household"].drop(columns=roles)
+    with pytest.raises(ValueError, match="Support roles are required"):
+        tool.report(tables, 2024, [target], 4, calculate)

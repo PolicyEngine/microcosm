@@ -952,6 +952,7 @@ comments that stood beside it in the code, as its `description` and as the
 | `source_column_exclusions` | The IRS columns a package reads under a measure whose concept they do not carry (microcosm#1038). |
 | `restamped_source_packages`, `later_period_observation_exemptions` | The source packages whose period stamp is wrong (microcosm#1030). |
 | `soi_amount_measure_variables`, `soi_return_measure_variables`, `soi_variables`, `soi_base_variable_overrides` | The model variable of each IRS SOI measure and concept. |
+| `soi_sum_concepts`, `soi_difference_concepts` | The model variables that are added, or subtracted, for an IRS line that no single variable carries. |
 | `direct_targets`, `indicator_targets` | The model variable, family and metadata of each direct and indicator Ledger target. |
 | `m_chip_state_fips` | The M-CHIP states whose CHIP rows never calibrate (microcosm#321). |
 | `scored_only_district_measures` | The measures whose district rows compile and nest but never train, each with its reason and references (microcosm#1731). The compile does not read it; the ACS local release's `state_cd` pass gives their district rows the scored-only role. |

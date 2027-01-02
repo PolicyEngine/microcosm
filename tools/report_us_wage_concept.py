@@ -90,7 +90,7 @@ def _units(batch, values, kinds):
 def tax_units(batch, values, people, amounts):
     amounts = pd.DataFrame(amounts, index=people.index, dtype=float)
     if not np.isfinite(amounts.to_numpy()).all():
-        raise ValueError("Non-finite wages or contributions.")
+        raise ValueError("Non-finite amounts.")
     units = amounts.groupby(people["person_tax_unit_id"]).sum()
     units = units.loc[values["tax_unit_id"]]
     homes = people.groupby("person_tax_unit_id")["person_household_id"].first()
