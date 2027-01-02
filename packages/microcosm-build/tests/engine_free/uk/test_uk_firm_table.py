@@ -44,6 +44,7 @@ from microcosm.build.uk_runtime.firm_table import (
     uk_firm_policyengine_uk_columns,
     uk_firm_sic_sections,
     uk_firm_table_columns,
+    uk_firm_table_export_contract,
     validate_uk_firm_table,
 )
 from microcosm.build.uk_runtime.occupation_constants import (
@@ -764,3 +765,26 @@ def test_public_sector_link_leaves_out_public_corporations() -> None:
         6: True,
         7: False,
     }
+
+
+def test_the_export_contract_holds_exactly_the_tables_columns() -> None:
+    contract = uk_firm_table_export_contract()
+    assert contract.closed
+    assert contract.required == UK_FIRM_TABLE_COLUMNS
+    assert contract.optional == tuple(
+        column
+        for group in UK_FIRM_EXPORT_GROUPS
+        for column in (*group.policyengine_uk_columns, *group.microcosm_columns)
+    )
+    assert contract.forbidden == contract.formula_owned_excluded == ()
+
+
+def test_the_export_contract_names_what_is_missing_and_what_is_extra() -> None:
+    table = to_policyengine_uk_firm_table(_firms(), threshold_k=90.0)
+    with pytest.raises(
+        ValueError,
+        match=r"missing \['base_weight'\], not in the contract \['firm_colour'\]",
+    ):
+        validate_uk_firm_table(
+            table.drop(columns="base_weight").assign(firm_colour="red")
+        )

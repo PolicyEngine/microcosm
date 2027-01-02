@@ -1,0 +1,1 @@
+The UK firm table has a closed `ExportContract` (`firm_table_export_contract.json`, read by `uk_firm_table_export_contract`), and `validate_uk_firm_table` checks a table's columns against it before its order, type and value checks (microcosm#2090).

@@ -1,0 +1,1 @@
+The UK firm build evaluates its VAT rules through `FirmRulesEngine` on a root firm `Frame` (microcosm#2090). The liabilities are the same, bit for bit, as from calling the rules on the candidate table directly.

@@ -54,6 +54,7 @@ from microcosm.build.firms import (
 )
 
 __all__ = [
+    "EMPLOYMENT_BAND_NAMES",
     "HMRC_BAND_NAMES",
     "N_HMRC_BANDS",
     "UK_VAT_REGISTRATION_SPEC",
@@ -61,6 +62,17 @@ __all__ = [
     "registration_propensity",
     "stratified_thin",
 ]
+
+#: ONS employment bands, in employment-band index order.
+EMPLOYMENT_BAND_NAMES: tuple[str, ...] = (
+    "0-4",
+    "5-9",
+    "10-19",
+    "20-49",
+    "50-99",
+    "100-249",
+    "250+",
+)
 
 #: HMRC VAT turnover bands, in ``band_idx`` order (paper ``map_to_hmrc_bands``).
 HMRC_BAND_NAMES: tuple[str, ...] = (

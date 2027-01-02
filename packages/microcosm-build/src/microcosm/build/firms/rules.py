@@ -18,10 +18,10 @@ stands for are the country's business.
 materializes variables onto a ``Frame``. :class:`FirmRulesEngine` wraps a
 :class:`FirmRules` in that protocol over a root firm ``Frame``
 (``EntitySchema.root("firm")``), for materializing only: no rules engine has a
-firm entity to write a dataset to yet, so it refuses to export. Firm builds
-still call the array-level seam (``evaluate`` and :func:`align_rule_outputs`);
-the adapter adds a ``Frame`` route over the same rules, and does not replace
-the array route (microcosm#2090).
+firm entity to write a dataset to yet, so it refuses to export
+(microcosm#2090). The UK firm build evaluates its rules this way. A check that
+holds no ``Frame`` can still call ``evaluate`` and :func:`align_rule_outputs`
+on plain arrays.
 """
 
 from __future__ import annotations
