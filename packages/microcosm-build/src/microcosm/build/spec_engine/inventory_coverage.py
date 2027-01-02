@@ -656,7 +656,7 @@ EXPECTED_INVENTORY_COUNTS: Mapping[str, int] = {
     "producer_nodes": 38,
     "producer_virtual_resources": 75,
     "release_rungs": 5,
-    "resolved_references": 357,
+    "resolved_references": 358,
     "seed_owner_bindings": 146,
     "seed_owner_rows": 55,
     "seed_sites": 87,
