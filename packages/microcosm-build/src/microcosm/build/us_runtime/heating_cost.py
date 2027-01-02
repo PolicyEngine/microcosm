@@ -1,13 +1,19 @@
 """Optional SNAP utility input, with one common draw per source household."""
 
+import hashlib
+import json
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
+from microcosm.build.us_runtime.acs_pums import UTILITY_ANSWERS as CODES
+from microcosm.build.us_runtime.acs_sources import load_acs_source_manifest
 from microcosm.build.us_runtime.asec_household_type import ASEC_GROUP_QUARTERS_KINDS
 from microcosm.build.us_runtime.household_batches import group_to_household_positions
+from microcosm.calibrate.geography_constants import US_STATE_NUMERIC_FIPS_TO_POSTAL
 from microcosm.frame.rules import ExportContract
 
 MODES = ("off", "heating", "heating_or_electricity")
@@ -19,28 +25,54 @@ OTHER = (
     "has_cooling_expense",
     "heating_cooling_expense",
 )
-CODES = ("HFL", "ELEFP", "GASFP", "FULFP", "BLD")
 REFERENCE = Path(__file__).with_name("heating_cost_2024.csv")
+_FIRST_READ = {}  # Path of a table to the hash that this process read first.
+ARCHIVE_SHA256 = load_acs_source_manifest().artifact("household").sha256
 KEYS = ["state", "tenure", "building", "snap"]
+ANSWERS = ["HFL", "ELEFP", "GASFP", "FULFP", "BLD", "TEN", "FS"]
 
 
 def add_option(parser):
     parser.add_argument("--heating-cost", choices=MODES, default="off")
 
 
-def identity(mode):
+def _check_mode(mode):
     if mode not in MODES:
         raise ValueError(f"Unknown heating cost setting {mode}")
-    return {} if mode == "off" else {"heating_cost": mode}
+
+
+def identity(mode):
+    _check_mode(mode)
+    if mode == "off":
+        return {}
+    return {
+        "heating_cost": mode,
+        "heating_cost_sha256": reference().attrs["csv_sha256"],
+    }
 
 
 def require_mode(metadata, mode):
     if metadata.get("heating_cost", "off") != mode:
         raise ValueError("Heating cost setting differs from staging or checkpoint")
+    if (
+        mode != "off"
+        and metadata.get("heating_cost_sha256") != identity(mode)["heating_cost_sha256"]
+    ):
+        raise ValueError("Heating cost table differs from staging or checkpoint")
 
 
 def input_list(mode):
     return {} if mode == "off" else {**identity(mode), "utility_inputs": [FLAG]}
+
+
+def recorded(metadata, mode):
+    """The setting and table that ``metadata`` names, whatever is on disk now."""
+    if mode == "off":
+        return {}
+    return {
+        **{key: metadata[key] for key in ("heating_cost", "heating_cost_sha256")},
+        "utility_inputs": [FLAG],
+    }
 
 
 def contract(mode):
@@ -49,12 +81,41 @@ def contract(mode):
     return ExportContract((FLAG,), OTHER, (), ())
 
 
-def reference():
-    if not REFERENCE.is_file() or not REFERENCE.with_suffix(".json").is_file():
+def reference(path=None):
+    """Read and check a pair, by default the one that builds use."""
+    path = REFERENCE if path is None else path
+    if not path.is_file() or not path.with_suffix(".json").is_file():
         raise ValueError(
             "Run tools/build_us_heating_cost_reference.py on csv_hus.zip first."
         )
-    return pd.read_csv(REFERENCE).set_index(KEYS, verify_integrity=True)
+    meta = json.loads(path.with_suffix(".json").read_text())
+    if (
+        not isinstance(meta, dict)
+        or meta.get("year") != 2024
+        or meta.get("sha256") != ARCHIVE_SHA256
+    ):
+        raise ValueError("Wrong 2024 ACS heating cost archive")
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if meta.get("csv_sha256") != digest:
+        raise ValueError("Heating cost CSV SHA-256 mismatch")
+    table = pd.read_csv(BytesIO(data)).set_index(KEYS)
+    if not table.index.is_unique:
+        raise ValueError("Duplicate heating cost rows")
+    # Sparse building cells can fall back to these pooled rows.
+    required = pd.MultiIndex.from_product(
+        [[0, *US_STATE_NUMERIC_FIPS_TO_POSTAL], range(1, 5), [0], [1, 2]], names=KEYS
+    )
+    missing = required.difference(table.index)
+    if len(missing):
+        raise ValueError(
+            f"Missing state or national heating cost rows: {missing.tolist()}"
+        )
+    # One run draws, checks and records with one table.
+    if _FIRST_READ.setdefault(path, digest) != digest:
+        raise ValueError("Heating cost table changed while the program ran")
+    table.attrs["csv_sha256"] = digest
+    return table
 
 
 def cells(state, tenure, building, snap):
@@ -67,7 +128,7 @@ def cells(state, tenure, building, snap):
 
 def survey(homes):
     """Occupied housing only. Keep missing cost codes separate from no."""
-    x = homes[list(CODES) + ["TEN", "FS"]].apply(pd.to_numeric, errors="coerce")
+    x = homes[ANSWERS].apply(pd.to_numeric, errors="coerce")
     electric = x.ELEFP == 3
     gas = (x.GASFP == 4) | ((x.GASFP == 2) & electric)
     paid = (
@@ -84,7 +145,7 @@ def survey(homes):
 
 
 def check_unknown(counts):
-    bad = counts[counts["sum"] > 0.005 * counts["size"]]
+    bad = counts.loc[counts["sum"] > 0.005 * counts["size"]]
     if not bad.empty:
         raise ValueError(
             f"Over 0.5% unknown ACS heating costs by state: {bad.to_dict('index')}"
@@ -123,7 +184,7 @@ def draw(features, keys, table, mode):
 
 
 def validate(frame, mode, *, finished=True):
-    identity(mode)
+    _check_mode(mode)
     for entity in frame.schema.entities:
         columns = frame.table(entity).columns
         if mode != "off" and set(OTHER).intersection(columns):

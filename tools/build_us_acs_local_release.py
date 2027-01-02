@@ -7760,7 +7760,10 @@ def do_materialize(
         json.dumps(
             {
                 "staging_h5": str(Path(args.staging_h5).resolve()),
-                **heating_cost.input_list(getattr(args, "heating_cost", "off")),
+                # The table that the staging file was drawn from.
+                **heating_cost.recorded(
+                    staging_summary, getattr(args, "heating_cost", "off")
+                ),
                 "feed": str(Path(args.feed).resolve()),
                 "feed_sha256": _sha256(county_surface.feed_path(args.feed)),
                 "staging_sha256": staging_sha,
@@ -14213,7 +14216,7 @@ def do_finalize(args) -> None:
             enforced=checks_mode == "enforce",
         ),
         "input_coverage": {
-            **heating_cost.input_list(getattr(args, "heating_cost", "off")),
+            **heating_cost.recorded(identity, getattr(args, "heating_cost", "off")),
             # The donor's own coverage is enforced upstream: the staging
             # driver's donor-coverage gate hard-fails before transfer, so
             # reaching finalize means it held. That says nothing about a

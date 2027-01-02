@@ -915,6 +915,8 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
         allow_default_donor_column=None,
         # The parser's default: no household limit.
         max_households=None,
+        # The parser's default: no utility cost flag for SNAP.
+        heating_cost="off",
         # The parser's defaults for the multispine build's own options.
         acs_share=0.5,
         hours_under15_policy=None,
@@ -937,6 +939,7 @@ def _stand_in_acs_staging_build(monkeypatch, tmp_path: Path) -> ModuleType:
         module, "_donor_release_identity", lambda manifest, base_sha256: {}
     )
     monkeypatch.setattr(module, "_load_base_frame", lambda path: base)
+    monkeypatch.setattr(module.heating_cost, "validate", _passes)
     for check in (
         "_require_benefit_participation_inputs",
         "_require_donor_spm_independence_role",
@@ -1089,3 +1092,11 @@ def test_each_acs_staging_step_s_end_carries_its_memory_and_cpu_figures(
     for step in ACS_STAGING_STEPS:
         ended = _step_end(emitter, step, "completed")
         assert set(FIGURE_NAMES) <= set(ended["details"]), step
+
+
+def test_national_plans_reserve_heating_cost():
+    from tools import modal_us_stage_plan as plan
+
+    for tool in (plan.US_NATIONAL_RELEASE, plan.US_NATIONAL_DRY_RUN):
+        assert "--heating-cost" in tool.owned_flags
+        assert "--heating-cost" not in {option.flag for option in tool.options.values()}

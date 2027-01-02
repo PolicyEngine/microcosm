@@ -940,6 +940,7 @@ US_ACS_LOCAL_RELEASE = ToolSpec(
         {
             "--stage",
             "--staging-h5",
+            "--heating-cost",
             "--staging-summary",
             "--feed",
             "--feed-sha256",
@@ -1672,6 +1673,9 @@ US_ACS_MULTISPINE_STAGING = ToolSpec(
             # never passes it, so a Modal staging plan keeps the whole gate:
             # an allowance is a reviewed local decision for one patched donor.
             "--allow-default-donor-column",
+            # The runner never passes it, so a Modal staging run leaves the
+            # utility cost question out, which is the default.
+            "--heating-cost",
         }
     ),
     argv_builder=_acs_multispine_staging_argv,
@@ -2004,7 +2008,8 @@ US_NATIONAL_RELEASE_BUILDER_FLAGS = frozenset(
 #: --release-id and --dense-default-dataset, which are options here. Among
 #: them is --checks, the mode of the build's checks: the runner never passes
 #: it, so a Modal build stops where its checks block. Then a path to another
-#: donor file than the pinned one.
+#: donor file than the pinned one. --heating-cost is refused too, but stands in
+#: owned_flags itself, because the builder doesn't declare it literally.
 US_NATIONAL_RELEASE_WITHHELD_FLAGS = frozenset(
     {
         "--checks",
@@ -2081,7 +2086,10 @@ US_NATIONAL_RELEASE = ToolSpec(
             "--target-loss-multiplier", str, repeats=True
         ),
     },
-    owned_flags=US_NATIONAL_RELEASE_BUILDER_FLAGS | US_NATIONAL_RELEASE_WITHHELD_FLAGS,
+    # heating_cost.add_option registers this outside the literal parser flags.
+    owned_flags=US_NATIONAL_RELEASE_BUILDER_FLAGS
+    | US_NATIONAL_RELEASE_WITHHELD_FLAGS
+    | {"--heating-cost"},
     argv_builder=_us_national_release_arguments,
     parse_function="_parse_args",
     home_seeds=(*US_NATIONAL_DONOR_SEEDS, *US_NATIONAL_EDUCATION_DEBT_SEEDS),
