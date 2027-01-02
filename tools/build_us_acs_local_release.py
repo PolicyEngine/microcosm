@@ -7826,20 +7826,25 @@ def do_materialize(
     log(f"materialize stage complete, peak RSS {rss():.2f}GB")
 
 
-def _refuse_registry_of_older_code(checkpoint_dir: Path) -> None:
+def _refuse_registry_of_older_code(checkpoint_dir: Path, identity: dict) -> None:
     """Refuse a run whose saved targets this code would compute otherwise.
 
     The stages after calibrate read only the role records, which don't name a
     target's model columns. Without this check they would finish and package
-    weights that were fitted to the old amounts.
+    weights that were fitted to the old amounts. The registry must be the file
+    that materialize wrote: a changed one says nothing about those amounts. An
+    identity without its digest predates the engine record, whose check comes
+    first.
     """
 
+    if "target_registry_sha256" not in identity:
+        return
     path = checkpoint_dir / "target_registry.json"
-    if path.is_file():
-        specs = json.loads(path.read_text()).get("specs", ())
-        cd_surface.refuse_targets_of_older_code(
-            [spec["metadata"] for spec in specs], where=path.name
-        )
+    _require_recorded_bytes(path, identity["target_registry_sha256"])
+    cd_surface.refuse_targets_of_older_code(
+        [spec["metadata"] for spec in json.loads(path.read_text())["specs"]],
+        where=path.name,
+    )
 
 
 def _verify_run_identity(args, *, require: bool = True) -> dict:
@@ -7869,7 +7874,6 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
             "measures would train. Re-run --stage materialize."
         )
     _require_materialize_engine(identity)
-    _refuse_registry_of_older_code(args.checkpoint_dir)
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
@@ -7878,6 +7882,7 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
             f"{identity.get('staging_sha256')}. Re-run --stage materialize "
             "against this staging file."
         )
+    _refuse_registry_of_older_code(args.checkpoint_dir, identity)
     return identity
 
 
@@ -8291,12 +8296,18 @@ def _verify_checkpoint_digests(checkpoint_dir: Path, identity: dict) -> None:
             (checkpoint_dir / "target_frame_lean.h5", identity["lean_h5_sha256"]),
         )
     for path, recorded in checks:
-        if not path.exists() or _sha256(path) != recorded:
-            raise SystemExit(
-                f"{path.name} changed since materialize (or the run identity "
-                "records none); the checkpoint and surface no longer agree. "
-                "Re-run --stage materialize."
-            )
+        _require_recorded_bytes(path, recorded)
+
+
+def _require_recorded_bytes(path: Path, recorded: str | None) -> None:
+    """Refuse a checkpoint file that isn't the one materialize recorded."""
+
+    if not path.exists() or _sha256(path) != recorded:
+        raise SystemExit(
+            f"{path.name} changed since materialize (or the run identity "
+            "records none); the checkpoint and surface no longer agree. "
+            "Re-run --stage materialize."
+        )
 
 
 def _require_current_artifact(

@@ -10077,7 +10077,7 @@ def test_a_sparse_era_calibration_is_bound_through_finalize_and_package(
     artifact_sha = module._sha256(args.out_h5)
     ckpt = args.checkpoint_dir
     for name, content in (
-        ("target_registry.json", "{}"),
+        ("target_registry.json", '{"specs": []}'),
         (module.TARGET_ROLES_FILENAME, "[]"),
         (module.TARGET_MATRIX_FILENAME, "matrix"),
     ):

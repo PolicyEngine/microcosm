@@ -202,9 +202,9 @@ certified national build, see "Certifying a US national build on Modal".
    `us-acs-local-release` after materialize needs the run's
    `checkpoints/run_identity.json`, which must also pin the same staging and
    ladder digests. That tool re-verifies the staging digest and checks
-   that materialize ran on the installed policyengine-us and that the saved
-   IRS targets name the model columns that its code reads
-   (`_verify_run_identity`).
+   that materialize ran on the installed policyengine-us. The saved targets
+   must be the file that materialize wrote, and its IRS targets must name the
+   model columns that today's code reads (`_verify_run_identity`).
 5. **Every output has a receipt.** `runs/<run_id>/receipts/<stage>-<utc>.json`
    (`microcosm-modal-us-stage-receipt/1`) records:
    - the plan and its sha256;

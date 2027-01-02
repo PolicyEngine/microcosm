@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
-import inspect
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -1146,44 +1145,78 @@ def test_irs_rows_that_older_code_read_from_other_columns_are_refused(tmp_path) 
         check("ira_distributions", base_variables=wrong)
 
 
-def test_every_later_stage_refuses_a_run_whose_irs_columns_changed(tmp_path) -> None:
+def test_every_later_stage_refuses_a_run_whose_irs_columns_changed(
+    tmp_path, monkeypatch
+) -> None:
     """A folder calibrated by older code must not be finished or packaged."""
 
     module = _load_tool_module()
-    staging = tmp_path / "staging.h5"
+    staging, registry = tmp_path / "staging.h5", tmp_path / "target_registry.json"
     staging.write_bytes(b"staging")
-    identity = {
-        "soi_mode": "state",
-        "staging_sha256": module._sha256(staging),
-        "engine_versions": {"policyengine_us": module._installed_engine_version()},
-    }
-    (tmp_path / "run_identity.json").write_text(json.dumps(identity))
-    args = SimpleNamespace(checkpoint_dir=tmp_path, staging_h5=staging)
+    args = SimpleNamespace(
+        checkpoint_dir=tmp_path,
+        staging_h5=staging,
+        staging_summary=None,
+        out=tmp_path / "out",
+        out_h5=tmp_path / "out.h5",
+        out_summary=tmp_path / "out.json",
+        gate_report=tmp_path / "gates.json",
+    )
 
-    def saved(columns):
+    def save(columns):
+        metadata = {
+            "materializer": "irs_soi_slice",
+            "source_variable": "ira_distributions",
+            "base_variables": columns,
+        }
         spec = TargetSpec(
             name="ira",
             entity="household",
             measure="ira",
             value=1.0,
             source="x",
-            metadata={
-                "materializer": "irs_soi_slice",
-                "source_variable": "ira_distributions",
-                "base_variables": columns,
-            },
+            metadata=metadata,
         )
-        registry = TargetRegistry([spec], country="us")
-        registry.to_json(tmp_path / "target_registry.json")
+        TargetRegistry([spec], country="us").to_json(registry)
 
-    saved("taxable_ira_distributions,taxable_sep_distributions")
+    def record():
+        identity = {
+            "soi_mode": "state",
+            "staging_sha256": module._sha256(staging),
+            "engine_versions": {"policyengine_us": module._installed_engine_version()},
+            "target_registry_sha256": module._sha256(registry),
+        }
+        (tmp_path / "run_identity.json").write_text(json.dumps(identity))
+        return identity
+
+    now = "taxable_ira_distributions,taxable_sep_distributions"
+    save(now)
+    identity = record()
     assert module._verify_run_identity(args) == identity
-    saved("taxable_ira_distributions")
-    with pytest.raises(SystemExit, match="target_registry.json holds ira_distrib"):
-        module._verify_run_identity(args)
-    for stage in ("do_calibrate", "do_qa", "do_finalize", "do_package"):
-        source = inspect.getsource(getattr(module, stage))
-        assert "identity = _verify_run_identity(args)" in source, stage
+    # What the stages check before they verify the run.
+    (tmp_path / "calibration_summary.json").write_text(
+        json.dumps({"calibration_diagnostics": {"status": "available"}})
+    )
+    monkeypatch.setattr(module, "_repo_code_identity", lambda **_: {})
+    monkeypatch.setattr(module, "_require_reviewed_donor_lineage", lambda _: None)
+
+    def refused(message):
+        for name in ("do_calibrate", "do_qa", "do_finalize", "do_package"):
+            stage = getattr(module, name)
+            with pytest.raises(SystemExit, match=message):
+                getattr(stage, "__wrapped__", stage)(args)
+
+    save("taxable_ira_distributions")
+    record()
+    refused("target_registry.json holds ira_distributions rows")
+    # A registry put in its place later proves nothing, nor does none at all.
+    save(now)
+    refused("target_registry.json changed since materialize")
+    registry.unlink()
+    refused("target_registry.json changed since materialize")
+    # Another staging file is the more exact reason.
+    staging.write_bytes(b"another")
+    refused("Staging H5 does not match")
 
 
 def test_targets_and_receipts_of_older_code_are_refused() -> None:
