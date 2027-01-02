@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -156,47 +158,72 @@ def test_a_match_hides_what_its_own_draw_rests_on(script, respondents, shown):
         assert np.isfinite(table.loc[MEDICAID, "19-44"]) == shown
 
 
-def test_a_step_is_judged_on_its_own_respondents(script):
-    """100, 20, then 100 respondents: only the middle step is hidden."""
+def test_the_written_comparison_hides_only_the_step_that_is_thin(
+    script, monkeypatch, tmp_path
+):
+    """Five steps rest on 100, 20, 100, 100 and 100 respondents, each paid more."""
 
-    tool = load_tool("build_us_meps_medical_spending")
-    classes = np.repeat([0, 4, 6], [100, 20, 100])
-    donors = pd.DataFrame(dict.fromkeys(stage.PREDICTORS, np.zeros(220, int))).assign(
-        meps_person_id=[f"{i:010d}" for i in range(220)],
-        weight=1.0,
-        coverage=classes,
-        **dict.fromkeys(stage.SPENDING_COLUMNS, 0.0),
-    )
-    donors[[MEDICAID, stage.TOTAL_COLUMN]] = 100.0
-    people = pd.RangeIndex(3_000)
+    people = 3_000
+    classes, paid = [0, 4, 6, 7, 7], [100.0, 200.0, 300.0, 400.0, 500.0]
+    size = [100, 20, 100, 100, 100]
+    donors = pd.DataFrame(
+        {
+            "meps_person_id": [f"{i:010d}" for i in range(sum(size))],
+            "weight": 1.0,
+            **dict.fromkeys(stage.PREDICTORS, 0),
+            **dict.fromkeys(stage.SPENDING_COLUMNS, 0.0),
+        }
+    ).assign(coverage=np.repeat(classes, size), ssi=np.repeat([0, 0, 0, 0, 1], size))
+    donors[MEDICAID] = donors[stage.TOTAL_COLUMN] = np.repeat(paid, size)
 
-    def predictors(table: pd.DataFrame) -> pd.DataFrame:
-        rows = pd.DataFrame(dict.fromkeys(stage.PREDICTORS, 0), index=people)
-        medicaid, medicare = (
-            table.medicaid_enrolled.gt(0),
-            table.medicare_enrolled.gt(0),
+    def predictors(_persons, _sources, table: pd.DataFrame) -> pd.DataFrame:
+        has = table.gt(0)
+        rows = pd.DataFrame(dict.fromkeys(stage.PREDICTORS, 0), index=table.index)
+        return rows.assign(
+            coverage=4 * has.medicaid_enrolled
+            + 2 * has.medicare_enrolled
+            + has.person_receives_aca,
+            ssi=has.ssi.astype(int),
         )
-        return rows.assign(coverage=4 * medicaid + 2 * medicare)
 
-    def mean_by_age(rows: pd.DataFrame) -> pd.DataFrame:
-        return script.spending_by_age(
-            tool.enough_respondents,
-            rows,
-            donors,
-            pd.Series([f"2024:{i}" for i in people]),
-            pd.Series(1e6, index=people),
-            pd.Series(40, index=people),
-        )[2]
-
-    steps, rows = script.mean_at_each_step(
-        _coverage(3_000, 0.0), _coverage(3_000, 1.0), predictors, mean_by_age
+    answers = _coverage(people, 0.0), pd.Series([False] * people)
+    for name, value in {
+        "fetch_meps_public_file": None,
+        "load_meps_medical_spending_donors": donors,
+        "read_calculated_coverage": (
+            _coverage(people, 1.0),
+            {"policyengine_us": "2.145.3"},
+        ),
+        "reported_coverage": answers,
+    }.items():
+        monkeypatch.setattr(script, name, lambda *_, value=value: value)
+    monkeypatch.setattr(script, "person_medical_spending_predictors", predictors)
+    # The stamp needs a repository, which these toy files have none of.
+    monkeypatch.setattr("subprocess.run", lambda *_, **__: SimpleNamespace(stdout=""))
+    dataset, out = tmp_path / "x.h5", tmp_path / "out"
+    persons = {"person_id": range(people), "person_household_id": 1, "A_AGE": 40}
+    persons |= {"source_year": 2024, "PERIDNUM": [f"{i:022d}" for i in range(people)]}
+    persons |= {"source_household_id": 1, "P_SEQ": 1, "A_LINENO": 1}
+    with pd.HDFStore(dataset, mode="w") as store:
+        store["_time_period"] = pd.Series([2024])
+        store["person"] = pd.DataFrame(persons)
+        store["household"] = pd.DataFrame(
+            {"household_id": [1], "household_weight": [1e6]}
+        )
+    arguments = [f"--dataset={dataset}", "--build-id=b", "--asec-source=2024=x.zip"]
+    monkeypatch.setattr(
+        "sys.argv", ["script", *arguments, "--coverage=c", f"--out={out}"]
     )
-    shown = np.isfinite(steps.loc[MEDICAID])
-    assert shown.to_dict() == {
-        "Reported": True,
-        "+ medicaid": False,
-        "+ medicare": True,
-        "+ marketplace": True,
-        "+ ssi": True,
-    }
-    assert list(rows) == list(steps.columns)
+    script.main()
+
+    written = json.loads((out / "reported_coverage.json").read_text())
+    steps = ["Reported", "+ medicaid", "+ medicare", "+ marketplace", "+ ssi"]
+    assert list(written["mean_by_step"][MEDICAID].items()) == list(
+        zip(steps, [300.0, None, 900.0, 1200.0, 1500.0], strict=True)
+    )
+    report = (out / "reported_coverage.md").read_text()
+    _, _, table = report.partition("as each program switches to the calculated value\n")
+    table = table.strip().split("\n")
+    assert table[0] == "| | " + " | ".join(steps) + " |"
+    shown = "300.0 | too few | 900.0 | 1,200.0 | 1,500.0"
+    assert f"| Medicaid and CHIP | {shown} |" in table

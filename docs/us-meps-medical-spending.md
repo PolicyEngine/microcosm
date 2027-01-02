@@ -134,7 +134,7 @@ year (`UNINS24`).
   stage has not been tested on spending by income or region.
 - Reported out-of-pocket spending is left out on purpose. It would help only if
   CPS and MEPS reports rank people alike, which neither survey can show. In the
-  holdout it improves the score for total spending from 0.978 to 0.888 if they
+  holdout it improves the score for total spending from 0.978 to 0.889 if they
   agree perfectly and to 0.954 if their ranks correlate at 0.7 (on a normal
   scale), and worsens it to 1.012 at 0.4.
 
@@ -222,8 +222,8 @@ total spending by $0.4 billion.
 | Medicaid or CHIP | 78.2 | 68.3 | 78.8 |
 | Medicare | 69.7 | 64.8 | 58.3 |
 | Private | 213.8 | 210.1 | 206.2 |
-| of which children on a Marketplace plan at no extra premium | – | – | 0.17 |
-| of which Colorado's OmniSalud | – | – | 0.04 |
+| of which children on a Marketplace plan at no extra premium | – | – | 0.165 |
+| of which Colorado's OmniSalud | – | – | 0.041 |
 | TRICARE, CHAMPVA or VA | 4.2 | 6.8 | 5.8 |
 | Other public program | 1.3 | 0.7 | 0.2 |
 | No coverage | 22.0 | 27.8 | 39.7 |
@@ -232,16 +232,16 @@ total spending by $0.4 billion.
 | SSI | 6.6 | 8.2 | 7.8 |
 
 **The release has too many people with no coverage: 39.7 million, against 22.0 million
-in MEPS.** They draw the low spending of people uninsured all year. Of them, 17.0
-million told the CPS they had Medicaid or CHIP in the year. A separate CPS answer, on
-coverage at interview, keeps people from CHIP and from the premium tax credit in
-policyengine-us 2.145.3. Main has not read it there since 2 January 2027
-(policyengine-us#15445, policyengine-us#15462).
+in MEPS.** They draw the low spending of people uninsured all year. By the CPS answers
+the earlier match used, 17.0 million of them have Medicaid or CHIP: in the year or, for a
+child born after it, at interview. The answer about coverage at interview also keeps
+people from CHIP and from the premium tax credit in policyengine-us 2.145.3. Main has not
+read it there since 2 January 2027 (policyengine-us#15445, policyengine-us#15462).
 
 The number of people with Medicaid or CHIP is close to MEPS's, but many are not the
-people who report it. Of the 68.0 million who told the CPS they had it in the year, 44.4
-million have it in the model. And 20 million have it beside private coverage, against
-14 million in MEPS and 7 million by the CPS answers.
+people who report it. Of the 68.0 million with it by those CPS answers, 44.4 million have
+it in the model. And 20 million have it beside private coverage, against 14 million in
+MEPS and 7 million by the CPS answers.
 
 ## Imputed totals against published totals
 
@@ -324,8 +324,8 @@ Switching one program at a time, in this order, shows where the change comes fro
 
 - **Medicare under 65 almost disappears. Do not use it from this build.** Medicare
   through disability needs the number of months on SSDI, which the file lacks
-  (policyengine-us#10457), so nobody under 65 has Medicare in the model. In MEPS about
-  7 million do. The $14 billion left at ages 19 to 64 comes from MEPS respondents who
+  (policyengine-us#10457), so nobody under 65 has Medicare in the model. In MEPS 7.7
+  million do. The $14 billion left at ages 19 to 64 comes from MEPS respondents who
   have Medicare payments but no Medicare coverage recorded.
 - **That is most of the change.** Switching Medicare alone lowers Medicare spending by
   $89 billion and, because Medicaid then pays more, total spending by $68 billion. Over
