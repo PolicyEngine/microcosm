@@ -136,7 +136,9 @@
    "status": "required"
   },
   "has_medicaid_health_coverage_at_interview": {
-   "status": "required"
+   "issue": "PolicyEngine/microcosm#2474",
+   "reason": "DELIBERATE SCOPE DECISION: the release build uses the CPS answer once, as the Medicaid take-up anchor, and then keeps it out of the model (PolicyEngine/microcosm#2474). policyengine-us 2.247.2 reads the input in CHIP eligibility, premium tax credit eligibility, the Medicaid adult group's child-coverage rule and California's Medi-Cal enrollment freeze, so a stored answer would bar a person who reported Medicaid from a program the model's own rules put the person on. policyengine-us stopped reading it for CHIP and the premium tax credit in 2.307.7 (policyengine-us#15445, policyengine-us#15462). The answer itself stays on the person table as the Census field NOW_CAID. tools/build_us_fiscal_refresh_release.py takes the input off the frame before its first engine pass.",
+   "status": "reviewed_exclusion"
   },
   "has_never_worked": {
    "status": "required"
@@ -579,8 +581,8 @@
   }
  },
  "counts": {
-  "required": 177,
-  "reviewed_exclusion": 5,
+  "required": 176,
+  "reviewed_exclusion": 6,
   "total": 182
  },
  "derivation": "Required surface = input columns in the pinned, sha-verified ecps_parity_reference.json populated layers, plus the documented post-reference fsla_overtime_premium, qualified_passenger_vehicle_loan_interest, five desired retirement-contribution inputs, meets_ssi_disability_criteria required by shipped validation probes, the #282 Schedule-D capital-gain-distributions route leg schedule_d_capital_gain_distributions (PolicyEngine/microcosm#462), the three ASEC reported-receipt inputs receives_wic, receives_snap, receives_tanf that the ACS local-area transfer requires in its donor (PolicyEngine/microcosm#978 option 1), the work-experience inputs detailed_industry_recode, major_industry_recode, worked_last_year (PolicyEngine/microcosm#719), the immigration stage's entry clock years_since_us_entry (PolicyEngine/microcosm#776), the public defined-benefit pension leaves taxable_public_pension_income and tax_exempt_public_pension_income (PolicyEngine/microcosm#1068), the federal subset taxable_federal_pension_income (PolicyEngine/microcosm#2173), the disability months months_receiving_social_security_disability (PolicyEngine/microcosm#876), and the engine's declared dataset source input is_spm_independent_minor_role (the spm_independence_role base-builder stage; PolicyEngine/microcosm#893). status='reviewed_exclusion' for ecps_parity_known_gaps.json entries (reason+issue from that register); EXCEPT every primary-source restoration pinned by RESTORED_REFERENCE_ECPS_REQUIRED_INPUTS (including the Section 199A QBI family), and the SSI countable-resource asset inputs (bank_account_assets, stock_assets, bond_assets), which are status='required' with NO exclusion per PolicyEngine/microcosm#368 so the gate fails on today's artifacts and asset restoration (Deliverable 2) turns it green. All other populated layers are 'required'. Regenerate with tools/build_us_release_input_coverage_manifest.py.",
