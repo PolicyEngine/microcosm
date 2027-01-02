@@ -1,10 +1,10 @@
 {
- "generated": "2027-01-02T13:39:25+00:00",
- "microcosm_commit": "f2416030762a88ea6edfc91fef0525b0db6d1c27",
+ "generated": "2027-01-02T16:17:49+00:00",
+ "microcosm_commit": "b04eb02a6f80e909db248117152e560c2fc841a7",
  "build_id": "populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z",
  "dataset_sha256": "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08",
  "calculated_coverage": {
-  "generated": "2027-01-02T13:22:24+00:00",
+  "generated": "2027-01-02T16:15:59+00:00",
   "dataset_sha256": "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08",
   "period": 2024,
   "policyengine_us": "2.145.3",
@@ -22,9 +22,11 @@
    "or_healthier_oregon_eligible": 0.042,
    "medicare_enrolled": 58.32,
    "person_receives_aca": 16.017,
+   "aca_enrollee_without_premium": 0.165,
+   "co_omnisalud_eligible": 0.041,
    "ssi": 7.827
   },
-  "file_sha256": "aaff461bd54e31e89b2ea6d0c056494cbd31b436237d7fcaad319787bb5d7a09"
+  "file_sha256": "148e2159e6cc2a7532d04b0f9ce970e7e0ac3ad056ae9f4283d2e18caff02439"
  },
  "drawn_by_age": {
   "Reported": {
@@ -79,52 +81,52 @@
   },
   "Calculated": {
    "meps_out_of_pocket_medical_spending": {
-    "0-18": 34.5579,
-    "19-44": 99.6585,
-    "45-64": 112.8417,
+    "0-18": 34.583,
+    "19-44": 99.6784,
+    "45-64": 112.8713,
     "65-84": 104.3291,
     "85+": 19.443,
-    "all": 370.8302
+    "all": 370.9047
    },
    "meps_private_paid_medical_spending": {
-    "0-18": 97.8241,
-    "19-44": 364.6061,
-    "45-64": 491.1626,
+    "0-18": 97.9581,
+    "19-44": 364.6374,
+    "45-64": 491.2226,
     "65-84": 156.239,
     "85+": 11.8317,
-    "all": 1121.6636
+    "all": 1121.8888
    },
    "meps_medicare_paid_medical_spending": {
     "0-18": null,
-    "19-44": 2.7435,
-    "45-64": 10.392,
+    "19-44": 2.7446,
+    "45-64": 10.3926,
     "65-84": 516.1918,
     "85+": 88.2453,
-    "all": 617.9985
+    "all": 618.0001
    },
    "meps_medicaid_paid_medical_spending": {
-    "0-18": 133.6407,
-    "19-44": 117.1947,
+    "0-18": 133.6421,
+    "19-44": 117.1953,
     "45-64": 112.6944,
     "65-84": 26.6019,
     "85+": 3.6749,
-    "all": 393.8066
+    "all": 393.8086
    },
    "meps_other_paid_medical_spending": {
-    "0-18": 8.05,
-    "19-44": 27.5215,
+    "0-18": 8.0486,
+    "19-44": 27.5223,
     "45-64": 39.8732,
     "65-84": 47.0461,
     "85+": 11.9776,
-    "all": 134.4685
+    "all": 134.4679
    },
    "meps_medical_spending": {
-    "0-18": 274.4986,
-    "19-44": 611.7243,
-    "45-64": 766.964,
+    "0-18": 274.6578,
+    "19-44": 611.778,
+    "45-64": 767.0541,
     "65-84": 850.4079,
     "85+": 135.1725,
-    "all": 2638.7673
+    "all": 2639.0702
    }
   }
  },
@@ -181,52 +183,52 @@
   },
   "Calculated": {
    "meps_out_of_pocket_medical_spending": {
-    "0-18": 35.4093,
-    "19-44": 96.2879,
-    "45-64": 111.2175,
+    "0-18": 35.455,
+    "19-44": 96.3003,
+    "45-64": 111.2245,
     "65-84": 106.6992,
     "85+": 16.9468,
-    "all": 366.5608
+    "all": 366.6257
    },
    "meps_private_paid_medical_spending": {
-    "0-18": 95.0501,
-    "19-44": 376.1074,
-    "45-64": 504.9171,
+    "0-18": 95.2975,
+    "19-44": 376.1709,
+    "45-64": 504.9854,
     "65-84": 159.8457,
     "85+": 14.3287,
-    "all": 1150.2491
+    "all": 1150.6283
    },
    "meps_medicare_paid_medical_spending": {
     "0-18": null,
-    "19-44": 2.4999,
-    "45-64": 11.4509,
+    "19-44": 2.5001,
+    "45-64": 11.4521,
     "65-84": 499.3949,
     "85+": 90.5263,
-    "all": 604.237
+    "all": 604.2383
    },
    "meps_medicaid_paid_medical_spending": {
-    "0-18": 131.0532,
-    "19-44": 116.8088,
-    "45-64": 113.0843,
+    "0-18": 131.0539,
+    "19-44": 116.81,
+    "45-64": 113.0844,
     "65-84": 24.5987,
     "85+": 4.5382,
-    "all": 390.0832
+    "all": 390.0852
    },
    "meps_other_paid_medical_spending": {
-    "0-18": 7.335,
-    "19-44": 26.8345,
-    "45-64": 40.3077,
+    "0-18": 7.3366,
+    "19-44": 26.8319,
+    "45-64": 40.3071,
     "65-84": 47.4613,
     "85+": 10.631,
-    "all": 132.5695
+    "all": 132.5677
    },
    "meps_medical_spending": {
-    "0-18": 269.2125,
-    "19-44": 618.5385,
-    "45-64": 780.9776,
+    "0-18": 269.5079,
+    "19-44": 618.6131,
+    "45-64": 781.0534,
     "65-84": 837.9998,
     "85+": 136.9711,
-    "all": 2643.6995
+    "all": 2644.1452
    }
   }
  },
@@ -235,43 +237,43 @@
    "Reported": 381.9361,
    "+ medicaid": 372.7493,
    "+ medicare": 369.0212,
-   "+ marketplace": 366.8585,
-   "+ ssi": 366.5608
+   "+ marketplace": 366.9234,
+   "+ ssi": 366.6257
   },
   "meps_private_paid_medical_spending": {
    "Reported": 1180.2522,
    "+ medicaid": 1164.8195,
    "+ medicare": 1171.334,
-   "+ marketplace": 1147.767,
-   "+ ssi": 1150.2491
+   "+ marketplace": 1148.1461,
+   "+ ssi": 1150.6283
   },
   "meps_medicare_paid_medical_spending": {
    "Reported": 698.1049,
    "+ medicaid": 693.6212,
    "+ medicare": 604.7602,
-   "+ marketplace": 604.4899,
-   "+ ssi": 604.237
+   "+ marketplace": 604.4913,
+   "+ ssi": 604.2383
   },
   "meps_medicaid_paid_medical_spending": {
    "Reported": 370.1709,
    "+ medicaid": 357.9023,
    "+ medicare": 380.0088,
-   "+ marketplace": 385.8297,
-   "+ ssi": 390.0832
+   "+ marketplace": 385.8317,
+   "+ ssi": 390.0852
   },
   "meps_other_paid_medical_spending": {
    "Reported": 140.0577,
    "+ medicaid": 136.9967,
    "+ medicare": 133.2374,
-   "+ marketplace": 133.096,
-   "+ ssi": 132.5695
+   "+ marketplace": 133.0942,
+   "+ ssi": 132.5677
   },
   "meps_medical_spending": {
    "Reported": 2770.5218,
    "+ medicaid": 2726.089,
    "+ medicare": 2658.3617,
-   "+ marketplace": 2638.041,
-   "+ ssi": 2643.6995
+   "+ marketplace": 2638.4867,
+   "+ ssi": 2644.1452
   }
  },
  "millions_with_medicaid_by_step": {
@@ -308,12 +310,12 @@
   "No coverage": {
    "MEPS": 21.9962,
    "Reported": 27.8257,
-   "Calculated": 39.8733
+   "Calculated": 39.748
   },
   "Private": {
    "MEPS": 176.187,
    "Reported": 181.4225,
-   "Calculated": 165.7972
+   "Calculated": 165.9234
   },
   "Medicare": {
    "MEPS": 34.1544,
@@ -353,13 +355,13 @@
   "Other public program": {
    "MEPS": 1.3398,
    "Reported": 0.6942,
-   "Calculated": 0.2365
+   "Calculated": 0.2357
   }
  },
  "millions_by_class_reported_then_calculated": {
   "No coverage": {
-   "No coverage": 13.376,
-   "Private": 5.3289,
+   "No coverage": 13.2951,
+   "Private": 5.4099,
    "Medicare": 0.0,
    "Private and Medicare": 0.0,
    "Medicaid": 9.1208,
@@ -370,8 +372,8 @@
    "Other public program": 0.0
   },
   "Private": {
-   "No coverage": 7.8275,
-   "Private": 155.3738,
+   "No coverage": 7.7831,
+   "Private": 155.4182,
    "Medicare": 0.0,
    "Private and Medicare": 0.0,
    "Medicaid": 2.4303,
@@ -467,7 +469,7 @@
   },
   "Other public program": {
    "No coverage": 0.0,
-   "Private": 0.0013,
+   "Private": 0.0021,
    "Medicare": 0.0,
    "Private and Medicare": 0.0,
    "Medicaid": 0.4643,
@@ -475,7 +477,7 @@
    "Medicare and Medicaid": 0.0,
    "Private, Medicare and Medicaid": 0.0,
    "TRICARE, CHAMPVA or VA": 0.0,
-   "Other public program": 0.2286
+   "Other public program": 0.2278
   }
  },
  "millions_by_program": {
@@ -490,9 +492,9 @@
    "calculated_only": 0.0
   },
   "marketplace": {
-   "both": 4.6,
-   "reported_only": 10.93,
-   "calculated_only": 11.42
+   "both": 11.52,
+   "reported_only": 10.86,
+   "calculated_only": 9.9
   },
   "ssi": {
    "both": 4.77,
