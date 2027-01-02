@@ -82,8 +82,9 @@ flag calls uninsured all year (`UNINS24`, `COV_CYR`).
 
 - A child born after the calendar year has no answer for that year and takes
   coverage at interview.
-- Military coverage comes before other public programs: someone with both is in
-  the TRICARE, CHAMPVA or VA class.
+- Among people with none of private coverage, Medicare or Medicaid, military
+  coverage comes before other public programs: someone with both is in the
+  TRICARE, CHAMPVA or VA class.
 - Under 19, Medicare does not define a class: 24 MEPS children report it.
   Alone it counts as Medicaid; beside any other coverage it is ignored.
 - The CPS asks about difficulties and SSI only from age 15, so MEPS's answers for
@@ -108,9 +109,9 @@ Cells with fewer than 20 donors are handled in two passes:
    disability and SSI, then across health. The full cells beside them stay out,
    because small cells hold mostly sick people whose spending a larger healthy
    group would dilute.
-2. **Anyone still short of 20 donors falls back to the full cells**, healthy
-   people included, loosening the same traits in the same order. The last step
-   takes everyone with the same coverage, whatever their age.
+2. **Anyone still short of 20 donors falls back to the full cells**, which are
+   healthier on average, loosening the same traits in the same order. The last
+   step takes everyone with the same coverage, whatever their age.
 
 Coverage never gives way. In the release, 92.5% of people match on every trait,
 5.6% draw from pooled small cells and 1.9% fall back to full cells.
@@ -123,9 +124,9 @@ spending between ages. Totals by age group come back within 3% below age 85 and
 at 62% of its MEPS total and private insurance at 78%.
 `meps_medical_spending_tables.md` has every payer by age.
 
-The other-public-program class is the thinnest: 83 donors, eight of them under 19.
-Its children always reach the last step, where adults hold 92% of the weight, so
-**do not use its amounts by age.**
+The other-public-program class is one of the smallest, with 83 donors, and few of
+them are children. Its children always reach the last step, where most donors are
+adults, so **do not use its amounts by age.**
 
 ## Holdout
 
@@ -149,9 +150,7 @@ themselves.
 | Total, 85 and over | 0.90 (0.08) | 0.91 (0.08) | 0.87 (0.08) | 0.94 (0.09) |
 | Total, no coverage | 0.99 (0.11) | 0.99 (0.11) | 0.98 (0.11) | 1.02 (0.13) |
 | Total, TRICARE, CHAMPVA or VA | 0.91 (0.16) | 1.03 (0.17) | 0.91 (0.15) | 1.02 (0.18) |
-| Total, other public program | 1.07 (0.34) | 0.74 (0.24) | 0.66 (0.21) | 0.93 (0.22) |
-| Total, other public program, under 19 | 3.91 (3.06) | 3.91 (3.06) | 3.91 (3.06) | 1.67 (1.64) |
-| Total, other public program, 19 and over | 1.00 (0.32) | 0.66 (0.21) | 0.58 (0.18) | 0.91 (0.22) |
+| Total, other public program | 1.07 (0.34)* | 0.74 (0.24)* | 0.66 (0.21)* | 0.93 (0.22) |
 | Medicaid, enrolled under 19 | 0.97 (0.28) | 0.96 (0.27) | 0.96 (0.27) | 0.96 (0.29) |
 | Score for total spending (lower is better) | 1 | 0.987 (0.003) | 0.978 (0.004) | 1.120 (0.009) |
 
@@ -161,7 +160,8 @@ usually gives a person far fewer donors (a median of 31, against 354 for the sta
 and its score is worse. The chosen cells beat coverage, age and sex by only 2% on
 that score: **use the output for groups, not for individuals.**
 
-The other-public-program rows rest on few people, as their standard errors show.
+\* The standard error is 30% to 50% of the value; see "Least sample and
+precision".
 
 The holdout stays inside MEPS, so it cannot show whether the CPS measures a trait
 the same way. The two surveys disagree on how many people have several of them,
@@ -186,7 +186,7 @@ are newborns classed by coverage at interview.
 ## Imputed totals against published totals
 
 Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`, microcosm
-`03fb66e189ec`, run 1 January 2027. Billions of dollars, 2024.
+`5b2f936e5c72`, run 2 January 2027 (UTC). Billions of dollars, 2024.
 
 | | MEPS | MEPS matched to itself | Imputed, mean | Imputed, drawn | Accounts in MEPS scope | Accounts as published | Drawn / in scope | Drawn / published |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -227,10 +227,26 @@ ratios cannot separate that from MEPS's undercount.
 |---|---:|---:|---:|---:|---:|
 | Out of pocket | 39.4 / 43.2 (0.91) | 100.6 / 110.5 (0.91) | 118.5 / 169.1 (0.70) | 107.5 / 175.2 (0.61) | 20.7 / 58.1 (0.36) |
 | Private insurance | 108.2 / 158.5 (0.68) | 366.6 / 432.3 (0.85) | 501.4 / 629.0 (0.80) | 156.9 / 200.6 (0.78) | 13.7 / 36.7 (0.37) |
-| Medicare | 0.4 / 0.1 (2.41) | 27.9 / 32.6 (0.86) | 70.5 / 155.4 (0.45) | 510.7 / 716.3 (0.71) | 89.4 / 148.8 (0.60) |
+| Medicare | too few / 0.1 | 27.9 / 32.6 (0.86) | 70.5 / 155.4 (0.45) | 510.7 / 716.3 (0.71) | 89.4 / 148.8 (0.60) |
 | Medicaid and CHIP | 118.2 / 191.9 (0.62) | 112.9 / 270.2 (0.42) | 121.9 / 238.9 (0.51) | 21.5 / 128.0 (0.17) | 2.3 / 50.2 (0.05) |
 | Other payers | 11.5 / 44.1 (0.26) | 30.8 / 174.2 (0.18) | 41.0 / 210.9 (0.19) | 47.6 / 135.9 (0.35) | 12.8 / 31.0 (0.41) |
 | Total | 277.6 / 437.9 (0.63) | 638.9 / 1,019.9 (0.63) | 853.3 / 1,403.2 (0.61) | 844.2 / 1,356.1 (0.62) | 138.8 / 324.8 (0.43) |
+
+### Least sample and precision
+
+AHRQ sets [standards for publishing MEPS
+estimates](https://meps.ahrq.gov/survey_comp/precision_guidelines.shtml), and the
+MEPS figures here follow them:
+
+- **At least 60 sample persons.** The count here is of respondents with a positive
+  amount, which is stricter. A table cell with fewer says "too few" but still
+  counts in the totals around it, and the holdout refuses such a group. Medicare at
+  ages 0-18 is the only cell hidden.
+- **No estimate whose standard error is above 50% of it, and a warning from 30%.**
+  None of the MEPS totals shown, nor any holdout ratio, is above 50%. Among the
+  MEPS totals the warning applies at 85 and over to private insurance (40%),
+  Medicaid (38%) and other payers (31%), and to Medicaid for the child eligibility
+  group (31%). `holdout.json` has the figure for every payer by age.
 
 ### Medicaid by eligibility group
 

@@ -1,6 +1,6 @@
 {
- "generated": "2027-01-01T22:53:49+00:00",
- "microcosm_commit": "03fb66e189ece5dc929f22ad8182487f297b5fb8",
+ "generated": "2027-01-02T00:42:19+00:00",
+ "microcosm_commit": "5b2f936e5c72c1f8b3da5c69032947fa5d8c1d3e",
  "donor_file": "HC-256",
  "donor_member_sha256": "b87ef02472bc9118d8efd6b59adfb51f73496ca0b475d8cf224203d48966d151",
  "respondents": 18683,
@@ -8,6 +8,7 @@
  "folds": 5,
  "variance_strata": 105,
  "minimum_donors": 20,
+ "minimum_reported_respondents": 60,
  "stage_predictors": [
   "coverage",
   "age_band",
@@ -23,6 +24,55 @@
   "meps_medicaid_paid_medical_spending": 1.0016,
   "meps_other_paid_medical_spending": 0.9939,
   "meps_medical_spending": 0.9948
+ },
+ "meps_relative_standard_errors": {
+  "meps_out_of_pocket_medical_spending": {
+   "0-18": 0.0936,
+   "19-44": 0.0731,
+   "45-64": 0.0626,
+   "65-84": 0.0563,
+   "85+": 0.1422
+  },
+  "meps_private_paid_medical_spending": {
+   "0-18": 0.0918,
+   "19-44": 0.0848,
+   "45-64": 0.0755,
+   "65-84": 0.0907,
+   "85+": 0.3977
+  },
+  "meps_medicare_paid_medical_spending": {
+   "19-44": 0.2699,
+   "45-64": 0.1485,
+   "65-84": 0.0447,
+   "85+": 0.1121
+  },
+  "meps_medicaid_paid_medical_spending": {
+   "0-18": 0.2913,
+   "19-44": 0.1287,
+   "45-64": 0.1178,
+   "65-84": 0.1815,
+   "85+": 0.3781
+  },
+  "meps_other_paid_medical_spending": {
+   "0-18": 0.2906,
+   "19-44": 0.139,
+   "45-64": 0.1102,
+   "65-84": 0.1317,
+   "85+": 0.3063
+  },
+  "meps_medical_spending": {
+   "0-18": 0.1289,
+   "19-44": 0.0647,
+   "45-64": 0.0556,
+   "65-84": 0.0409,
+   "85+": 0.1054
+  },
+  "Medicaid by eligibility group": {
+   "adult": 0.1209,
+   "aged": 0.1662,
+   "child": 0.3101,
+   "disabled": 0.1196
+  }
  },
  "values": "[ratio, standard error]",
  "methods": {
@@ -76,14 +126,6 @@
     "total, other public program": [
      1.0696,
      0.3443
-    ],
-    "total, other public program under 19": [
-     3.9099,
-     3.0609
-    ],
-    "total, other public program 19 and over": [
-     1.0048,
-     0.3246
     ],
     "total, no coverage": [
      0.9886,
@@ -180,14 +222,6 @@
      0.7357,
      0.2378
     ],
-    "total, other public program under 19": [
-     3.9099,
-     3.0609
-    ],
-    "total, other public program 19 and over": [
-     0.6633,
-     0.2119
-    ],
     "total, no coverage": [
      0.9922,
      0.1087
@@ -282,14 +316,6 @@
     "total, other public program": [
      0.6561,
      0.2082
-    ],
-    "total, other public program under 19": [
-     3.9099,
-     3.0609
-    ],
-    "total, other public program 19 and over": [
-     0.5819,
-     0.18
     ],
     "total, no coverage": [
      0.9766,
@@ -386,14 +412,6 @@
      0.8302,
      0.2666
     ],
-    "total, other public program under 19": [
-     3.9099,
-     3.0609
-    ],
-    "total, other public program 19 and over": [
-     0.7599,
-     0.2428
-    ],
     "total, no coverage": [
      1.0116,
      0.1133
@@ -488,14 +506,6 @@
     "total, other public program": [
      0.6561,
      0.2082
-    ],
-    "total, other public program under 19": [
-     3.9099,
-     3.0609
-    ],
-    "total, other public program 19 and over": [
-     0.5819,
-     0.18
     ],
     "total, no coverage": [
      0.988,
@@ -592,14 +602,6 @@
      0.6561,
      0.2082
     ],
-    "total, other public program under 19": [
-     3.9099,
-     3.0609
-    ],
-    "total, other public program 19 and over": [
-     0.5819,
-     0.18
-    ],
     "total, no coverage": [
      0.9889,
      0.0998
@@ -694,14 +696,6 @@
     "total, other public program": [
      0.6561,
      0.2082
-    ],
-    "total, other public program under 19": [
-     3.9099,
-     3.0609
-    ],
-    "total, other public program 19 and over": [
-     0.5819,
-     0.18
     ],
     "total, no coverage": [
      0.9921,
