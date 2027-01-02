@@ -482,3 +482,51 @@ def test_exempt_acs_transfer():
     assert result.disability_summary["survey"] == dict(
         weighted_total=1000.0000, weighted_exempt=500.0000, s=0.5
     )
+
+
+def test_exempt_stacked_late_transfer(monkeypatch, prime_primary_qrf_worker_identity):
+    from microcosm.build.us_runtime import stacked_spine
+    from test_support.microcosm_build.us_stacked_spine import (
+        _post_puf_transfer_fixture,
+        _run_real_late_executor_fixture,
+    )
+
+    frame = _post_puf_transfer_fixture()
+    person = frame.table("person").copy()
+    acs = person.person_support_channel.eq("acs")
+    survey = ~acs & person.person_support_clone_index.eq(0)
+    # The first two original survey people share a household and weight.
+    # Only one is exempt. The late fit sees only fully taxable copies.
+    exempt = "tax_exempt_disability_benefits"
+    person[_OUTPUT] = np.where(acs, np.nan, 10.0000)
+    person.loc[survey, _OUTPUT] = 0.0000
+    pair = person.index[survey][:2]
+    person.loc[pair, _OUTPUT] = 10.0000
+    person[exempt] = np.where(acs, np.nan, 0.0000)
+    person.loc[pair[0], exempt] = 10.0000
+    group = "transfer:person/source_operator_disability_benefits"
+    result = stacked_spine.transfer_stacked_post_puf_group(
+        frame.replace_tables(person=person), group_name=group, n_estimators=10
+    )
+
+    # The validator requires the entire schedule. Supply the other groups
+    # from the executor fixture and use the real group in both receipt views.
+    execution, _, _ = _run_real_late_executor_fixture(monkeypatch)
+    receipt = execution.receipt["post_puf_transfer"]
+    receipt["groups"][group] = result.receipt
+    receipt["targets"].update(result.receipt["targets"])
+    stacked_spine.validate_stacked_post_puf_transfer_receipt(
+        receipt, boundary="disability transfer"
+    )
+    target = receipt["targets"][
+        "person/source_operator_disability_benefits/disability_benefits"
+    ]
+    assert target["disability_summary"]["survey"]["s"] == 0.5
+    people = result.frame.table("person").loc[acs]
+    assert people[_OUTPUT].gt(0).all()
+    assert people.person_source_id.duplicated().any()
+    draws = module.stable_identity_uniforms(people.person_source_id, seed=0, salt=exempt)
+    np.testing.assert_array_equal(
+        people[exempt], np.where(draws < 0.5, people[_OUTPUT], 0.0000)
+    )
+    assert people[exempt].gt(0).groupby(people.person_source_id).nunique().eq(1).all()

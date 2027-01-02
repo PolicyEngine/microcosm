@@ -11769,6 +11769,10 @@ def _verify_post_puf_transfer_outcome(
                     target_receipt["structural_policy"] = dict(
                         record.structural_receipt
                     )
+                if record is not None and record.disability_summary is not None:
+                    target_receipt["disability_summary"] = dict(
+                        record.disability_summary
+                    )
                 if record is not None and record.under_15_income is not None:
                     target_receipt["under_15_income"] = dict(record.under_15_income)
                 target_receipts[target_receipt_key] = target_receipt

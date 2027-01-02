@@ -843,6 +843,7 @@ class AcsImputedInput:
     #: Hard-domain and source-person fanout proof for structurally constrained
     #: transfer targets. This is receipt-only and never enters the frame.
     structural_receipt: Mapping[str, object] | None = None
+    disability_summary: Mapping[str, object] | None = None
     #: What the under-15 rule took out of this column
     #: (:func:`clear_under_15_income`); ``None`` for a column it does not
     #: cover. Apart from ``reconciliation``, which a later step may write.
@@ -2450,7 +2451,7 @@ def transfer_acs_inputs(
     if "disability_benefits" in all_targets:
         frame, summary = assign_acs_disability(frame, reference, seed)
         provenance = [
-            replace(item, structural_receipt=summary)
+            replace(item, disability_summary=summary)
             if item.column == "disability_benefits"
             else item
             for item in provenance
