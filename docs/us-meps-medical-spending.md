@@ -77,8 +77,8 @@ The CPS values come from the pinned Census ASEC files by exact `PERIDNUM`, and
 the join checks household, person, line number and age. The release itself lacks
 health status and calendar-year employer, direct-purchase, CHIP, VA and other
 public coverage. A person with none of the coverage listed is in the no-coverage
-class. Apart from newborns, that class is exactly the people each survey's own
-flag calls uninsured all year (`UNINS24`, `COV_CYR`).
+class. In MEPS, and in the CPS above age 0, that class is exactly the people whom
+the survey's own flag calls uninsured all year (`UNINS24`, `COV_CYR`).
 
 - A child born after the calendar year has no answer for that year and takes
   coverage at interview.
@@ -154,14 +154,14 @@ themselves.
 | Medicaid, enrolled under 19 | 0.97 (0.28) | 0.96 (0.27) | 0.96 (0.27) | 0.96 (0.29) |
 | Score for total spending (lower is better) | 1 | 0.987 (0.003) | 0.978 (0.004) | 1.120 (0.009) |
 
+\* The standard error is 30% to 50% of the value; see "Least sample and
+precision".
+
 The score is the continuous ranked probability score relative to the first
 column. The forest also predicts within coverage. It gets averages right, but it
 usually gives a person far fewer donors (a median of 31, against 354 for the stage),
 and its score is worse. The chosen cells beat coverage, age and sex by only 2% on
 that score: **use the output for groups, not for individuals.**
-
-\* The standard error is 30% to 50% of the value; see "Least sample and
-precision".
 
 The holdout stays inside MEPS, so it cannot show whether the CPS measures a trait
 the same way. The two surveys disagree on how many people have several of them,
@@ -207,7 +207,9 @@ Reading across separates four steps:
   each payer's draws average within $1.5 billion of the mean. Their standard
   deviation is $27 billion for the total, $18 billion for private insurance and
   $15 billion for Medicaid (`seeds.json`). The draw shown is the default seed, 0.
-- **MEPS to the accounts** is the survey's shortfall, and the largest of the four.
+- **MEPS to the accounts in its scope** is the survey's shortfall. For the total it
+  is $421 billion, the largest of the four. Out of pocket is the one payer where
+  MEPS is above the accounts.
 
 "Accounts" are CMS's National Health Expenditure Accounts, personal health care,
 December 2026 release. "In MEPS scope" takes out institutional and other care
@@ -235,8 +237,9 @@ ratios cannot separate that from MEPS's undercount.
 ### Least sample and precision
 
 AHRQ sets [standards for publishing MEPS
-estimates](https://meps.ahrq.gov/survey_comp/precision_guidelines.shtml), and the
-MEPS figures here follow them:
+estimates](https://meps.ahrq.gov/survey_comp/precision_guidelines.shtml). The tool
+and the holdout enforce the first rule. The second is checked here, because the
+tool's tables carry no standard errors:
 
 - **At least 60 sample persons.** The count here is of respondents with a positive
   amount, which is stricter. A table cell with fewer says "too few" but still
@@ -246,7 +249,9 @@ MEPS figures here follow them:
   None of the MEPS totals shown, nor any holdout ratio, is above 50%. Among the
   MEPS totals the warning applies at 85 and over to private insurance (40%),
   Medicaid (38%) and other payers (31%), and to Medicaid for the child eligibility
-  group (31%). `holdout.json` has the figure for every payer by age.
+  group (31%). The imputed figures at 85 and over rest mostly on the same
+  respondents, so they need the same caution. `holdout.json` has the figure for
+  every payer by age.
 
 ### Medicaid by eligibility group
 
@@ -258,11 +263,13 @@ billion of the $888.6 billion.
 
 | | MEPS | Imputed, drawn | MACPAC, fiscal 2024 | Drawn / MACPAC |
 |---|---:|---:|---:|---:|
-| Child | 108.6 | 108.1 | 135.0 | 0.80 |
+| Child | 108.6* | 108.1 | 135.0 | 0.80 |
 | Adult | 94.3 | 89.8 | 284.4 | 0.32 |
 | Disabled | 126.3 | 155.0 | 265.3 | 0.58 |
 | Aged | 34.2 | 23.8 | 203.9 | 0.12 |
 | All | 363.4 | 376.7 | 888.6 | 0.42 |
+
+\* The standard error is 31% of the value.
 
 ## Using the amounts
 
