@@ -51,6 +51,18 @@ Two deliberate asymmetries with the ACA stage:
   combined shortfall), distinct from the all-True landmine the gate exists to
   catch.
 
+People whose only way into Medicaid is a buy-in for workers with disabilities
+sign up against their own counts. States report few people in these programs
+(22,659 in California in December 2024), but far more people qualify in the
+model, and a saturated state would enroll all of them.
+:func:`us_medicaid_buy_in_sign_ups` keeps every reporter, adds others in draw
+order while the state's published count has room, and leaves the rest out with
+the flag ``False``. The people it signs up enter the stage as anchors, so they
+count toward the state's CMS total and everyone else fills what is left of it.
+The flag has no route or year, so those left out also stay out under a reform
+that gives them another way in. A state with such people and no published count
+keeps the steps above, and the diagnostics list it.
+
 CHIP is deliberately not assigned here: CMS ``total_chip_enrollment`` mixes
 M-CHIP into a concept the model does not materialize (microcosm #321); CHIP
 follows this pattern once the ledger splits the concepts.
@@ -62,6 +74,7 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
@@ -78,6 +91,9 @@ from microcosm.frame import Frame, copy_for_pandas_writes
 from microcosm.frame.units import US_SCHEMA
 
 __all__ = [
+    "US_MEDICAID_BUY_IN_CODE",
+    "US_MEDICAID_BUY_IN_COUNTS_RESOURCE",
+    "US_MEDICAID_ELIGIBLE_CODE",
     "US_MEDICAID_ENROLLMENT_SUBSTITUTIONS",
     "US_MEDICAID_ENROLLMENT_TARGET_ROLE",
     "US_MEDICAID_ENROLLMENT_TARGET_TABLE",
@@ -87,6 +103,9 @@ __all__ = [
     "US_MEDICAID_TAKE_UP_VARIABLE",
     "MedicaidEnrollmentSubstitution",
     "apply_us_medicaid_enrollment_substitutions",
+    "split_us_medicaid_eligibility_codes",
+    "us_medicaid_buy_in_counts",
+    "us_medicaid_buy_in_sign_ups",
     "us_medicaid_source_person_table",
     "us_medicaid_take_up_diagnostics",
     "us_medicaid_take_up_gate",
@@ -100,6 +119,20 @@ US_MEDICAID_TAKE_UP_STAGE = "medicaid_take_up"
 US_MEDICAID_TAKE_UP_VARIABLE = "takes_up_medicaid_if_eligible"
 US_MEDICAID_TAKE_UP_ANCHOR = "has_medicaid_health_coverage_at_interview"
 US_MEDICAID_ELIGIBILITY_COLUMN = "is_medicaid_eligible"
+#: Person column: the workers' buy-in is the person's only way into Medicaid.
+US_MEDICAID_BUY_IN_COLUMN = "medicaid_buy_in_only"
+
+#: The eligibility run gives each person one code, the sum of these: eligible
+#: in the build year, and the workers' buy-in is the only way in. The buy-in
+#: code alone marks someone who qualifies only in a later year.
+US_MEDICAID_ELIGIBLE_CODE = 1
+US_MEDICAID_BUY_IN_CODE = 2
+
+#: Published enrollment in each state's workers' buy-in, with its date, what it
+#: covers and its source.
+US_MEDICAID_BUY_IN_COUNTS_RESOURCE = (
+    "microcosm.build.us_runtime.data/medicaid_workers_buy_in_enrollment.json"
+)
 US_MEDICAID_ENROLLMENT_TARGET_TABLE = "cms_medicaid_enrollment_by_state"
 
 #: The ``target_role`` the CMS state Medicaid enrollment specs carry; the
@@ -135,12 +168,61 @@ def _stable_person_draws(person: pd.DataFrame, *, seed: int) -> np.ndarray:
     )
 
 
+def split_us_medicaid_eligibility_codes(
+    codes: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(eligible, buy_in_only)`` from the eligibility run's person codes."""
+    codes = np.asarray(codes).astype(np.uint8)
+    eligible = (codes & US_MEDICAID_ELIGIBLE_CODE) > 0
+    buy_in_only = (codes & US_MEDICAID_BUY_IN_CODE) > 0
+    return eligible, buy_in_only
+
+
+def us_medicaid_buy_in_counts() -> dict[str, float]:
+    """Each state's published workers' buy-in enrollment, by state FIPS code."""
+    package, filename = US_MEDICAID_BUY_IN_COUNTS_RESOURCE.split("/")
+    table = json.loads(files(package).joinpath(filename).read_text(encoding="utf-8"))
+    return {state: float(row["count"]) for state, row in table["states"].items()}
+
+
+def us_medicaid_buy_in_sign_ups(
+    table: pd.DataFrame, counts: Mapping[str, float]
+) -> tuple[np.ndarray, np.ndarray]:
+    """``(signed_up, left_out)`` among the buy-in people of the counted states.
+
+    Every one of them who reported Medicaid signs up, even above the state's
+    count. Others follow in draw order while the count has room for their
+    whole weight. A record too heavy for the room left is passed over, so the
+    additions never pass the count or split a record.
+
+    Args:
+        table: The person-grain stage table, with the buy-in column.
+        counts: The people each state's sign-ups may reach, by state FIPS code.
+    """
+    states = table["state_fips"].to_numpy()
+    weights = table["person_weight"].to_numpy(dtype=np.float64)
+    draws = table[_DRAW_COLUMN].to_numpy(dtype=np.float64)
+    counted = table["state_fips"].isin(list(counts)).to_numpy()
+    group = table[US_MEDICAID_BUY_IN_COLUMN].to_numpy(dtype=bool) & counted
+    signed_up = group & table[US_MEDICAID_TAKE_UP_ANCHOR].to_numpy(dtype=bool)
+    for state, count in counts.items():
+        in_state = states == state
+        room = float(count) - weights[signed_up & in_state].sum()
+        others = np.flatnonzero(group & ~signed_up & in_state)
+        for row in others[np.argsort(draws[others], kind="stable")]:
+            if 0.0 < weights[row] <= room:
+                signed_up[row] = True
+                room = room - weights[row]
+    return signed_up, group & ~signed_up
+
+
 def us_medicaid_source_person_table(
     frame: Frame,
     *,
     is_medicaid_eligible: np.ndarray,
     state_fips: np.ndarray,
     seed: int,
+    buy_in_only: np.ndarray | None = None,
 ) -> pd.DataFrame:
     """Assemble the person-grain stage table the manifest operations consume.
 
@@ -156,6 +238,8 @@ def us_medicaid_source_person_table(
         state_fips: Person-aligned state FIPS codes (any numeric/str form;
             normalized to zero-padded two-char strings to match target rows).
         seed: Build-wide imputation seed for the stable draws.
+        buy_in_only: Person-aligned flag for people whose only way into
+            Medicaid is a workers' buy-in; nobody when it is left out.
 
     Raises:
         ValueError: If the frame is not US-schema, the anchor column is
@@ -166,11 +250,13 @@ def us_medicaid_source_person_table(
         raise ValueError("US Medicaid take-up requires the US schema.")
     person = frame.table("person")
     count = len(person)
-    if len(is_medicaid_eligible) != count or len(state_fips) != count:
+    if buy_in_only is None:
+        buy_in_only = np.zeros(count, dtype=bool)
+    if {len(is_medicaid_eligible), len(state_fips), len(buy_in_only)} != {count}:
         raise ValueError(
             "US Medicaid take-up inputs must align with the person table: "
             f"{count} persons, {len(is_medicaid_eligible)} eligibility values, "
-            f"{len(state_fips)} state codes."
+            f"{len(state_fips)} state codes, {len(buy_in_only)} buy-in values."
         )
     if US_MEDICAID_TAKE_UP_ANCHOR not in person.columns:
         raise ValueError(
@@ -184,6 +270,7 @@ def us_medicaid_source_person_table(
         .fillna(False)
         .to_numpy(dtype=bool),
         US_MEDICAID_ELIGIBILITY_COLUMN: np.asarray(is_medicaid_eligible, dtype=bool),
+        US_MEDICAID_BUY_IN_COLUMN: np.asarray(buy_in_only, dtype=bool),
         "state_fips": _normalize_state_fips(state_fips),
         "person_weight": np.asarray(
             frame.resolve_weights("person").values, dtype=np.float64
@@ -373,6 +460,7 @@ def with_us_medicaid_take_up(
     state_fips: np.ndarray,
     state_targets: pd.DataFrame,
     seed: int,
+    buy_in_only: np.ndarray | None = None,
     substitutions: Sequence[dict[str, object]] = (),
     state_population_targets: pd.DataFrame | None = None,
 ) -> tuple[Frame, dict[str, object]]:
@@ -382,6 +470,11 @@ def with_us_medicaid_take_up(
     then greedy count-calibration among eligible non-anchored persons) and
     writes the flag back. The column is always recomputed — this stage owns
     it; a persisted landmine is repaired, not trusted.
+
+    ``buy_in_only`` marks the people whose only way into Medicaid is a
+    workers' buy-in. They sign up first, against the published buy-in counts
+    (:func:`us_medicaid_buy_in_sign_ups`); the stage then runs with those
+    signed up as anchors and without those left out.
 
     When ``state_population_targets`` is provided (Census PEP state resident
     populations, columns ``state_fips`` and ``population``), each state's
@@ -419,6 +512,7 @@ def with_us_medicaid_take_up(
         is_medicaid_eligible=is_medicaid_eligible,
         state_fips=state_fips,
         seed=seed,
+        buy_in_only=buy_in_only,
     )
     population_scaling: dict[str, dict[str, float]] | None = None
     weights_basis = "pre_calibration_design_weights"
@@ -427,34 +521,40 @@ def with_us_medicaid_take_up(
             table, state_population_targets
         )
         weights_basis = "state_population_scaled_pre_calibration_weights"
+    # The rate is over everyone eligible, those left out below included, so
+    # people outside modeled eligibility draw against the same rate as before.
     table = with_us_medicaid_take_up_rate(table, state_targets)
+    signed_up, left_out = us_medicaid_buy_in_sign_ups(
+        table, us_medicaid_buy_in_counts()
+    )
+    stage_table = table.assign(
+        **{US_MEDICAID_TAKE_UP_ANCHOR: table[US_MEDICAID_TAKE_UP_ANCHOR] | signed_up}
+    ).loc[~left_out]
 
     stage = US_SOURCE_MANIFEST.stage_map()[US_MEDICAID_TAKE_UP_STAGE]
     output = run_source_stage(
         stage,
         tables={
-            "person": table,
+            "person": stage_table,
             US_MEDICAID_ENROLLMENT_TARGET_TABLE: state_targets,
         },
         operation_handlers=us_source_operation_handlers(),
         config=SourceRuntimeConfig(seed=seed),
     )
 
-    person = frame.table("person")
     assigned = (
         output.set_index("person_id")[US_MEDICAID_TAKE_UP_VARIABLE]
-        .reindex(person["person_id"])
+        .reindex(table["person_id"])
         .to_numpy()
     )
-    if pd.isna(assigned).any():
+    if pd.isna(assigned[~left_out]).any():
         raise ValueError(
             "US Medicaid take-up stage output does not cover every person."
         )
-    result = frame.with_columns(
-        "person", **{US_MEDICAID_TAKE_UP_VARIABLE: assigned.astype(bool)}
-    )
+    assigned = np.where(left_out, False, assigned).astype(bool)
+    result = frame.with_columns("person", **{US_MEDICAID_TAKE_UP_VARIABLE: assigned})
     diagnostics = us_medicaid_take_up_diagnostics(
-        output,
+        table.assign(**{US_MEDICAID_TAKE_UP_VARIABLE: assigned}),
         state_targets,
         substitutions=substitutions,
         weights_basis=weights_basis,
@@ -471,6 +571,7 @@ def us_medicaid_take_up_diagnostics(
     weights_basis: str = "pre_calibration_design_weights",
     population_scaling: Mapping[str, Mapping[str, float]] | None = None,
     stage_time: Mapping[str, object] | None = None,
+    buy_in_counts: Mapping[str, float] | None = None,
 ) -> dict[str, object]:
     """The #170 eligibility-to-enrollment surface, by state and nationally.
 
@@ -479,8 +580,19 @@ def us_medicaid_take_up_diagnostics(
     weight, anchored-eligible weight, modeled enrollment (flag AND eligible —
     the engine's gate), the CMS target, the enrollment/eligibility ratio, the
     unclipped/clipped stage fill rate, off-domain (ineligible) take-up rate,
-    and whether the state is ``saturated`` (target at or above eligible weight,
-    so full enrollment is the calibrated answer, not a landmine).
+    and whether the state is ``saturated`` (target at or above reachable
+    weight, so full enrollment is the calibrated answer, not a landmine).
+
+    ``reachable_weight`` is the eligible weight without the workers' buy-in
+    people a published count leaves out, whom the stage never draws, and
+    ``kept_eligible_weight`` the part it cannot remove: the reporters, and the
+    buy-in people signed up against a published count. The
+    ``buy_in_*`` fields give the state's people whose only way into Medicaid
+    is a workers' buy-in: all of them, those eligible in the build year (the
+    rest qualify only in a later year), those who reported Medicaid, those
+    signed up, and the count they were signed up against. ``buy_in_counts``
+    is that count by state, the published ones when it is left out. A state
+    with such people and no count is in ``buy_in_states_without_counts``.
 
     ``substitutions`` are the reviewed CMS enrollment substitution records
     (:func:`apply_us_medicaid_enrollment_substitutions`) in effect for this
@@ -496,6 +608,18 @@ def us_medicaid_take_up_diagnostics(
     takes_up = assigned[US_MEDICAID_TAKE_UP_VARIABLE].fillna(False).astype(bool)
     weights = pd.to_numeric(assigned["person_weight"], errors="coerce").fillna(0.0)
     enrolled = takes_up & eligible
+    if buy_in_counts is None:
+        buy_in_counts = us_medicaid_buy_in_counts()
+    buy_in = (
+        assigned[US_MEDICAID_BUY_IN_COLUMN].fillna(False).astype(bool)
+        if US_MEDICAID_BUY_IN_COLUMN in assigned
+        else pd.Series(False, index=assigned.index)
+    )
+    counted = assigned["state_fips"].isin(list(buy_in_counts))
+    reachable = eligible & ~(buy_in & counted & ~takes_up)
+    # The stage can remove neither the reporters nor the buy-in people signed
+    # up against a published count.
+    kept = anchored | (buy_in & counted & takes_up)
     # The anchor is unmasked by design, so EVERY anchored reporter must carry
     # the flag — a person-level invariant the gate checks even in saturated
     # states, where aggregate comparisons cannot see a dropped anchor.
@@ -513,6 +637,7 @@ def us_medicaid_take_up_diagnostics(
         state_code = str(state)
         index = group.index
         eligible_weight = float(weights[index][eligible[index]].sum())
+        reachable_weight = float(weights[index][reachable[index]].sum())
         enrolled_weight = float(weights[index][enrolled[index]].sum())
         anchored_eligible_weight = float(
             weights[index][(anchored & eligible)[index]].sum()
@@ -523,7 +648,7 @@ def us_medicaid_take_up_diagnostics(
             weights[index][ineligible_mask & takes_up[index]].sum()
         )
         target = targets_by_state.get(state_code)
-        saturated = target is not None and target >= eligible_weight
+        saturated = target is not None and target >= reachable_weight
         raw_rate = (
             float(target / eligible_weight)
             if target is not None and eligible_weight > 0
@@ -544,7 +669,11 @@ def us_medicaid_take_up_diagnostics(
             "state_fips": state_code,
             "target": target,
             "eligible_weight": eligible_weight,
+            "reachable_weight": reachable_weight,
             "anchored_eligible_weight": anchored_eligible_weight,
+            "kept_eligible_weight": float(
+                weights[index][(kept & eligible)[index]].sum()
+            ),
             "enrolled_weight": enrolled_weight,
             "enrollment_to_eligibility_ratio": (
                 enrolled_weight / eligible_weight if eligible_weight > 0 else None
@@ -563,6 +692,17 @@ def us_medicaid_take_up_diagnostics(
             # Greedy calibration lands within one person of the count;
             # the gate uses this to size the granularity allowance.
             "max_person_weight": float(weights[index].max()) if len(index) else 0.0,
+            "buy_in_weight": float(weights[index][buy_in[index]].sum()),
+            "buy_in_eligible_weight": float(
+                weights[index][(buy_in & eligible)[index]].sum()
+            ),
+            "buy_in_reported_weight": float(
+                weights[index][(buy_in & anchored)[index]].sum()
+            ),
+            "buy_in_signed_up_weight": float(
+                weights[index][(buy_in & takes_up)[index]].sum()
+            ),
+            "buy_in_count": buy_in_counts.get(state_code),
         }
         if population_scaling is not None and state_code in population_scaling:
             row.update(
@@ -609,6 +749,10 @@ def us_medicaid_take_up_diagnostics(
         ),
         "saturated_states": saturated_states,
         "clipped_rate_states": clipped_rate_states,
+        "buy_in_counts_asset": US_MEDICAID_BUY_IN_COUNTS_RESOURCE,
+        "buy_in_states_without_counts": sorted(
+            assigned.loc[buy_in & ~counted, "state_fips"].astype(str).unique()
+        ),
         "medicaid_enrollment_substitutions": [dict(record) for record in substitutions],
     }
     if stage_time is not None:
@@ -635,16 +779,19 @@ def us_medicaid_take_up_gate(
     - any anchored reporter lost the flag — a person-level invariant checked
       in EVERY state, saturated or not (aggregate comparisons cannot see a
       dropped anchor once calibration back-fills to the count);
-    - an unsaturated state fully enrolls its eligibles when the reachable
-      floor (CMS count or anchor mass, whichever is higher) sits meaningfully
-      below eligibility — the #170 landmine. Full enrollment explained by
-      anchor mass or by a floor within granularity of eligibility is a
+    - a state with a published buy-in count signs up more of its buy-in people
+      than both that count and their own reports allow, saturated or not;
+    - an unsaturated state enrolls everyone it can reach (its eligibles, less
+      the workers' buy-in people a published count leaves out) when the
+      floor (CMS count or kept weight, whichever is higher) sits meaningfully
+      below that — the #170 landmine. Full enrollment explained by
+      kept weight or by a floor within granularity of that weight is a
       legitimate calibrated outcome, not a landmine;
     - an unsaturated state misses its floor by more than the granularity
       allowance (``tolerance`` relative, widened to one person weight where
       that is larger — greedy calibration lands within one person).
 
-    Saturated states (CMS count at or above modeled eligible weight) skip the
+    Saturated states (CMS count at or above reachable weight) skip the
     count checks: there, full enrollment IS the calibrated answer and the
     shortfall is an eligibility-undercount question outside this stage's
     scope.
@@ -672,6 +819,18 @@ def us_medicaid_take_up_gate(
                 f"state {state}: {violations} anchored reporter(s) lost the "
                 "flag; the reported-coverage anchor was not preserved."
             )
+        buy_in_count = row.get("buy_in_count")
+        if buy_in_count is not None:
+            signed_up = float(row["buy_in_signed_up_weight"])
+            reported = float(row["buy_in_reported_weight"])
+            allowed = max(float(buy_in_count), reported)
+            if signed_up > allowed and not math.isclose(signed_up, allowed):
+                failures.append(
+                    f"state {state}: {signed_up:.0f} workers' buy-in people "
+                    f"signed up, above both the buy-in count "
+                    f"{buy_in_count:.0f} and the {reported:.0f} who reported "
+                    "Medicaid."
+                )
         if target is not None and target > 0 and float(row["eligible_weight"]) <= 0:
             failures.append(
                 f"state {state}: CMS count {target:.0f} with zero "
@@ -682,25 +841,25 @@ def us_medicaid_take_up_gate(
             continue
         if target is None or row["saturated"]:
             continue
-        eligible_weight = float(row["eligible_weight"])
+        reachable_weight = float(row["reachable_weight"])
         enrolled_weight = float(row["enrolled_weight"])
-        anchored_weight = float(row["anchored_eligible_weight"])
+        kept_weight = float(row["kept_eligible_weight"])
         max_person_weight = float(row.get("max_person_weight", 0.0))
-        # An unsaturated state's floor is its anchor mass: when reported
-        # coverage already exceeds the CMS count, calibration cannot remove
-        # anchored persons (by design) and the count is unreachable downward.
-        floor = max(float(target), anchored_weight)
-        granularity = max(tolerance * eligible_weight, max_person_weight)
+        # An unsaturated state's floor is the weight the stage keeps: when
+        # reported coverage and buy-in sign-ups already exceed the CMS count,
+        # calibration cannot remove those persons (by design) and the count is
+        # unreachable downward.
+        floor = max(float(target), kept_weight)
+        granularity = max(tolerance * reachable_weight, max_person_weight)
         if (
-            eligible_weight > 0
-            and enrolled_weight >= eligible_weight
-            and floor < eligible_weight - granularity
+            reachable_weight > 0
+            and enrolled_weight >= reachable_weight
+            and floor < reachable_weight - granularity
         ):
             failures.append(
-                f"state {state}: enrollment equals eligibility while the "
-                f"reachable floor {floor:.0f} sits below eligible weight "
-                f"{eligible_weight:.0f} — the universal-take-up landmine "
-                "(#170)."
+                f"state {state}: enrollment equals the reachable weight "
+                f"{reachable_weight:.0f} while the floor {floor:.0f} sits "
+                "below it — the universal-take-up landmine (#170)."
             )
             continue
         allowed_miss = max(tolerance * floor, max_person_weight)

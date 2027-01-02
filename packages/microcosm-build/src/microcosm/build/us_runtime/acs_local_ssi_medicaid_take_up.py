@@ -86,6 +86,13 @@ missing ACS cells; donor-spine values and any stored ACS value are kept.
   keyed on ``acs_2024_1yr:SERIALNO:SPORDER``, so a person's draw depends only
   on the build seed and their own record. The HINS4 keep draw has a stream of
   its own.
+- **Workers' buy-ins.** ACS persons whose only way into Medicaid is a buy-in
+  for workers with disabilities sign up first, by the donor stage's rule
+  (:func:`~microcosm.build.us_runtime.medicaid_take_up.us_medicaid_buy_in_sign_ups`),
+  against what the donor rows' buy-in sign-ups leave of the state's published
+  buy-in count. Their ``HINS4`` anchors are never thinned. Those signed up
+  count toward the state's residual; the rest stay out of the stage. A state
+  without a published count keeps the steps above.
 
 The receipt records, per band and state, the count, the donor rows' pooled
 contribution, the residual, the ACS capacity, the ACS assignment, the pooled
@@ -114,6 +121,7 @@ from microcosm.build.us_runtime.medicaid_take_up import (
     _DRAW_COLUMN as _MEDICAID_DRAW_COLUMN,
 )
 from microcosm.build.us_runtime.medicaid_take_up import (
+    US_MEDICAID_BUY_IN_COLUMN,
     US_MEDICAID_ELIGIBILITY_COLUMN,
     US_MEDICAID_ENROLLMENT_TARGET_TABLE,
     US_MEDICAID_TAKE_UP_ANCHOR,
@@ -121,6 +129,9 @@ from microcosm.build.us_runtime.medicaid_take_up import (
     US_MEDICAID_TAKE_UP_VARIABLE,
     _normalize_state_fips,
     _stable_person_draws,
+    split_us_medicaid_eligibility_codes,
+    us_medicaid_buy_in_counts,
+    us_medicaid_buy_in_sign_ups,
     us_medicaid_take_up_diagnostics,
     us_medicaid_take_up_gate,
     with_us_medicaid_take_up_rate,
@@ -196,7 +207,9 @@ _HINS4_TREATMENT = (
     "HINS4 == 1 anchors take up, except where a state's anchored eligible "
     "weight exceeds its residual: there each HINS4 record stays anchored with "
     "probability (residual - stored anchored weight) / HINS4 anchored eligible "
-    "weight, on a keyed draw; a record not kept is an ordinary non-anchor"
+    "weight, on a keyed draw; a record not kept is an ordinary non-anchor. An "
+    "anchor whose only way in is a workers' buy-in is always kept in a state "
+    "with a published buy-in count"
 )
 _BAND_KEYS = tuple(band.key for band in US_SSI_TAKE_UP_AGE_TARGETS)
 _BAND_NUMBERS = (
@@ -402,8 +415,9 @@ def _donor_contribution(
     weights: np.ndarray,
     uncapped_ssi: EngineValues,
     medicaid_eligibility: EngineValues,
-) -> tuple[dict[str, float], dict[str, float], dict[str, int]]:
-    """The donor rows' pooled SSI recipients by band and enrollees by state.
+) -> tuple[dict[str, float], dict[str, float], dict[str, float], dict[str, int]]:
+    """The donor rows' pooled SSI recipients by band, and their Medicaid
+    enrollees and workers' buy-in sign-ups by state.
 
     A donor recipient carries its stored flag and is an SSI candidate
     (``uncapped_ssi > 0``) or Medicaid-eligible (with the donor's own SSI
@@ -417,7 +431,7 @@ def _donor_contribution(
     counts = {"rows": int(donor.sum()), "ssi_candidate_rows": 0}
     counts["medicaid_eligible_rows"] = 0
     if not donor.any():
-        return {}, {}, counts
+        return {}, {}, {}, counts
     rows = frame.table("person").loc[donor, ["person_id", _SSI, _MEDICAID]]
     ssi_flags, ssi_present, ssi_invalid = _boolean_cells(rows[_SSI])
     medicaid_flags, medicaid_present, medicaid_invalid = _boolean_cells(rows[_MEDICAID])
@@ -435,19 +449,22 @@ def _donor_contribution(
         uncapped_ssi, donor, {}, person_ids=person_ids, label="donor uncapped_ssi"
     ).astype(np.float64)
     candidate = uncapped > 0.0
-    eligible = _engine_values(
-        medicaid_eligibility,
-        donor,
-        {},
-        person_ids=person_ids,
-        label="donor is_medicaid_eligible",
-    ).astype(bool)
+    eligible, buy_in_only = split_us_medicaid_eligibility_codes(
+        _engine_values(
+            medicaid_eligibility,
+            donor,
+            {},
+            person_ids=person_ids,
+            label="donor Medicaid eligibility",
+        )
+    )
     donor_weights = weights[donor]
     counts["ssi_candidate_rows"] = int(candidate.sum())
     counts["medicaid_eligible_rows"] = int(eligible.sum())
     return (
         _group_sums(bands[donor], donor_weights, candidate & ssi_flags),
         _group_sums(state[donor], donor_weights, eligible & medicaid_flags),
+        _group_sums(state[donor], donor_weights, buy_in_only & medicaid_flags),
         counts,
     )
 
@@ -566,11 +583,13 @@ def _medicaid_assignment(
     state: np.ndarray,
     weights: np.ndarray,
     eligible: np.ndarray,
+    buy_in_only: np.ndarray,
     anchor: np.ndarray,
     flags: np.ndarray,
     present: np.ndarray,
     state_targets: pd.DataFrame,
     donor: Mapping[str, float],
+    donor_buy_in: Mapping[str, float],
     seed: int,
     substitutions: Sequence[Mapping[str, object]],
 ) -> tuple[np.ndarray, dict[str, Any]]:
@@ -587,6 +606,11 @@ def _medicaid_assignment(
     is missing or stored ``True`` (a stored ``False`` stays out of the
     stage), with the kept HINS4 records and stored ``True`` cells as the
     preserved anchor.
+
+    ACS persons whose only way in is a workers' buy-in are set first, against
+    the published buy-in counts less the donor rows' buy-in sign-ups. Those
+    signed up are anchors, and count as stored weight in the probability
+    above. The others are left out of the stage.
     """
 
     from microcosm.build.us_runtime import (  # local: package init owns the manifest
@@ -603,39 +627,53 @@ def _medicaid_assignment(
     missing = ~present
     stored_true = present & flags
     hins4 = missing & anchor
-    staged = missing | flags
+    table = pd.DataFrame(
+        {
+            "person_id": person_ids,
+            US_MEDICAID_TAKE_UP_ANCHOR: stored_true | hins4,
+            US_MEDICAID_ELIGIBILITY_COLUMN: eligible,
+            US_MEDICAID_BUY_IN_COLUMN: buy_in_only & (missing | flags),
+            "state_fips": state,
+            "person_weight": weights,
+            _MEDICAID_DRAW_COLUMN: _stable_person_draws(
+                pd.DataFrame({"person_id": keys}), seed=int(seed)
+            ),
+        }
+    )
+    buy_in_counts = {
+        code: max(count - float(donor_buy_in.get(code, 0.0)), 0.0)
+        for code, count in us_medicaid_buy_in_counts().items()
+    }
+    signed_up, left_out = us_medicaid_buy_in_sign_ups(table, buy_in_counts)
+    buy_in = signed_up | left_out
+    staged = (missing | flags) & ~left_out
     thinning = thin_anchors_to_residuals(
         groups=state,
         weights=weights,
         counted=eligible,
-        fixed=stored_true,
-        anchors=hins4,
+        fixed=stored_true | signed_up,
+        anchors=hins4 & ~buy_in,
         residuals=dict(zip(codes, residual, strict=True)),
         keys=keys,
         seed=int(seed),
         stream=_HINS4_KEEP_STREAM,
     )
     stored_weight, hins4_weight = thinning.fixed_mass, thinning.anchor_mass
-    keep, kept = thinning.keep_probability, thinning.kept
-    fixed_true = stored_true | kept
-    table = pd.DataFrame(
-        {
-            "person_id": person_ids[staged],
-            US_MEDICAID_TAKE_UP_ANCHOR: fixed_true[staged],
-            US_MEDICAID_ELIGIBILITY_COLUMN: eligible[staged],
-            "state_fips": state[staged],
-            "person_weight": weights[staged],
-        }
+    keep, kept = thinning.keep_probability, thinning.kept | (hins4 & buy_in)
+    table[US_MEDICAID_TAKE_UP_ANCHOR] = stored_true | kept
+    fixed_true = stored_true | kept | signed_up
+    # The rate is over everyone eligible, those left out included, as in the
+    # donor stage.
+    rated = with_us_medicaid_take_up_rate(
+        table.assign(**{US_MEDICAID_TAKE_UP_ANCHOR: fixed_true}).loc[staged | left_out],
+        stage_targets,
     )
-    table[_MEDICAID_DRAW_COLUMN] = _stable_person_draws(
-        pd.DataFrame({"person_id": keys[staged]}), seed=int(seed)
-    )
-    table = with_us_medicaid_take_up_rate(table, stage_targets)
+    stage_table = rated.loc[~left_out[staged | left_out]]
     stage = US_SOURCE_MANIFEST.stage_map()[US_MEDICAID_TAKE_UP_STAGE]
     output = run_source_stage(
         stage,
         tables={
-            "person": table,
+            "person": stage_table,
             US_MEDICAID_ENROLLMENT_TARGET_TABLE: stage_targets,
         },
         operation_handlers=us_source_operation_handlers(),
@@ -643,7 +681,7 @@ def _medicaid_assignment(
     )
     staged_flags = (
         output.set_index("person_id")[US_MEDICAID_TAKE_UP_VARIABLE]
-        .reindex(table["person_id"])
+        .reindex(stage_table["person_id"])
         .to_numpy()
     )
     if pd.isna(staged_flags).any():
@@ -655,10 +693,11 @@ def _medicaid_assignment(
     fill[staged] = missing[staged]
     assigned[fill] = staged_flags.astype(bool)[missing[staged]]
     diagnostics = us_medicaid_take_up_diagnostics(
-        output,
+        table.assign(**{US_MEDICAID_TAKE_UP_VARIABLE: assigned}).loc[staged | left_out],
         stage_targets,
         substitutions=[dict(record) for record in substitutions],
         weights_basis=_WEIGHTS_BASIS,
+        buy_in_counts=buy_in_counts,
     )
     diagnostics["anchor"] = (
         f"ACS {_MEDICAID_COVERAGE} == {_MEDICAID_COVERED} (Medicaid, Medical "
@@ -706,6 +745,7 @@ def _medicaid_assignment(
                 ),
                 "capacity_shortfall": max(float(target) - capacity.get(code, 0.0), 0.0),
                 "donor_excess": max(float(donor_value) - float(count), 0.0),
+                "donor_buy_in_weight": float(donor_buy_in.get(code, 0.0)),
             }
         )
     return assigned, {
@@ -767,7 +807,9 @@ def with_acs_local_ssi_medicaid_take_up(
             masked person (:data:`EngineValues`): first the donor households
             (their stored flags, no column handed), then the ACS households
             (both take-up columns handed, missing cells reading ``True``).
-        medicaid_eligibility: Returns 2024 ``is_medicaid_eligible`` for every
+        medicaid_eligibility: Returns the national run's Medicaid eligibility
+            code (2024 ``is_medicaid_eligible``, and whether a workers' buy-in
+            is the only way in; a plain boolean reads as eligibility) for every
             masked person: the donor households with their own SSI flags,
             then the ACS households, handed the SSI take-up now assigned and
             the same Medicaid take-up as the SSI pass.
@@ -856,7 +898,7 @@ def with_acs_local_ssi_medicaid_take_up(
         )
     # The donor rows' pooled contribution sets each ACS residual target
     # (microcosm#1060 review). Donor households hold no ACS person.
-    donor_ssi, donor_medicaid, donor_counts = _donor_contribution(
+    donor_ssi, donor_medicaid, donor_buy_in, donor_counts = _donor_contribution(
         frame,
         ~acs,
         bands=bands,
@@ -901,24 +943,31 @@ def with_acs_local_ssi_medicaid_take_up(
     # SSI receipt is a Medicaid eligibility category: evaluate it with the
     # SSI flags this stage just assigned. Only the SSI column differs from
     # the SSI pass's, so a pooled run reuses that pass's batch files.
-    eligible = _engine_values(
-        medicaid_eligibility,
-        acs,
-        {_SSI: pd.Series(ssi_assigned, index=person_ids), _MEDICAID: medicaid_handed},
-        person_ids=person_ids,
-        label="is_medicaid_eligible",
-    ).astype(bool)
+    eligible, buy_in_only = split_us_medicaid_eligibility_codes(
+        _engine_values(
+            medicaid_eligibility,
+            acs,
+            {
+                _SSI: pd.Series(ssi_assigned, index=person_ids),
+                _MEDICAID: medicaid_handed,
+            },
+            person_ids=person_ids,
+            label="Medicaid eligibility",
+        )
+    )
     medicaid_assigned, medicaid = _medicaid_assignment(
         person_ids=person_ids,
         keys=keys,
         state=state[acs],
         weights=acs_weights,
         eligible=eligible,
+        buy_in_only=buy_in_only,
         anchor=anchor,
         flags=medicaid_flags,
         present=medicaid_present,
         state_targets=state_targets,
         donor=donor_medicaid,
+        donor_buy_in=donor_buy_in,
         seed=int(seed),
         substitutions=medicaid_substitutions,
     )

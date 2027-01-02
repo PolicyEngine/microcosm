@@ -410,12 +410,12 @@ EXPECTED_HASHES = {
     "acs_person_predictors": "878c788a6f037d7aca12b3586ea034eff04f3034ffa11935a736493042551f25",
     "authority": "0274bcce724437606be962755cafcbce6b0b5779db4c394fb01c9319f2c81e23",
     "early_families": "acd56dbab9f1c8945628329d7844922c40e10068842755fed6292c6e0504ff0a",
-    "full_checkpoint": "2fc5980072d3588adbe5dc2bc67149aeac755f47e46567b90c56547408e2967e",
+    "full_checkpoint": "d635a5eddbfc50594904274b23c2c158b3ccdf3c2b29cbf994f25d77bbffbe28",
     "gap_fill_schedule": "e022dc5dfa0d189cd9c02b5af1d4d5b25798fd701bc67a0cc54eb23a8ff00cd0",
     "graph_nodes": "6e6be57a957995b1c21168d214451301938969ea20251b5780373091c1b07c50",
     "geography_assignment": "44e7f5f6cd7ceeef85d532c3d46306d03de4f4ee811376e6d29920742746b65c",
     "late_families": "3d505cf8b84eb4ace43d685ec3b141569224083b12e7f5e54042b25375ecc462",
-    "late_resource_semantics": "45fdaa59747f8b86ce72bfbac0d7c1c026c8b5806934e5501840f2be274edb2b",
+    "late_resource_semantics": "d19bc57d71caa720993f72e83bccd8d4ee23c67c92707fe7bba70fd88abf1729",
     "late_schedule": "0455f163dd5acbfc15eb46fbffcb498e1116acaa8ba983d5be9ee5db51bf7926",
     "ownership": "5f64f0aac49e2313177564f71876bffc8c81b3ded4df701e70930e60e9c98356",
     "primary_tuples": "453df61931edfa252f06178cbe12de64ea403303409ce167d848a39ae7197e4a",
@@ -571,10 +571,14 @@ EXPECTED_HASHES = {
     # The SSI screen in ssi_disability_criteria, an attested module, reads
     # policyengine-us's own current-law system in place of building one
     # (tracker task 6.2 · 3), which moves both again. No seed or draw changes.
-    "seed_map": "d0a1308c2e2296aa06cbedd33f76dc55af22e5cfd9e85d1e28a19c83238b505d",
-    "seed_protocol": "428f6b86160688d0bc17d378102692831df6938b8b19380cc6a7bf01657ad0f0",
-    "source_manifest": "cfdf1f7c4896a7fa2bc894799334593aea5cadc24fb33871363582cc4ab6906e",
-    "take_up": "074808b17792dd08f08919c853176ba36e3380cf25c486b266f4e7b0134fbd94",
+    # Signing people whose only way into Medicaid is a workers' buy-in up to
+    # its own published counts, in medicaid_take_up, an attested module, moves
+    # both again, and the Medicaid stage's new source and the contract's notes
+    # move the source manifest and take-up digests. No seed or draw changes.
+    "seed_map": "649271215f3ab6a071629749188d209aa4a83ce6bf5ab5583b08e45f065b3d89",
+    "seed_protocol": "4e94d28a43f93cdb552e05a7fe20bc52532fc6b53624abcb6506fc62f1e3a2dd",
+    "source_manifest": "abd1e15b72b199c1166567f175f90f17c121bac771d4dc967c4c286844b7f375",
+    "take_up": "2abc642565d30b5181cc83e0ec1060519efefedb379b7a029b52872c51371002",
     "tail": "ef88ed393e54148e1faae7da3b1769f5530e8256d0f6c822dee8d3620d21fb04",
 }
 

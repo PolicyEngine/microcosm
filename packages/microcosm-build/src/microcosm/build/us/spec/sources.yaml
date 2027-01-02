@@ -99,7 +99,7 @@ sources:
 stage_asset:
   id: source_stages
   path: microcosm.build.us/source_stages.json
-  sha256: ff8afa6dd8a0d33234280ea8715a73a854d4abdd7fd9379200891e338d94a710
+  sha256: c54ef5381aab7621023700906c78b9561fd3a45c929eef6e72606a8ea5d2fa84
 stage_manifest:
   version: 1
   country: us
@@ -3388,6 +3388,11 @@ stages:
     format: cms_enrollment_snapshot
     vintage: month2024_12
     locator: CMS Medicaid and CHIP monthly enrollment, December 2024 state snapshot (cms_medicaid.month2024_12.state_enrollment.*.total_medicaid_enrollment)
+  - kind: administrative_table
+    format: published_state_counts
+    vintage: 2007-2026, by state
+    locator: microcosm.build.us_runtime.data/medicaid_workers_buy_in_enrollment.json (published enrollment
+      in each state's Medicaid buy-in for workers with disabilities)
   operations:
   - kind: read_table
     table: person
@@ -3413,13 +3418,17 @@ stages:
     reporters always take up; the fill draws at an in-build state rate (CMS count over weighted modeled
     eligibles, an assignment prior, never cited as provenance) and is greedily calibrated to the CMS December
     2024 state snapshot among eligible non-anchored persons. Point-in-time (average-month) enrollment
-    semantics per #332 - never ever-enrolled-in-year counts. The assign operation deliberately carries
-    no eligibility mask: off-domain persons keep a draw-based propensity so eligibility-expanding reforms
-    do not inherit a hard-coded zero response; the engine''s is_medicaid_eligible gate hides the flag
-    at baseline. States whose CMS count meets or exceeds modeled eligible weight saturate (all eligibles
-    enroll) and are recorded as saturated in diagnostics, not failed (#170''s eligibility-undercount shortfall
-    is out of scope). CHIP deliberately excluded pending the #321 M-CHIP/separate-CHIP ledger concept
-    split.'
+    semantics per #332 - never ever-enrolled-in-year counts. People whose only way in is a workers'' buy-in
+    are signed up before these operations run, against the published buy-in counts (take-up contract notes):
+    those signed up enter as anchors, and those left out get False and stay out of the person table. The
+    state rate is still over all modeled eligibles, so off-domain persons draw as they would without this
+    rule. The assign operation deliberately carries no eligibility mask: off-domain persons keep a draw-based
+    propensity so eligibility-expanding reforms do not inherit a hard-coded zero response (the buy-in
+    people left out do: their flag is False on every route); the engine''s is_medicaid_eligible gate hides
+    the flag at baseline. States whose CMS count meets or exceeds the modeled eligible weight that can
+    still sign up saturate (all of it enrolls) and are recorded as saturated in diagnostics, not failed
+    (#170''s eligibility-undercount shortfall is out of scope). CHIP deliberately excluded pending the
+    #321 M-CHIP/separate-CHIP ledger concept split.'
 - stage: other_health_insurance_premiums
   survey: Census CPS ASEC
   source: https://www.census.gov/programs-surveys/cps.html

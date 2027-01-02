@@ -651,9 +651,11 @@ def test_legacy_v1_1_site_changes_leave_historical_v1_sites_immutable() -> None:
     # The SSI screen in ssi_disability_criteria reading policyengine-us's own
     # current-law system (tracker task 6.2 · 3) moves it again: its bytes
     # change, and no draw does.
+    # Signing Medicaid's workers' buy-in group up to its own published counts,
+    # in medicaid_take_up, moves it again: its bytes change, and no draw does.
     assert (
         LEGACY_V1_PROTOCOL.implementation_sha256
-        == "6240599346f61b3529a76a584a220e3b21d99b1e53898b94ac17ecb72706e5b4"
+        == "6377a5e718ac3b9b6aa3bd3fc84e149d21f8964e89111f351f0fa72a8b71cac7"
     )
     assert (
         LEGACY_V1_1_PROTOCOL.implementation_sha256

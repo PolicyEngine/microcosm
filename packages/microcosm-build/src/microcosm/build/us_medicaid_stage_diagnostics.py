@@ -2,11 +2,13 @@
 
 Capture medicaid_pass(view, values) in the national eligibility_recorder or
 in both ACS medicaid_eligibility calls (concatenate donor and ACS snapshots).
-For ACS, capture the actual Medicaid view after SSI assignment. Keep all
-persons, including children and stored false flags. Immediately after the
-stage, supply an evaluator that runs both person outputs on a fresh engine
-and returns medicaid_pass(view, eligibility, enrollment). Never reuse the
-pre-pass cache. Nothing here runs an engine or identifies a cause.
+Both give the eligibility run's codes; values is the first array that
+split_us_medicaid_eligibility_codes returns for them. For ACS, capture the
+actual Medicaid view after SSI assignment. Keep all persons, including
+children and stored false flags. Immediately after the stage, supply an
+evaluator that runs both person outputs on a fresh engine and returns
+medicaid_pass(view, eligibility, enrollment). Never reuse the pre-pass
+cache. Nothing here runs an engine or identifies a cause.
 """
 
 from __future__ import annotations

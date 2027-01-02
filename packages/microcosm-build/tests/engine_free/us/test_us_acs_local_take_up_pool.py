@@ -2277,7 +2277,7 @@ def test_a_write_that_fails_partway_removes_both_batch_directories(
     ("loop_name", "batch_name", "dtype"),
     [
         ("_ssi_person_uncapped_amount", "_december_ssi_batch", np.float64),
-        ("_medicaid_person_eligibility", "_medicaid_eligibility_batch", np.bool_),
+        ("_medicaid_person_eligibility", "_medicaid_eligibility_batch", np.uint8),
     ],
 )
 def test_each_batch_loop_computes_each_batch_with_its_per_batch_function(
@@ -2306,11 +2306,8 @@ def test_each_batch_loop_computes_each_batch_with_its_per_batch_function(
                 batches,
             )
         )
-        return person["person_id"].to_numpy(), (
-            person["value"].to_numpy() > 4.2
-            if dtype is np.bool_
-            else (person["value"].to_numpy() * 10.0)
-        )
+        values = (person["value"].to_numpy() * 10.0).astype(dtype)
+        return person["person_id"].to_numpy(), values
 
     monkeypatch.setattr(release, batch_name, per_batch)
     values = getattr(release, loop_name)(
@@ -2323,7 +2320,6 @@ def test_each_batch_loop_computes_each_batch_with_its_per_batch_function(
         ((3, 4), (70, 40, 41), True, 2, 3),
         ((5,), (50,), True, 3, 3),
     ]
-    raw = np.asarray([7.0, 1.0, 1.5, 2.0, 5.0, 4.0, 4.5])
-    expected = raw > 4.2 if dtype is np.bool_ else raw * 10.0
+    expected = np.asarray([70, 10, 15, 20, 50, 40, 45], dtype=dtype)
     assert values.dtype == dtype
     assert np.array_equal(values, expected)

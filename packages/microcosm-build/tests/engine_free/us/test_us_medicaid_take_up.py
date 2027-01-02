@@ -16,6 +16,7 @@ import copy
 import importlib.util
 import json
 from dataclasses import replace
+from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,7 +24,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from microcosm.build.us_runtime import medicaid_take_up as medicaid_stage  # noqa: E402
 from microcosm.build.us_runtime.medicaid_take_up import (  # noqa: E402
+    US_MEDICAID_BUY_IN_COUNTS_RESOURCE,
     US_MEDICAID_ELIGIBILITY_COLUMN,
     US_MEDICAID_ENROLLMENT_SUBSTITUTIONS,
     US_MEDICAID_ENROLLMENT_TARGET_ROLE,
@@ -31,6 +34,9 @@ from microcosm.build.us_runtime.medicaid_take_up import (  # noqa: E402
     US_MEDICAID_TAKE_UP_VARIABLE,
     _stable_person_draws,
     apply_us_medicaid_enrollment_substitutions,
+    split_us_medicaid_eligibility_codes,
+    us_medicaid_buy_in_counts,
+    us_medicaid_buy_in_sign_ups,
     us_medicaid_take_up_diagnostics,
     us_medicaid_take_up_gate,
     with_us_medicaid_state_population_weights,
@@ -1511,3 +1517,403 @@ class TestStatePopulationScaling:
         assert diagnostics["saturated_states"] == []
         assert diagnostics["states"][0]["population_scale_factor"] == pytest.approx(2.0)
         assert diagnostics["states"][0]["fill_rate_unclipped"] == pytest.approx(0.75)
+
+
+def _published_buy_in_table() -> dict:
+    package, filename = US_MEDICAID_BUY_IN_COUNTS_RESOURCE.split("/")
+    return json.loads(files(package).joinpath(filename).read_text())
+
+
+def _buy_in_run(
+    monkeypatch,
+    *,
+    n: int,
+    buy_in: np.ndarray,
+    eligible: np.ndarray,
+    anchor: np.ndarray,
+    target: float,
+    count: float | None,
+):
+    """The stage on one state (01) of ``n`` people of UNIT_WEIGHT each, whose
+    published buy-in count is ``count``: ``(flags, state row, diagnostics)``."""
+    monkeypatch.setattr(
+        medicaid_stage,
+        "us_medicaid_buy_in_counts",
+        lambda: {} if count is None else {"01": count},
+    )
+    result, diagnostics = with_us_medicaid_take_up(
+        _frame(n, anchor=anchor),
+        is_medicaid_eligible=eligible,
+        buy_in_only=buy_in,
+        state_fips=np.full(n, "01"),
+        state_targets=pd.DataFrame({"state_fips": ["01"], "target": [target]}),
+        seed=7,
+    )
+    flags = result.table("person")[US_MEDICAID_TAKE_UP_VARIABLE].to_numpy()
+    return flags, diagnostics["states"][0], diagnostics
+
+
+class TestWorkersBuyIn:
+    """People whose only way in is a workers' buy-in sign up to its own count."""
+
+    #: 60 of 200 people are in the buy-in group; everyone is eligible.
+    N = 200
+    BUY_IN = np.arange(N) < 60
+
+    def _run(self, monkeypatch, *, reporters: int, target: float, count: float | None):
+        # The first reporters are in the group; ten more people outside it report.
+        anchor = (np.arange(self.N) < reporters) | (np.arange(self.N) >= self.N - 10)
+        return anchor, *_buy_in_run(
+            monkeypatch,
+            n=self.N,
+            buy_in=self.BUY_IN,
+            eligible=np.ones(self.N, dtype=bool),
+            anchor=anchor,
+            target=target,
+            count=count,
+        )
+
+    def test_reporters_stay_and_others_are_added_up_to_the_count(
+        self, monkeypatch
+    ) -> None:
+        target = 90 * UNIT_WEIGHT
+        anchor, flags, row, diagnostics = self._run(
+            monkeypatch, reporters=4, target=target, count=1_050.0
+        )
+        # Ten records of 100 people fit under 1,050: the four reporters and six
+        # others, those with the lowest draws.
+        assert flags[anchor].all()
+        assert flags[self.BUY_IN].sum() == 10
+        draws = _stable_person_draws(
+            _frame(self.N, anchor=anchor).table("person"), seed=7
+        )
+        others = np.flatnonzero(self.BUY_IN & ~anchor)
+        added = np.flatnonzero(self.BUY_IN & ~anchor & flags)
+        assert set(added) == set(others[np.argsort(draws[others])[:6]])
+        # The buy-in people signed up count toward the CMS state total.
+        assert UNIT_WEIGHT * flags.sum() == pytest.approx(target)
+        assert {key: row[key] for key in row if key.startswith("buy_in_")} == {
+            "buy_in_weight": 6_000.0,
+            "buy_in_eligible_weight": 6_000.0,
+            "buy_in_reported_weight": 400.0,
+            "buy_in_signed_up_weight": 1_000.0,
+            "buy_in_count": 1_050.0,
+        }
+        assert row["saturated"] is False
+        assert diagnostics["buy_in_states_without_counts"] == []
+        gate = us_medicaid_take_up_gate(diagnostics)
+        assert gate.passed, gate.failures
+
+    def test_reporters_above_the_count_all_stay_and_nobody_is_added(
+        self, monkeypatch
+    ) -> None:
+        anchor, flags, row, diagnostics = self._run(
+            monkeypatch, reporters=12, target=90 * UNIT_WEIGHT, count=500.0
+        )
+        assert (flags[self.BUY_IN] == anchor[self.BUY_IN]).all()
+        assert row["buy_in_signed_up_weight"] == row["buy_in_reported_weight"] == 1_200
+        assert us_medicaid_take_up_gate(diagnostics).passed
+
+    def test_a_count_between_reachable_and_eligible_weight_is_saturated(
+        self, monkeypatch
+    ) -> None:
+        # 150 of the 200 eligible people can sign up: the 140 outside the group
+        # and ten buy-in people. A CMS count of 170 is out of reach, so all 150
+        # enroll. Measured against all 200, the state would read as missing it.
+        _, flags, row, diagnostics = self._run(
+            monkeypatch, reporters=4, target=170 * UNIT_WEIGHT, count=1_000.0
+        )
+        assert flags[~self.BUY_IN].all()
+        assert flags[self.BUY_IN].sum() == 10
+        assert row["reachable_weight"] == 150 * UNIT_WEIGHT
+        assert row["saturated"] is True
+        gate = us_medicaid_take_up_gate(diagnostics)
+        assert gate.passed, gate.failures
+
+    def test_sign_ups_the_step_keeps_may_exceed_the_cms_count(
+        self, monkeypatch
+    ) -> None:
+        # The 14 reporters and six more buy-in people sign up, and the step
+        # removes none of them. A CMS count of 15 is then out of reach.
+        _, flags, row, diagnostics = self._run(
+            monkeypatch, reporters=4, target=15 * UNIT_WEIGHT, count=1_000.0
+        )
+        assert flags.sum() == 20
+        assert row["anchored_eligible_weight"] == 14 * UNIT_WEIGHT
+        assert row["kept_eligible_weight"] == 20 * UNIT_WEIGHT
+        gate = us_medicaid_take_up_gate(diagnostics)
+        assert gate.passed, gate.failures
+
+    def test_people_outside_modeled_eligibility_keep_their_flags(
+        self, monkeypatch
+    ) -> None:
+        # The first 100 people are eligible: the 60 in the group and 40 others.
+        # A CMS count of 60 gives a rate of 0.6. Over the 50 who can sign up it
+        # would be 1, and a reform that widens Medicaid would then enroll all
+        # of the 100 people who are not eligible today.
+        inputs = {
+            "n": self.N,
+            "eligible": np.arange(self.N) < 100,
+            "anchor": np.arange(self.N) == 0,
+            "target": 60 * UNIT_WEIGHT,
+            "count": 1_000.0,
+        }
+        flags, row, _ = _buy_in_run(monkeypatch, buy_in=self.BUY_IN, **inputs)
+        usual, _, _ = _buy_in_run(
+            monkeypatch, buy_in=np.zeros(self.N, dtype=bool), **inputs
+        )
+        outside = ~inputs["eligible"]
+        assert (flags[outside] == usual[outside]).all()
+        assert 0.4 < flags[outside].mean() < 0.8
+        assert row["fill_rate_unclipped"] == pytest.approx(0.6)
+        assert row["enrolled_weight"] == row["reachable_weight"] == 50 * UNIT_WEIGHT
+
+    def test_the_gate_still_catches_everyone_else_enrolled(self, monkeypatch) -> None:
+        # The universal-take-up check must not be blinded by the people left out.
+        _, flags, _, _ = self._run(
+            monkeypatch, reporters=4, target=90 * UNIT_WEIGHT, count=1_000.0
+        )
+        table = pd.DataFrame(
+            {
+                US_MEDICAID_TAKE_UP_VARIABLE: flags | ~self.BUY_IN,
+                US_MEDICAID_ELIGIBILITY_COLUMN: True,
+                US_MEDICAID_TAKE_UP_ANCHOR: False,
+                "medicaid_buy_in_only": self.BUY_IN,
+                "person_weight": UNIT_WEIGHT,
+                "state_fips": "01",
+            }
+        )
+        targets = pd.DataFrame({"state_fips": ["01"], "target": [90 * UNIT_WEIGHT]})
+        gate = us_medicaid_take_up_gate(us_medicaid_take_up_diagnostics(table, targets))
+        assert any("landmine" in failure for failure in gate.failures)
+
+    def test_the_gate_catches_buy_in_sign_ups_nothing_supports(self) -> None:
+        # Four of the 60 buy-in people report Medicaid and the count is 1,000.
+        # All 60 sign up in a state that enrolls everyone, so no other check
+        # looks at them.
+        table = pd.DataFrame(
+            {
+                US_MEDICAID_TAKE_UP_VARIABLE: True,
+                US_MEDICAID_ELIGIBILITY_COLUMN: True,
+                US_MEDICAID_TAKE_UP_ANCHOR: np.arange(self.N) < 4,
+                "medicaid_buy_in_only": self.BUY_IN,
+                "person_weight": UNIT_WEIGHT,
+                "state_fips": "01",
+            }
+        )
+        targets = pd.DataFrame({"state_fips": ["01"], "target": [self.N * UNIT_WEIGHT]})
+        gate = us_medicaid_take_up_gate(
+            us_medicaid_take_up_diagnostics(
+                table, targets, buy_in_counts={"01": 1_000.0}
+            )
+        )
+        assert gate.failures == (
+            "state 01: 6000 workers' buy-in people signed up, above both the "
+            "buy-in count 1000 and the 400 who reported Medicaid.",
+        )
+
+    def test_people_who_qualify_only_in_a_later_year_share_the_count(
+        self, monkeypatch
+    ) -> None:
+        # Nobody in the group is eligible in the build year. One reports
+        # Medicaid and two more fit under the count. None of them can fill the
+        # build year's CMS count, so the other 140 people do.
+        n = self.N
+        anchor = np.arange(n) == 0
+        flags, row, diagnostics = _buy_in_run(
+            monkeypatch,
+            n=n,
+            buy_in=self.BUY_IN,
+            eligible=~self.BUY_IN,
+            anchor=anchor,
+            target=50 * UNIT_WEIGHT,
+            count=300.0,
+        )
+        assert flags[0]
+        assert flags[self.BUY_IN].sum() == 3
+        assert flags[~self.BUY_IN].sum() == 50
+        assert row["buy_in_weight"] == 6_000.0
+        assert row["buy_in_eligible_weight"] == 0.0
+        assert row["enrolled_weight"] == 5_000.0
+        assert us_medicaid_take_up_gate(diagnostics).passed
+
+    def test_a_state_without_a_count_keeps_the_usual_steps_and_is_listed(
+        self, monkeypatch
+    ) -> None:
+        anchor, flags, row, diagnostics = self._run(
+            monkeypatch, reporters=4, target=90 * UNIT_WEIGHT, count=None
+        )
+        without_group, _ = with_us_medicaid_take_up(
+            _frame(self.N, anchor=anchor),
+            is_medicaid_eligible=np.ones(self.N, dtype=bool),
+            state_fips=np.full(self.N, "01"),
+            state_targets=pd.DataFrame(
+                {"state_fips": ["01"], "target": [90 * UNIT_WEIGHT]}
+            ),
+            seed=7,
+        )
+        usual = without_group.table("person")[US_MEDICAID_TAKE_UP_VARIABLE].to_numpy()
+        assert (flags == usual).all()
+        assert row["buy_in_count"] is None
+        assert row["buy_in_weight"] == 6_000.0
+        assert diagnostics["buy_in_states_without_counts"] == ["01"]
+        assert us_medicaid_take_up_gate(diagnostics).passed
+
+    def test_a_record_too_heavy_for_the_room_left_is_passed_over(self) -> None:
+        # In draw order: 600 fits under 1,000, 900 does not, 300 still does.
+        # The person outside the group and the one with no weight stay out.
+        table = pd.DataFrame(
+            {
+                "state_fips": "01",
+                "person_weight": [300.0, 900.0, 600.0, 50.0, 0.0],
+                "stable_person_draw": [0.7, 0.5, 0.2, 0.1, 0.05],
+                "medicaid_buy_in_only": [True, True, True, False, True],
+                US_MEDICAID_TAKE_UP_ANCHOR: False,
+            }
+        )
+        signed_up, left_out = us_medicaid_buy_in_sign_ups(table, {"01": 1_000.0})
+        assert signed_up.tolist() == [True, False, True, False, False]
+        assert left_out.tolist() == [False, True, False, False, True]
+
+    def test_published_counts_name_their_date_coverage_and_source(self) -> None:
+        table = _published_buy_in_table()
+        states, sources = table["states"], table["sources"]
+        assert {
+            row["state"]: row["count"] for row in states.values()
+        } == {
+            "AR": 199, "CA": 22_659, "CO": 22_000, "GA": 1, "HI": 9, "ID": 1_252,
+            "IL": 727, "LA": 2_870, "MD": 839, "NJ": 8_668, "NY": 12_500,
+            "OR": 3_021, "SC": 51, "SD": 300, "TX": 269, "WY": 174,
+        }  # fmt: skip
+        assert us_medicaid_buy_in_counts() == {
+            fips: float(row["count"]) for fips, row in states.items()
+        }
+        assert all(row["period"] for row in states.values())
+        assert {row["covers"] for row in states.values()} == {
+            "one_month",
+            "average_month",
+            "any_time_in_period",
+        }
+        assert {row["source"] for row in states.values()} == set(sources)
+        urls = [source["url"] for source in sources.values()]
+        assert len(set(urls)) == len(urls)
+        assert all(url.startswith("https://") for url in urls)
+
+    def test_contract_names_the_counts_and_every_exception(self) -> None:
+        # The doctrine wants one month's enrollment. It must name each state
+        # whose count covers more than a month, and no other.
+        contract = json.loads(
+            files("microcosm.build.us").joinpath("take_up_contract.json").read_text()
+        )
+        (notes,) = (
+            program["notes"]
+            for program in contract["programs"]
+            if program["variable"] == US_MEDICAID_TAKE_UP_VARIABLE
+        )
+        assert US_MEDICAID_BUY_IN_COUNTS_RESOURCE in notes
+        longer = sorted(
+            row["state"]
+            for row in _published_buy_in_table()["states"].values()
+            if row["covers"] == "any_time_in_period"
+        )
+        doctrine = contract["doctrine"]["enrollment_semantics"]
+        assert f"six states ({', '.join(longer)})" in doctrine
+
+
+class _FakeMedicaidSimulation:
+    """Answers the eligibility run's reads and records them."""
+
+    CATEGORY = np.array(
+        [
+            "OLDER_CHILD",
+            "WORKING_DISABLED_BUY_IN",
+            "WORKING_DISABLED_BUY_IN",
+            "NONE",
+            "NONE",
+            "NONE",
+        ]
+    )
+    VALUES = {
+        ("is_medicaid_eligible", 2024): [1, 1, 1, 0, 0, 0],
+        ("is_medicaid_immigration_status_eligible", 2024): [1, 1, 0, 1, 1, 1],
+        ("is_working_disabled_buy_in_for_medicaid", 2026): [0, 1, 1, 1, 1, 0],
+        ("is_medicaid_immigration_status_eligible", 2026): [1, 1, 0, 1, 0, 1],
+    }
+
+    def __init__(self) -> None:
+        self.reads: set[tuple[str, int]] = set()
+
+    def calculate(self, variable: str, *, period: int) -> np.ndarray:
+        self.reads.add((variable, period))
+        if variable == "medicaid_category":
+            assert period == 2024
+            return self.CATEGORY
+        return np.array(self.VALUES[variable, period], dtype=bool)
+
+
+class TestEligibilityCodes:
+    def test_codes_mark_the_buy_in_as_the_only_way_in_for_either_year(self) -> None:
+        # In order: a child; a buy-in worker; a buy-in category held by someone
+        # who fails the immigration test, so a state-funded program is the way
+        # in; a worker who qualifies only in 2026; one who then fails the
+        # immigration test; and someone who qualifies in neither year.
+        builder = _load_builder_module()
+        simulation = _FakeMedicaidSimulation()
+        codes = builder._medicaid_eligibility_codes(simulation)
+        assert codes.dtype == np.uint8
+        eligible, buy_in_only = split_us_medicaid_eligibility_codes(codes)
+        assert eligible.tolist() == [True, True, True, False, False, False]
+        assert buy_in_only.tolist() == [False, True, False, True, False, False]
+        # 2026 costs only the two cheap tests.
+        assert simulation.reads == {
+            *_FakeMedicaidSimulation.VALUES,
+            ("medicaid_category", 2024),
+        }
+
+    def test_the_builder_signs_up_and_reports_the_buy_in_group(
+        self, monkeypatch
+    ) -> None:
+        # Texas publishes 269: two records of 100 people fit. The first person
+        # in the group reports Medicaid.
+        builder = _load_builder_module()
+        n = 40
+        anchor = np.arange(n) == 0
+        frame = _frame(n, anchor=anchor)
+        household = frame.table("household").copy()
+        household["state_fips"] = 48
+        frame = Frame(
+            {
+                entity: household if entity == "household" else frame.table(entity)
+                for entity in frame.entities
+            },
+            frame.schema,
+            {"household": frame.weights_for("household")},
+        )
+        specs = (_medicaid_state_spec("48", 3_000.0),)
+        codes = np.where(np.arange(n) < 20, 3, 1).astype(np.uint8)
+        monkeypatch.setattr(
+            builder, "_medicaid_person_eligibility", lambda frame, **options: codes
+        )
+        recorded = []
+        result, stage = builder._with_medicaid_take_up_outputs(
+            frame,
+            specs,
+            seed=7,
+            eligibility_recorder=lambda frame, values: recorded.append(values),
+        )
+        flags = result.table("person")[US_MEDICAID_TAKE_UP_VARIABLE].to_numpy()
+        assert flags[0]
+        assert flags[:20].sum() == 2
+        assert flags[20:].all()
+        # The after-calibration reuse keeps the same codes.
+        assert recorded[0] is codes
+        final = builder._medicaid_diagnostics_for_existing_output(
+            result, specs, seed=7, eligibility=codes
+        )
+        for diagnostics in (stage, final):
+            row = diagnostics["states"][0]
+            assert row["buy_in_weight"] == 2_000.0
+            assert row["buy_in_reported_weight"] == 100.0
+            assert row["buy_in_signed_up_weight"] == 200.0
+            assert row["buy_in_count"] == 269.0
+            assert us_medicaid_take_up_gate(diagnostics).passed

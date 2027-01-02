@@ -638,6 +638,73 @@ def test_anchor_excess_is_recorded_and_hins4_anchors_are_thinned() -> None:
     assert any("by HINS4 do not carry" in failure for failure in gate.failures)
 
 
+@pytest.mark.parametrize(
+    ("published", "hins4", "added"),
+    [
+        pytest.param(10.0, 0.1, True, id="room-left"),
+        pytest.param(10.0, 0.6, False, id="reporters-above-what-is-left"),
+        pytest.param(3.0, 0.1, False, id="donors-already-above-the-count"),
+    ],
+)
+def test_workers_buy_in_people_sign_up_to_what_the_donors_leave_of_the_count(
+    monkeypatch, published, hins4, added
+) -> None:
+    """ACS people whose only way in is a workers' buy-in sign up to the
+    state's published count less the donors' sign-ups. HINS4 reporters among
+    them always stay, also where the state's other anchors are thinned, and
+    the state still reaches its CMS count. Nobody outside modeled eligibility
+    is moved, apart from the anchors the thinning reaches."""
+
+    monkeypatch.setattr(
+        ssi_medicaid_stage, "us_medicaid_buy_in_counts", lambda: {"06": published}
+    )
+    base = _example_frame(hins4=hins4)
+    person = base.table("person").copy()
+    position = np.arange(len(person))
+    acs = person[TAG].eq(ACS_2024_1YR_SPINE).to_numpy()
+    # The eligibility run's codes: 1 is eligible, 3 is eligible through the
+    # buy-in alone, 2 is through the buy-in in the later year only. Of the
+    # donors in the group, forty carry the flag and a hundred do not.
+    codes = person[ELIGIBLE].to_numpy(dtype=np.uint8)
+    codes[acs & (position % 40 == 0)] = 3
+    codes[acs & (position % 40 == 20)] = 2
+    codes[(position >= 460) & (position < 500)] = 3
+    codes[(position >= 700) & (position < 800)] = 3
+    person[ELIGIBLE] = codes
+    frame = _with_person(base, person)
+    result, receipt = _assign_to(frame, EXAMPLE_SSI, _example_medicaid())
+
+    weights = np.asarray(frame.resolve_weights("person").values)
+    medicaid = result.table("person")[MEDICAID].to_numpy(dtype=bool)
+    group = acs & np.isin(codes, (2, 3))
+    reporters = group & person["HINS4"].eq(1).to_numpy()
+    assert medicaid[reporters].all()
+    reported = weights[reporters].sum()
+    signed_up = weights[group & medicaid].sum()
+    left = max(published - 4.0, 0.0)
+    assert (reported < left) == added
+    # One ACS person weighs 0.02, so the additions stop within that of the count.
+    assert signed_up == pytest.approx(left if added else reported, abs=0.021)
+    pooled = weights[np.isin(codes, (1, 3)) & medicaid].sum()
+    assert pooled == pytest.approx(EXAMPLE_COUNT, rel=0.02)
+
+    person[ELIGIBLE] = codes & 1
+    usual, _ = _assign_to(_with_person(base, person), EXAMPLE_SSI, _example_medicaid())
+    outside = acs & (codes == 0) & person["HINS4"].ne(1).to_numpy()
+    without_group = usual.table("person")[MEDICAID].to_numpy(dtype=bool)
+    assert (medicaid[outside] == without_group[outside]).all()
+    assert 0.0 < medicaid[outside].mean() < 1.0
+
+    assert _state(receipt)["donor_buy_in_weight"] == pytest.approx(4.0)
+    (row,) = receipt["medicaid"]["diagnostics"]["states"]
+    assert row["buy_in_weight"] == pytest.approx(weights[group].sum())
+    assert row["buy_in_reported_weight"] == pytest.approx(reported)
+    assert row["buy_in_signed_up_weight"] == pytest.approx(signed_up)
+    assert row["buy_in_count"] == pytest.approx(left)
+    gate = acs_local_ssi_medicaid_take_up_signal_gate(result, receipt=receipt)
+    assert gate.passed, gate.failures
+
+
 def test_gate_refuses_targets_that_are_not_the_donor_residual() -> None:
     """A receipt carrying the old share-scaled targets fails the gate."""
 

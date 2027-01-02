@@ -494,7 +494,11 @@ def test_constants_adapter_equals_live_constants_and_stays_out_of_identities(
             # The SSI screen in ssi_disability_criteria reading policyengine-us's
             # own current-law system (tracker task 6.2 · 3) moves it again
             # through the seed protocol; no draw changes.
-            "spec_sha256": "64dcdead565a1a9fead4e6c8dc5423a64590ce5ac875c274839377ce7f1db08b",
+            # Signing Medicaid's workers' buy-in group up to its own published
+            # counts, in medicaid_take_up, moves it again through the seed
+            # protocol, the source manifest and the take-up contract; no draw
+            # changes.
+            "spec_sha256": "bda63b053614844c12d947e46c0e5d3664af308365e1b9d383eb4ef50a7ecd06",
         },
     }
 
