@@ -325,7 +325,8 @@ Other HC-256 items, such as spending by type of service, can be joined on
 
 First calculate coverage, in an environment with the PolicyEngine-US version that the
 release's `release_manifest.json` names under `built_with_model_package`. It can be
-older than microcosm's own pin. The engine runs in batches of whole households.
+older than microcosm's own pin. The engine runs in batches of whole households and
+saves each one, so a run that is stopped takes up where it ended.
 
 ```bash
 python tools/build_us_calculated_health_coverage.py \

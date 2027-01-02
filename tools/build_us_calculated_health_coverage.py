@@ -21,7 +21,9 @@ only ``microcosm.data`` and ``tools/`` beside the engine::
         --dataset microcosm_us_2024.h5 --engine-version 2.145.3 --out DIRECTORY
 
 The engine runs in batches of whole households, with the release's SPM selection,
-as ``tools/us_household_measures.py`` does.
+as ``tools/us_household_measures.py`` does. Each batch is saved as it ends, in a folder
+in ``--out`` named for the H5, the engine and the batch size. A run that was stopped
+takes up from there when it is started again. The folder is removed at the end.
 """
 
 from __future__ import annotations
@@ -30,7 +32,9 @@ import argparse
 import gc
 import hashlib
 import json
+import os
 import platform
+import shutil
 import sys
 import time
 from collections.abc import Callable, Mapping
@@ -88,16 +92,43 @@ def batch_values(
     return values
 
 
+def _saved(path: Path, person_id: np.ndarray) -> pd.DataFrame | None:
+    """The batch an earlier run saved, or None if it got no further."""
+
+    if not path.is_file():
+        return None
+    rows = pd.read_parquet(path)
+    if not np.array_equal(rows.person_id, person_id):
+        raise ValueError(f"{path} holds other persons than this batch.")
+    return rows
+
+
+def _save(rows: pd.DataFrame, path: Path) -> None:
+    """Write beside ``path`` and move it there, so that a half-written batch never
+    passes for a whole one."""
+
+    unfinished = path.with_suffix(".unfinished")
+    rows.to_parquet(unfinished, index=False)
+    os.replace(unfinished, path)
+
+
 def calculated_coverage(
     tables: Mapping[str, pd.DataFrame],
     year: int,
     *,
+    saved: Path | None = None,
     engine_factory: Callable[[], tuple[Any, Any, Any]] = measures._installed_engine,
     batch_households: int = measures.DEFAULT_BATCH_HOUSEHOLDS,
     log: Callable[[str], None] = print,
 ) -> pd.DataFrame:
-    """Every person's variables, from one engine per batch of whole households."""
+    """Every person's variables, from one engine per batch of whole households.
 
+    ``saved`` is a folder for this dataset, engine and batch size alone. Batches found
+    there are not calculated again.
+    """
+
+    if saved is not None:
+        saved.mkdir(parents=True, exist_ok=True)
     full_price = FULL_PRICE_FLAG in tables["tax_unit"]
     microsimulation_cls, dataset_cls, system = engine_factory()
     many = len(tables["household"]) > batch_households
@@ -111,6 +142,11 @@ def calculated_coverage(
     for batch in measures.household_batches(tables, batch_households):
         started = time.perf_counter()
         ids = batch["person"]["person_id"].to_numpy()
+        path = None if saved is None else saved / f"{len(parts):04d}.parquet"
+        if path is not None and (rows := _saved(path, ids)) is not None:
+            parts.append(rows)
+            log(f"batch {len(parts)}: saved earlier")
+            continue
         simulation = microsimulation_cls(
             dataset=dataset_cls(
                 **{entity: batch[entity] for entity in measures.US_ENTITIES},
@@ -130,6 +166,8 @@ def calculated_coverage(
                 "population, so its values hold for that batch only."
             )
         parts.append(pd.DataFrame({"person_id": ids} | values))
+        if path is not None:
+            _save(parts[-1], path)
         log(f"batch {len(parts)}: {time.perf_counter() - started:.0f} s")
     table = pd.concat(parts, ignore_index=True)
     amounts = table.drop(columns="person_id")
@@ -178,8 +216,10 @@ def main() -> None:
 
     dataset_sha256 = measures.sha256_file(args.dataset)
     tables, year = measures.read_h5_tables(args.dataset)
-    table = calculated_coverage(tables, year, batch_households=args.batch_households)
-    args.out.mkdir(parents=True, exist_ok=True)
+    saved = args.out / f"{dataset_sha256[:16]}-{installed}-{args.batch_households}"
+    table = calculated_coverage(
+        tables, year, saved=saved, batch_households=args.batch_households
+    )
     path = args.out / TABLE_NAME
     table.to_parquet(path, index=False)
     receipt = {
@@ -198,6 +238,7 @@ def main() -> None:
     (args.out / RECEIPT_NAME).write_text(
         json.dumps(receipt, indent=1) + "\n", encoding="utf-8"
     )
+    shutil.rmtree(saved)
     print(json.dumps(receipt, indent=1))
 
 

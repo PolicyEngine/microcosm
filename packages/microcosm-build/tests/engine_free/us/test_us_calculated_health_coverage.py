@@ -106,6 +106,58 @@ def test_values_follow_the_person_through_batches(tool, engine, batch_households
     assert max(engine_cls.seen) <= batch_households
 
 
+def test_a_stopped_run_takes_up_where_it_ended(tool, engine, tmp_path):
+    pytest.importorskip("pyarrow")
+    engine_cls, factory = engine
+    engine_cls.values = {"ssi": lambda ids: ids * 1.0}
+    tables, options = _tables(), {"batch_households": 2, "saved": tmp_path / "s"}
+    whole = _run(tool, tables, factory, batch_households=2)
+
+    def stop(ids):
+        if (ids >= 30).any():
+            raise KeyboardInterrupt
+        return ids * 1.0
+
+    engine_cls.seen.clear()
+    engine_cls.values = {"ssi": stop}
+    with pytest.raises(KeyboardInterrupt):
+        _run(tool, tables, factory, **options)
+    assert [path.name for path in (tmp_path / "s").iterdir()] == ["0000.parquet"]
+
+    engine_cls.seen.clear()
+    engine_cls.values = {"ssi": lambda ids: ids * 1.0}
+    pd.testing.assert_frame_equal(_run(tool, tables, factory, **options), whole)
+    assert engine_cls.seen == [2, 1]
+    engine_cls.seen.clear()
+    pd.testing.assert_frame_equal(_run(tool, tables, factory, **options), whole)
+    assert engine_cls.seen == []
+
+
+def test_a_half_written_batch_is_calculated_again(tool, engine, tmp_path, monkeypatch):
+    engine_cls, factory = engine
+
+    def fail(_rows, path, **_):
+        path.write_bytes(b"half")
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pd.DataFrame, "to_parquet", fail)
+        with pytest.raises(OSError, match="disk full"):
+            _run(tool, _tables(), factory, saved=tmp_path)
+    pytest.importorskip("pyarrow")
+    engine_cls.seen.clear()
+    assert len(_run(tool, _tables(), factory, saved=tmp_path)) == 10
+    assert engine_cls.seen == [5]
+
+
+def test_saved_batches_of_other_persons_are_refused(tool, engine, tmp_path):
+    pytest.importorskip("pyarrow")
+    _engine_cls, factory = engine
+    _run(tool, _tables(4), factory, batch_households=2, saved=tmp_path)
+    with pytest.raises(ValueError, match="holds other persons"):
+        _run(tool, _tables(4), factory, batch_households=3, saved=tmp_path)
+
+
 def test_full_price_plans_are_calculated_only_with_their_take_up_flag(tool, engine):
     engine_cls, factory = engine
     engine_cls.values = {
@@ -181,6 +233,28 @@ def test_what_the_tool_writes_the_stage_reads(tool, engine, command, tmp_path):
     assert receipt["policyengine_us"] == "2.145.3"
     # Household 2 weighs 2 million.
     assert receipt["millions_of_people"]["chip_enrolled"] == 2.0
+    # The saved batches are gone once the whole table is there.
+    assert {path.name for path in tmp_path.iterdir()} == {
+        "x.h5",
+        tool.TABLE_NAME,
+        tool.RECEIPT_NAME,
+    }
+
+
+def test_saved_batches_belong_to_one_dataset_engine_and_batch_size(
+    tool, command, tmp_path, monkeypatch
+):
+    pytest.importorskip("pyarrow")
+    folders = []
+    monkeypatch.setattr(tool.shutil, "rmtree", folders.append)
+    command("2.145.3")
+    (tmp_path / "x.h5").write_bytes(b"another")
+    command("2.145.3")
+    monkeypatch.setattr(tool.measures, "_package_version", lambda _: "2.145.4")
+    command("2.145.4")
+    assert len({folder.name for folder in folders}) == 3
+    assert all(folder.parent == tmp_path for folder in folders)
+    assert all(folder.name.endswith("-5000") for folder in folders)
 
 
 def test_the_tool_refuses_an_engine_the_build_was_not_calibrated_with(
