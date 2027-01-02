@@ -45,6 +45,7 @@ from microcosm.build.transport.artifact_types import (
     COMPARISON_TYPE,
     TARGET_SURFACE_TYPE,
 )
+from microcosm.build.transport.compose import SKELETON_KERNELS
 from microcosm.build.transport.target_kernels import (
     CALIBRATION_PREPARE,
     TAKEUP_COMPARE,
@@ -1108,6 +1109,10 @@ def test_property_problem_rows_equal_direct_weighted_totals(tmp_path, weights) -
     assert any(filter_ for *_, filter_, _ in CALIBRATION_TARGETS)
     np.testing.assert_allclose(estimates, direct, rtol=1e-12, atol=1e-9)
     assert np.array_equal(ordered.problem.initial_weights.values, np.asarray(weights))
+
+
+def test_a_country_graph_may_name_the_comparison_kernel():
+    assert TAKEUP_COMPARE.ref in SKELETON_KERNELS
 
 
 def _compare_node() -> Node:

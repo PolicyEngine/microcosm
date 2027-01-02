@@ -135,7 +135,14 @@ def _raw_binding(frame: Frame) -> dict[str, object]:
                 "operation": "exact_source_join",
                 "source_pins": [pin],
             }
-            for column in ("ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2")
+            for column in (
+                "A_LFSR",
+                "ED_VAL",
+                "LKWEEKS",
+                "PAW_TYP",
+                "PEN_VAL1",
+                "PEN_VAL2",
+            )
         },
         "schema_version": ASEC_RAW_STAGE_SCHEMA_VERSION,
         "source_construction_identity": frame_identity(frame).to_payload(),
@@ -167,6 +174,7 @@ def _raw_us_frame(*, id_offset: int = 0) -> Frame:
     tables["person"]["ED_VAL"] = [0.0, 500.0]
     tables["person"]["LKWEEKS"] = [-1, 12]
     tables["person"]["PAW_TYP"] = np.asarray([0, 1], dtype=np.int64)
+    tables["person"]["A_LFSR"] = np.asarray([1, 7], dtype=np.int64)
     tables["person"]["PERRP"] = np.asarray([40, 43], dtype=np.int64)
     tables["person"]["PNSN_VAL"] = [0.0, 12_000.0]
     tables["person"]["PEN_SC1"] = np.asarray([0, 4], dtype=np.int64)
@@ -256,6 +264,7 @@ def test_loads_operator_untouched_raw_stage_checkpoint(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "column",
     (
+        "A_LFSR",
         "ED_VAL",
         "LKWEEKS",
         "PAW_TYP",
@@ -296,6 +305,7 @@ def test_raw_loader_rejects_missing_input_complete_source_column(
         ("ED_VAL", [0.0, np.nan], "ED_VAL must be complete"),
         ("LKWEEKS", [-1, 53], "LKWEEKS must be complete"),
         ("PAW_TYP", [0, 4], "PAW_TYP must be complete integers"),
+        ("A_LFSR", [1, 6], "A_LFSR must be complete integers"),
         ("PEN_VAL1", [0.0, -1.0], "PEN_VAL1 must be complete"),
         ("PEN_VAL2", [0.0, np.nan], "PEN_VAL2 must be complete"),
         ("PEN_SC1", [0, 9], "PEN_SC1 must be complete integers"),

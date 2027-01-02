@@ -12,16 +12,17 @@ before it pins an input or composes a graph, and again on the roster the build
 then binds.
 
 The national line builds on such a spine of one geographic clone:
-:func:`require_national_spine` refuses any other bound spine, by its build
-sidecar. The national preparation calls it before it pins the input and again
-on the authenticated sidecar, and the national problem, the first national
-node that reads the bound frame, before it resolves anything. A national build
-also needs the degenerate-surface register's ``household.atomic_area_basis``
-exclusion signed for the national line and in force on its review date
-(:func:`require_national_exclusion_signed`), which the national preparation
-checks before it reads any input. The register decides: an entry that lists
-the national line, in force on the review date, lifts the refusal with no code
-change.
+:func:`national_spine_problems` names what keeps it off any other bound
+spine, by its build sidecar, and :func:`require_national_spine` refuses one.
+A national build also needs the degenerate-surface register's
+``household.atomic_area_basis`` exclusion signed for the national line and in
+force on its review date (:func:`require_national_exclusion_signed`). The
+register decides: an entry that lists the national line, in force on the
+review date, lifts the refusal with no code change. The builds check a bound
+spine's roster and shape, and the exclusion, as entries of stage
+``calibration.household_base`` of ``uk/checks.json``
+(``household_base_checks``), which runs on the authenticated sidecar before
+the build's graph.
 
 The roster checks read names only: the stages a spine ran or will run, each
 stage's operation kinds, and the keys of the sidecar's ``geography`` block,
@@ -52,6 +53,8 @@ __all__ = [
     "NATIONAL_AREA_EXCLUSION",
     "NATIONAL_CLONE_COUNT",
     "NATIONAL_LINE",
+    "national_spine_problems",
+    "national_spine_refusal",
     "require_geography_first_spine",
     "require_national_exclusion_signed",
     "require_national_spine",
@@ -186,19 +189,66 @@ def require_geography_first_spine(
         )
 
 
+def national_spine_problems(sidecar: object) -> tuple[list[str], list[str]]:
+    """What keeps the national line off a bound spine, in two lists.
+
+    ``sidecar`` is the bound spine's build sidecar, as JSON reads it. The
+    first list is the spine's shape: a ``geographic_clone_count`` other than
+    the int one (a sidecar that records none describes a spine of one clone,
+    as the checkpoint authentication reads it) and FRS years other than the
+    national recipe's (``local_doctrine.UK_NATIONAL_FRS_YEARS``; a sidecar
+    that records none read the anchor alone, microcosm#1765). The second is
+    what its ``stages``, ``operations`` and ``geography`` block lack
+    (:func:`roster_failures`). A sidecar that is not a JSON object has one
+    shape problem and one roster problem.
+    """
+
+    if not isinstance(sidecar, Mapping):
+        problem = "the bound spine's build sidecar is not a JSON object"
+        return [problem], [problem]
+    shape: list[str] = []
+    clones = sidecar.get("geographic_clone_count", NATIONAL_CLONE_COUNT)
+    if type(clones) is not int or clones != NATIONAL_CLONE_COUNT:
+        shape.append(f"the bound spine's geographic clone count is K = {clones!r}")
+    years = sidecar.get("frs_vintages")
+    if years is not None and years != list(UK_NATIONAL_FRS_YEARS):
+        shape.append(
+            f"the bound spine pooled the FRS years {years!r}, not the national "
+            f"recipe's {list(UK_NATIONAL_FRS_YEARS)}"
+        )
+    failures = roster_failures(
+        sidecar.get("stages"), sidecar.get("operations"), sidecar.get("geography")
+    )
+    roster = (
+        [f"the bound spine's build sidecar lacks: {'; '.join(failures)}"]
+        if failures
+        else []
+    )
+    return shape, roster
+
+
+def national_spine_refusal(problems: Sequence[str]) -> str:
+    """The national line's refusal of a bound spine with ``problems``
+    (:func:`national_spine_problems`): one sentence that names K, the years
+    and what the roster lacks, and nothing else."""
+
+    return (
+        "The national line builds only on a geography-first spine of one "
+        "geographic clone, one that assigns every household its area "
+        f"(microcosm#931); {'; '.join(problems)}."
+    )
+
+
 def require_national_spine(sidecar: object) -> None:
     """Refuse a bound spine the national line cannot build on (microcosm#931).
 
     ``sidecar`` is the bound spine's build sidecar, as JSON reads it. The
-    national line builds on a geography-first spine of one geographic clone:
-    the sidecar's ``geographic_clone_count`` must be the int one (a sidecar
-    that records none describes a spine of one clone, as the checkpoint
-    authentication reads it), its FRS years the national recipe's
-    (``local_doctrine.UK_NATIONAL_FRS_YEARS``; a sidecar that records none
-    read the anchor alone, microcosm#1765), and its ``stages``, ``operations``
-    and ``geography`` block must pass :func:`roster_failures`. The refusal is
-    one sentence that names K, the years and what the roster lacks, and
-    nothing else.
+    national line builds on a geography-first spine of one geographic clone,
+    with the national recipe's FRS years and a roster that passes
+    :func:`roster_failures` (:func:`national_spine_problems`). The refusal is
+    :func:`national_spine_refusal`'s sentence. The national build checks
+    these as two entries of stage ``calibration.household_base``
+    (``household_base_checks``), each with its own problems.
     """
 
     if not isinstance(sidecar, Mapping):
@@ -206,27 +256,9 @@ def require_national_spine(sidecar: object) -> None:
             "The national line builds only on a bound spine whose build "
             "sidecar is a JSON object (microcosm#931)."
         )
-    problems: list[str] = []
-    clones = sidecar.get("geographic_clone_count", NATIONAL_CLONE_COUNT)
-    if type(clones) is not int or clones != NATIONAL_CLONE_COUNT:
-        problems.append(f"the bound spine's geographic clone count is K = {clones!r}")
-    years = sidecar.get("frs_vintages")
-    if years is not None and years != list(UK_NATIONAL_FRS_YEARS):
-        problems.append(
-            f"the bound spine pooled the FRS years {years!r}, not the national "
-            f"recipe's {list(UK_NATIONAL_FRS_YEARS)}"
-        )
-    failures = roster_failures(
-        sidecar.get("stages"), sidecar.get("operations"), sidecar.get("geography")
-    )
-    if failures:
-        problems.append(f"the bound spine's build sidecar lacks: {'; '.join(failures)}")
-    if problems:
-        raise ValueError(
-            "The national line builds only on a geography-first spine of one "
-            "geographic clone, one that assigns every household its area "
-            f"(microcosm#931); {'; '.join(problems)}."
-        )
+    shape, roster = national_spine_problems(sidecar)
+    if shape or roster:
+        raise ValueError(national_spine_refusal([*shape, *roster]))
 
 
 def require_national_exclusion_signed(

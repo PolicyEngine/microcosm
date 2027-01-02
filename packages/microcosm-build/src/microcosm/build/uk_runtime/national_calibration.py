@@ -17,13 +17,13 @@ from typing import Any
 import numpy as np
 
 from microcosm.build.target_materialization import (
+    MeasureResolution,
+)
+from microcosm.build.target_materialization import (
     drop_injected_measure_inputs as shared_drop_injected_measure_inputs,
 )
 from microcosm.build.target_materialization import (
     inject_measure_inputs as shared_inject_measure_inputs,
-)
-from microcosm.build.target_materialization import (
-    resolve_target_measures,
 )
 from microcosm.build.uk_runtime.ledger_targets import (
     UKFrameTargetAdapter,
@@ -33,6 +33,7 @@ from microcosm.calibrate import (
     TargetRegistry,
 )
 from microcosm.frame import Frame, Weights
+from microcosm.frame.table_copies import copy_table
 
 __all__ = [
     "CalibrationFrameAdapter",
@@ -77,48 +78,62 @@ class CalibrationFrameAdapter(UKFrameTargetAdapter):
     """The shared UK adapter plus the prepared-frame/restore lifecycle.
 
     Prepared measure columns are scratch state: they exist for constraint
-    compilation only, and ``restore`` rebuilds pristine entity tables around
-    the calibrated weights so the staged frame survives the HDFStore writer
-    (slash-named scratch columns crash it).
+    compilation only, and ``restore`` returns the frame the adapter was given
+    under the calibrated weights, so the staged frame survives the HDFStore
+    writer (slash-named scratch columns crash it).
+
+    The working tables share the given frame's columns, and the restored
+    frame shares them too, so the adapter holds no copy of the frame's tables;
+    only the prepared frame copies them, once.
     """
 
-    def __init__(self, frame: Frame) -> None:
-        super().__init__(frame)
-        self._source_frame = frame
-        self._original_tables = {
-            name: table.copy() for name, table in self.tables.items()
-        }
-
     def prepared_frame(self) -> Frame:
-        return Frame(
-            {**self.tables, **self.link_tables},
-            self._source_frame.schema,
-            {
-                entity: self._source_frame.weights_for(entity)
-                for entity in self._source_frame.weighted_entities
-            },
-            self._source_frame.strata,
-            mass_log=self._source_frame.mass_log,
-            metadata=self._source_frame.metadata,
+        """The frame with the working tables, its measures included.
+
+        Each table is copied once, in the block layout a deep copy gives, as
+        the ``Frame`` constructor's copy gave it: the constraint matrix's sums
+        of products over the measured columns then read the same layout, and
+        give the same last digit.
+
+        Raises:
+            SharedColumnChangedError: If a raw write changed a column of the
+                given frame that the copies replace.
+        """
+
+        tables = {**self.tables, **self.link_tables}
+        return self.frame.replace_tables(
+            **{name: copy_table(table) for name, table in tables.items()}
         )
 
     def restore(self, calibrated: Frame) -> Frame:
-        tables = {name: table.copy() for name, table in self._original_tables.items()}
-        tables.update({name: table.copy() for name, table in self.link_tables.items()})
-        return Frame(
-            tables,
-            calibrated.schema,
-            {
+        """The frame the adapter was given, under ``calibrated``'s weights.
+
+        Its tables are the given frame's, without the measures; the weights,
+        the mass log and the metadata are ``calibrated``'s. The schema and the
+        strata are the given frame's, which ``calibrated`` got them from. The
+        restored tables share their columns with the adapter's working tables,
+        so a raw write into one would reach the other: the shared columns are
+        compared with the digests recorded when the adapter was built before
+        the frame is returned.
+
+        Raises:
+            SharedColumnChangedError: If a raw write changed a column the
+                restored frame shares.
+        """
+
+        restored = self.frame.replace_tables(
+            weights={
                 entity: Weights(
                     calibrated.weights_for(entity).values,
                     calibrated.weights_for(entity).kind,
                 )
                 for entity in calibrated.weighted_entities
             },
-            calibrated.strata,
             mass_log=calibrated.mass_log,
             metadata=calibrated.metadata,
         )
+        restored.check_shared_columns()
+        return restored
 
 
 def prepare_uk_target_frame(
@@ -126,17 +141,23 @@ def prepare_uk_target_frame(
     registry: TargetRegistry,
     *,
     period: int | str,
-    measure_resolver: object | None,
+    resolution: MeasureResolution | None,
     band_edge_registry: TargetRegistry | None = None,
 ) -> tuple[Frame, Mapping[str, Any] | None]:
     """Materialize a registry's measures onto a frame, for scoring.
 
-    The same resolve-inject-materialize route the calibration stage takes,
+    The inject-materialize part of the route the calibration stage takes,
     without the solve: scoring a UK register against a raw exported H5 cannot
     work, because every packaged reference binds a slash-named prepared
     measure that calibration deliberately strips before export. A skipped
     target refuses rather than quietly shrinking the surface both sides are
     compared on.
+
+    ``resolution`` holds the measures the caller resolved for ``registry``
+    with the same ``band_edge_registry``
+    (:func:`~microcosm.build.target_materialization.resolve_target_measures`),
+    or None to score raw columns. The caller resolves them first, so that it
+    can release its engine simulations before the columns are prepared.
 
     ``band_edge_registry`` carries the full compiled contract register when
     ``registry`` is a pruned scoring surface, so banded fan-out edges come
@@ -148,15 +169,6 @@ def prepare_uk_target_frame(
     violate the prepared frame's global-column-uniqueness rule.
     """
 
-    resolution = None
-    if measure_resolver is not None:
-        resolution = resolve_target_measures(
-            lambda: CalibrationFrameAdapter(frame),
-            registry,
-            measure_resolver,
-            period=period,
-            band_edge_registry=band_edge_registry,
-        )
     adapter = CalibrationFrameAdapter(frame)
     original_columns = {
         entity: set(table.columns) for entity, table in adapter.tables.items()

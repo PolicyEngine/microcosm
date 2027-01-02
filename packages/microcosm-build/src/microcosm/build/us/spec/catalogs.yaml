@@ -1360,6 +1360,16 @@ columns:
     nullable: false
     domain: source_operator_retirement_distributions
     public_stability: internal
+- key: person.taxable_federal_pension_income
+  contract:
+    entity: person
+    dtype: float64
+    unit: usd
+    definition_period: year
+    vintage: vintage:target_2024
+    nullable: false
+    domain: puf_tax_itemization
+    public_stability: internal
 - key: person.taxable_interest_income
   contract:
     entity: person

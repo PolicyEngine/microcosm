@@ -75,7 +75,14 @@ from microcosm.build.uk_runtime.spi_support import (
     _exact_total_correction,
     _importance_weights_with_exact_total,
 )
-from microcosm.frame import Frame, MassChangeRecord, WeightKind, Weights
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    WeightKind,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 CGT_SUPPORT_SPLIT_STAGE_NAME = "cgt_support_split"
 CGT_SUPPORT_SPLIT_OPERATION_KIND = "split_top_wealth_support_households"
@@ -574,6 +581,7 @@ def _refuse_copies_beyond_the_copy_id_field(copies: np.ndarray) -> None:
         raise ValueError(CGT_SUPPORT_COPY_BOUND_REFUSAL)
 
 
+@fragmentation_warnings_silenced()
 def split_cgt_support_households(
     frame: Frame,
     *,
@@ -623,9 +631,11 @@ def split_cgt_support_households(
 
     validate_uk_national_frame(frame)
     clone_count = _require_clone_count(clone_count)
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    # The person and benefit-unit tables are only read and joined below; the
+    # household table gains the stage's columns before it is joined.
+    person = frame.table("person")
+    benunit = frame.table("benunit")
+    household = copy_for_pandas_writes(frame.table("household"))
     if HOUSEHOLD_IS_CGT_CLONE in household.columns:
         raise ValueError(
             "The CGT support split runs before cgt_incidence_clone; the household "

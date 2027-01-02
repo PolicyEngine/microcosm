@@ -15,7 +15,7 @@ def _base_simulation_rows(
     """The target rows the base simulation adds for ``targets``, and its receipt."""
 
     assembler = TargetRowAssembler(frame.table("household")["household_id"].to_numpy())
-    _, receipt = builder._materialize_base_simulation_rows(
+    _, receipt, _ = builder._materialize_base_simulation_rows(
         frame, targets, target_rows=assembler, **kwargs
     )
     return assembler.finish(), receipt
@@ -187,7 +187,9 @@ def test_real_engine_refuses_a_batched_medicaid_cost_target() -> None:
         )
         simulation = Microsimulation(
             dataset=builder._dataset_from_frame(
-                batch_frame, assert_no_formula_owned_columns=False
+                batch_frame,
+                assert_no_formula_owned_columns=False,
+                through_year=builder.PERIOD,
             )
         )
         try:
@@ -518,12 +520,12 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     monkeypatch,
 ) -> None:
     """In-build simulations read only PERIOD, so they ask for datasets that
-    stop there; by default a dataset keeps policyengine-us's projection.
+    stop there (``through_year=PERIOD``).
 
     Values must match policyengine-us's own projection to later years: the
-    target frame with one JCT reform family (a reform system on the cut
-    dataset), the ACA source inputs, Medicaid and SNAP eligibility, and
-    December SSI amounts.
+    target frame with one JCT reform (a branch of the batch simulation on the
+    dataset that holds PERIOD alone), the ACA source inputs, Medicaid and
+    SNAP eligibility, and December SSI amounts.
     """
     from policyengine_us.data import (
         USMultiYearDataset,
@@ -532,8 +534,8 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     )
 
     builder = _load_builder_module()
-    # One real family stands for the others: each neutralizes one deduction
-    # on the same reform path.
+    # One real reform stands for the others: each sets one variable to zero
+    # in a branch of the batch simulation the same way.
     (salt,) = (
         reform
         for reform in builder.US_JCT_TAX_EXPENDITURE_REFORMS
@@ -541,22 +543,25 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", (salt,))
     frame = _real_engine_frame()
-    cut = builder._dataset_from_frame(
-        frame, assert_no_formula_owned_columns=False, period_only=True
+    period_alone_dataset = builder._dataset_from_frame(
+        frame, assert_no_formula_owned_columns=False, through_year=builder.PERIOD
     )
-    projected = builder._dataset_from_frame(
-        frame, assert_no_formula_owned_columns=False
-    )
-    assert isinstance(cut, USMultiYearDataset)
-    assert cut.years == [builder.PERIOD]
-    assert isinstance(projected, USSingleYearDataset)
+    assert isinstance(period_alone_dataset, USMultiYearDataset)
+    assert period_alone_dataset.years == [builder.PERIOD]
+    release_year = period_alone_dataset.get_year(builder.PERIOD)
+    assert isinstance(release_year, USSingleYearDataset)
     # The forward-read review relies on this: a later year of the projection
     # holds a column only when PERIOD does.
     base_columns = {
         name: set(table.columns)
-        for name, table in zip(projected.table_names, projected.tables, strict=True)
+        for name, table in zip(
+            release_year.table_names, release_year.tables, strict=True
+        )
     }
-    extended = extend_single_year_dataset(projected)
+    # policyengine-us's own projection of the release year, to its last CPI-U
+    # year.
+    extended = extend_single_year_dataset(release_year)
+    last_cpi_u_year = max(extended.years)
     first = extended.datasets[min(extended.datasets)]
     assert int(first.time_period) == int(builder.PERIOD)
     assert len(extended.datasets) > 1
@@ -591,31 +596,32 @@ def test_in_build_datasets_hold_period_alone_and_match_the_projection(
         }
 
     dataset_from_frame = builder._dataset_from_frame
-    asked: list[bool] = []
+    asked: list[int] = []
 
     def recording(*args, **kwargs):
-        asked.append(kwargs.get("period_only", False))
+        asked.append(kwargs["through_year"])
         return dataset_from_frame(*args, **kwargs)
 
     def projecting(*args, **kwargs):
         # The in-build sites ask for PERIOD alone; give them the projection.
-        return dataset_from_frame(*args, **{**kwargs, "period_only": False})
+        return dataset_from_frame(*args, **{**kwargs, "through_year": last_cpi_u_year})
 
     monkeypatch.setattr(builder, "_dataset_from_frame", recording)
-    with_cut = run()
-    # Every site run here asked for PERIOD alone: the target frame, the JCT
-    # reform, the ACA source inputs, Medicaid, SNAP and December SSI.
-    assert len(asked) >= 6 and all(asked), asked
+    with_period_alone = run()
+    # Every site run here asked for PERIOD alone: the target frame, whose
+    # batch simulation's branch scores the JCT reform, the ACA source inputs,
+    # Medicaid, SNAP and December SSI.
+    assert len(asked) >= 5 and set(asked) == {builder.PERIOD}, asked
     monkeypatch.setattr(builder, "_dataset_from_frame", projecting)
     with_projection = run()
 
-    assert with_cut["targets"]["income_tax"].to_numpy().any()
-    assert salt.measure in with_cut["targets"].columns
+    assert with_period_alone["targets"]["income_tax"].to_numpy().any()
+    assert salt.measure in with_period_alone["targets"].columns
     for name in ("targets", "aca"):
         pd.testing.assert_frame_equal(
-            with_cut[name], with_projection[name], check_exact=True, obj=name
+            with_period_alone[name], with_projection[name], check_exact=True, obj=name
         )
     for name in ("medicaid", "snap", "ssi"):
         np.testing.assert_array_equal(
-            with_cut[name], with_projection[name], err_msg=name
+            with_period_alone[name], with_projection[name], err_msg=name
         )

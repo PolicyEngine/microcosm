@@ -50,6 +50,8 @@ from microcosm.build.money_normalization import (
     validate_money_normalization,
 )
 from microcosm.build.reference_factors import (
+    factor_fact_selectors,
+    operand_fact_selectors,
     replay_reference_factor,
     validate_factor_context,
 )
@@ -68,7 +70,9 @@ from microcosm.graph import (
 )
 from microcosm.graph.canonical import canonical_json
 
+from . import fact_filters as fact_filters_module
 from . import graph_inputs
+from .fact_filters import fact_filter
 from .graph_inputs import (
     canonical_document_param,
     require_params,
@@ -118,16 +122,36 @@ def _recorded_period(context: KernelContext, declaration) -> int:
     return recorded
 
 
-def _authenticated_facts(context: KernelContext, entries) -> tuple[tuple, dict]:
-    """Load the one facts source and authenticate it as target compilation does."""
+def _authenticated_facts(context: KernelContext, entries, rate) -> tuple[tuple, dict]:
+    """Load the one facts source and authenticate it as target compilation does.
+
+    The whole file is read, hashed and checked. The facts returned are those
+    the factors in ``entries`` and the declared ``rate`` can read, with any
+    duplicate their checks would refuse.
+    """
+    entries = tuple(entries)
     source = single_source(context, MONEY_NORMALIZE_REF)
     feed_pin = (
         canonical_document_param(context, MONEY_NORMALIZE_REF, "chronicle_feed_pin")
         if "chronicle_feed_pin" in context.params
         else None
     )
+
+    def selectors() -> list[Mapping]:
+        found = [
+            selector
+            for entry in entries
+            for selector in factor_fact_selectors(entry["declaration"])
+        ]
+        if rate["form"] == "feed_selector":
+            found.extend(operand_fact_selectors(rate["selector"]))
+        return found
+
     artifact = load_ledger_consumer_artifact(
-        context.sources[source], feed_pin=feed_pin, lexical_floats=True
+        context.sources[source],
+        feed_pin=feed_pin,
+        lexical_floats=True,
+        keep_fact=fact_filter(selectors),
     )
     identities = []
     for entry in entries:
@@ -189,6 +213,7 @@ class MoneyNormalizeKernel(KernelBase):
             graph_inputs,
             money_normalization_module,
             reference_factors_module,
+            fact_filters_module,
             ledger_artifact_module,
             ledger_targets_module,
             chronicle_epoch_module,
@@ -258,7 +283,9 @@ class MoneyNormalizeKernel(KernelBase):
             for factor_id in factor_ids
         }
         facts, feed = _authenticated_facts(
-            context, [entries[factor_id] for factor_id in factor_ids]
+            context,
+            [entries[factor_id] for factor_id in factor_ids],
+            declaration["rate"],
         )
         rate, rate_evidence = resolve_money_rate(declaration, facts, feed["identity"])
         factors = {
@@ -360,7 +387,16 @@ def _money_context(context, ref, *, optional=frozenset()):
     return canonical_document_param(context, ref, "declaration")
 
 
-def _money_columns(context, ref, entity, inputs, outputs):
+def _money_columns(
+    context,
+    ref,
+    entity,
+    inputs,
+    outputs,
+    *,
+    float_outputs=frozenset(),
+    string_outputs=frozenset(),
+):
     declared_inputs = {
         (item.entity, column) for item in context.node.inputs for column in item.columns
     }
@@ -370,15 +406,20 @@ def _money_columns(context, ref, entity, inputs, outputs):
     }
     if declared_inputs != {(entity, column) for column in inputs}:
         raise ValueError(f"{ref} slices exactly its declared source and flag columns.")
-    if declared_outputs != {(entity, column, "int64", False) for column in outputs}:
-        raise ValueError(f"{ref} owns exactly its declared int64 minor-unit columns.")
+    expected_outputs = (
+        {(entity, column, "int64", False) for column in outputs}
+        | {(entity, column, "float64", False) for column in float_outputs}
+        | {(entity, column, "string", False) for column in string_outputs}
+    )
+    if declared_outputs != expected_outputs:
+        raise ValueError(f"{ref} owns exactly its declared output columns.")
     if entity not in context.tables:
         raise ValueError(f"{ref} entity {entity!r} is absent.")
     table = context.tables[entity]
     missing = inputs - set(table)
     if missing:
         raise ValueError(f"{ref} source columns are absent: {sorted(missing)}.")
-    if set(outputs) & set(table):
+    if (set(outputs) | set(float_outputs) | set(string_outputs)) & set(table):
         raise ValueError(f"{ref} refuses existing output columns; money has one owner.")
     return table
 
@@ -400,6 +441,10 @@ class MoneyMinorUnitsKernel(KernelBase):
     of the declared ``quantum``. Thus the integer
     multiple, rather than a binary64 multiplication, is authoritative. An
     unquantized before-tax payment may declare ``rounding: half_even``.
+
+    A column with ``universe_output_column`` excludes values that round to
+    zero minor units unless it declares ``include_zero: true``. The interval
+    table's negative income policy governs negative minor units.
 
     An optional engine reference attributes derived outputs to a declared
     pre-calibration rules stage, and an optional period names that stage's
@@ -431,7 +476,9 @@ class MoneyMinorUnitsKernel(KernelBase):
     def run(self, context: KernelContext) -> KernelResult:
         declaration = _closed_money_document(
             _money_context(
-                context, self.ref, optional=frozenset({"engine_ref", "period"})
+                context,
+                self.ref,
+                optional=frozenset({"engine_ref", "period", "measurement_id"}),
             ),
             frozenset({"entity", "columns"}),
             label=self.ref,
@@ -440,31 +487,60 @@ class MoneyMinorUnitsKernel(KernelBase):
         rows = declaration["columns"]
         if not isinstance(rows, list) or not rows:
             raise ValueError(f"{self.ref} columns must be a nonempty list.")
-        entries, inputs, outputs = [], set(), set()
+        entries, inputs, outputs, string_outputs = [], set(), set(), set()
         for value in rows:
             row = _closed_money_document(
                 value,
                 frozenset({"source_column", "output_column", "quantum", "rounding"}),
-                optional=frozenset({"source_tax_basis"}),
+                optional=frozenset(
+                    {"source_tax_basis", "universe_output_column", "include_zero"}
+                ),
                 label="minor-unit column",
             )
             source = _money_text(row["source_column"], "source_column")
             output = _money_text(row["output_column"], "output_column")
+            universe_output = (
+                _money_text(row["universe_output_column"], "universe_output_column")
+                if "universe_output_column" in row
+                else None
+            )
+            if "include_zero" in row:
+                if universe_output is None:
+                    raise ValueError("include_zero requires universe_output_column.")
+                if not isinstance(row["include_zero"], bool):
+                    raise ValueError("include_zero must be a boolean.")
             quantum = _decimal_text(row["quantum"], "quantum")
             if row["rounding"] not in {"exact", "half_even"}:
                 raise ValueError("Minor-unit rounding must be exact or half_even.")
             if "source_tax_basis" in row and row["source_tax_basis"] != "before_tax":
                 raise ValueError("source_tax_basis must be before_tax when declared.")
-            if source in inputs or output in outputs:
+            if (
+                source in inputs
+                or output in outputs
+                or output in string_outputs
+                or (
+                    universe_output is not None
+                    and (
+                        universe_output == output
+                        or universe_output in outputs
+                        or universe_output in string_outputs
+                    )
+                )
+            ):
                 raise ValueError(
                     "Minor-unit columns must have unique sources and outputs."
                 )
-            entries.append((row, source, output, quantum))
+            entries.append((row, source, output, universe_output, quantum))
             inputs.add(source)
             outputs.add(output)
-        table = _money_columns(context, self.ref, entity, inputs, outputs)
+            if universe_output is not None:
+                string_outputs.add(universe_output)
+        table = _money_columns(
+            context, self.ref, entity, inputs, outputs, string_outputs=string_outputs
+        )
+        index = pd.Index(table[f"{entity}_id"].to_numpy(copy=True), name=f"{entity}_id")
         result, receipts = {}, []
-        for row, source, output, quantum in entries:
+        for row, source, output, universe_output, quantum in entries:
             units = []
             for value in table[source].tolist():
                 exact = _exact_value(value) / quantum
@@ -474,10 +550,23 @@ class MoneyMinorUnitsKernel(KernelBase):
                     )
                 units.append(_money_int64(_half_even(exact), f"{entity}.{output}"))
             result[entity, output] = _money_result_column(table, entity, output, units)
+            if universe_output is not None:
+                include_zero = row.get("include_zero", False)
+                statuses = [
+                    "included" if include_zero or unit != 0 else "excluded"
+                    for unit in units
+                ]
+                result[entity, universe_output] = pd.Series(
+                    statuses,
+                    index=index,
+                    name=universe_output,
+                    dtype="string",
+                )
             receipts.append({**row, "n": len(units), "sum_minor_units": sum(units)})
-        return KernelResult(
-            columns=result, receipt={"entity": entity, "columns": receipts}
-        )
+        receipt = {"entity": entity, "columns": receipts}
+        if "measurement_id" in context.params:
+            receipt["measurement_id"] = context.params["measurement_id"]
+        return KernelResult(columns=result, receipt=receipt)
 
 
 def weekly_gross_cents_for_reporting(annual_gross_cents, weeks_per_year):
@@ -553,18 +642,55 @@ class MoneyAnnualTransfersKernel(KernelBase):
         rows = declaration["transfers"]
         if not isinstance(rows, list) or not rows:
             raise ValueError("Annual transfers must be a nonempty list.")
-        entries, inputs, outputs = [], set(), set()
+        entries, inputs, outputs, unit_outputs = [], set(), set(), set()
         for value in rows:
             row = _closed_money_document(
                 value,
                 frozenset(
                     {"flag_column", "source_column", "source_basis", "output_column"}
                 ),
-                optional=frozenset({"source_tax_basis"}),
+                optional=frozenset(
+                    {
+                        "source_tax_basis",
+                        "unit_output_column",
+                        "unit_scale",
+                        "unit_exposure",
+                    }
+                ),
                 label="annual transfer",
             )
             for name in ("flag_column", "source_column", "output_column"):
                 _money_text(row[name], name)
+            has_unit = "unit_output_column" in row
+            unit_column = row.get("unit_output_column")
+            unit_scale = row.get("unit_scale", 100)
+            unit_exposure = row.get("unit_exposure", "apply")
+            if has_unit:
+                _money_text(unit_column, "unit_output_column")
+                if (
+                    isinstance(unit_scale, bool)
+                    or not isinstance(unit_scale, int)
+                    or unit_scale <= 0
+                ):
+                    raise ValueError(
+                        "Annual transfer unit_scale must be a positive integer."
+                    )
+                if unit_exposure not in {"apply", "full_year_stock_equivalent"}:
+                    raise ValueError(
+                        "Annual transfer unit_exposure must be 'apply' or "
+                        "'full_year_stock_equivalent'."
+                    )
+                if (
+                    unit_column == row["output_column"]
+                    or unit_column in outputs
+                    or unit_column in unit_outputs
+                ):
+                    raise ValueError("Annual transfers require unique output columns.")
+            elif "unit_scale" in row or "unit_exposure" in row:
+                raise ValueError(
+                    "Annual transfer unit_scale and unit_exposure require "
+                    "unit_output_column."
+                )
             basis = row["source_basis"]
             if basis not in {"annual_gross_cents", "weekly_before_tax_cents"}:
                 raise ValueError(
@@ -579,15 +705,20 @@ class MoneyAnnualTransfersKernel(KernelBase):
                 )
             if "source_tax_basis" in row and row["source_tax_basis"] != "before_tax":
                 raise ValueError("source_tax_basis must be before_tax when declared.")
-            if row["output_column"] in outputs:
+            if row["output_column"] in outputs or row["output_column"] in unit_outputs:
                 raise ValueError("Annual transfers require unique output columns.")
             inputs.update((row["flag_column"], row["source_column"]))
             outputs.add(row["output_column"])
+            if unit_column is not None:
+                unit_outputs.add(unit_column)
             entries.append(row)
-        table = _money_columns(context, self.ref, entity, inputs, outputs)
+        table = _money_columns(
+            context, self.ref, entity, inputs, outputs, float_outputs=unit_outputs
+        )
+        index = pd.Index(table[f"{entity}_id"].to_numpy(copy=True), name=f"{entity}_id")
         result, receipts = {}, []
         for row in entries:
-            output, values = row["output_column"], []
+            output, values, full_year_values = row["output_column"], [], []
             factor = weeks if row["source_basis"] == "weekly_before_tax_cents" else 1
             for flag, amount in zip(
                 table[row["flag_column"]].tolist(),
@@ -605,10 +736,28 @@ class MoneyAnnualTransfersKernel(KernelBase):
                     raise ValueError(
                         "Annual gross transfer amounts must be nonnegative."
                     )
-                exact = int(flag) * amount * factor * fraction
+                full_year = _money_int64(
+                    int(flag) * amount * factor, f"{entity}.{output}"
+                )
+                exact = full_year * fraction
                 value = exact.numerator if exact.denominator == 1 else _half_even(exact)
                 values.append(_money_int64(value, f"{entity}.{output}"))
+                full_year_values.append(full_year)
             result[entity, output] = _money_result_column(table, entity, output, values)
+            unit_column = row.get("unit_output_column")
+            if unit_column is not None:
+                unit_scale = row.get("unit_scale", 100)
+                unit_source = (
+                    full_year_values
+                    if row.get("unit_exposure", "apply") == "full_year_stock_equivalent"
+                    else values
+                )
+                unit_values = [v / unit_scale for v in unit_source]
+                result[entity, unit_column] = pd.Series(
+                    np.asarray(unit_values, dtype=np.float64),
+                    index=index,
+                    name=unit_column,
+                )
             receipts.append({**row, "n": len(values), "sum_minor_units": sum(values)})
         return KernelResult(
             columns=result,

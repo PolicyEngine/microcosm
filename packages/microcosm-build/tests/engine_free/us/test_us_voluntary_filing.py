@@ -391,6 +391,7 @@ def test_duplicate_same_role_source_rows_fail_closed() -> None:
     tax_unit.loc[asec_rows[1], "tax_unit_source_id"] = tax_unit.loc[
         asec_rows[0], "tax_unit_source_id"
     ]
+    expanded = expanded.replace_tables(tax_unit=tax_unit)
 
     with pytest.raises(ValueError, match="duplicated support copies"):
         impute_us_voluntary_filing(expanded, _donor(), seed=17)

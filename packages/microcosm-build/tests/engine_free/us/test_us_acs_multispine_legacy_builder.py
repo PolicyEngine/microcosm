@@ -285,33 +285,45 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     manifest = _manifest()
     base = _frame()
     combined = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    combined.table("household")["puma"] = ["0100100", "0200100"]
-    combined.table("household")["congressional_district_geoid"] = [101, 200]
-    combined.table("household")["county_fips"] = ["01001", "02020"]
-    combined.table("household")["TYPEHUGQ"] = [1.0, 3.0]
+    combined = combined.with_columns(
+        "household",
+        puma=["0100100", "0200100"],
+        congressional_district_geoid=[101, 200],
+        county_fips=["01001", "02020"],
+        TYPEHUGQ=[1.0, 3.0],
+    )
     # microcosm#1380: the ACS row carries its SEMP * ADJINC / 1e6 (2,042)
     # wholly on the SSTB leaf, as QBI reconciliation routes an SSTB owner's
     # SEMP; the ASEC row is outside the check.
-    combined.table("person")["SEMP"] = [np.nan, 2_000.0]
-    combined.table("person")["ADJINC"] = [np.nan, 1_021_000.0]
-    combined.table("person")["self_employment_income_before_lsr"] = [5_000.0, 0.0]
-    combined.table("person")["sstb_self_employment_income_before_lsr"] = [0.0, 2_042.0]
-    combined.table("person")["farm_operations_income"] = [0.0, 0.0]
-    combined.table("person")["partnership_self_employment_net_earnings"] = [0.0, 0.0]
+    combined = combined.with_columns(
+        "person",
+        SEMP=[np.nan, 2_000.0],
+        ADJINC=[np.nan, 1_021_000.0],
+        self_employment_income_before_lsr=[5_000.0, 0.0],
+        sstb_self_employment_income_before_lsr=[0.0, 2_042.0],
+        farm_operations_income=[0.0, 0.0],
+        partnership_self_employment_net_earnings=[0.0, 0.0],
+    )
     # microcosm#1387: the ACS row reports SEMP, so its partnership income is
     # zero; its S-corp income and the ASEC row's partnership income stand.
-    combined.table("person")["partnership_income"] = [3_000.0, 0.0]
-    combined.table("person")["s_corp_income"] = [0.0, 1_500.0]
-    combined.table("person")["passive_partnership_s_corp_income"] = [0.0, 0.0]
-    combined.table("person")["person_tax_unit_id"] = [1, 2]
-    combined.table("person")["tax_unit_role_input"] = ["HEAD", "HEAD"]
+    combined = combined.with_columns(
+        "person",
+        partnership_income=[3_000.0, 0.0],
+        s_corp_income=[0.0, 1_500.0],
+        passive_partnership_s_corp_income=[0.0, 0.0],
+        person_tax_unit_id=[1, 2],
+        tax_unit_role_input=["HEAD", "HEAD"],
+    )
     # microcosm#454: the lane transferred the ESI employer premium onto the
     # ACS row, so the coverage check finds it complete there. A waived build
     # transferred nothing, so its ACS row carries no premium.
-    combined.table("person")["employer_sponsored_insurance_premiums"] = [
-        9_000.0,
-        np.nan if waived else 0.0,
-    ]
+    combined = combined.with_columns(
+        "person",
+        employer_sponsored_insurance_premiums=[
+            9_000.0,
+            np.nan if waived else 0.0,
+        ],
+    )
     # What the ACS local immigration stage returns (microcosm#1020): the
     # null audit, hours gate and export must all see this frame, not the
     # unlabelled pool.
@@ -520,8 +532,10 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
         order.append("immigration")
         return labelled, immigration_receipt
 
-    def fake_immigration_gate(frame):
+    def fake_immigration_gate(frame, *, time_period):
         assert frame is labelled
+        # The gate re-derives the cohort evidence at the stage's own period.
+        assert time_period == captured["immigration"][1]
         return GateResult(
             name="acs_local_immigration_signal",
             passed=True,
@@ -779,7 +793,9 @@ def test_main_wires_verified_sources_transfer_audit_export_and_summary(
     real_start_receipts = builder.acs_local_start_receipts
 
     def start_receipts(**tables):
-        assert tables["person"] is ssi_filled.table("person")
+        pd.testing.assert_frame_equal(
+            tables["person"], ssi_filled.table("person"), check_exact=True
+        )
         order.append("start_receipts")
         if allow_default:
             raise RuntimeError("invented receipt failure")
@@ -1448,7 +1464,7 @@ def test_immigration_stage_failures_abort_staging(monkeypatch) -> None:
     monkeypatch.setattr(
         builder,
         "acs_local_immigration_signal_gate",
-        lambda frame: GateResult(
+        lambda frame, *, time_period: GateResult(
             name="acs_local_immigration_signal",
             passed=False,
             failures=("acs_2024_1yr: ssn_card_type is constant 'CITIZEN'",),
@@ -1462,7 +1478,7 @@ def test_immigration_stage_failures_abort_staging(monkeypatch) -> None:
     monkeypatch.setattr(
         builder,
         "acs_local_immigration_signal_gate",
-        lambda frame: GateResult(
+        lambda frame, *, time_period: GateResult(
             name="acs_local_immigration_signal", passed=True, failures=()
         ),
     )
@@ -2081,7 +2097,7 @@ class _DefaultsEngine:
 def test_dense_donor_ignores_default_runtime_column_not_consumed_by_transfer() -> None:
     builder = _load_builder_module()
     base = _frame()
-    base.person["weekly_hours_worked_before_lsr"] = [40.0, 40.0]
+    base = base.with_columns("person", weekly_hours_worked_before_lsr=[40.0, 40.0])
 
     builder._require_dense_donor_coverage(
         base,
@@ -2115,7 +2131,7 @@ def test_dense_donor_missing_transfer_consumed_column_fails_hard() -> None:
 def test_dense_donor_default_transfer_consumed_column_fails_hard() -> None:
     builder = _load_builder_module()
     base = _frame()
-    base.person["has_esi"] = [False, False]
+    base = base.with_columns("person", has_esi=[False, False])
 
     with pytest.raises(SystemExit) as exc:
         builder._require_dense_donor_coverage(
@@ -2134,7 +2150,7 @@ def test_dense_donor_default_transfer_consumed_column_fails_hard() -> None:
 def test_dense_donor_default_consumed_optional_feature_fails_hard() -> None:
     builder = _load_builder_module()
     base = _frame()
-    base.person["employment_income_before_lsr"] = [0.0, 0.0]
+    base = base.with_columns("person", employment_income_before_lsr=[0.0, 0.0])
 
     with pytest.raises(SystemExit) as exc:
         builder._require_dense_donor_coverage(
@@ -2174,10 +2190,11 @@ _LINE_32_ALLOWANCES = {
 
 def _line_32_frame(**columns: list[float]) -> Frame:
     base = _frame()
-    base.person["s_corp_income"] = [0.0, 0.0]
-    base.person["passive_partnership_s_corp_income"] = [0.0, 0.0]
+    base = base.with_columns(
+        "person", s_corp_income=[0.0, 0.0], passive_partnership_s_corp_income=[0.0, 0.0]
+    )
     for column, values in columns.items():
-        base.person[column] = values
+        base = base.with_columns("person", **{column: values})
     return base
 
 
@@ -2345,7 +2362,7 @@ def test_signal_bearing_release_exclusion_is_irrelevant_to_donor_gate(
 ) -> None:
     builder = _load_builder_module()
     base = _frame()
-    base.person["alimony_income"] = [0.0, 100.0]
+    base = base.with_columns("person", alimony_income=[0.0, 100.0])
 
     builder._require_dense_donor_coverage(
         base,
@@ -2370,10 +2387,15 @@ def test_dense_donor_coverage_is_checked_on_resolved_puf_channel(
     base = _frame()
     channel_column = support_channel_column("person")
     for entity in base.entities:
-        base.table(entity)[support_channel_column(entity)] = [
-            "asec",
-            "puf_tax_detail",
-        ]
+        base = base.with_columns(
+            entity,
+            **{
+                support_channel_column(entity): [
+                    "asec",
+                    "puf_tax_detail",
+                ]
+            },
+        )
     captured: dict[str, Frame] = {}
 
     def fake_requirements(frame, target_families):
@@ -2402,10 +2424,15 @@ def test_partial_donor_channel_metadata_fails_before_coverage_gate(
 ) -> None:
     builder = _load_builder_module()
     base = _frame()
-    base.table("household")[support_channel_column("household")] = [
-        "asec",
-        "puf_tax_detail",
-    ]
+    base = base.with_columns(
+        "household",
+        **{
+            support_channel_column("household"): [
+                "asec",
+                "puf_tax_detail",
+            ]
+        },
+    )
     called = False
 
     def fake_requirements(frame, target_families):
@@ -2486,8 +2513,9 @@ def test_staging_h5_round_trips_base_only_nullable_boolean(tmp_path: Path) -> No
     pytest.importorskip("tables")  # pandas HDF backend
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.table("person")["is_snap_abawd_discretionary_exempt"] = pd.Series(
-        [True, np.nan], dtype=object
+    frame = frame.with_columns(
+        "person",
+        is_snap_abawd_discretionary_exempt=pd.Series([True, np.nan], dtype=object),
     )
     output = tmp_path / "nullable-bool-staging.h5"
 
@@ -2501,8 +2529,11 @@ def test_staging_h5_round_trips_base_only_nullable_boolean(tmp_path: Path) -> No
 def test_engine_input_null_audit_includes_float_bool_and_spine_counts() -> None:
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.person["age"] = [35.0, np.nan]
-    frame.person["takes_up_snap_if_eligible"] = pd.Series([True, np.nan], dtype=object)
+    frame = frame.with_columns(
+        "person",
+        age=[35.0, np.nan],
+        takes_up_snap_if_eligible=pd.Series([True, np.nan], dtype=object),
+    )
 
     class FakeEngine:
         def variables(self):
@@ -2544,11 +2575,15 @@ def test_nullable_staging_writer_round_trips_group_quarters_blanks(
     pytest.importorskip("tables")  # pandas HDF backend
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.person["real_estate_taxes"] = [1_000.0, np.nan]
-    frame.person["pre_subsidy_rent"] = [1_200.0, np.nan]
-    frame.table("household")["TYPEHUGQ"] = [1.0, 3.0]
-    frame.table("household")["tenure_type"] = ["RENTED", np.nan]
-    frame.table("spm_unit")["spm_unit_tenure_type"] = ["RENTER", np.nan]
+    frame = frame.with_columns(
+        "person",
+        real_estate_taxes=[1_000.0, np.nan],
+        pre_subsidy_rent=[1_200.0, np.nan],
+    )
+    frame = frame.with_columns(
+        "household", TYPEHUGQ=[1.0, 3.0], tenure_type=["RENTED", np.nan]
+    )
+    frame = frame.with_columns("spm_unit", spm_unit_tenure_type=["RENTER", np.nan])
     output = tmp_path / "staging.h5"
 
     builder._write_dataset(frame, output, period=2024)
@@ -2582,7 +2617,9 @@ def test_registered_transfer_with_unmodeled_required_rows_fails(
 ) -> None:
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.person["has_esi"] = pd.Series([True, np.nan], dtype=object)
+    frame = frame.with_columns(
+        "person", has_esi=pd.Series([True, np.nan], dtype=object)
+    )
     result = builder.AcsMultispineResult(
         frame=frame,
         provenance={
@@ -2610,8 +2647,8 @@ def test_group_quarters_rent_gap_is_explicit_structural_pending(
 ) -> None:
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.person["pre_subsidy_rent"] = [1_000.0, np.nan]
-    frame.table("household")["TYPEHUGQ"] = [np.nan, 3.0]
+    frame = frame.with_columns("person", pre_subsidy_rent=[1_000.0, np.nan])
+    frame = frame.with_columns("household", TYPEHUGQ=[np.nan, 3.0])
     result = builder.AcsMultispineResult(
         frame=frame,
         provenance={
@@ -2818,7 +2855,7 @@ def test_native_disability_and_hours_share_the_coverage_exception() -> None:
 def test_reviewed_limitations_close_gq_and_sub_puma_gaps() -> None:
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.table("household")["TYPEHUGQ"] = [np.nan, 3.0]
+    frame = frame.with_columns("household", TYPEHUGQ=[np.nan, 3.0])
     result = builder.AcsMultispineResult(
         frame=frame,
         provenance={
@@ -3207,7 +3244,7 @@ def test_donor_without_work_experience_fails_before_fetch(
 ) -> None:
     builder = _load_builder_module()
     donor = _frame()
-    donor.person.drop(columns=[column], inplace=True)
+    donor = donor.replace_tables(person=donor.person.drop(columns=[column]))
     monkeypatch.setattr(
         builder.acs_sources, "load_acs_source_manifest", lambda path: _manifest()
     )
@@ -3245,8 +3282,9 @@ def test_donor_work_experience_rejects_null_or_nonfinite_values(
 ) -> None:
     builder = _load_builder_module()
     donor = _frame()
-    donor.person[column] = pd.Series(
-        [donor.person[column].iloc[0], invalid], dtype=object
+    donor = donor.with_columns(
+        "person",
+        **{column: pd.Series([donor.person[column].iloc[0], invalid], dtype=object)},
     )
 
     with pytest.raises(SystemExit, match=f"missing or nonfinite.*{column}"):
@@ -3294,7 +3332,7 @@ def test_donor_without_the_spm_role_fails_before_fetch(
 def test_donor_spm_role_must_be_complete_and_boolean(values, match) -> None:
     builder = _load_builder_module()
     donor = _frame()
-    donor.person[NATIVE_SPM_ROLE] = values
+    donor = donor.with_columns("person", **{NATIVE_SPM_ROLE: values})
 
     with pytest.raises(SystemExit, match=match):
         builder._require_donor_spm_independence_role(donor)
@@ -3303,9 +3341,11 @@ def test_donor_spm_role_must_be_complete_and_boolean(values, match) -> None:
 def _pooled_result(builder, *, role, receipt):
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
     if role is None:
-        frame.person.drop(columns=[NATIVE_SPM_ROLE], inplace=True)
+        frame = frame.replace_tables(
+            person=frame.person.drop(columns=[NATIVE_SPM_ROLE])
+        )
     else:
-        frame.person[NATIVE_SPM_ROLE] = role
+        frame = frame.with_columns("person", **{NATIVE_SPM_ROLE: role})
     provenance = {} if receipt is None else {"spm_independence_role": receipt}
     return builder.AcsMultispineResult(frame=frame, provenance=provenance)
 
@@ -3353,7 +3393,9 @@ def test_engine_input_null_audit_refuses_a_declared_source_input() -> None:
 
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.person[NATIVE_SPM_ROLE] = pd.Series([True, None], dtype=object)
+    frame = frame.with_columns(
+        "person", **{NATIVE_SPM_ROLE: pd.Series([True, None], dtype=object)}
+    )
 
     class FakeEngine:  # declares no source inputs of its own
         def variables(self):
@@ -3375,7 +3417,7 @@ def test_engine_input_null_audit_refuses_a_declared_source_input() -> None:
 def test_engine_input_null_audit_honors_the_engine_declaration() -> None:
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.person["future_source_input"] = [1.0, np.nan]
+    frame = frame.with_columns("person", future_source_input=[1.0, np.nan])
 
     class FakeEngine:
         def variables(self):
@@ -3394,7 +3436,7 @@ def test_engine_input_null_audit_honors_the_engine_declaration() -> None:
 def test_reviewed_limitations_document_the_acs_spm_role() -> None:
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.table("household")["TYPEHUGQ"] = [np.nan, 1.0]
+    frame = frame.with_columns("household", TYPEHUGQ=[np.nan, 1.0])
     receipt = {
         **_spm_role_receipt(persons=1),
         "group_quarters_units_without_classified_adult": 0,
@@ -3428,7 +3470,7 @@ def test_reviewed_limitations_document_the_acs_spm_role_on_the_split() -> None:
 
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.table("household")["TYPEHUGQ"] = [np.nan, 1.0]
+    frame = frame.with_columns("household", TYPEHUGQ=[np.nan, 1.0])
     receipt = {
         **_spm_role_receipt(persons=1),
         "partition": "household, with each split-off person alone",
@@ -3462,7 +3504,7 @@ def test_reviewed_limitations_document_the_acs_spm_role_on_the_split() -> None:
 def test_reviewed_limitations_discloses_withheld_native_inputs() -> None:
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.table("household")["TYPEHUGQ"] = [np.nan, 1.0]
+    frame = frame.with_columns("household", TYPEHUGQ=[np.nan, 1.0])
     result = builder.AcsMultispineResult(
         frame=frame,
         provenance={
@@ -3496,7 +3538,7 @@ def test_staging_h5_round_trips_a_complete_boolean_spm_role(tmp_path: Path) -> N
     pytest.importorskip("tables")  # pandas HDF backend
     builder = _load_builder_module()
     frame = _frame(spines=("asec_puf", "acs_2024_1yr"))
-    frame.person[NATIVE_SPM_ROLE] = np.asarray([True, False])
+    frame = frame.with_columns("person", **{NATIVE_SPM_ROLE: np.asarray([True, False])})
     output = tmp_path / "role-staging.h5"
 
     builder._write_dataset(frame, output, period=2024)
@@ -3562,15 +3604,17 @@ def test_the_loaded_base_frame_and_its_rewrite_are_unchanged(tmp_path) -> None:
 #: a time and the steps stopped selecting whole rows. microcosm#2180 changes
 #: the values the shared QRF imputes, which moves the last two through the
 #: voluntary filing step; main's code, which copies whole rows, gives the
-#: same values.
+#: same values. microcosm#767 adds donor birth-country evidence (``PENATVTY``)
+#: and humanitarian immigration reconciliation to the staging fixture and
+#: immigration step, moving all three digests.
 _POOLED_STAGING_FRAME_SHA256 = (
-    "5d06f62611043c1e0f45e02612112f944d40f8b1ccde14298d43ee07b80dcb75"
+    "7b1b894611a8c55f2f3b5a92592883016f110e9a9a97164e2c044fc27a87f179"
 )
 _STAGED_FRAME_SHA256 = (
-    "4eac21eba8e81218b0f8629291c13dd2db398a5f10c4a308bd9b95ff880050f4"
+    "30e46fccc819186fd9039a36a2d6567d361e5008f88051960c19b58334643846"
 )
 _STAGING_FILE_SHA256 = (
-    "36aa49ca26cf74090e76e117c99ca4055e10cc6933638be938d1a86ac8f4d0d4"
+    "222f4ea39f927ffc6630b697ad8e14df99defb5ca24119727d66c53c199b41f2"
 )
 
 #: A step may hold at most this share of the bytes of columns it never reads.

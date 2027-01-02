@@ -188,7 +188,7 @@ class _Describer:
         if value.__closure__:
             raise UndescribableBindingError(
                 f"{path}: {value.__qualname__} closes over variables; bind a "
-                "top-level function and pass values through gates.json."
+                "top-level function and pass values through checks.json."
             )
         if hasattr(value, "__wrapped__"):
             raise UndescribableBindingError(

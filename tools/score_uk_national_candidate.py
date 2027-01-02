@@ -35,7 +35,6 @@ from microcosm.build.uk_runtime.candidate_score import (  # noqa: F401 - re-expo
     _verify_artifact,
     evaluate_uk_candidate_against_reference,
     pruned_warning,
-    score_uk_national_candidate,
 )
 
 

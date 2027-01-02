@@ -1,0 +1,57 @@
+{
+ "purpose": "Row-by-row agreement of TAX_ID and role between the builder at an earlier revision and at this checkout, on the households of tax_unit_differential.json.",
+ "equal": true,
+ "households": 20000,
+ "persons": 65556,
+ "seed": 20260928,
+ "earlier": {
+  "revision": "b46a644b48b4d6b42b36d7e8e6ef096277e79193",
+  "module_sha256": "798141e8531eed850ab039dd731f0860e9c6fb325bc2648858455a8e604e0717"
+ },
+ "current": {
+  "microcosm_commit": "c7f2b3880d9aa8c3a6c9067972af8049747a3df6",
+  "microcosm_tree_dirty": false,
+  "module_sha256": "5d899f4a38ac1055b32ad2f0cdbdfe0fc6b81a16ff6a84d1800353dc845649ef"
+ },
+ "environment": {
+  "python": "3.13.9",
+  "numpy": "2.4.6",
+  "pandas": "3.0.3",
+  "microunit": "0.1.0",
+  "script_sha256": "5220daab1100be88ce5568241496a849e833090619fd5338e52292e228a9adf8"
+ },
+ "years": {
+  "2022": {
+   "tax_id_rows_equal": 65556,
+   "role_rows_equal": 65556,
+   "counts_equal_the_differentials": true
+  },
+  "2023": {
+   "tax_id_rows_equal": 65556,
+   "role_rows_equal": 65556,
+   "counts_equal_the_differentials": true
+  },
+  "2024": {
+   "tax_id_rows_equal": 65556,
+   "role_rows_equal": 65556,
+   "counts_equal_the_differentials": true
+  },
+  "2025": {
+   "tax_id_rows_equal": 65556,
+   "role_rows_equal": 65556,
+   "counts_equal_the_differentials": true
+  }
+ },
+ "precondition_probes": {
+  "spouse_chain": {
+   "earlier": "Tax units cannot be constructed from these records: 1 person(s) in several married pairs (households [1]).",
+   "current": "Tax units cannot be constructed from these records: 1 person(s) in several married pairs (households [1]).",
+   "differential": "Tax units cannot be constructed from these records: 1 person(s) in several married pairs (households [1])."
+  },
+  "self_parent": {
+   "earlier": "Tax units cannot be constructed from these records: 1 self parent pointer(s) (households [1]).",
+   "current": "Tax units cannot be constructed from these records: 1 self parent pointer(s) (households [1]).",
+   "differential": "Tax units cannot be constructed from these records: 1 self parent pointer(s) (households [1])."
+  }
+ }
+}

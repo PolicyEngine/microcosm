@@ -10,6 +10,7 @@ import stat
 import sys
 import types
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 
 import h5py
@@ -216,9 +217,10 @@ def test_primary_qrf_frame_bank_writes_canonical_string_dtypes(
 ) -> None:
     frame = _expanded_frame()
     support_channel = "tax_unit_support_channel"
-    frame.table("tax_unit")[support_channel] = frame.table("tax_unit")[
-        support_channel
-    ].astype(object)
+    frame = frame.with_columns(
+        "tax_unit",
+        **{support_channel: frame.table("tax_unit")[support_channel].astype(object)},
+    )
     assert pd.api.types.is_object_dtype(frame.table("tax_unit")[support_channel].dtype)
 
     real_prepare = puf_qrf_chain_module.prepare_us_puf_tax_detail_chain_inputs
@@ -226,11 +228,16 @@ def test_primary_qrf_frame_bank_writes_canonical_string_dtypes(
     def prepare_with_object_donor_label(*args, **kwargs):
         inputs = real_prepare(*args, **kwargs)
         donor = inputs.donor_frame.table("tax_unit")
-        donor["bank_fixture_label"] = pd.Series(
+        label = pd.Series(
             np.asarray(["PUF"] * len(donor), dtype=object),
             index=donor.index,
         )
-        return inputs
+        return replace(
+            inputs,
+            donor_frame=inputs.donor_frame.with_columns(
+                "tax_unit", bank_fixture_label=label
+            ),
+        )
 
     monkeypatch.setattr(
         puf_qrf_chain_module,
@@ -278,9 +285,10 @@ def test_primary_qrf_legacy_object_bank_loads_without_rewrite_or_identity_failur
     monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
     frame = _expanded_frame()
     support_channel = "tax_unit_support_channel"
-    frame.table("tax_unit")[support_channel] = frame.table("tax_unit")[
-        support_channel
-    ].astype(object)
+    frame = frame.with_columns(
+        "tax_unit",
+        **{support_channel: frame.table("tax_unit")[support_channel].astype(object)},
+    )
     checkpoint_dir = tmp_path / "legacy_primary_qrf"
     with monkeypatch.context() as legacy_policy:
         legacy_policy.setattr(
@@ -496,9 +504,9 @@ def test_target_subprocess_chain_matches_monolith_raw_bits_and_final_frame(
     first_puf_row = tax_unit.index[puf_rows][0]
     original_source_id = tax_unit.loc[first_puf_row, "tax_unit_source_id"]
     tax_unit.loc[first_puf_row, "tax_unit_source_id"] = original_source_id + 1
+    frame = frame.replace_tables(tax_unit=tax_unit)
     with pytest.raises(ValueError, match="changed PUF recipient identity"):
         finalize_primary_puf_qrf_chain(frame, checkpoint_dir, tail_bound_diagnostics=[])
-    tax_unit.loc[first_puf_row, "tax_unit_source_id"] = original_source_id
 
     # Finalization must not rewrite raw target checkpoints. A second supervisor
     # pass validates and skips the complete contiguous prefix.
@@ -568,6 +576,7 @@ def test_resumed_earnings_chain_keeps_children_out_of_allocation(
     person = frame.table("person")
     source_age = {1: 12.0, 2: 40.0, 3: 10.0}
     person["age"] = person["person_source_id"].map(source_age).astype("float64")
+    frame = frame.replace_tables(person=person)
     donor = _donor()
     donor["employment_income_before_lsr"] = np.linspace(
         1_000.0,
@@ -697,8 +706,8 @@ def test_primary_qrf_chain_stacked_finalization_preserves_unowned_nulls(
     monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
     monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
     frame = _expanded_frame()
-    frame.table("person")["taxable_interest_income"] = np.nan
-    frame.table("tax_unit")["domestic_production_ald"] = np.nan
+    frame = frame.with_columns("person", taxable_interest_income=np.nan)
+    frame = frame.with_columns("tax_unit", domestic_production_ald=np.nan)
     checkpoint_dir = tmp_path / "primary_qrf"
     initialize_primary_puf_qrf_chain(
         frame,
@@ -737,7 +746,7 @@ def test_primary_qrf_chain_legacy_doctrine_defaults_remain_loadable(
     monkeypatch.setenv("POPULACE_FIT_N_JOBS", "1")
     monkeypatch.setenv("POPULACE_FIT_PREDICT_WORKERS", "1")
     frame = _expanded_frame()
-    frame.table("person")["taxable_interest_income"] = np.nan
+    frame = frame.with_columns("person", taxable_interest_income=np.nan)
     checkpoint_dir = tmp_path / "legacy_primary_qrf"
     manifest = initialize_primary_puf_qrf_chain(
         frame,
@@ -780,6 +789,7 @@ def test_primary_qrf_chain_rejects_incomplete_stacked_predictors(
     tax_unit = frame.table("tax_unit")
     puf_row = tax_unit.index[tax_unit["tax_unit_support_clone_index"].eq(1)][0]
     tax_unit.loc[puf_row, "filing_status_input"] = np.nan
+    frame = frame.replace_tables(tax_unit=tax_unit)
 
     with pytest.raises(
         ValueError,
@@ -826,6 +836,7 @@ def test_primary_qrf_finalization_rejects_changed_recipient_features(
     detail = tax_unit["tax_unit_support_clone_index"].eq(1)
     row = tax_unit.index[detail][0]
     tax_unit.loc[row, "filing_status_input"] = "SINGLE"
+    frame = frame.replace_tables(tax_unit=tax_unit)
 
     with pytest.raises(
         ValueError,

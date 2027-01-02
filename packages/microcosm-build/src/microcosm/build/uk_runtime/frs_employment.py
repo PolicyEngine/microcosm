@@ -25,7 +25,11 @@ from microcosm.build.uk_runtime.occupation_constants import (
     UK_FRS_SOC2020_MAJOR_GROUP,
     UK_SOC2020_NO_OCCUPATION,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 # Adult-table EMPSTATI ("Adult - Employment Status - ILO definition") value
 # labels from the UKDS FRS 2024-25 data dictionary (SN 9563), mapped to
@@ -91,6 +95,7 @@ class UKFRSEmploymentStageTransform:
         return FRS_EMPLOYMENT_OUTPUT_COLUMNS
 
 
+@fragmentation_warnings_silenced()
 def add_frs_employment(
     frame: Frame,
     raw_dir: str | Path,
@@ -111,7 +116,7 @@ def add_frs_employment(
         vintage_ordinal,
     )
     derived = derive_frs_employment(frame.table("person"), adult)
-    person = frame.table("person").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
     for column in FRS_EMPLOYMENT_OUTPUT_COLUMNS:
         person[column] = derived[column].to_numpy()
     result = uk_national_frame(

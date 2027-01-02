@@ -5,7 +5,9 @@ Frames built by ``with_weights``, ``place``, ``select``, ``replace_tables`` and
 keeps pandas writes apart, but a raw write into the shared memory changes every
 frame holding it. These tests make those raw writes on purpose and check that
 the comparison run before output is written names the changed column, and that
-writes pandas keeps apart never trip it.
+writes pandas keeps apart never trip it. The tables a frame returns refuse every
+raw write but ``np.<ufunc>.at``, so the other raw writes go into ``frame._tables``
+and ``frame._strata``, the objects the frame stores.
 """
 
 import gc
@@ -219,7 +221,7 @@ def test_the_check_names_a_column_changed_by_a_raw_write(raw_write: str) -> None
     source = _source_frame()
     result = _reweighted(source)
 
-    write(source.table("person")[column_name])
+    write(source._tables["person"][column_name])
 
     for frame in (source, result):
         with pytest.raises(SharedColumnChangedError) as raised:
@@ -240,7 +242,7 @@ def test_dropping_a_changed_shared_column_is_refused(raw_write: str) -> None:
     column_name, write = _RAW_WRITES[raw_write]
     source = _source_frame()
     result = _reweighted(source)
-    write(result.table("person")[column_name])
+    write(result._tables["person"][column_name])
 
     with pytest.raises(SharedColumnChangedError) as raised:
         result.replace_tables(person=result.table("person").drop(columns=column_name))
@@ -337,7 +339,7 @@ def test_a_raw_write_into_shared_strata_is_named(operation: str) -> None:
     source = _source_frame()
     result = _SHARING_OPERATIONS[operation](source)
 
-    np.asarray(source.strata.array)[1] = "changed"
+    np.asarray(source._strata.array)[1] = "changed"
 
     with pytest.raises(SharedColumnChangedError) as raised:
         result.check_shared_columns()
@@ -501,12 +503,14 @@ def test_writes_made_through_pandas_do_not_trip_the_check(pandas_write: str) -> 
     source = _source_frame()
     result = _reweighted(source)
 
-    _PANDAS_WRITES[pandas_write](result.table("person"))
+    person = result.table("person")
+    _PANDAS_WRITES[pandas_write](person)
+    written = result.replace_tables(person=person)
 
-    result.check_shared_columns()
-    source.check_shared_columns()
-    person = result.table("person").drop(columns=["income"], errors="ignore")
-    result.replace_tables(person=person).check_shared_columns()
+    for frame in (source, result, written):
+        frame.check_shared_columns()
+    without_income = person.drop(columns=["income"], errors="ignore")
+    written.replace_tables(person=without_income).check_shared_columns()
 
 
 def test_replacing_a_column_after_its_sharer_is_gone_passes_the_check() -> None:
@@ -515,9 +519,9 @@ def test_replacing_a_column_after_its_sharer_is_gone_passes_the_check() -> None:
     del source
     gc.collect()
 
-    person = result.table("person")
-    person["income"] = person["income"].to_numpy() + 1.0
-    person["income"] = person["income"].to_numpy() + 1.0
+    for _ in range(2):
+        income = result.table("person")["income"].to_numpy() + 1.0
+        result = result.with_columns("person", income=income)
 
     result.check_shared_columns()
 
@@ -533,12 +537,17 @@ def test_replacing_a_column_after_its_sharer_is_gone_passes_the_check() -> None:
 def test_pandas_overwriting_masked_values_does_not_trip_the_check(
     column_name: str, accumulation: str
 ) -> None:
-    """pandas rewrites the stored values behind a missing entry here."""
+    """pandas rewrites the stored values behind a missing entry here.
+
+    A table the frame returns refuses that write (test_frame_read_only_tables),
+    so the accumulation runs on the table the frame stores, which ``result``
+    shares.
+    """
 
     source = _source_frame()
     result = _reweighted(source)
 
-    getattr(source.table("person")[column_name], accumulation)()
+    getattr(source._tables["person"][column_name], accumulation)()
 
     result.check_shared_columns()
     source.check_shared_columns()
@@ -557,14 +566,18 @@ def test_a_caller_may_keep_writing_to_a_table_it_passed_to_replace_tables() -> N
 
 
 def test_an_in_place_pandas_write_after_sharing_ended_is_reported() -> None:
-    """With no other table on the memory, pandas writes into it directly."""
+    """With no other table on the memory, pandas writes into it directly.
+
+    Only the stored table can be written into like this, and only until the
+    frame first returns a view of it.
+    """
 
     source = _source_frame()
     result = _reweighted(source)
     del source
     gc.collect()
 
-    person = result.table("person")
+    person = result._tables["person"]
     person.loc[person.index[0], "income"] = -1.0
 
     with pytest.raises(SharedColumnChangedError) as raised:
@@ -633,22 +646,32 @@ def test_a_column_is_hashed_once_however_many_frames_share_it(
     assert hashed_for_first_frame > 0
 
     second = _reweighted(first)
-    third = second.replace_tables()
-
     assert len(hashed_lengths) == hashed_for_first_frame
-    assert third.n("person") == _PERSON_COUNT
+
+    # ``third`` is the first frame to share the weights ``second`` was given.
+    third = second.replace_tables()
+    assert len(hashed_lengths) == hashed_for_first_frame + 1
+
+    fourth = third.replace_tables()
+    assert len(hashed_lengths) == hashed_for_first_frame + 1
+    assert fourth.n("person") == _PERSON_COUNT
 
 
 def test_replace_tables_hashes_only_the_columns_it_drops(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The one other digest is of the weights, shared here for the first time."""
+
     source = _source_frame()
     result = _reweighted(source)
+    # A taken table holds copies of the columns that have no read-only view,
+    # such as dates, so this test replaces the table with the stored one.
+    without_income = result._tables["person"].drop(columns="income")
     hashed_lengths = _counted_digests(monkeypatch)
 
-    result.replace_tables(person=result.table("person").drop(columns="income"))
+    result.replace_tables(person=without_income)
 
-    assert hashed_lengths == [_PERSON_COUNT]
+    assert hashed_lengths == [_PERSON_COUNT, result.n("household")]
 
 
 def test_frames_that_share_nothing_are_not_hashed(

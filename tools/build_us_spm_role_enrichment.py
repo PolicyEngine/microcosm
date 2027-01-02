@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a local BuildP native-role candidate; never calibrate or publish.
+"""Create a BuildP native-role candidate; never calibrate.
 
 The candidate is a new build of the national release
 (``microcosm-us-2024-national``), written to
@@ -7,6 +7,12 @@ The candidate is a new build of the national release
 ``<output-dir>/artifacts/microcosm_us_2024.h5``. ``--release-id`` is the new
 build's ID (``populace-us-2024-…``). Both manifests name the release and the
 build, and the parent is named as a build in the national release's folder.
+
+Without ``--compatibility-wheel`` it stops at the pending candidate. Given the
+wheels, it certifies the candidate, verifies, stages and uploads it, never
+making it current
+(:mod:`microcosm.build.us_runtime.source_enrichment_publication`). See
+``docs/us-native-spm-role-source-enrichment.md``.
 """
 
 from __future__ import annotations
@@ -310,6 +316,11 @@ def build_candidate(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    from microcosm.build.us_runtime.source_enrichment_publication import (
+        add_finish_options,
+        tool_main,
+    )
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parent-h5", type=Path, required=True)
     parser.add_argument("--parent-release-dir", type=Path, required=True)
@@ -326,9 +337,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=Path.home() / ".cache/microcosm/cps/asec_education",
         help="Directory containing the pinned complete pppub23/24/25.csv files",
     )
+    add_finish_options(parser)
     args = parser.parse_args(argv)
-    try:
-        report = build_candidate(
+    return tool_main(
+        parser,
+        args,
+        release=SPM_ROLE_RELEASE_ID,
+        refusal="Source-enrichment candidate refused",
+        build=lambda: build_candidate(
             parent_h5=args.parent_h5,
             parent_release_dir=args.parent_release_dir,
             source_paths={
@@ -338,21 +354,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             output_dir=args.output_dir,
             release_id=args.release_id,
             reference_evidence_csv=args.reference_evidence_csv,
-        )
-    except (ValueError, OSError) as exc:
-        parser.exit(2, f"Source-enrichment candidate refused: {exc}\n")
-    print(
-        json.dumps(
-            {
-                "release": SPM_ROLE_RELEASE_ID,
-                "build": args.release_id,
-                "dataset": report["dataset"],
-                "compatibility": report["compatibility"],
-            },
-            indent=2,
-        )
+        ),
     )
-    return 0
 
 
 if __name__ == "__main__":

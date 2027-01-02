@@ -27,6 +27,18 @@ from microcosm.build.uk_runtime.occupation_constants import (
     UK_SOC2020_SUB_MAJOR_GROUPS,
 )
 from microcosm.build.uk_runtime.stage_health import uk_stage_health_gate
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 from test_support.microcosm_build.uk_aps_occupation import (
     aps_raw_table,
     occupation_frame_tables,
@@ -119,31 +131,48 @@ def test_a_digest_mismatch_is_refused(tmp_path) -> None:
     tab = tmp_path / "apsp_a24m25_eul_pwta22.tab"
     tab.write_text("AGE\tSEX\n30\t1\n")
     transform = UKAPSOccupationStageTransform(stage=_stage(), aps_tab_path=tab)
-    with pytest.raises(ValueError, match="not the pinned"):
+    with pytest.raises(ValueError, match="differs from the registered"):
         transform._raw_donor()
 
 
-def test_the_chunked_reader_matches_the_shared_pinned_reader(tmp_path, raw) -> None:
+def test_the_donor_reads_the_cleaning_columns_through_the_shared_reader(
+    tmp_path, raw
+) -> None:
+    """The donor tab is read through the UK survey reader, which keeps only
+    the columns the cleaning names; the step has no column reader of its own."""
     import hashlib
+    from types import SimpleNamespace
 
-    from microcosm.build.uk_runtime.aps_occupation import read_pinned_columns
+    from microcosm.build.uk_runtime import aps_occupation
     from microcosm.build.uk_runtime.frs_spine import read_pinned_tab
 
     tab = tmp_path / "aps.tab"
-    raw.to_csv(tab, sep="\t", index=False)
+    raw.assign(UNUSED="x").to_csv(tab, sep="\t", index=False)
     artifact = {
+        "role": UK_APS_PERSON_TAB_ROLE,
         "size_bytes": tab.stat().st_size,
         "sha256": hashlib.sha256(tab.read_bytes()).hexdigest(),
     }
+    stage = SimpleNamespace(stage=STAGE, artifacts=(artifact,))
     columns = list(UK_APS_OCCUPATION_CLEANING["columns"].values())
-    chunked = read_pinned_columns(tab, artifact, columns, chunk_rows=500)
+
+    donor = UKAPSOccupationStageTransform(stage=stage, aps_tab_path=tab)._raw_donor()
+
     pd.testing.assert_frame_equal(
-        chunked, read_pinned_tab(tab, artifact, columns=columns)
+        donor, read_pinned_tab(tab, artifact, columns=columns)
     )
-    with pytest.raises(ValueError, match="not the pinned"):
-        read_pinned_columns(tab, {**artifact, "size_bytes": 1}, columns)
-    with pytest.raises(ValueError, match="missing required column"):
-        read_pinned_columns(tab, artifact, [*columns, "NOT_A_COLUMN"])
+    named = {column.lower() for column in columns}
+    assert list(donor.columns) == [
+        column.lower() for column in raw.columns if column.lower() in named
+    ]
+    assert not hasattr(aps_occupation, "read_pinned_columns")
+    with pytest.raises(ValueError, match="differs from the registered 1"):
+        UKAPSOccupationStageTransform(
+            stage=SimpleNamespace(
+                stage=STAGE, artifacts=({**artifact, "size_bytes": 1},)
+            ),
+            aps_tab_path=tab,
+        )._raw_donor()
 
 
 def test_a_missing_tab_is_refused() -> None:
@@ -429,11 +458,15 @@ def test_a_child_with_a_major_group_is_refused(tables, donors) -> None:
 
 # --- the sub_major_draw stage-health gate -------------------------------------
 
+#: The receipt check the stage's entry evaluates, declared as the check
+#: ``uk_stage_sub_major_draw``.
+_CHECK = "sub_major_draw"
+
 
 def _gate_parameters() -> dict:
     gates = load_country_spec("uk").gates
     entry = next(e for e in gates.gates if e.id == "uk_stage_aps_occupation_fit")
-    assert (entry.gate, entry.phase) == ("stage_health", "transferred")
+    assert (entry.gate, entry.phase) == (f"uk_stage_{_CHECK}", "spine.transferred")
     assert entry.population_fact_check and entry.evidence_absent_blocks
     return dict(entry.parameters)
 
@@ -465,7 +498,7 @@ def _evidence(frame_gap: float | None = 0.02, **overrides) -> dict:
 def _gate(evidence: dict):
     parameters = _gate_parameters()
     return uk_stage_health_gate(
-        evidence=evidence, stage=STAGE, check=parameters["check"], parameters=parameters
+        evidence=evidence, stage=STAGE, check=_CHECK, parameters=parameters
     )
 
 
@@ -539,3 +572,64 @@ def test_each_bound_fails_the_gate(evidence, message) -> None:
     result = _gate(evidence)
     assert not result.passed
     assert any(message in failure for failure in result.failures)
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _occupation_frame():
+    person, household, weights = occupation_frame_tables(n_frs=300, n_spi=60)
+    return with_receipts(
+        with_platform_independent_floats(
+            uk_national_frame(
+                person=person.assign(person_benunit_id=person["person_household_id"]),
+                benunit=pd.DataFrame(
+                    {"benunit_id": household["household_id"].to_numpy()}
+                ),
+                household=household,
+                household_weights=weights,
+                time_period="2024",
+            )
+        )
+    )
+
+
+def _draw_occupations(frame):
+    return UKAPSOccupationStageTransform(
+        stage=_stage(), donor=aps_raw_table(), boosted_max_iter=20
+    )(frame)
+
+
+#: The stage, which also runs ``impute_soc2020_sub_major_group``. It fits a
+#: model, so its digest is recorded per machine.
+_SHARING_STEPS = {
+    "aps_occupation.UKAPSOccupationStageTransform.__call__": SharingStep(
+        run=_draw_occupations,
+        source=_occupation_frame,
+        digest=on_this_machine(
+            "5c62eeedd881f4c1398c0cd7fc7b38d31b59344575c24e1c5d8830583eb6d81c"
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

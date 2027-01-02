@@ -209,6 +209,77 @@ class TestAssignment:
         flag = result.table("person")[US_MEDICAID_TAKE_UP_VARIABLE].to_numpy()
         assert flag[anchor].all()
 
+    def test_chip_and_other_means_tested_reporters_are_not_medicaid_anchored(
+        self,
+    ) -> None:
+        """Microcosm #1412: CHIP-only and other-means-tested reporters (NOW_MCAID=1
+        with NOW_CAID=2) must not be anchored into Medicaid take-up."""
+        from microcosm.build.us_runtime.cps_carried import (
+            derive_us_cps_carried_inputs,
+        )
+
+        ids = np.asarray([0, 1, 2], dtype=np.int64)
+        person = pd.DataFrame(
+            {
+                "person_id": ids,
+                "person_household_id": ids,
+                "person_tax_unit_id": ids,
+                "person_spm_unit_id": ids,
+                "person_family_id": ids,
+                "person_marital_unit_id": ids,
+                "source_year": [2024, 2024, 2024],
+                "source_household_id": ids,
+                "source_person_id": ids,
+                "A_AGE": [30, 8, 45],
+                "A_SEX": [2, 1, 2],
+                "OI_VAL": [0.0, 0.0, 0.0],
+                "OI_OFF": [0, 0, 0],
+                # Person 0: Medicaid; Person 1: CHIP only; Person 2: other means-tested only.
+                "NOW_CAID": [1, 2, 2],
+                "NOW_PCHIP": [2, 1, 2],
+                "NOW_OTHMT": [2, 2, 1],
+                "NOW_MCAID": [1, 1, 1],
+            }
+        )
+        raw_frame = Frame(
+            {
+                "person": person,
+                "household": pd.DataFrame({"household_id": ids}),
+                "tax_unit": pd.DataFrame({"tax_unit_id": ids}),
+                "spm_unit": pd.DataFrame({"spm_unit_id": ids}),
+                "family": pd.DataFrame({"family_id": ids}),
+                "marital_unit": pd.DataFrame({"marital_unit_id": ids}),
+            },
+            US_SCHEMA,
+            {
+                "household": Weights(
+                    values=np.full(len(ids), UNIT_WEIGHT), kind=WeightKind.DESIGN
+                )
+            },
+        )
+
+        carried = derive_us_cps_carried_inputs(raw_frame)
+        assert carried.table("person")[US_MEDICAID_TAKE_UP_ANCHOR].tolist() == [
+            True,
+            False,
+            False,
+        ]
+        result, diagnostics = with_us_medicaid_take_up(
+            carried,
+            is_medicaid_eligible=np.asarray([True, True, True], dtype=bool),
+            state_fips=np.asarray(["34", "34", "34"]),
+            state_targets=pd.DataFrame({"state_fips": ["34"], "target": [UNIT_WEIGHT]}),
+            seed=7,
+        )
+        assert result.table("person")[US_MEDICAID_TAKE_UP_VARIABLE].tolist() == [
+            True,
+            False,
+            False,
+        ]
+        assert diagnostics["states"][0]["anchored_eligible_weight"] == pytest.approx(
+            UNIT_WEIGHT
+        )
+
     def test_anchored_but_model_ineligible_reporters_keep_the_flag(self) -> None:
         # The anchor is deliberately unmasked by eligibility: the engine's
         # is_medicaid_eligible gate hides the flag at baseline, and forcing it

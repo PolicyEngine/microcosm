@@ -1,19 +1,20 @@
 """The worker plan, units and worker entry points of pooled target compilation.
 
 The US release tool (``tools/build_us_fiscal_refresh_release.py``) compiles
-its targets with one base pass of policyengine-us over the staged frame's
-household batches, and one pass per JCT tax-expenditure reform the reform
-cache does not hold. With a ``target_compilation_workers`` request it runs
-those passes in worker processes of the shared pool
-(:mod:`microcosm.build.worker_pool`, tracker task 2.3 · 1):
+its targets with one policyengine-us simulation of each of the staged frame's
+household batches: the batch's base target columns, then the household income
+tax of each JCT tax-expenditure reform the reform cache does not hold, each in
+a temporary branch of that simulation with the reform's variable set to zero.
+With a ``target_compilation_workers`` request it runs those batches in worker
+processes of the shared pool (:mod:`microcosm.build.worker_pool`, tracker
+task 2.3 · 1):
 
 - the build process writes each household batch once to its own file
   (:mod:`microcosm.build.us_runtime.household_batch_files`);
-- each :class:`TargetCompilationUnit` is one base batch, or eight
-  consecutive batches of one reform (:func:`target_compilation_units`);
+- each :class:`TargetCompilationUnit` is one batch, with every reform the
+  cache does not hold (:func:`target_compilation_units`);
 - a worker reads each batch from its file and runs the serial loop's own
-  per-batch code on it; it keeps the rules of the last reform it built until
-  a unit of another reform arrives;
+  per-batch code on it;
 - the build process reads the results in unit order and places each batch's
   values at its households' positions, as the serial loop does.
 
@@ -57,7 +58,6 @@ from microcosm.build.stage_cost_model import StageCostModel
 from microcosm.build.us_runtime.post_export_pool import release_tool
 
 __all__ = [
-    "REFORM_UNIT_BATCHES",
     "RESULTS_WAITING_BYTES",
     "TARGET_ROWS_BYTES",
     "TargetCompilationUnit",
@@ -74,17 +74,11 @@ __all__ = [
 
 _GIB = 2**30
 
-#: Consecutive household batches in one JCT reform unit (Anthony, 5
-#: December): long enough that a worker builds a reform's rules (10-28 s on
-#: the build Mac) for several units in a row, short enough that the passes,
-#: which differ in cost, share the workers evenly.
-REFORM_UNIT_BATCHES = 8
-
 #: The memory the build process sets aside for unit results it has received
-#: but not yet placed. A base unit's result is one float64 per target and
-#: household of its batch, about 93 MiB for 6,102 targets at 2,000-household
-#: batches, so the pool keeps at most this many bytes' worth of units running
-#: or waiting (``max_units_ahead``).
+#: but not yet placed. A unit's result is one float64 per target and JCT
+#: reform and household of its batch, about 93 MiB for 6,102 targets at
+#: 2,000-household batches, so the pool keeps at most this many bytes' worth
+#: of units running or waiting (``max_units_ahead``).
 RESULTS_WAITING_BYTES = _GIB
 
 #: The memory the build process sets aside for the target rows it assembles
@@ -105,63 +99,56 @@ TARGET_ROWS_BYTES = _GIB
 
 @dataclass(frozen=True)
 class TargetCompilationUnit:
-    """One pass over the household batches ``[batch_start, batch_stop)``.
+    """One household batch: its base pass, then each of ``reforms`` in a
+    temporary branch of the batch's simulation.
 
     Attributes:
-        measure: The JCT reform's target measure, or ``None`` for the base
-            pass.
-        neutralized_variable: The variable the reform sets to zero, or
-            ``None`` for the base pass.
-        batch_start: The first batch, numbered from 0.
-        batch_stop: One past the last batch.
+        batch: The batch, numbered from 0.
         n_batches: The frame's batch count, which the refusals name.
-        refuse_population_aggregates: Whether each batch engine refuses the
-            formulas that aggregate over their whole simulation (the serial
-            loop's ``guard_armed``).
+        reforms: The JCT reforms the unit computes, as ``(measure, neutralized
+            variable)`` pairs, in the order their rows are added.
+        refuse_population_aggregates: Whether the batch's simulation and its
+            branches refuse the formulas that aggregate over their whole
+            simulation (the serial loop's ``guard_armed``).
     """
 
-    measure: str | None
-    neutralized_variable: str | None
-    batch_start: int
-    batch_stop: int
+    batch: int
     n_batches: int
+    reforms: tuple[tuple[str, str], ...]
     refuse_population_aggregates: bool
 
     def __post_init__(self) -> None:
-        for name in ("batch_start", "batch_stop", "n_batches"):
+        for name in ("batch", "n_batches"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int):
                 raise TypeError(f"TargetCompilationUnit.{name} must be an integer.")
-        if not 0 <= self.batch_start < self.batch_stop <= self.n_batches:
+        if not 0 <= self.batch < self.n_batches:
             raise ValueError(
-                "A target compilation unit's batches must be a non-empty range "
-                f"within the frame's {self.n_batches}; got [{self.batch_start}, "
-                f"{self.batch_stop})."
+                "A target compilation unit's batch must be within the frame's "
+                f"{self.n_batches} batches; got batch {self.batch}, numbered "
+                "from 0."
             )
-        if (self.measure is None) != (self.neutralized_variable is None):
-            raise ValueError(
-                "A target compilation unit names both or neither of a reform's "
-                "measure and neutralized variable."
-            )
-
-    @property
-    def batches(self) -> range:
-        """The unit's batches, numbered from 0."""
-        return range(self.batch_start, self.batch_stop)
+        for reform in self.reforms:
+            if not (
+                isinstance(reform, tuple)
+                and len(reform) == 2
+                and all(isinstance(part, str) for part in reform)
+            ):
+                raise ValueError(
+                    "A target compilation unit names each JCT reform by its "
+                    f"measure and neutralized variable; got {reform!r}."
+                )
 
     def describe(self) -> str:
         """The unit's name in pool errors."""
-        if self.batch_stop - self.batch_start == 1:
-            batches = f"batch {self.batch_stop} of {self.n_batches}"
+        count = len(self.reforms)
+        if count == 0:
+            reforms = "no JCT reform"
         else:
-            batches = (
-                f"batches {self.batch_start + 1}-{self.batch_stop} of {self.n_batches}"
-            )
-        if self.measure is None:
-            return f"target compilation base pass, {batches}"
+            reforms = f"{count} JCT reform{'' if count == 1 else 's'}"
         return (
-            f"target compilation JCT reform {self.measure} "
-            f"({self.neutralized_variable} neutralized), {batches}"
+            f"target compilation, batch {self.batch + 1} of {self.n_batches}, "
+            f"with {reforms}"
         )
 
 
@@ -170,37 +157,15 @@ def target_compilation_units(
     reforms: Sequence[tuple[str, str]],
     *,
     refuse_population_aggregates: bool,
-    reform_unit_batches: int = REFORM_UNIT_BATCHES,
 ) -> tuple[TargetCompilationUnit, ...]:
-    """The base pass's units, one per batch, then each reform's, in the order
-    of ``reforms`` (``(measure, neutralized variable)`` pairs), each of up to
-    ``reform_unit_batches`` consecutive batches: the order the serial loop
-    runs them in."""
-    if isinstance(reform_unit_batches, bool) or not isinstance(
-        reform_unit_batches, int
-    ):
-        raise TypeError("reform_unit_batches must be a positive integer.")
-    if reform_unit_batches < 1:
-        raise ValueError("reform_unit_batches must be a positive integer.")
-    base = tuple(
-        TargetCompilationUnit(
-            None, None, batch, batch + 1, n_batches, refuse_population_aggregates
-        )
+    """One unit per batch, in batch order, each with every one of
+    ``reforms`` (``(measure, neutralized variable)`` pairs), in their order:
+    the order the serial loop runs them in."""
+    reforms = tuple(tuple(reform) for reform in reforms)
+    return tuple(
+        TargetCompilationUnit(batch, n_batches, reforms, refuse_population_aggregates)
         for batch in range(n_batches)
     )
-    reform = tuple(
-        TargetCompilationUnit(
-            measure,
-            neutralized_variable,
-            start,
-            min(start + reform_unit_batches, n_batches),
-            n_batches,
-            refuse_population_aggregates,
-        )
-        for measure, neutralized_variable in reforms
-        for start in range(0, n_batches, reform_unit_batches)
-    )
-    return base + reform
 
 
 @dataclass(frozen=True)
@@ -318,10 +283,11 @@ class TargetCompilationUnitResult:
     """A unit's outcome.
 
     Attributes:
-        values: One value per batch of the unit, in batch order: a base
-            batch's household columns (a mapping of column name to array, in
-            the order the serial loop writes them), or a reform batch's
-            household ``income_tax``. ``None`` when the unit failed.
+        values: The batch's household base columns (a mapping of column
+            name to array, in the order the serial loop writes them) and each
+            of the unit's reforms' household ``income_tax`` (a mapping of
+            measure to array, in the unit's order of reforms), as a pair.
+            ``None`` when the unit failed.
         failure: Why the unit has no values; ``None`` when it has.
         worker_pid: The worker's process ID.
     """
@@ -369,13 +335,17 @@ def run_release_tool_unit(worker, unit):
 
 
 def units_within_results(
-    targets: int, households: int, maximum_batch_size: int | None
+    targets: int,
+    households: int,
+    maximum_batch_size: int | None,
+    *,
+    jct_reforms: int,
 ) -> int:
     """The most units that may run or wait with a result at once:
-    ``max(1, floor(RESULTS_WAITING_BYTES / R))``, with R one base unit's
-    result, ``targets`` × the largest batch's households × 8 bytes. A
-    ``maximum_batch_size`` of ``None`` or ``0``, or one of every household,
-    is one batch of every household."""
+    ``max(1, floor(RESULTS_WAITING_BYTES / R))``, with R one unit's result,
+    (``targets`` + ``jct_reforms``) × the largest batch's households × 8
+    bytes. A ``maximum_batch_size`` of ``None`` or ``0``, or one of every
+    household, is one batch of every household."""
     households = int(households)
     largest_batch = (
         households
@@ -384,7 +354,8 @@ def units_within_results(
         or maximum_batch_size >= households
         else int(maximum_batch_size)
     )
-    return max(1, RESULTS_WAITING_BYTES // max(1, int(targets) * largest_batch * 8))
+    columns = int(targets) + int(jct_reforms)
+    return max(1, RESULTS_WAITING_BYTES // max(1, columns * largest_batch * 8))
 
 
 def target_compilation_parent(
@@ -446,7 +417,7 @@ def plan_target_compilation_workers(
       (``footprint_bytes``), the base and ``jct_reforms`` reform household
       ``income_tax`` columns it keeps, :data:`TARGET_ROWS_BYTES` for the
       target rows and :data:`RESULTS_WAITING_BYTES` for results waiting.
-      ``targets`` sets only the units at once.
+      ``targets`` sets only the units at once, with ``jct_reforms``.
     - At most :func:`units_within_results` units, and at most twice the
       workers, run or wait with a result at once, so the results waiting
       stay within what the room sets aside.
@@ -488,5 +459,7 @@ def plan_target_compilation_workers(
         maximum_batch_size=maximum_batch_size,
         sample_fraction=sample_fraction,
         model=model,
-        units_at_once=units_within_results(targets, households, maximum_batch_size),
+        units_at_once=units_within_results(
+            targets, households, maximum_batch_size, jct_reforms=jct_reforms
+        ),
     )

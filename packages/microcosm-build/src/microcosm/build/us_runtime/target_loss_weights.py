@@ -26,6 +26,13 @@ The formula (:data:`US_FISCAL_TARGET_LOSS_WEIGHTING`):
    renormalized to mean 1. A multiplier that names no target's family is an
    error. :func:`parse_target_family_loss_multipliers` admits only positive
    finite multipliers.
+7. **Target multipliers** (optional, ``NAME@PERIOD=MULTIPLIER``). Each named
+   row, by its diagnostic row name (:func:`target_row_name`), is multiplied
+   after the family multipliers, in sorted row-name order, and the result is
+   renormalized to mean 1. A multiplier that names no row is an error.
+   :func:`parse_target_loss_multipliers` admits only positive finite
+   multipliers. Without target multipliers the weights are bit for bit those
+   of steps 1-6.
 
 Row mappings:
 
@@ -54,6 +61,9 @@ Row mappings:
   refuses a surface whose district rows of one concept in one state land in
   more than one group, or whose ``state_cd`` reconciliation blocks are not
   exactly one group each.
+- :func:`us_acs_local_county_loss_row_mapping` (``us_acs_local_county.v2``)
+  extends the local mapping for a surface with county rows or ACS household
+  rows: the county rows of one concept in one state share one budget.
 """
 
 from __future__ import annotations
@@ -171,8 +181,10 @@ def target_loss_weights_from_rows(
     *,
     rule: TargetWeightRule = US_FISCAL_TARGET_WEIGHT_RULE,
     levels: Sequence[str] | None = None,
+    row_names: Sequence[str] | None = None,
+    target_multipliers: Mapping[str, float] | None = None,
 ) -> np.ndarray:
-    """Steps 2-6 of the formula, over row-aligned per-target inputs.
+    """Steps 2-7 of the formula, over row-aligned per-target inputs.
 
     The arithmetic is the shared rule ``rule`` names, by default
     :data:`US_FISCAL_TARGET_WEIGHT_RULE`. ``levels`` is each row's geography
@@ -181,8 +193,9 @@ def target_loss_weights_from_rows(
     Returns float64 weights, row-aligned with the inputs. With at least one
     row they are positive, and of mean 1 under the default rule, given
     positive finite multipliers whose products stay within float64 range (the
-    CLI parser admits only positive finite ones; this function, like the
-    national helper it came from, does not check them).
+    CLI parsers admit only positive finite ones; this function, like the
+    national helper it came from, does not check them). ``target_multipliers``
+    (step 7) needs the row-aligned ``row_names`` it is keyed by.
     """
 
     n_rows = len(values)
@@ -200,16 +213,44 @@ def target_loss_weights_from_rows(
         groups=concept_budget_keys,
     )
     weights = target_loss_weights_for_rule(rows, rule.with_family_multipliers(None))
-    if not family_multipliers or not n_rows:
-        return weights
-    present = set(families)
-    for family in sorted(family_multipliers):
-        if family not in present:
+    if family_multipliers and n_rows:
+        present = set(families)
+        for family in sorted(family_multipliers):
+            if family not in present:
+                raise ValueError(
+                    f"--target-family-loss-multiplier family {family!r} matches "
+                    "no compiled target."
+                )
+        weights = apply_family_multipliers(weights, families, family_multipliers)
+    if target_multipliers:
+        weights = _apply_target_multipliers(weights, row_names, target_multipliers)
+    return weights
+
+
+def _apply_target_multipliers(
+    weights: np.ndarray,
+    row_names: Sequence[str] | None,
+    target_multipliers: Mapping[str, float],
+) -> np.ndarray:
+    """Step 7: multiply the named rows, then renormalize to mean 1."""
+
+    if row_names is None or len(row_names) != len(weights):
+        raise ValueError(
+            "--target-loss-multiplier needs the targets' row names, one per "
+            f"weight: got {None if row_names is None else len(row_names)} for "
+            f"{len(weights)} weights."
+        )
+    weights = np.array(weights, dtype=np.float64)
+    name_array = np.asarray([str(name) for name in row_names], dtype=object)
+    for name, multiplier in sorted(target_multipliers.items()):
+        mask = name_array == name
+        if not mask.any():
             raise ValueError(
-                f"--target-family-loss-multiplier family {family!r} matches "
-                "no compiled target."
+                f"--target-loss-multiplier target {name!r} matches no compiled "
+                "target (name@period, as the diagnostics name its row)."
             )
-    return apply_family_multipliers(weights, families, family_multipliers)
+        weights[mask] *= multiplier
+    return weights / weights.mean()
 
 
 def _value_basis_weights(values: Sequence[float], bases: np.ndarray) -> np.ndarray:
@@ -602,6 +643,89 @@ US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING = TargetLossRowMapping(
     concept_budget_key=acs_local_target_concept_budget_key,
     validate=validate_acs_local_concept_groups,
 )
+#: The id of :func:`us_acs_local_county_loss_row_mapping`'s mapping.
+US_ACS_LOCAL_COUNTY_ROW_MAPPING_ID = "us_acs_local_county.v2"
+
+
+def _is_county_row(spec) -> bool:
+    return (
+        spec.metadata.get(
+            "ledger_geography_level", spec.metadata.get("geography_level")
+        )
+        == "county"
+    )
+
+
+def us_acs_local_county_loss_row_mapping(specs: Sequence[Any]) -> TargetLossRowMapping:
+    """The ACS local-area release's mapping for a surface with county rows.
+
+    Without a county row or an ACS household row in ``specs`` it is
+    :data:`US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING`. Otherwise it extends that
+    mapping (id ``us_acs_local_county.v2``) with county count and amount
+    budgets: each county concept (the row's parent, ``PARENT_KEY``, else the
+    resident population) shares one budget across its state's counties, so
+    adding thousands of counties does not multiply its loss budget. ACS
+    household rows are counts, and each state households parent has its own
+    budget, as each state population row does. Its check is the local
+    mapping's, on the rows that are neither county rows nor ACS household
+    rows. ``tools/us_acs_local_county_surface.py`` (``loss_row_mapping``)
+    and the comparison of stored builds both use it.
+    """
+
+    # Imported here: the nesting module is large, and this module loads
+    # without it.
+    from microcosm.build.us_runtime.target_nesting import ACS_HOUSEHOLDS_FAMILY
+
+    def is_acs_households_row(spec) -> bool:
+        return spec.family == ACS_HOUSEHOLDS_FAMILY
+
+    base = US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING
+    if not any(_is_county_row(spec) or is_acs_households_row(spec) for spec in specs):
+        return base
+
+    def basis(spec) -> str:
+        if is_acs_households_row(spec) or (
+            _is_county_row(spec) and spec.family == ACS_LOCAL_POPULATION_FAMILY
+        ):
+            return COUNT_BASIS
+        return base.value_basis(spec)
+
+    def key(spec) -> Hashable:
+        if is_acs_households_row(spec) and not _is_county_row(spec):
+            return (basis(spec), spec.entity, spec.period, spec.family, spec.name)
+        if not _is_county_row(spec):
+            return base.concept_budget_key(spec)
+        code = spec.metadata["county_fips"]
+        concept = spec.metadata.get(PARENT_KEY, "resident_population")
+        return (
+            basis(spec),
+            spec.entity,
+            spec.period,
+            spec.family,
+            "county",
+            code[:2],
+            concept,
+        )
+
+    def validate(rows, bases, keys) -> None:
+        # The rows the base mapping owns, each with its basis and key, paired
+        # without indexing (the runtime's spine-blindness scan refuses a
+        # subscript it cannot resolve).
+        owned = [
+            (spec, row_basis, row_key)
+            for spec, row_basis, row_key in zip(rows, bases, keys, strict=True)
+            if not (_is_county_row(spec) or is_acs_households_row(spec))
+        ]
+        if base.validate is not None:
+            base.validate(
+                [spec for spec, _row_basis, _row_key in owned],
+                [row_basis for _spec, row_basis, _row_key in owned],
+                [row_key for _spec, _row_basis, row_key in owned],
+            )
+
+    return TargetLossRowMapping(
+        US_ACS_LOCAL_COUNTY_ROW_MAPPING_ID, basis, key, validate
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -615,13 +739,15 @@ def target_loss_weights(
     *,
     row_mapping: TargetLossRowMapping = US_FISCAL_TARGET_LOSS_ROW_MAPPING,
     rule: TargetWeightRule = US_FISCAL_TARGET_WEIGHT_RULE,
+    target_multipliers: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """The weights ``rule`` gives ``specs``, row-aligned, under one mapping.
 
     The mapping says what each row is (its basis and its concept budget
     group); its level is :func:`target_geography_level`. ``rule`` is the
     shared rule that turns those into weights, by default the formula of the
-    module docstring.
+    module docstring. ``target_multipliers``, keyed by
+    :func:`target_row_name`, then multiplies the named rows' weights (step 7).
     """
 
     specs = tuple(specs)
@@ -637,16 +763,23 @@ def target_loss_weights(
         family_multipliers,
         rule=rule,
         levels=[target_geography_level(spec) for spec in specs],
+        row_names=(
+            [target_row_name(spec) for spec in specs] if target_multipliers else None
+        ),
+        target_multipliers=target_multipliers,
     )
 
 
 def fiscal_target_loss_weights(
     registry,
     family_multipliers: Mapping[str, float] | None = None,
+    target_multipliers: Mapping[str, float] | None = None,
 ) -> np.ndarray:
     """The national release's weights for a compiled ``TargetRegistry``."""
 
-    return target_loss_weights(registry.specs, family_multipliers)
+    return target_loss_weights(
+        registry.specs, family_multipliers, target_multipliers=target_multipliers
+    )
 
 
 def fiscal_target_value_basis_weights(registry) -> np.ndarray:
@@ -731,6 +864,40 @@ def parse_target_family_loss_multipliers(entries: Iterable[str]) -> dict[str, fl
                 f"--target-family-loss-multiplier repeats family {family!r}."
             )
         multipliers[family] = value
+    return multipliers
+
+
+def parse_target_loss_multipliers(entries: Iterable[str]) -> dict[str, float]:
+    """``NAME@PERIOD=MULTIPLIER`` command-line entries as a mapping.
+
+    ``NAME@PERIOD`` is a target's diagnostic row name (:func:`target_row_name`),
+    which carries no ``=``. Raises ``ValueError`` for a malformed entry, a
+    multiplier that is not positive and finite, or a repeated row.
+    """
+
+    multipliers: dict[str, float] = {}
+    for entry in entries:
+        name, separator, raw_value = entry.rpartition("=")
+        try:
+            value = float(raw_value)
+        except ValueError:
+            value = math.nan
+        if (
+            not separator
+            or not name
+            or "@" not in name
+            or "=" in name
+            or not math.isfinite(value)
+            or value <= 0.0
+        ):
+            raise ValueError(
+                "--target-loss-multiplier expects NAME@PERIOD=MULTIPLIER (a "
+                "diagnostic row name) with a positive finite multiplier, got "
+                f"{entry!r}."
+            )
+        if name in multipliers:
+            raise ValueError(f"--target-loss-multiplier repeats target {name!r}.")
+        multipliers[name] = value
     return multipliers
 
 

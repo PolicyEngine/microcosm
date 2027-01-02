@@ -369,19 +369,18 @@ def test_the_post_write_check_reports_a_file_it_cannot_grade(
 
 
 def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
-    """The wiring in ``_main``, by AST structure: the gate's battery entry
-    (``us_national_stored_inputs``) is evaluated once, and the failures the
-    battery's rule blocks on join ``terminal_gate_failures`` unconditionally
-    (statements of ``_main``'s own body, under no ``if``, loop or ``try``),
-    before the batched raise's ``if terminal_gate_failures:`` block. The H5
-    write comes after that block; the written file's entry
-    (``us_national_stored_inputs_written``) and its failure lines (on a green
-    build; a failed build records the failure with its release gate failures)
-    come right after the write and before the build record, the only way into
+    """The wiring in ``_main``, by AST structure: the gate's stage
+    (``national.stored_inputs``) runs once, and its failures, when its entry
+    blocks, join ``terminal_gate_failures`` unconditionally (statements of
+    ``_main``'s own body, under no ``if``, loop or ``try``), before the
+    batched raise's ``if terminal_gate_failures:`` block. The H5 write comes
+    after that block; the written file's stage (``national.end``, run by
+    ``_decide_national_checks``) and its failure lines (on a green build; a
+    failed build records the failure with its release gate failures) come
+    right after the write and before the build record, the only way into
     certification, where the post-export scorer opens (microcosm#1585 item
-    11, PR 4a). The battery's bindings call ``_stored_input_gate_failures``
-    and ``_written_stored_input_verdict_mismatch`` for the two entries (PR
-    3d). The behaviour of both aborts is pinned through ``_main`` itself by
+    11, PR 4a). The two entries' bindings call ``_stored_input_gate_failures``
+    and ``_written_stored_input_verdict_mismatch`` (PR 3d). The behaviour of both aborts is pinned through ``_main`` itself by
     the ``stored_input_*`` modes of
     ``test_main_writes_diagnostics_before_post_calibration_gate_failure``."""
 
@@ -412,18 +411,26 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
     def assigned_from(node, name):
         return isinstance(node, ast.Assign) and calls(node.value, name)
 
-    def entry_site(node, entry_id):
-        # ``<name> = _national_batched_gate("<entry>", EvidenceContext(...), ...)``
+    def runs_the_gates_stage(node):
+        # ``<name> = _national_waiting_check("<stage>", EvidenceContext(...), ...)``
         return (
             isinstance(node, ast.Assign)
             and isinstance(node.value, ast.Call)
-            and ast.unparse(node.value.func) == "_national_batched_gate"
+            and ast.unparse(node.value.func) == "_national_waiting_check"
             and isinstance(node.value.args[0], ast.Constant)
-            and node.value.args[0].value == entry_id
+            and node.value.args[0].value == "national.stored_inputs"
+        )
+
+    def checks_the_written_file(node):
+        # ``<lines>, <block> = _decide_national_checks(EvidenceContext(...))``
+        return (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and ast.unparse(node.value.func) == "_decide_national_checks"
         )
 
     def artifacts(site):
-        context = body[site].value.args[1]
+        context = body[site].value.args[-1]
         assert ast.unparse(context.func) == "EvidenceContext"
         keywords = {keyword.arg: keyword.value for keyword in context.keywords}
         mapping = keywords.pop("artifacts")
@@ -432,10 +439,7 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
             for key, value in zip(mapping.keys, mapping.values, strict=True)
         }
 
-    gate = position(
-        lambda node: entry_site(node, "us_national_stored_inputs"),
-        "stored-input gate site",
-    )
+    gate = position(runs_the_gates_stage, "stored-input gate stage")
     (verdict_target,) = body[gate].targets
     verdict_name = verdict_target.id
     frame, gate_artifacts = artifacts(gate)
@@ -450,7 +454,13 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
     details = position(
         lambda node: (
             isinstance(node, ast.Assign)
-            and ast.unparse(node.value) == f"{value_name}.value[1]"
+            # Under --checks skip the stage evaluates nothing and returns no
+            # details, so the build records it as skipped.
+            and ast.unparse(node.value)
+            == (
+                f"{value_name}.value[1] if {value_name}.returned "
+                "else {'evaluated': False, 'reason': 'skipped'}"
+            )
         ),
         "the gate's details",
     )
@@ -462,7 +472,7 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
             and ast.unparse(node.value)
             == f"list({verdict_name}.verdict.failures) if {verdict_name}.blocks else []"
         ),
-        "the gate's failures the battery blocks on",
+        "the gate's failures when its entry blocks",
     )
     (failures_target,) = body[failures].targets
     failures_name = failures_target.id
@@ -493,33 +503,23 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
         ),
         "H5 write",
     )
-    premise = position(
-        lambda node: entry_site(node, "us_national_stored_inputs_written"),
-        "post-write check",
-    )
-    (premise_target,) = body[premise].targets
-    premise_name = premise_target.id
+    premise = position(checks_the_written_file, "post-write check")
+    (premise_targets,) = body[premise].targets
+    premise_name = premise_targets.elts[0].id
     no_frame, premise_artifacts = artifacts(premise)
     assert not no_frame
     assert premise_artifacts == {
         "'dataset_path'": "dataset_path",
         "'pre_export_stored_inputs'": details_name,
     }
-    abort = position(
-        lambda node: (
-            isinstance(node, ast.If)
-            and ast.unparse(node.test) == f"{premise_name}.blocks"
-        ),
-        "post-write abort",
-    )
     # Green build or not, the written file's premise failure is recorded with
     # the release-gate failures, so the record is still written, marks the
     # H5 failed and the refusal names it (microcosm#1585 item 11, PR 4a; review
     # of #1672). It is listed apart as well, since no tier certifies it.
-    assert not body[abort].orelse
-    assert [ast.unparse(statement) for statement in body[abort].body] == [
-        f"artifact_integrity_failures.extend({premise_name}.verdict.failures)",
-        f"terminal_gate_failures.extend({premise_name}.verdict.failures)",
+    kept = [ast.unparse(statement) for statement in body[premise + 1 : premise + 3]]
+    assert kept == [
+        f"artifact_integrity_failures.extend({premise_name})",
+        f"terminal_gate_failures.extend({premise_name})",
     ]
     scorer = position(
         lambda node: assigned_from(node, "_write_us_build_record"),
@@ -534,10 +534,10 @@ def test_main_runs_the_gate_in_the_batch_and_checks_the_written_h5(builder):
     assert calls(certify, "_open_post_export_scorer")
 
     assert gate < details < failures < joined < batched
-    assert batched < write < premise < abort < scorer
-    assert premise == write + 1 and abort == premise + 1
-    for entry_id in ("us_national_stored_inputs", "us_national_stored_inputs_written"):
-        assert sum(entry_site(node, entry_id) for node in ast.walk(main)) == 1
+    assert batched < write < premise < scorer
+    assert premise == write + 1
+    for runs in (runs_the_gates_stage, checks_the_written_file):
+        assert sum(runs(node) for node in ast.walk(main)) == 1
     assert not calls(main, "_stored_input_gate_failures")
     assert not calls(main, "_written_stored_input_verdict_mismatch")
 
@@ -822,3 +822,188 @@ def test_the_auxiliary_columns_are_flagged_and_registered():
         US_STORED_NON_VARIABLE_COLUMNS[column].startswith("Auxiliary")
         for column in non_auxiliary
     )
+
+
+_OLD_SOCIAL_SECURITY_NAMES = (
+    "social_security_retirement",
+    "social_security_disability",
+    "social_security_survivors",
+    "social_security_dependents",
+)
+#: An engine that defines both names of each amount, as policyengine-us 2.180.7
+#: does: an old name is refused by Microcosm's rule, not by the engine's.
+_ENGINE_WITH_BOTH_NAMES = (
+    *_STRUCTURAL,
+    *_OLD_SOCIAL_SECURITY_NAMES,
+    *(f"{name}_reported" for name in _OLD_SOCIAL_SECURITY_NAMES),
+)
+
+
+def _load_local_release_tool():
+    path = _TEST_PATHS.repository / "tools" / "build_us_acs_local_release.py"
+    spec = importlib.util.spec_from_file_location("build_us_acs_local_release", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_release_with_an_old_name(path: Path) -> Path:
+    """A release H5 in the table layout, storing one old Social Security name."""
+
+    with pd.HDFStore(path, mode="w") as store:
+        store.put(
+            "person",
+            pd.DataFrame(
+                {
+                    "person_id": [1, 2],
+                    "person_household_id": [1, 2],
+                    "social_security_retirement": [18_000.0, 0.0],
+                    "social_security_disability_reported": [0.0, 9_600.0],
+                }
+            ),
+            format="table",
+            data_columns=True,
+        )
+        store.put(
+            "household",
+            pd.DataFrame({"household_id": [1, 2], "household_weight": [1.0, 2.0]}),
+            format="table",
+            data_columns=True,
+        )
+        store.put("_time_period", pd.Series([2024]), format="table")
+    return path
+
+
+@pytest.mark.parametrize("check", ["national", "local"])
+def test_an_old_social_security_name_is_refused(builder, monkeypatch, tmp_path, check):
+    """The national release's check of its written H5 and the local-area
+    release's package step refuse a file storing an old Social Security name,
+    naming the ``_reported`` column to store, though the engine defines both."""
+
+    from microcosm.data import stored_inputs
+
+    path = _write_release_with_an_old_name(tmp_path / "release.h5")
+    engine = _engine(*_ENGINE_WITH_BOTH_NAMES)
+    if check == "national":
+        monkeypatch.setattr(builder, "installed_us_engine", lambda: engine)
+        mismatch = builder._written_stored_input_verdict_mismatch(
+            path, {"evaluated": True, "refused": []}
+        )
+        assert mismatch is not None
+        assert mismatch.startswith("Stored-input gate premise failed")
+        assert "social_security_retirement" in mismatch
+        assert "social_security_disability_reported" not in mismatch
+    else:
+        local = _load_local_release_tool()
+        monkeypatch.setattr(stored_inputs, "installed_us_engine", lambda: engine)
+        with pytest.raises(SystemExit) as refusal:
+            local._require_stored_inputs(path)
+        message = str(refusal.value)
+        assert message.startswith("Refusing to package:")
+        assert "'social_security_retirement' (person table)" in message
+        assert "'social_security_retirement_reported'" in message
+
+
+def test_the_gate_refuses_an_old_name_outside_the_person_table(builder, monkeypatch):
+    """The writer renames the four amounts on the person table only; the gate
+    refuses an old name stored on another table, with one line that quotes it,
+    as the publisher's check of the evidence file requires."""
+
+    monkeypatch.setattr(
+        builder, "installed_us_engine", lambda: _engine(*_ENGINE_WITH_BOTH_NAMES)
+    )
+    frame = _frame(social_security_survivors=[0.0, 7_200.0])
+    frame = Frame(
+        {
+            **{entity: frame.table(entity) for entity in frame.entities},
+            "household": frame.table("household").assign(
+                social_security_dependents=[0.0, 1.0]
+            ),
+        },
+        US_SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+
+    failures, details = builder._stored_input_gate_failures(frame, stage="export frame")
+
+    assert details["refused"] == ["social_security_dependents"]
+    assert len(failures) == 1
+    assert failures[0].startswith(
+        "Stored model inputs failed (export frame): stored column "
+        "'social_security_dependents' (household table)"
+    )
+    assert "'social_security_dependents_reported'" in failures[0]
+    assert (
+        "social_security_survivors_reported"
+        in builder._export_stored_tables(frame)["person"]
+    )
+
+
+def test_the_publisher_accepts_the_evidence_of_an_old_name_refusal(
+    builder, monkeypatch, tmp_path
+):
+    """The national check's evidence file, written as the release writes it,
+    passes the publisher's check of an evidence release when the check refuses
+    an old name that the engine does not define either: each refused column is
+    listed once, in order, with one failure line that quotes it."""
+
+    from types import SimpleNamespace
+
+    engine = _engine(*_STRUCTURAL)
+    monkeypatch.setattr(builder, "installed_us_engine", lambda: engine)
+    frame = _frame(
+        would_claim_wic=[True, False], social_security_survivors=[0.0, 7_200.0]
+    )
+    frame = Frame(
+        {
+            **{entity: frame.table(entity) for entity in frame.entities},
+            "household": frame.table("household").assign(
+                social_security_dependents=[0.0, 1.0]
+            ),
+        },
+        US_SCHEMA,
+        {"household": frame.weights_for("household")},
+    )
+
+    failures, details = builder._stored_input_gate_failures(frame, stage="export frame")
+    payload = builder._record_stored_inputs_gate_evidence(
+        tmp_path,
+        failures=failures,
+        details=details,
+        telemetry=SimpleNamespace(attach_artifact=lambda key, path: None),
+    )
+
+    assert details["refused"] == [
+        "social_security_dependents",
+        "social_security_survivors_reported",
+        "would_claim_wic",
+    ]
+    assert len(failures) == 3
+    assert (
+        contract._stored_input_evidence_payload_failures(
+            payload, engine_label=engine.label, evidence_tier=True
+        )
+        == []
+    )
+
+
+def test_the_build_lists_of_the_four_social_security_names_hold_the_same_names():
+    """Three build modules list the four amounts in the order their outputs
+    use; each holds exactly the names Microcosm stores as ``_reported``."""
+
+    from microcosm.build.us_runtime import puf_support
+    from microcosm.build.us_runtime.population_structure_holdout import (
+        SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.build.us_runtime.social_security_erasure_check import (
+        US_SOCIAL_SECURITY_COMPONENTS,
+    )
+    from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
+
+    for names in (
+        SOCIAL_SECURITY_COMPONENTS,
+        US_SOCIAL_SECURITY_COMPONENTS,
+        puf_support.PUF_TAX_DETAIL_SOCIAL_SECURITY_COMPONENT_OUTPUTS,
+    ):
+        assert sorted(names) == sorted(REPORTED_SOCIAL_SECURITY_NAMES)

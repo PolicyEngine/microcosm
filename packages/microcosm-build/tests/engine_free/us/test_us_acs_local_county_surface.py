@@ -29,10 +29,11 @@ from test_support.microcosm_build.frame_contents import (
     with_receipts,
 )
 from test_support.microcosm_build.us_acs_local_release_tool import (
-    armed_local_gate_battery,
+    open_local_check_run,
     passing_self_employment_identity,
+    serve_staging_frame,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_pool_stand_ins import (
     materialize_stand_in,
 )
 from test_support.paths import paths_for
@@ -1017,14 +1018,10 @@ def _materialize_county_fixture(
 
     monkeypatch.setattr(module, "state_admin_surface", fake_admin_surface)
     monkeypatch.setattr(module, "population_ladder_input", lambda *_a, **_k: None)
-    monkeypatch.setattr(module, "_load_staging_frame", lambda *_a, **_k: frame)
-    # A reduced-size run reads the staging H5 in two parts: the columns the
-    # steps before the draw read, then the drawn households' rows. This
-    # fixture's frame stands for both.
-    monkeypatch.setattr(module, "_load_staging_columns", lambda *_a, **_k: frame)
-    monkeypatch.setattr(
-        module, "_with_drawn_households", lambda _path, drawn, **_k: drawn
-    )
+    # Materialize reads the staging H5 in parts: the columns its steps up to
+    # the take-up steps read, then the other columns of the households it
+    # keeps (tracker task 3.1 · 7). This fixture's frame stands for both.
+    serve_staging_frame(module, monkeypatch, frame)
     monkeypatch.setattr(module, "_require_local_hours", lambda *_a: None)
     monkeypatch.setattr(
         module,
@@ -1047,13 +1044,17 @@ def _materialize_county_fixture(
     monkeypatch.setattr(module, "_require_local_ssi_disability", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_receipt_anchors", lambda *_a: None)
     monkeypatch.setattr(module, "_require_local_spm_units", lambda *_a: None)
+    # This county fixture has no pension columns.
+    monkeypatch.setattr(module, "_require_local_pensions", lambda *_a: None)
     # Nor the engine it ran on; this test checks county hooks only.
     monkeypatch.setattr(module, "_require_staging_engine", lambda *_a, **_k: None)
 
     # microcosm#1661: on a county SOI surface materialize computes each
     # household's AGI with the engine before minimum support; every household
     # here has one, so no county needs SOI support.
-    def household_agi(current, summary_path, *, period, hh_chunk, batch):
+    def household_agi(
+        current, _staging, summary_path, *, staging_h5, period, hh_chunk, batch
+    ):
         assert (hh_chunk, batch) == (7, 2)
         return np.ones(current.n("household"))
 
@@ -1330,9 +1331,9 @@ def _export_county_fixture(module, monkeypatch, run, out_h5, weights):
     # written above stands for that file, so the run identity names its digest.
     identity["staging_sha256"] = module._sha256(run.args.staging_h5)
     run.args.out_h5 = out_h5
-    # The calibrate stage arms the gate battery the write's checks go through
-    # (microcosm#1585 item 11).
-    with armed_local_gate_battery(module, run.args.checkpoint_dir):
+    # The calibrate step opens the check run the write's checks go through
+    # (microcosm#2172).
+    with open_local_check_run(module, run.args.checkpoint_dir):
         module._write_calibrated_artifact(
             run.args,
             weights,

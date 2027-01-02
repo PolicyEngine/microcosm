@@ -1,0 +1,394 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "check_results.v1.schema.json",
+  "$comment": "Generated from microcosm.diagnostics.CheckResultsV1. Do not edit it; regenerate it with `uv run --no-sync python tools/generate_check_results_json_schemas.py`.",
+  "title": "Microcosm check results, schema 1",
+  "description": "The check_results.json document, schema 1, that Microcosm's check runner writes for a build: for each part of the country's checks.json the build ran, the check file and run settings it ran with, and each stage's status and entry outcomes. The pydantic models it is generated from remain the authority. A document that satisfies this schema can still break one of the rules below, which the models enforce and this schema does not express, so validate with microcosm.diagnostics.CheckResultsV1 for the complete contract.\n\nRules the models enforce that this schema does not express:\n- Every number is finite, at any depth, including inside an outcome's details. JSON has no NaN or Infinity, but lenient parsers such as Python's json module accept those tokens, and a JSON Schema number cannot exclude the values they produce, so parse documents with a parser that refuses them.\n- Integer fields (checks_file.version and run.reduced_build.household_cap) hold integers written without a fraction or exponent. JSON Schema counts 2.0 and 1e3 as integers; the strict models refuse them, because Python's json module decodes them as floats.\n- Strings the models type as non-blank contain at least one character that is not whitespace: the country, part, stage, entry and check names, decided_at, stopped_at, reasons, checks_file.path, the keys of run.conditions and run.waivers, and the options each waiver lists.\n- SHA-256 digests match their pattern with nothing after it. In the ECMA-262 regular expressions JSON Schema specifies, $ matches only at the end of the string, but validators that evaluate pattern with Python's re module also let $ match before a final newline, so they accept such a value followed by a newline.\n- Part names are unique in the file. In a part, stage names are unique, and each entry appears in one stage only. The writer lists parts and stages in the order of the country's checks.json, which neither the models nor this schema read.\n- An outcome with status not_applicable or evidence_absent has a reason. One with status not_applicable, evidence_absent or unreached has no failures and empty details, because its check did not evaluate. A passed outcome has no failures, and a failed outcome names at least one.\n- blocking is true only on a release_blocking outcome whose status is failed or evidence_absent.\n- waived is true only when a waiver excused a failure the check measured: status failed, blocking false, details holding none of the keys the runner writes when a check could not measure (evaluation_error, evidence_error, returned_type, returned_gate), and the entry named in its part's run.waivers.\n- A reduced_build_record that is not null means a reduced build let a failure the check measured through: status failed, blocking false, details holding none of evaluation_error, evidence_error, returned_type, returned_gate, and its part's run.reduced_build not null. waived may be true on the same outcome.\n- A reduced build that is not null states a sample_fraction, a household_cap or both: at least one of the two is not null.\n- A pending stage names in decided_at the stage whose call will decide it. A failed stage has at least one blocking outcome, and a passed stage none. An unreached stage has decided_at null and holds only unreached, evidence_absent and not_applicable outcomes.\n- A finished part has at least one stage, unless its run.mode is skip, and none of its stages is pending. An unfinished part may have no stage, when the process that saved it ran none.\n- A part whose run.mode is skip is finished, has no stages and has a null stopped_at.\n- A stage or an outcome is unreached only in a part whose run stopped: stopped_at is not null.\n- stopped_at, when not null, names a failed stage of its part or the decided_at of one, its part's run.mode is enforce, and finished is true.\n- On a release candidate, every release_blocking outcome that failed or whose evidence is absent has blocking true, unless it is waived or its stage is unreached.\n- A release candidate's run is neither a synthetic smoke build nor a reduced build: release_candidate true needs synthetic_smoke false and reduced_build null. A synthetic smoke build may be reduced.\n\nWhere this schema is stricter than the models' parser:\n- schema_version and kind hold exactly their declared JSON value. The models compare literals with Python equality, so their parser also accepts true for schema_version 1. The writers always emit the declared value, which this schema requires.",
+  "$defs": {
+    "ChecksFileV1": {
+      "additionalProperties": false,
+      "description": "The check file a part ran: ``path`` from the repository root, the SHA-256\nof the file's bytes, and the file's ``version``.",
+      "properties": {
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "version": {
+          "exclusiveMinimum": 0,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "sha256",
+        "version"
+      ],
+      "title": "ChecksFileV1",
+      "type": "object"
+    },
+    "EntryOutcomeV1": {
+      "additionalProperties": false,
+      "description": "One entry's outcome.\n\n``blocking`` says whether the outcome stops the build under the part's run\nsettings, or would stop it, on a ``pending`` stage or a part in ``report``\nmode. ``waived`` says a waiver excused a failure the check measured, and\n``reduced_build_record`` that a reduced build let it through because the\nentry depends on the number of households. ``failures`` and ``details`` are\nthe check's result, empty when it did not evaluate.",
+      "properties": {
+        "entry": {
+          "title": "Entry",
+          "type": "string"
+        },
+        "check": {
+          "title": "Check",
+          "type": "string"
+        },
+        "criticality": {
+          "enum": [
+            "release_blocking",
+            "diagnostic"
+          ],
+          "title": "Criticality",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "not_applicable",
+            "evidence_absent",
+            "unreached"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "blocking": {
+          "title": "Blocking",
+          "type": "boolean"
+        },
+        "waived": {
+          "title": "Waived",
+          "type": "boolean"
+        },
+        "reduced_build_record": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReducedBuildRecordV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reason"
+        },
+        "failures": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Failures",
+          "type": "array"
+        },
+        "details": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Details",
+          "type": "object"
+        },
+        "evidence_sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Evidence Sha256"
+        }
+      },
+      "required": [
+        "entry",
+        "check",
+        "criticality",
+        "status",
+        "blocking",
+        "waived",
+        "reduced_build_record",
+        "reason",
+        "failures",
+        "details",
+        "evidence_sha256"
+      ],
+      "title": "EntryOutcomeV1",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "PartResultV1": {
+      "additionalProperties": false,
+      "description": "One part's check file, run settings and stages.\n\n``finished`` is false in the file a process saves for the part's later\nprocesses, which still have stages to run or to decide. Such a file has no\nstages when that process ran none, and neither has a part whose mode is\n``skip``. ``stopped_at`` names the stage whose decision stopped the run, or\nis null when the run did not stop.",
+      "properties": {
+        "part": {
+          "title": "Part",
+          "type": "string"
+        },
+        "checks_file": {
+          "$ref": "#/$defs/ChecksFileV1"
+        },
+        "run": {
+          "$ref": "#/$defs/PartRunV1"
+        },
+        "finished": {
+          "title": "Finished",
+          "type": "boolean"
+        },
+        "stopped_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Stopped At"
+        },
+        "stages": {
+          "items": {
+            "$ref": "#/$defs/StageResultV1"
+          },
+          "title": "Stages",
+          "type": "array"
+        }
+      },
+      "required": [
+        "part",
+        "checks_file",
+        "run",
+        "finished",
+        "stopped_at",
+        "stages"
+      ],
+      "title": "PartResultV1",
+      "type": "object"
+    },
+    "PartRunV1": {
+      "additionalProperties": false,
+      "description": "The settings a part ran with.\n\n``mode`` says how the part's checks ran: ``enforce``, where a blocking\noutcome stops the build; ``report``, where the run keeps going past blocking\noutcomes and records no stop (a dry run or an evidence build); or ``skip``,\nwhere no check ran. ``conditions`` gives each condition the part's entries\napply under its value on the run; ``waivers`` each waived entry's options\nthat waive it. ``policy_sha256`` is the runner's digest of the part's\nentries' run policy.",
+      "properties": {
+        "release_candidate": {
+          "title": "Release Candidate",
+          "type": "boolean"
+        },
+        "reduced_build": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReducedBuildV1"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "synthetic_smoke": {
+          "title": "Synthetic Smoke",
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "enforce",
+            "report",
+            "skip"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "conditions": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Conditions",
+          "type": "object"
+        },
+        "waivers": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "title": "Waivers",
+          "type": "object"
+        },
+        "policy_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Policy Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "release_candidate",
+        "reduced_build",
+        "synthetic_smoke",
+        "mode",
+        "conditions",
+        "waivers",
+        "policy_sha256"
+      ],
+      "title": "PartRunV1",
+      "type": "object"
+    },
+    "ReducedBuildRecordV1": {
+      "additionalProperties": false,
+      "description": "Why a reduced build let an entry's measured failure through.\n\nThe JSON form of the entry's ``microcosm.build.country_spec.SizeDependence``\n(``to_payload()``), as ``microcosm.build.gate_battery.reduced_build_record``\nreturns it.",
+      "properties": {
+        "classification": {
+          "enum": [
+            "size_dependent",
+            "unclear"
+          ],
+          "title": "Classification",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "classification",
+        "reason"
+      ],
+      "title": "ReducedBuildRecordV1",
+      "type": "object"
+    },
+    "ReducedBuildV1": {
+      "additionalProperties": false,
+      "description": "How a run was reduced: a sample of households, a cap, or both.\n\nThe JSON form of ``microcosm.build.gate_battery.ReducedBuild``\n(``to_payload()``), which always holds both keys.",
+      "properties": {
+        "sample_fraction": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sample Fraction"
+        },
+        "household_cap": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Household Cap"
+        }
+      },
+      "required": [
+        "sample_fraction",
+        "household_cap"
+      ],
+      "title": "ReducedBuildV1",
+      "type": "object"
+    },
+    "StageResultV1": {
+      "additionalProperties": false,
+      "description": "One stage's status and its entries' outcomes.\n\n``decided_at`` names the later stage whose call decided this stage or, on a\n``pending`` stage, will decide it; it is null when the stage's own call, or\nthe end of the run, decided it, and on an ``unreached`` stage.",
+      "properties": {
+        "stage": {
+          "title": "Stage",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed",
+            "unreached",
+            "pending"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "decided_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Decided At"
+        },
+        "outcomes": {
+          "items": {
+            "$ref": "#/$defs/EntryOutcomeV1"
+          },
+          "title": "Outcomes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "stage",
+        "status",
+        "decided_at",
+        "outcomes"
+      ],
+      "title": "StageResultV1",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "kind": {
+      "const": "microcosm_check_results",
+      "title": "Kind",
+      "type": "string"
+    },
+    "country": {
+      "title": "Country",
+      "type": "string"
+    },
+    "parts": {
+      "items": {
+        "$ref": "#/$defs/PartResultV1"
+      },
+      "minItems": 1,
+      "title": "Parts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "kind",
+    "country",
+    "parts"
+  ],
+  "type": "object"
+}

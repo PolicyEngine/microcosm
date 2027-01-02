@@ -5,13 +5,11 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-import shlex
 from pathlib import Path
 
 import pytest
 
 from microcosm.build.gate_battery import _canonical_sha256
-from microcosm.build.uk_runtime.calibration_run import UK_LOCAL_GATE_SCOPE
 from microcosm.build.uk_runtime.graph_terminal import (
     _gate_rows,
     _reviewed_exclusions_stood_on,
@@ -19,10 +17,12 @@ from microcosm.build.uk_runtime.graph_terminal import (
 from microcosm.build.uk_runtime.local_doctrine import UK_LOCAL_DATASET_HOUSEHOLDS
 from microcosm.build.uk_runtime.release_identity import UK_DENSE_RELEASE_ID
 from microcosm.data import contract as dc
+from test_support.microcosm_build.uk_check_parts import uk_part_ids
 from test_support.microcosm_build.uk_full_build_cli import (
     patch_support_register,
     synthetic_geography_binding,
 )
+from test_support.microcosm_build.uk_local_candidate import write_build_part_files
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -61,11 +61,11 @@ _GATE_REPORT_DETAILS = {
 
 def _gate_report():
     gates = {}
-    for entry_id in sorted(UK_LOCAL_GATE_SCOPE):
+    for entry_id in sorted(uk_part_ids("local")):
         blocking = entry_id in dc._UK_DENSE_RELEASE_BLOCKING_IDS
         gates[entry_id] = {
             "gate": entry_id.removeprefix("uk_local_"),
-            "phase": "terminal",
+            "phase": "local.end",
             "criticality": "release_blocking" if blocking else "diagnostic",
             "status": "passed" if blocking else "failed",
             "failures": [] if blocking else ["a diagnostic miss"],
@@ -81,8 +81,8 @@ def _gate_report():
         "spec_fingerprint": dc._UK_DENSE_GATE_DIGESTS["spec_fingerprint"],
         "gates_manifest_sha256": dc._UK_DENSE_GATE_DIGESTS["gates_manifest_sha256"],
         "policy_sha256": dc._UK_DENSE_GATE_DIGESTS["policy_sha256"],
-        "phases": ["terminal"],
-        "phases_evaluated": ["terminal"],
+        "phases": ["local.end"],
+        "phases_evaluated": ["local.end"],
         "blocked_at_phase": None,
         "release_evidence": {},
         "evidence_sha256": {},
@@ -95,8 +95,8 @@ def _gate_report():
         "release_candidate": True,
         "spec_fingerprint": attestation["spec_fingerprint"],
         "gates_manifest_sha256": attestation["gates_manifest_sha256"],
-        "phases": ["terminal"],
-        "phases_evaluated": ["terminal"],
+        "phases": ["local.end"],
+        "phases_evaluated": ["local.end"],
         "blocked_at_phase": None,
         "shippable": True,
         "gates": gates,
@@ -105,7 +105,6 @@ def _gate_report():
         "evidence_sha256": {},
         "attestation": attestation,
         "posture": "local_candidate",
-        "scope_exclusions": {},
         "aggregate_admin_measurement": None,
     }
     return report
@@ -159,7 +158,8 @@ SIGNED_TARGET = "synthetic.target_fit_row@2025"
 
 
 def _full_gate_report() -> dict:
-    """A minimal full gate report: the outcomes the assembler names exclusions from.
+    """A minimal full gate report: the outcomes the assembler names exclusions from,
+    in two stage reports.
 
     The target-fit row carries its measured error, which must never reach the
     release manifest; the input-mass gate lists one column it stood on and
@@ -167,42 +167,50 @@ def _full_gate_report() -> dict:
     """
 
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "uk_full_gate_report",
-        "report": {
-            "schema_version": 1,
-            "phase": "terminal",
-            "outcomes": [
-                {
-                    "id": "uk_target_fit",
-                    "status": "passed",
-                    "details": {
-                        "reviewed_exclusions": {
-                            SIGNED_TARGET: {
-                                "relative_error": 0.4321,
-                                "reason": "synthetic reviewed gap",
-                                "approved_by": "synthetic_reviewer",
-                                "adjudication": "synthetic decision",
-                                "expires_on": "2099-01-01",
-                            }
+        "stage_reports": [
+            {
+                "schema_version": 1,
+                "phase": "calibration.end",
+                "outcomes": [
+                    {
+                        "id": "uk_target_fit",
+                        "status": "passed",
+                        "details": {
+                            "reviewed_exclusions": {
+                                SIGNED_TARGET: {
+                                    "relative_error": 0.4321,
+                                    "reason": "synthetic reviewed gap",
+                                    "approved_by": "synthetic_reviewer",
+                                    "adjudication": "synthetic decision",
+                                    "expires_on": "2099-01-01",
+                                }
+                            },
+                            "dormant_exclusions": [],
                         },
-                        "dormant_exclusions": [],
                     },
-                },
-                {
-                    "id": "uk_input_mass_parity",
-                    "status": "passed",
-                    "details": {
-                        "reviewed_exclusions": {
-                            "synthetic_column": "synthetic input reason",
-                            "synthetic_dormant": "never measured",
+                    {"id": "uk_weight_ratio", "status": "passed", "details": {}},
+                ],
+            },
+            {
+                "schema_version": 1,
+                "phase": "national.end",
+                "outcomes": [
+                    {
+                        "id": "uk_input_mass_parity",
+                        "status": "passed",
+                        "details": {
+                            "reviewed_exclusions": {
+                                "synthetic_column": "synthetic input reason",
+                                "synthetic_dormant": "never measured",
+                            },
+                            "dormant_exclusions": ["synthetic_dormant"],
                         },
-                        "dormant_exclusions": ["synthetic_dormant"],
                     },
-                },
-                {"id": "uk_weight_ratio", "status": "passed", "details": {}},
-            ],
-        },
+                ],
+            },
+        ],
     }
 
 
@@ -214,7 +222,11 @@ SKIPPED_HOLDOUT = {
 
 
 def _candidate_dir(
-    root: Path, *, with_incumbent: bool = False, holdout: str = "skipped"
+    root: Path,
+    *,
+    with_incumbent: bool = False,
+    holdout: str = "skipped",
+    policy_digests: dict[str, str] | None = None,
 ) -> tuple[Path, Path, Path | None]:
     """A synthetic finished release-candidate run.
 
@@ -222,6 +234,8 @@ def _candidate_dir(
     comparison (microcosm#1301); ``holdout="measured"`` records a measured
     holdout and ``with_incumbent`` adds the score, the surface evaluation and
     the incumbent extraction manifest (returned third, else None).
+    ``policy_digests`` gives each of the build's four part files the policy
+    digest it records.
     """
     candidate = root / "f100-k5-RC"
     (candidate / "logbook-spool").mkdir(parents=True)
@@ -460,6 +474,12 @@ def _candidate_dir(
             "full_gate_report": {"path": str(full_report), "sha256": _sha(full_report)},
         },
     }
+    # The build's four part files, which the pre-flight reads.
+    manifest["outputs"].update(
+        write_build_part_files(
+            candidate, stem="microcosm_uk_2024_25_local", policy_digests=policy_digests
+        )
+    )
     (candidate / "rowwise_candidate_manifest.json").write_text(json.dumps(manifest))
     if not with_incumbent:
         return candidate, spine, None
@@ -626,28 +646,10 @@ def test_assembler_stages_a_contract_valid_dense_release(
         shipped["reviewed_exclusions_stood_on"]
         == coverage["signed_deferrals"]["reviewed_exclusions"]
     )
-    # The printed publication lists the build and the printed promotion makes
-    # it current; --make-current on the publication would do both in one
-    # commit.
-    assert shlex.split(summary["publish_command"]) == [
-        "uv",
-        "run",
-        "microcosm-publish-release-build",
-        str(release_dir),
-        "--repo-id",
-        "policyengine/populace-uk-private",
-        "--artifact-root",
-        str(candidate),
-    ]
-    assert shlex.split(summary.get("promote_command", "")) == [
-        "uv",
-        "run",
-        "microcosm-publish-release-build",
-        str(release_dir),
-        "--repo-id",
-        "policyengine/populace-uk-private",
-        "--promote",
-    ]
+    # ``run_uk_cut.py local`` verifies, stages and uploads the assembled
+    # build, so the summary prints no commands for a person to run.
+    assert "publish_command" not in summary
+    assert "promote_command" not in summary
     published = candidate / "microcosm_uk_2024_25_dense.h5"
     assert (
         published.read_bytes()
@@ -708,7 +710,7 @@ def test_assembler_stages_a_contract_valid_dense_release(
     assert diagnostics["households"] == 30 and diagnostics["n_targets"] == 2
     gate_summary = json.loads((release_dir / "gate_summary.json").read_text())
     assert set(gate_summary["gates"]) == set(dc._UK_DENSE_RELEASE_BLOCKING_IDS)
-    assert set(gate_summary["diagnostic_gates"]) == set(UK_LOCAL_GATE_SCOPE) - set(
+    assert set(gate_summary["diagnostic_gates"]) == set(uk_part_ids("local")) - set(
         dc._UK_DENSE_RELEASE_BLOCKING_IDS
     )
     # The national assembler's rule: the run's staging receipt rides into the
@@ -882,6 +884,41 @@ def test_assembler_refuses_a_run_whose_progress_uploads_never_arrived(
     dc.validate_release_dir(release_dir)
 
 
+def test_uk_local_assembly_records_each_part_s_own_digest(
+    tmp_path: Path, capsys
+) -> None:
+    """Tracker task 2.1 · 6: the build manifest's ``code`` names, beside the
+    build's commit, each part's policy digest as the part's own file records
+    it: the build's four parts, which ran before the assembler and may have
+    run at an earlier commit, and ``local_release``, which the pre-flight
+    decides. The assembler computes none of them from its own checkout."""
+    assembler = _load("assemble_uk_dense_release_dir")
+    build_parts = ("calibration", "national", "local", "local_diagnostic")
+    digests = {
+        part: hashlib.sha256(f"{part} at an earlier commit".encode()).hexdigest()
+        for part in build_parts
+    }
+    candidate, spine, _ = _candidate_dir(tmp_path, policy_digests=digests)
+    out = tmp_path / "releases"
+
+    assert assembler.main(_assemble_args(candidate, spine, None, out)) == 0
+    capsys.readouterr()
+
+    build_manifest = json.loads(
+        (out / UK_DENSE_RELEASE_ID / "build_manifest.json").read_text()
+    )
+    local_release = json.loads(
+        (candidate / "local_release.check_results.json").read_text()
+    )
+    (local_release_part,) = local_release["parts"]
+    code = build_manifest["code"]
+    assert code["git_commit"] == "b" * 40
+    assert code["check_parts"] == {
+        **digests,
+        "local_release": local_release_part["run"]["policy_sha256"],
+    }
+
+
 @pytest.mark.parametrize(
     ("staging_delivery", "message"),
     [
@@ -977,6 +1014,114 @@ def test_assembly_refuses_names_the_candidate_did_not_record(tmp_path) -> None:
             _assemble_args(candidate, spine, incumbent, out)
         )
     assert not (out / UK_DENSE_RELEASE_ID).exists()
+
+
+def test_a_finished_build_lists_its_orrery_inputs(tmp_path: Path, capsys) -> None:
+    """The graph schema, the execution overlay and each upstream file the
+    build registers under ``orrery/`` go into the release folder, listed
+    under the roles the emitter submits them with, so ``run_uk_cut.py
+    local``'s stage step hands them to the collector; the build's other
+    graph files don't, and the release contract accepts the folder. An
+    upstream file is named for its SHA-256, as the build names it."""
+
+    assembler = _load("assemble_uk_dense_release_dir")
+    candidate, spine, _ = _candidate_dir(tmp_path)
+    upstream_body = json.dumps({"file": "upstream"}).encode()
+    upstream_sha256 = hashlib.sha256(upstream_body).hexdigest()
+    upstream = f"upstream-{upstream_sha256}.json"
+    roles = {
+        "graph.schema.json": "orrery_schema",
+        "graph.execution.json": "execution_overlay",
+        upstream: "orrery_upstream",
+        # A graph file the build registers that is no Orrery input.
+        "execution.evidence.json": None,
+    }
+    expected_keys = {
+        "graph.schema.json": "orrery_schema",
+        "graph.execution.json": "orrery_execution_overlay",
+        upstream: f"orrery_upstream_{upstream_sha256}",
+    }
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    for name in roles:
+        path = candidate / name
+        path.write_bytes(
+            upstream_body if name == upstream else json.dumps({"file": name}).encode()
+        )
+        manifest["outputs"][f"orrery/{name}"] = {
+            "path": str(path),
+            "sha256": _sha(path),
+            "bytes": path.stat().st_size,
+        }
+    manifest_path.write_text(json.dumps(manifest))
+    out = tmp_path / "releases"
+
+    code = assembler.main(_assemble_args(candidate, spine, None, out))
+
+    printed = capsys.readouterr()
+    assert code == 0, printed.err
+    release_dir = out / UK_DENSE_RELEASE_ID
+    release_manifest = json.loads((release_dir / "release_manifest.json").read_text())
+    listed = {entry["path"]: entry for entry in release_manifest["artifacts"].values()}
+    keys = {entry["path"]: key for key, entry in release_manifest["artifacts"].items()}
+    sums = (release_dir / "sha256sums.txt").read_text()
+    for name, role in roles.items():
+        if role is None:
+            assert name not in listed and not (release_dir / name).exists()
+            continue
+        # The design's keys, which the release contract's orrery_input rule
+        # (3.1 · 6) accepts; the role comes from the file name.
+        assert keys[name] == expected_keys[name]
+        assert listed[name]["kind"] == "orrery_input"
+        assert listed[name]["role"] == role
+        assert listed[name]["sha256"] == _sha(candidate / name)
+        assert (release_dir / name).read_bytes() == (candidate / name).read_bytes()
+        assert f"{_sha(candidate / name)}  {name}" in sums
+
+
+def test_a_registered_orrery_input_that_differs_from_its_record_is_refused(
+    tmp_path: Path,
+) -> None:
+    assembler = _load("assemble_uk_dense_release_dir")
+    candidate, spine, _ = _candidate_dir(tmp_path)
+    path = candidate / "graph.schema.json"
+    path.write_text("{}")
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["outputs"]["orrery/graph.schema.json"] = {
+        "path": str(path),
+        "sha256": "9" * 64,
+        "bytes": 2,
+    }
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(SystemExit, match="graph.schema.json"):
+        assembler.main(_assemble_args(candidate, spine, None, tmp_path / "releases"))
+
+
+def test_an_upstream_orrery_input_not_named_for_its_sha256_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The release manifest keys an upstream file by the SHA-256 its name
+    carries, so a file whose name carries another digest is refused, as the
+    national assembler refuses it."""
+
+    assembler = _load("assemble_uk_dense_release_dir")
+    candidate, spine, _ = _candidate_dir(tmp_path)
+    name = f"upstream-{'a' * 64}.json"
+    path = candidate / name
+    path.write_text("{}")
+    manifest_path = candidate / "rowwise_candidate_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["outputs"][f"orrery/{name}"] = {
+        "path": str(path),
+        "sha256": _sha(path),
+        "bytes": 2,
+    }
+    manifest_path.write_text(json.dumps(manifest))
+
+    with pytest.raises(SystemExit, match="not named for its SHA-256"):
+        assembler.main(_assemble_args(candidate, spine, None, tmp_path / "releases"))
 
 
 def _assemble_args(
@@ -1356,7 +1501,8 @@ def test_assembler_stages_a_graph_built_dense_candidate(
     manifest_path = candidate / "rowwise_candidate_manifest.json"
     manifest = json.loads(manifest_path.read_text())
     assert manifest["staging_delivery"]["mode"] == "local_only"
-    assert manifest["staged_dataset"]["status"] == "skipped"
+    # A finished build leaves staging its bundle to ``run_uk_cut.py local``.
+    assert "staged_dataset" not in manifest
     assert manifest["releasable"] is True
     assert manifest["parameters"]["skip_holdout"] is (not diagnostics)
     if sized:

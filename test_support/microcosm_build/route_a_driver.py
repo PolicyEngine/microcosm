@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -18,6 +19,13 @@ REQUIRED_SETTINGS = (
     "PE MAIN WT_ROOT RUN_ROOT CHAIN_ROOT CHAIN_LOG DISK_PATH UV PYTHON "
     "STORAGE EDU FEED LADDER SSI SCF AGENT_SECRET"
 ).split()
+#: The settings ``route_a.sh`` needs beside those paths: the household count
+#: of the sparse national build a run that builds makes after its dense one,
+#: and ``LOCAL_AREA=0``, which ends a run after its national builds, as runs
+#: did before the local-area build (tracker task 3.1 · 9); a test of the
+#: local-area build sets ``LOCAL_AREA=1`` and its ladder. An override of
+#: ``""`` leaves one unset.
+DEFAULT_SETTINGS = {"SPARSE_HOUSEHOLDS": "57240", "LOCAL_AREA": "0"}
 #: Hub credential spellings the wrapper must strip before exporting HF_TOKEN.
 SECRET_ALIASES = (
     "HUGGING_FACE_HUB_TOKEN",
@@ -43,10 +51,13 @@ def run_driver_settings(
 ) -> subprocess.CompletedProcess[bytes]:
     """Run ``route_a.sh`` up to ``FETCH_OK=1``, then ``commands``.
 
-    That part only reads the settings and defines the functions. The rest
-    fetches refs and may launch stages, so this never executes it. Every
-    required setting is a path under ``tmp_path``, and ``PYTHON`` is this
-    interpreter, unless ``overrides`` names it. ``arguments`` are the driver's
+    That part only reads the settings and defines the functions, those of
+    ``local_area.sh`` too, which it reads beside the script, so this copies
+    it there. The rest fetches refs and may launch stages, so this never
+    executes it. Every
+    required setting is a path under ``tmp_path``, ``PYTHON`` is this
+    interpreter and the others are :data:`DEFAULT_SETTINGS`, unless
+    ``overrides`` names them. ``arguments`` are the driver's
     own, such as ``--sample``; ``environment`` adds variables to the driver's
     environment, beside its settings file.
     """
@@ -56,8 +67,9 @@ def run_driver_settings(
     assert delimiter
     script = tmp_path / "input-settings-check.sh"
     script.write_text(prefix + commands, encoding="utf-8")
+    shutil.copyfile(ROUTE_A_TOOLS / "local_area.sh", tmp_path / "local_area.sh")
     settings = {key: str(tmp_path / key.lower()) for key in REQUIRED_SETTINGS}
-    settings.update({"PYTHON": sys.executable, **overrides})
+    settings.update({"PYTHON": sys.executable, **DEFAULT_SETTINGS, **overrides})
     settings_path = tmp_path / "route_a.env"
     settings_path.write_text(
         "\n".join(f"{key}={shlex.quote(value)}" for key, value in settings.items())

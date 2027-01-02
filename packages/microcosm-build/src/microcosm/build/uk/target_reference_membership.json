@@ -6194,7 +6194,7 @@
       "name": "hmrc.salary_sacrifice.nics_relief_employer",
       "from": "2024",
       "to": "2025",
-      "index": "policyengine_uk_parameter:gov.hmrc.national_insurance.class_1.rates.employer",
+      "index": "policyengine_uk_parameter:gov.hmrc.national_insurance.class_1.employer_scale[1].rate",
       "factor": "1.08695652173913",
       "value_before_uprating": "3400000000.0"
     },
@@ -13392,7 +13392,7 @@
           "resolved_fact_period": "2024",
           "resolved_fact_key": "ledger_aggregate_fact_v2_026ae1169f5f0f997bb06479",
           "uprating": {
-            "index": "policyengine_uk_parameter:gov.hmrc.national_insurance.class_1.rates.employer",
+            "index": "policyengine_uk_parameter:gov.hmrc.national_insurance.class_1.employer_scale[1].rate",
             "factor": "1.08695652173913",
             "value_before_uprating": "3400000000.0"
           }
