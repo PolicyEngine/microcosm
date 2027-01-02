@@ -1,51 +1,70 @@
 {
- "generated": "2027-01-02T01:57:34+00:00",
- "microcosm_commit": "66afab00491ca9cabac4afdc0afe76e5f0d26d94",
+ "generated": "2027-01-02T13:31:03+00:00",
+ "microcosm_commit": "15b32b3357fde450450a6ad9c8a9ccb0280c9a55",
  "build_id": "populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z",
  "dataset_sha256": "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08",
+ "policyengine_us": "2.145.3",
  "seeds": 100,
  "billions": {
   "meps_out_of_pocket_medical_spending": {
-   "expectation": 381.94,
-   "mean_of_draws": 382.02,
-   "standard_deviation": 4.54,
-   "lowest": 369.83,
-   "highest": 394.81
+   "expectation": 366.56,
+   "mean_of_draws": 366.48,
+   "standard_deviation": 4.28,
+   "lowest": 352.22,
+   "highest": 377.43
   },
   "meps_private_paid_medical_spending": {
-   "expectation": 1180.25,
-   "mean_of_draws": 1181.0,
-   "standard_deviation": 18.24,
-   "lowest": 1137.83,
-   "highest": 1241.45
+   "expectation": 1150.25,
+   "mean_of_draws": 1150.94,
+   "standard_deviation": 16.32,
+   "lowest": 1117.85,
+   "highest": 1195.3
   },
   "meps_medicare_paid_medical_spending": {
-   "expectation": 698.1,
-   "mean_of_draws": 699.22,
-   "standard_deviation": 12.46,
-   "lowest": 660.16,
-   "highest": 737.76
+   "expectation": 604.24,
+   "mean_of_draws": 605.04,
+   "standard_deviation": 10.69,
+   "lowest": 573.86,
+   "highest": 634.24
   },
   "meps_medicaid_paid_medical_spending": {
-   "expectation": 370.17,
-   "mean_of_draws": 368.69,
-   "standard_deviation": 14.73,
-   "lowest": 334.77,
-   "highest": 406.24
+   "expectation": 390.08,
+   "mean_of_draws": 387.96,
+   "standard_deviation": 13.62,
+   "lowest": 358.5,
+   "highest": 431.23
   },
   "meps_other_paid_medical_spending": {
-   "expectation": 140.06,
-   "mean_of_draws": 139.92,
-   "standard_deviation": 5.41,
-   "lowest": 126.34,
-   "highest": 156.37
+   "expectation": 132.57,
+   "mean_of_draws": 132.46,
+   "standard_deviation": 5.26,
+   "lowest": 120.71,
+   "highest": 145.05
   },
   "meps_medical_spending": {
-   "expectation": 2770.52,
-   "mean_of_draws": 2770.84,
-   "standard_deviation": 27.15,
-   "lowest": 2692.29,
-   "highest": 2847.41
+   "expectation": 2643.7,
+   "mean_of_draws": 2642.88,
+   "standard_deviation": 24.87,
+   "lowest": 2574.45,
+   "highest": 2712.02
+  }
+ },
+ "census_columns_read_from": {
+  "what": "extracts of the pinned archives, checked against both checksums",
+  "2023": {
+   "extract_sha256": "fb26687253c967de035240b958e902a0e3d41593b85e1815eec25f355e926a1b",
+   "archive_sha256": "cdb39cdac34bef99dd0940ab28e306f692404c2eea44d85dfd634214872a0a09",
+   "person_file_sha256": "21a2b9e0e4b08534563578a45acad77868af4ae9a7d46f23776b707d4a559aa7"
+  },
+  "2024": {
+   "extract_sha256": "428b233cc62bd5784ce6eedc86d1008f30acae050ebc93040b97704986f0eaa6",
+   "archive_sha256": "318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b",
+   "person_file_sha256": "06921fe83fc66c907e6c7b86b82255dc70458ee7d76258fc48297cb34f0c06b5"
+  },
+  "2025": {
+   "extract_sha256": "0a79866f99c388847bcc355b12c29a45a9cc7b6a3e07ef160bec4b3e4f437f99",
+   "archive_sha256": "fe819d0d2fc4470c282e76c247b8aa8b6054811619730307e9f2fe6186707d93",
+   "person_file_sha256": "f78920699bf671cc211cb720ff8c6274392524a22138aedaf9e3954f91ba4334"
   }
  }
 }
