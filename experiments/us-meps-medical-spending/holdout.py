@@ -10,7 +10,8 @@ respondents, whose own spending is known. Two measures, per method:
   (below 1 is better).
 
 Standard errors linearize each ratio over HC-256's variance strata and PSUs, and
-take the predictions as given. Run from the repository root:
+take the predictions as given. No group rests on fewer respondents than AHRQ asks
+of a published MEPS estimate. Run from the repository root:
 
     uv run python experiments/us-meps-medical-spending/holdout.py --out DIR
     uv run python experiments/us-meps-medical-spending/holdout.py --forest --out DIR
@@ -30,9 +31,11 @@ import pandas as pd
 from scipy.stats import norm
 
 from microcosm.build.us_runtime.meps_medical_spending import (
+    AGE_GROUPS,
     CELL_LADDER,
     MEPS_HC_2024,
     MINIMUM_DONORS,
+    MINIMUM_REPORTED_RESPONDENTS,
     PREDICTORS,
     SPENDING_COLUMNS,
     TOTAL_COLUMN,
@@ -40,6 +43,7 @@ from microcosm.build.us_runtime.meps_medical_spending import (
     expected_medical_spending,
     fetch_meps_public_file,
     load_meps_medical_spending_donors,
+    medicaid_eligibility_group,
 )
 
 FOLDS = 5
@@ -171,6 +175,14 @@ def out_of_pocket_third(
     return np.minimum((rank * 3).astype(int), 2)
 
 
+def standard_error(weighted: np.ndarray, donors: pd.DataFrame) -> float:
+    """Stratified standard error of a weighted total over HC-256's PSUs."""
+
+    units = pd.Series(weighted).groupby(donors.psu.to_numpy()).sum()
+    strata = units.groupby(units.index // 10)
+    return float(np.sqrt((strata.var(ddof=1) * strata.size()).sum()))
+
+
 def ratio_and_error(
     numerator: np.ndarray, denominator: np.ndarray, donors: pd.DataFrame
 ) -> list[float]:
@@ -179,12 +191,8 @@ def ratio_and_error(
     weight = donors.weight.to_numpy(float)
     bottom = (denominator * weight).sum()
     ratio = (numerator * weight).sum() / bottom
-    influence = pd.Series((numerator - ratio * denominator) * weight / bottom)
-    units = influence.groupby(donors.psu.to_numpy()).sum()
-    strata = units.groupby(units.index // 10)
-    size = strata.size()
-    variance = (strata.var(ddof=1) * size).sum()
-    return [round(float(ratio), 4), round(float(np.sqrt(variance)), 4)]
+    influence = (numerator - ratio * denominator) * weight / bottom
+    return [round(float(ratio), 4), round(standard_error(influence, donors), 4)]
 
 
 def ratios_when_matched_to_themselves(donors: pd.DataFrame) -> dict[str, float]:
@@ -199,7 +207,6 @@ def ratios_when_matched_to_themselves(donors: pd.DataFrame) -> dict[str, float]:
 def groups_of(donors: pd.DataFrame) -> dict[str, tuple[pd.Series, str]]:
     everyone = pd.Series(True, index=donors.index)
     medicaid = donors.coverage.between(4, 7)
-    other_public = donors.coverage.eq(16)
     return {
         **{column: (everyone, column) for column in SPENDING_COLUMNS},
         "total, fair or poor health": (donors.poor_health.eq(1), TOTAL_COLUMN),
@@ -207,20 +214,35 @@ def groups_of(donors: pd.DataFrame) -> dict[str, tuple[pd.Series, str]]:
         "total, SSI": (donors.ssi.eq(1), TOTAL_COLUMN),
         "total, 85 and over": (donors.age.ge(85), TOTAL_COLUMN),
         "total, TRICARE, CHAMPVA or VA": (donors.coverage.eq(8), TOTAL_COLUMN),
-        "total, other public program": (other_public, TOTAL_COLUMN),
-        "total, other public program under 19": (
-            other_public & donors.age.lt(19),
-            TOTAL_COLUMN,
-        ),
-        "total, other public program 19 and over": (
-            other_public & donors.age.ge(19),
-            TOTAL_COLUMN,
-        ),
+        "total, other public program": (donors.coverage.eq(16), TOTAL_COLUMN),
         "total, no coverage": (donors.coverage.eq(0), TOTAL_COLUMN),
         "Medicaid, enrolled under 19": (medicaid & donors.age.lt(19), MEDICAID),
         "Medicaid, enrolled 19-64": (medicaid & donors.age.between(19, 64), MEDICAID),
         "Medicaid, enrolled 65 and over": (medicaid & donors.age.ge(65), MEDICAID),
     }
+
+
+def relative_standard_errors(donors: pd.DataFrame) -> dict[str, dict[str, float]]:
+    """Each MEPS total's standard error over the total itself.
+
+    AHRQ asks for a warning from 0.3 and no estimate above 0.5. Cells resting on
+    too few respondents are left out.
+    """
+
+    labels = np.array([label for label, _start in AGE_GROUPS])
+    band = labels[np.digitize(donors.age, [start for _, start in AGE_GROUPS[1:]])]
+    eligibility = medicaid_eligibility_group(donors, donors.age).to_numpy()
+    tables = {column: (column, band) for column in SPENDING_COLUMNS}
+    tables["Medicaid by eligibility group"] = (MEDICAID, eligibility)
+    errors: dict[str, dict[str, float]] = {name: {} for name in tables}
+    for name, (column, group) in tables.items():
+        for label in np.unique(group):
+            amount = donors[column].to_numpy(float) * (group == label)
+            if (amount > 0).sum() >= MINIMUM_REPORTED_RESPONDENTS:
+                weighted = amount * donors.weight.to_numpy(float)
+                error = standard_error(weighted, donors) / weighted.sum()
+                errors[name][str(label)] = round(error, 4)
+    return errors
 
 
 def main() -> None:
@@ -276,6 +298,9 @@ def main() -> None:
         for label, (rows, column) in groups_of(donors).items():
             j = SPENDING_COLUMNS.index(column)
             keep = rows.to_numpy(float)
+            behind = int(((actual[:, j] > 0) & rows.to_numpy()).sum())
+            if behind < MINIMUM_REPORTED_RESPONDENTS:
+                raise ValueError(f"{label} rests on {behind} respondents.")
             means[label] = ratio_and_error(
                 mean[:, j] * keep, actual[:, j] * keep, donors
             )
@@ -303,8 +328,10 @@ def main() -> None:
         "folds": FOLDS,
         "variance_strata": int((donors.psu // 10).nunique()),
         "minimum_donors": MINIMUM_DONORS,
+        "minimum_reported_respondents": MINIMUM_REPORTED_RESPONDENTS,
         "stage_predictors": list(PREDICTORS),
         "matched_to_themselves": ratios_when_matched_to_themselves(donors),
+        "meps_relative_standard_errors": relative_standard_errors(donors),
         "values": "[ratio, standard error]",
         "methods": table,
     }

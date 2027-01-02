@@ -24,12 +24,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from microcosm.build.us_runtime.meps_medical_spending import (
     AGE_GROUPS,
     MEPS_HC_2024,
     MINIMUM_DONORS,
+    MINIMUM_REPORTED_RESPONDENTS,
     SPENDING_COLUMNS,
     TOTAL_COLUMN,
     expected_medical_spending,
@@ -92,6 +94,26 @@ def read_persons(dataset: Path) -> pd.DataFrame:
     return persons
 
 
+def enough_respondents(spending: pd.DataFrame, group: np.ndarray) -> pd.DataFrame:
+    """Say which payer-by-group cells rest on enough MEPS respondents to report.
+
+    A cell needs :data:`MINIMUM_REPORTED_RESPONDENTS` distinct respondents with a
+    positive amount. Column "all" pools the groups.
+    """
+
+    counts = {}
+    for payer in SPENDING_COLUMNS:
+        paid = spending[payer].to_numpy() > 0
+        ids = spending.meps_person_id[paid]
+        by_group = ids.groupby(np.asarray(group)[paid]).nunique()
+        counts[payer] = by_group.to_dict() | {"all": ids.nunique()}
+    return (
+        pd.DataFrame.from_dict(counts, orient="index")
+        .fillna(0)
+        .ge(MINIMUM_REPORTED_RESPONDENTS)
+    )
+
+
 def comparison_tables(
     *,
     imputed: pd.DataFrame,
@@ -101,12 +123,23 @@ def comparison_tables(
     predictors: pd.DataFrame,
     donors: pd.DataFrame,
 ) -> dict[str, pd.DataFrame]:
-    """Compare imputed totals with MEPS and with the published totals."""
+    """Compare imputed totals with MEPS and with the published totals.
 
-    donor_totals = payer_age_table(donors, donors.weight, donors.age)
+    A cell resting on too few MEPS respondents is missing. It still counts in the
+    totals around it.
+    """
+
+    def by_age(spending: pd.DataFrame, weights, ages, behind: pd.DataFrame):
+        labels = np.array([label for label, _start in AGE_GROUPS])
+        band = labels[np.digitize(ages, [start for _, start in AGE_GROUPS[1:]])]
+        table = payer_age_table(spending, weights, ages)
+        enough = enough_respondents(behind, band)
+        return table.where(enough.reindex(columns=table.columns, fill_value=False))
+
+    donor_totals = by_age(donors, donors.weight, donors.age, donors)
     rematched = expected_medical_spending(donors, donors)
-    rematched_totals = payer_age_table(rematched, donors.weight, donors.age)
-    imputed_totals = payer_age_table(imputed, weight, age)
+    rematched_totals = by_age(rematched, donors.weight, donors.age, donors)
+    imputed_totals = by_age(imputed, weight, age, imputed)
     accounts = national_accounts_in_meps_scope()
     by_payer = pd.DataFrame(
         {
@@ -122,40 +155,49 @@ def comparison_tables(
     by_payer["Drawn / accounts in scope"] = drawn / accounts["in_meps_scope"]
     by_payer["Drawn / accounts published"] = drawn / accounts["as_published"]
 
-    def group_sum(amount: pd.Series, rows: pd.DataFrame, years: pd.Series):
-        totals = amount.groupby(medicaid_eligibility_group(rows, years)).sum() / 1e9
-        return totals.reindex(MACPAC_GROUPS, fill_value=0.0)
+    def by_eligibility(spending: pd.DataFrame, weights, rows, ages) -> pd.Series:
+        group = medicaid_eligibility_group(rows, ages)
+        totals = (spending[MEDICAID] * weights).groupby(group).sum() / 1e9
+        totals = totals.reindex(MACPAC_GROUPS, fill_value=0.0)
+        totals["all"] = totals.sum()
+        enough = enough_respondents(spending, group).loc[MEDICAID]
+        return totals.where(enough.reindex(totals.index, fill_value=False))
 
+    macpac = pd.Series(
+        load_medical_spending_anchors()["macpac_fiscal_year_2024"]["billions"]
+    )
+    macpac["all"] = macpac.sum()
     by_group = pd.DataFrame(
         {
-            "MEPS respondents": group_sum(
-                donors[MEDICAID] * donors.weight, donors, donors.age
+            "MEPS respondents": by_eligibility(
+                donors, donors.weight, donors, donors.age
             ),
-            "Imputed, drawn": group_sum(imputed[MEDICAID] * weight, predictors, age),
-            "MACPAC, fiscal 2024": pd.Series(
-                load_medical_spending_anchors()["macpac_fiscal_year_2024"]["billions"]
-            ),
+            "Imputed, drawn": by_eligibility(imputed, weight, predictors, age),
+            "MACPAC, fiscal 2024": macpac,
         }
-    ).loc[list(MACPAC_GROUPS)]
-    by_group.loc["all"] = by_group.sum()
+    ).loc[[*MACPAC_GROUPS, "all"]]
     by_group["Drawn / MACPAC"] = (
         by_group["Imputed, drawn"] / by_group["MACPAC, fiscal 2024"]
     )
 
-    def people(rows: pd.DataFrame, weights: pd.Series) -> dict[str, float]:
+    def people(rows: pd.DataFrame, weights: pd.Series, least: int) -> pd.Series:
         held = rows.coverage
-        return {
-            "All": weights.sum() / 1e6,
-            "Medicaid or CHIP": weights[held.isin((4, 5, 6, 7))].sum() / 1e6,
-            "Medicare": weights[held.isin((2, 3, 6, 7))].sum() / 1e6,
-            "Private": weights[held.isin((1, 3, 5, 7))].sum() / 1e6,
-            "TRICARE, CHAMPVA or VA": weights[held.eq(8)].sum() / 1e6,
-            "Other public program": weights[held.eq(16)].sum() / 1e6,
-            "No coverage": weights[held.eq(0)].sum() / 1e6,
-            "Fair or poor health": weights[rows.poor_health.eq(1)].sum() / 1e6,
-            "Disabled, 15 and over": weights[rows.disabled.eq(1)].sum() / 1e6,
-            "SSI": weights[rows.ssi.eq(1)].sum() / 1e6,
-        }
+        classes = pd.DataFrame(
+            {
+                "All": held.ge(0),
+                "Medicaid or CHIP": held.isin((4, 5, 6, 7)),
+                "Medicare": held.isin((2, 3, 6, 7)),
+                "Private": held.isin((1, 3, 5, 7)),
+                "TRICARE, CHAMPVA or VA": held.eq(8),
+                "Other public program": held.eq(16),
+                "No coverage": held.eq(0),
+                "Fair or poor health": rows.poor_health.eq(1),
+                "Disabled, 15 and over": rows.disabled.eq(1),
+                "SSI": rows.ssi.eq(1),
+            }
+        )
+        millions = classes.mul(weights, axis=0).sum() / 1e6
+        return millions.where(classes.sum() >= least)
 
     return {
         "payer": by_payer.rename(index=LABELS),
@@ -166,17 +208,24 @@ def comparison_tables(
         "medicaid_group": by_group.rename(index=str.capitalize),
         "people": pd.DataFrame(
             {
-                "MEPS respondents": people(donors, donors.weight),
-                "Dataset": people(predictors, weight),
+                "MEPS respondents": people(
+                    donors, donors.weight, MINIMUM_REPORTED_RESPONDENTS
+                ),
+                "Dataset": people(predictors, weight, 0),
             }
         ),
     }
+
+
+TOO_FEW = "too few"
 
 
 def markdown(table: pd.DataFrame, digits: int = 1) -> str:
     """Render one table, ratios to two decimals."""
 
     def cell(column: str, value: float) -> str:
+        if pd.isna(value):
+            return TOO_FEW
         return f"{value:.2f}" if "/" in column else f"{value:,.{digits}f}"
 
     lines = [
@@ -192,13 +241,18 @@ def markdown(table: pd.DataFrame, digits: int = 1) -> str:
 def render(tables: dict[str, pd.DataFrame], stamp: str) -> str:
     ages = [label for label, _start in AGE_GROUPS] + ["all"]
 
+    def pair(value: float, other: float) -> str:
+        shown = [TOO_FEW if pd.isna(v) else f"{v:,.1f}" for v in (value, other)]
+        if TOO_FEW in shown:
+            return " / ".join(shown)
+        return f"{shown[0]} / {shown[1]} ({value / other:.2f})"
+
     def compare(name: str, reference: str) -> str:
         values, against = tables[name], tables[reference]
         lines = ["| | " + " | ".join(ages) + " |", "|---|" + "---:|" * len(ages)]
         for payer in values.index:
             cells = [
-                f"{value:,.1f} / {other:,.1f} "
-                + (f"({value / other:.2f})" if other else "(n/a)")
+                pair(value, other)
                 for value, other in zip(
                     values.loc[payer, ages], against.loc[payer, ages], strict=True
                 )
@@ -211,6 +265,9 @@ def render(tables: dict[str, pd.DataFrame], stamp: str) -> str:
     return "\n\n".join(
         [
             stamp,
+            f'"{TOO_FEW.capitalize()}" marks a cell resting on fewer than '
+            f"{MINIMUM_REPORTED_RESPONDENTS} MEPS respondents with a positive amount, "
+            "AHRQ's least sample for a published MEPS estimate. Totals include it.",
             "## By payer, $ billions, 2024",
             markdown(tables["payer"]),
             "## By payer and age, $ billions, 2024: imputed / accounts (ratio)",
@@ -295,6 +352,7 @@ def main() -> None:
         },
         "seed": args.seed,
         "minimum_donors": MINIMUM_DONORS,
+        "minimum_reported_respondents": MINIMUM_REPORTED_RESPONDENTS,
         "persons": len(persons),
         "distinct_respondents": int(identity.nunique()),
         "distinct_donors": int(imputed.meps_person_id.nunique()),

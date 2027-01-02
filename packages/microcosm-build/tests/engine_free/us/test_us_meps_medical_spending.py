@@ -551,12 +551,46 @@ def test_a_light_donor_in_a_later_cell_keeps_its_place(monkeypatch):
     )
     donors = pd.concat([_cell(20, 1.0, "a"), _cell(20, 1.0, "b", ssi=1)])
     donors = donors.reset_index(drop=True)
-    donors.loc[20, "weight"] = 1e-20
+    donors.loc[20, "weight"] = 1e-9
     got = stage.impute_meps_medical_spending(donors, donors, donors.meps_person_id)
     assert got.meps_person_id.tolist() == ["a000"] * 20 + ["b000"] * 20
 
 
-@pytest.mark.parametrize("scale", [1e12, 1e18, 1e308])
+@pytest.mark.parametrize("light", range(20))
+def test_the_lightest_donor_allowed_can_still_be_drawn(light, monkeypatch):
+    """Its slice of the cell stays open however heavy the donors around it."""
+
+    donors = _cell(20, 1.0, "a")
+    donors.loc[light, "weight"] = 1e-9
+    below = light / (19 + 1e-9)
+    monkeypatch.setattr(
+        stage,
+        "stable_identity_uniforms",
+        lambda identities, **_: np.full(len(identities), below + 2.5e-11),
+    )
+    got = stage.impute_meps_medical_spending(donors, donors, donors.meps_person_id)
+    assert set(got.meps_person_id) == {f"a{light:03d}"}
+
+
+def test_a_draw_on_the_boundary_takes_the_later_donor(monkeypatch):
+    monkeypatch.setattr(
+        stage,
+        "stable_identity_uniforms",
+        lambda identities, **_: np.full(len(identities), 0.5),
+    )
+    donors = _cell(32, 1.0, "a")
+    got = stage.impute_meps_medical_spending(donors, donors, donors.meps_person_id)
+    assert set(got.meps_person_id) == {"a016"}
+
+
+def test_equal_weights_of_any_size_give_the_same_spending():
+    donors = pd.concat([_cell(20, 2.0, "a"), _cell(20, 4.0, "b")], ignore_index=True)
+    for weight in (1e-300, 1.0, 1e308):
+        expected = stage.expected_medical_spending(donors, donors.assign(weight=weight))
+        np.testing.assert_allclose(expected[MEDICAID], 3.0)
+
+
+@pytest.mark.parametrize("scale", [1e6, 1e9])
 def test_a_heavy_cell_does_not_swallow_a_light_one(scale):
     heavy = _cell(20, 100_000.0, "a").assign(weight=scale)
     donors = pd.concat([heavy, _cell(20, 1.0, "b", ssi=1)], ignore_index=True)
@@ -576,10 +610,23 @@ def test_the_draw_refuses_what_it_cannot_match():
         stage.impute_meps_medical_spending(people, donors, "abc")
     with pytest.raises(ValueError, match="weights must be positive"):
         stage.impute_meps_medical_spending(people, donors.assign(weight=0.0), "ab")
+    wide = donors.assign(weight=[1.0] * 29 + [1e-10])
+    with pytest.raises(ValueError, match="within a factor of 1e\\+09"):
+        stage.impute_meps_medical_spending(people, wide, "ab")
     with pytest.raises(ValueError, match="must not be missing"):
         stage.impute_meps_medical_spending(people.assign(ssi=np.nan), donors, "ab")
-    with pytest.raises(ValueError, match="at least one donor"):
-        stage.expected_medical_spending(people, donors, minimum=0)
+    for minimum in (0, 1.5, True):
+        with pytest.raises(ValueError, match="whole number from 1"):
+            stage.expected_medical_spending(people, donors, minimum=minimum)
+
+
+def test_a_minimum_of_one_lets_every_donor_stand_alone():
+    donors = pd.concat(
+        [_cell(1, 5.0 * band, f"d{band}", age_band=band) for band in range(1, 8)],
+        ignore_index=True,
+    )
+    expected = stage.expected_medical_spending(donors, donors, minimum=1)
+    np.testing.assert_allclose(expected[MEDICAID], donors[MEDICAID])
 
 
 # --- Comparison with published totals ---------------------------------------
@@ -683,11 +730,12 @@ def test_tool_reads_household_weights_and_refuses_other_years(tool, tmp_path):
 
 
 def test_tool_tables_compare_imputed_with_published(tool):
-    donors = pd.concat([_cell(20, 5e6, "a"), _cell(20, 5e6, "b", ssi=1)])
+    donors = pd.concat([_cell(100, 1e6, "a"), _cell(100, 1e6, "b", ssi=1)])
     donors = donors.reset_index(drop=True).assign(age=10, weight=1e4)
     imputed = stage.impute_meps_medical_spending(donors, donors, donors.meps_person_id)
     tables = tool.comparison_tables(
-        imputed=imputed,
+        # Every respondent once, so that no cell of the drawn table is thin.
+        imputed=imputed.assign(meps_person_id=donors.meps_person_id),
         expected=stage.expected_medical_spending(donors, donors),
         weight=donors.weight,
         age=donors.age,
@@ -698,11 +746,10 @@ def test_tool_tables_compare_imputed_with_published(tool):
     assert payer["Imputed, drawn"] == payer["MEPS respondents"] == 2000.0
     assert payer["MEPS matched to itself"] == pytest.approx(2000.0)
     assert payer["Drawn / accounts published"] == pytest.approx(2000 / 879.324)
-    assert tables["medicaid_group"]["Imputed, drawn"].to_dict() == {
+    groups = tables["medicaid_group"]["Imputed, drawn"]
+    assert groups.dropna().to_dict() == {
         "Child": 1000.0,
-        "Adult": 0.0,
         "Disabled": 1000.0,
-        "Aged": 0.0,
         "All": 2000.0,
     }
     report = tool.render(tables, "stamp")
@@ -711,11 +758,12 @@ def test_tool_tables_compare_imputed_with_published(tool):
 
 
 def test_tool_shows_what_matching_meps_to_itself_loses(tool):
-    """One sick person of 70 among 20 healthy people of 30 draws on all 21."""
+    """One sick person of 70 among 60 healthy people of 70 draws on all 61."""
 
-    young = _cell(20, 1e6, "h", age_band=5, age_third=1).assign(age=30)
-    old = _cell(1, 22e6, "s", age_band=9, age_third=2, poor_health=1).assign(age=70)
-    donors = pd.concat([young, old], ignore_index=True).assign(weight=1e4)
+    young = _cell(60, 1e6, "y", age_band=5, age_third=1).assign(age=30)
+    old = _cell(60, 1e6, "o", age_band=9, age_third=2).assign(age=70)
+    sick = _cell(1, 62e6, "s", age_band=9, age_third=2, poor_health=1).assign(age=70)
+    donors = pd.concat([young, old, sick], ignore_index=True).assign(weight=1e4)
     tables = tool.comparison_tables(
         imputed=donors,
         expected=donors,
@@ -725,11 +773,66 @@ def test_tool_shows_what_matching_meps_to_itself_loses(tool):
         donors=donors,
     )
     payer = tables["payer"].loc["Medicaid and CHIP"]
-    assert payer["MEPS respondents"] == pytest.approx(420.0)
-    assert payer["MEPS matched to itself"] == pytest.approx(220.0)
+    assert payer["MEPS respondents"] == pytest.approx(1820.0)
+    assert payer["MEPS matched to itself"] == pytest.approx(1220.0)
     report = tool.render(tables, "stamp")
     by_age = report.split("MEPS matched to itself / MEPS")[1].split("##")[0]
-    assert "| 200.0 / 200.0 (1.00) | 0.0 / 0.0 (n/a) | 20.0 / 220.0 (0.09) |" in by_age
+    assert "| 600.0 / 600.0 (1.00) |" in by_age
+    assert "| 620.0 / 1,220.0 (0.51) |" in by_age
+
+
+@pytest.mark.parametrize(("respondents", "shown"), [(59, False), (60, True)])
+def test_tool_hides_what_rests_on_fewer_respondents_than_ahrq_publishes(
+    tool, respondents, shown
+):
+    """Only respondents with a positive amount count, and each counts once."""
+
+    many = _cell(80, 1e6, "m").assign(age=30)
+    few = _cell(respondents, 1e6, "f", ssi=1, coverage=16).assign(age=70)
+    unpaid = _cell(40, 0.0, "z", ssi=1, coverage=16).assign(age=70)
+    donors = pd.concat([many, few, unpaid], ignore_index=True).assign(weight=1e4)
+    drawn = pd.concat([donors, donors], ignore_index=True)
+    tables = tool.comparison_tables(
+        imputed=drawn,
+        expected=drawn,
+        weight=drawn.weight,
+        age=drawn.age,
+        predictors=drawn,
+        donors=donors,
+    )
+    payer = "Medicaid and CHIP"
+    for name in ("age_imputed", "age_meps", "age_meps_rematched"):
+        assert pd.notna(tables[name].loc[payer, "65-84"]) == shown
+        assert pd.notna(tables[name].loc[payer, "19-44"])
+    groups = tables["medicaid_group"]
+    for column in ("MEPS respondents", "Imputed, drawn"):
+        assert pd.notna(groups.loc["Aged", column]) == shown
+    # A hidden cell still counts in the totals around it.
+    total = (80 + respondents) * 10.0
+    assert tables["age_meps"].loc[payer, "all"] == pytest.approx(total)
+    assert groups.loc["All", "MEPS respondents"] == pytest.approx(total)
+    by_age = tool.render(tables, "stamp").split("## By payer and age")[1]
+    row = next(line for line in by_age.splitlines() if line.startswith(f"| {payer} |"))
+    # Ages 0-18, 45-64 and 85+ have no respondents at all.
+    assert row.count("too few") == (3 if shown else 4)
+
+
+def test_tool_hides_thin_classes_of_respondents_but_not_of_the_dataset(tool):
+    donors = pd.concat(
+        [_cell(59, 0.0, "a", coverage=16), _cell(60, 0.0, "b", coverage=8)],
+        ignore_index=True,
+    ).assign(age=40, weight=1e5)
+    people = tool.comparison_tables(
+        imputed=donors,
+        expected=donors,
+        weight=donors.weight,
+        age=donors.age,
+        predictors=donors,
+        donors=donors,
+    )["people"]
+    assert pd.isna(people.loc["Other public program", "MEPS respondents"])
+    assert people.loc["Other public program", "Dataset"] == pytest.approx(5.9)
+    assert people.loc["TRICARE, CHAMPVA or VA", "MEPS respondents"] == 6.0
 
 
 def test_tool_counts_only_people_with_no_coverage_as_uncovered(tool):

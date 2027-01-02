@@ -28,9 +28,10 @@ probability proportional to the MEPS weight. Cells with fewer than
 :data:`CELL_LADDER` at a time. Small cells are mostly sick people, and pooling
 them with everyone who shares their coverage and age would dilute their
 spending. A person whose pooled small cells still hold too few donors falls back
-to the full cells, the healthy included, which does dilute it. Coverage never
-gives way. The draw is keyed on the person's ``(source_year, PERIDNUM)``, so
-support clones of one respondent agree and row order does not matter.
+to the full cells, which are healthier on average, so some dilution returns.
+Coverage never gives way. The draw is keyed on the person's ``(source_year,
+PERIDNUM)``, so support clones of one respondent agree and row order does not
+matter.
 """
 
 from __future__ import annotations
@@ -62,6 +63,7 @@ __all__ = [
     "CELL_LADDER",
     "MEPS_HC_2024",
     "MINIMUM_DONORS",
+    "MINIMUM_REPORTED_RESPONDENTS",
     "PAYER_COLUMNS",
     "PREDICTORS",
     "SPENDING_COLUMNS",
@@ -149,6 +151,12 @@ CELL_LADDER: tuple[tuple[str, ...], ...] = (
     ("coverage",),
 )
 MINIMUM_DONORS = 20
+#: AHRQ's least sample for a published MEPS estimate, counted here over the
+#: respondents with a positive amount, which is stricter than AHRQ asks.
+#: https://meps.ahrq.gov/survey_comp/precision_guidelines.shtml
+MINIMUM_REPORTED_RESPONDENTS = 60
+#: Within this factor, no donor's share is lost to rounding.
+_WEIGHT_RANGE = 1e9
 _AGE_BAND_STARTS = (1, 6, 13, 19, 26, 35, 45, 55, 65, 75, 85)
 _AGE_THIRD_STARTS = (19, 65)
 #: The CPS asks about difficulties and SSI from this age. MEPS asks some of them
@@ -526,10 +534,12 @@ def donor_cells(
     recipient whose coverage no donor has is refused.
     """
 
-    _require(minimum >= 1, "A cell needs at least one donor.")
+    _require(
+        type(minimum) is int and minimum >= 1, "minimum must be a whole number from 1."
+    )
     by_id = np.argsort(donors.meps_person_id.to_numpy(str), kind="stable")
     donors_left, left = by_id, np.arange(len(recipients))
-    weight = donors.weight.to_numpy(float)
+    weight = donors.weight.to_numpy(float) / donors.weight.max()
     for pooled in (True, False):
         # Pooling on coverage alone would mix children with adults.
         for rung, columns in enumerate(ladder[:-1] if pooled else ladder):
@@ -548,18 +558,14 @@ def donor_cells(
             if served.any():
                 stop = np.cumsum(counts)
                 order = np.argsort(of_donor, kind="stable")
-                # Relative to the cell's largest weight, so no sum overflows.
-                largest = np.zeros(len(counts))
-                np.maximum.at(largest, of_donor, weight[pool])
-                relative = weight[pool] / largest[of_donor]
-                share = relative / np.bincount(of_donor, relative)[of_donor]
+                cell_weight = np.bincount(of_donor, weight[pool])
                 yield DonorCells(
                     rung=rung,
                     pooled=pooled,
                     recipients=left[served],
                     cell=of_recipient[served],
                     donors=pool[order],
-                    share=share[order],
+                    share=(weight[pool] / cell_weight[of_donor])[order],
                     start=stop - counts,
                     stop=stop,
                 )
@@ -580,6 +586,10 @@ def _check_matchable(recipients: pd.DataFrame, donors: pd.DataFrame) -> None:
     _require(
         bool(np.isfinite(weight).all() and (weight > 0).all()),
         "Donor weights must be positive.",
+    )
+    _require(
+        bool(weight.max() / _WEIGHT_RANGE <= weight.min()),
+        f"Donor weights must lie within a factor of {_WEIGHT_RANGE:g}.",
     )
     _require(donors.meps_person_id.is_unique, "Donor ids must be unique.")
     _require(
