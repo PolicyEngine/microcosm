@@ -11,7 +11,9 @@ Reads a US H5 and writes two kinds of file to ``--out``:
   aggregates only, with the dataset, donor and source identities behind them.
 
 The H5 is never changed. Each ``--asec-source YEAR=PATH`` names the pinned
-Census ASEC archive (or its person CSV) for one pooled income year. See
+Census ASEC archive (or its person CSV) for one pooled income year. ``--coverage``
+is the folder ``tools/build_us_calculated_health_coverage.py`` wrote for the same H5:
+people are matched on the coverage PolicyEngine-US calculates for them. See
 ``docs/us-meps-medical-spending.md``.
 """
 
@@ -47,6 +49,7 @@ from microcosm.build.us_runtime.meps_medical_spending import (
     national_accounts_in_meps_scope,
     payer_age_table,
     person_medical_spending_predictors,
+    read_calculated_coverage,
 )
 from microcosm.build.us_runtime.spm_role_source import ASEC_SPM_ROLE_SOURCES
 
@@ -323,8 +326,11 @@ def render(tables: dict[str, pd.DataFrame], stamp: str) -> str:
             "These are the classes the stage matches on, not each survey's own "
             "coverage counts. Under 19, Medicare alone counts as Medicaid and beside "
             "other coverage is ignored. The last three coverage rows hold people with "
-            "none of the coverage above them, each in the first row that applies. A "
-            "newborn with no answer for the year is classed by coverage at interview.",
+            "none of the coverage above them, each in the first row that applies. In the "
+            "dataset, Medicaid, CHIP, Medicare, Marketplace coverage and SSI are what "
+            "PolicyEngine-US calculates, not what people reported. Full-price "
+            "Marketplace plans stay as reported where the dataset has no take-up flag "
+            "for them.",
             markdown(tables["people"]),
         ]
     )
@@ -357,6 +363,12 @@ def main() -> None:
     parser.add_argument(
         "--asec-source", type=_asec_source, action="append", required=True
     )
+    parser.add_argument(
+        "--coverage",
+        type=Path,
+        required=True,
+        help="folder of build_us_calculated_health_coverage.py's output for the H5",
+    )
     parser.add_argument("--meps-source", type=Path, help="local copy of h256dta.zip")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument(
@@ -371,7 +383,13 @@ def main() -> None:
         fetch_meps_public_file(source=args.meps_source)
     )
     persons = read_persons(args.dataset)
-    predictors = person_medical_spending_predictors(persons, dict(args.asec_source))
+    dataset_sha256 = _sha256(args.dataset)
+    calculated, engine = read_calculated_coverage(
+        args.coverage, persons.person_id, dataset_sha256
+    )
+    predictors = person_medical_spending_predictors(
+        persons, dict(args.asec_source), calculated
+    )
     identity = persons.source_year.astype(str) + ":" + persons.PERIDNUM.astype(str)
     imputed = impute_meps_medical_spending(predictors, donors, identity, seed=args.seed)
     tables = comparison_tables(
@@ -387,7 +405,8 @@ def main() -> None:
         "generated": datetime.now(UTC).isoformat(timespec="seconds"),
         "microcosm_commit": _commit(),
         "build_id": args.build_id,
-        "dataset_sha256": _sha256(args.dataset),
+        "dataset_sha256": dataset_sha256,
+        "calculated_coverage": engine,
         "donor_file": MEPS_HC_2024.name,
         "donor_member_sha256": MEPS_HC_2024.member_sha256,
         "asec_archive_sha256": {
@@ -412,7 +431,8 @@ def main() -> None:
         },
     }
     stamp = (
-        f"Dataset build `{args.build_id}`; donors MEPS {MEPS_HC_2024.name}; "
+        f"Dataset build `{args.build_id}`; coverage calculated with policyengine-us "
+        f"{engine['policyengine_us']}; donors MEPS {MEPS_HC_2024.name}; "
         f"microcosm `{receipt['microcosm_commit'][:12]}`; run {receipt['generated']}."
     )
     args.out.mkdir(parents=True, exist_ok=True)
