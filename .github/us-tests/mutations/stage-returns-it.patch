@@ -1,0 +1,13 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_reported_medicaid_answer.py
+# rule: the take-up stage puts the answer back on the frame it returns
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -6826,8 +6826,6 @@
+             None if state_population_targets.empty else state_population_targets
+         ),
+     )
+-    if reported_medicaid is not None:
+-        assigned, _ = _take_reported_medicaid_answer(assigned)
+     return assigned, diagnostics
+ 
+ 

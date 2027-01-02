@@ -1,0 +1,20 @@
+# tests: packages/microcosm-build/tests/engine_free/us/test_us_reported_medicaid_answer.py
+# rule: the answer leaves after the first engine pass
+--- a/tools/build_us_fiscal_refresh_release.py
++++ b/tools/build_us_fiscal_refresh_release.py
+@@ -23308,7 +23308,6 @@
+     # From here on policyengine-us decides who can get Medicaid, CHIP and the
+     # Marketplace credit, so the survey's own answer leaves the frame before
+     # the first engine pass.
+-    base_frame, reported_medicaid = _take_reported_medicaid_answer(base_frame)
+     if telemetry is not None:
+         telemetry.stage(
+             "wic_claim_input",
+@@ -23760,6 +23759,7 @@
+             "source_inputs",
+             message="Materializing ACA marketplace source outputs.",
+         )
++    base_frame, reported_medicaid = _take_reported_medicaid_answer(base_frame)
+     aca_take_up_diagnostics: dict[str, object] = {}
+     base_frame = _with_aca_marketplace_source_outputs(
+         base_frame,
