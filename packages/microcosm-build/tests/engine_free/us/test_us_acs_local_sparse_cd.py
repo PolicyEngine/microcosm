@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import inspect
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -1140,6 +1141,49 @@ def test_irs_rows_that_older_code_read_from_other_columns_are_refused(tmp_path) 
     ):
         with pytest.raises(SystemExit, match=f"{concept} rows.*from {column}.*Re-run"):
             check(concept, base_variable=column)
+    wrong = "taxable_ira_distributions,keogh_distributions"
+    with pytest.raises(SystemExit, match=f"ira_distributions rows.*from {wrong}"):
+        check("ira_distributions", base_variables=wrong)
+
+
+def test_every_later_stage_refuses_a_run_whose_irs_columns_changed(tmp_path) -> None:
+    """A folder calibrated by older code must not be finished or packaged."""
+
+    module = _load_tool_module()
+    staging = tmp_path / "staging.h5"
+    staging.write_bytes(b"staging")
+    identity = {
+        "soi_mode": "state",
+        "staging_sha256": module._sha256(staging),
+        "engine_versions": {"policyengine_us": module._installed_engine_version()},
+    }
+    (tmp_path / "run_identity.json").write_text(json.dumps(identity))
+    args = SimpleNamespace(checkpoint_dir=tmp_path, staging_h5=staging)
+
+    def saved(columns):
+        spec = TargetSpec(
+            name="ira",
+            entity="household",
+            measure="ira",
+            value=1.0,
+            source="x",
+            metadata={
+                "materializer": "irs_soi_slice",
+                "source_variable": "ira_distributions",
+                "base_variables": columns,
+            },
+        )
+        registry = TargetRegistry([spec], country="us")
+        registry.to_json(tmp_path / "target_registry.json")
+
+    saved("taxable_ira_distributions,taxable_sep_distributions")
+    assert module._verify_run_identity(args) == identity
+    saved("taxable_ira_distributions")
+    with pytest.raises(SystemExit, match="target_registry.json holds ira_distrib"):
+        module._verify_run_identity(args)
+    for stage in ("do_calibrate", "do_qa", "do_finalize", "do_package"):
+        source = inspect.getsource(getattr(module, stage))
+        assert "identity = _verify_run_identity(args)" in source, stage
 
 
 def test_targets_and_receipts_of_older_code_are_refused() -> None:

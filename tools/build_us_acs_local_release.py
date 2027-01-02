@@ -7826,6 +7826,22 @@ def do_materialize(
     log(f"materialize stage complete, peak RSS {rss():.2f}GB")
 
 
+def _refuse_registry_of_older_code(checkpoint_dir: Path) -> None:
+    """Refuse a run whose saved targets this code would compute otherwise.
+
+    The stages after calibrate read only the role records, which don't name a
+    target's model columns. Without this check they would finish and package
+    weights that were fitted to the old amounts.
+    """
+
+    path = checkpoint_dir / "target_registry.json"
+    if path.is_file():
+        specs = json.loads(path.read_text()).get("specs", ())
+        cd_surface.refuse_targets_of_older_code(
+            [spec["metadata"] for spec in specs], where=path.name
+        )
+
+
 def _verify_run_identity(args, *, require: bool = True) -> dict:
     """Load and re-verify the materialize-time run identity."""
 
@@ -7853,6 +7869,7 @@ def _verify_run_identity(args, *, require: bool = True) -> dict:
             "measures would train. Re-run --stage materialize."
         )
     _require_materialize_engine(identity)
+    _refuse_registry_of_older_code(args.checkpoint_dir)
     staging_sha = _sha256(args.staging_h5)
     if staging_sha != identity.get("staging_sha256"):
         raise SystemExit(
