@@ -188,6 +188,16 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--tax-totals-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory with tax_total_bases.csv: record the seven firm taxes "
+            "under the rule doubles against official figures (tier 2 step T2; "
+            "check only, runs after the table is written)"
+        ),
+    )
+    parser.add_argument(
         "--public-headcount-by-industry-dir",
         type=Path,
         default=None,
@@ -332,6 +342,7 @@ def main(argv: list[str] | None = None) -> int:
         abs_check_dir=args.abs_check_dir,
         paye_rti_check=args.paye_rti_check,
         rti_section_dir=args.rti_section_dir,
+        tax_totals_dir=args.tax_totals_dir,
         public_headcount_by_industry_dir=args.public_headcount_by_industry_dir,
         pay_by_size_dir=args.pay_by_size_dir,
         pay_by_size_post_hoc=args.pay_by_size_post_hoc,
