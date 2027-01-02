@@ -13,8 +13,11 @@
 5. ``to_policyengine_uk_firm_table`` exports policyengine-uk firm columns;
 6. ``validate_uk_firm_table`` checks the table.
 
-It writes ``uk_firms.parquet`` and ``uk_firms.receipt.json`` to the output
-directory and nothing else: there is no publication, staging or upload path.
+It writes ``uk_firms.parquet``, ``uk_firms.receipt.json`` and
+``uk_firms.calibration_diagnostics.json`` to the output directory, with the
+consumption shares when they are asked for, and nothing else: there is no
+publication, staging or upload path. The diagnostics are the solve's, in the
+shared schema; the receipt does not mention them.
 The receipt holds the sha256 of each input file the generator read, keyed by
 its role (``inputs.processed``), which ``validation`` scores are in-sample
 fits and which are held out (``validation_basis``), the rule
@@ -67,6 +70,10 @@ from microcosm.build.uk_runtime.firm_consumption import (
     uk_firm_division_coicop_shares,
     uk_firm_household_sales_by_coicop,
     uk_household_purchases_supply_decomposition,
+)
+from microcosm.build.uk_runtime.firm_diagnostics import (
+    UK_FIRM_DIAGNOSTICS_FILE,
+    write_uk_firm_calibration_diagnostics,
 )
 from microcosm.build.uk_runtime.firm_employment_allowance import (
     UK_FIRM_EMPLOYMENT_ALLOWANCE_COLUMNS,
@@ -1068,12 +1075,16 @@ def build_uk_firm_dataset(
         json.dumps(receipt, sort_keys=True, indent=2, allow_nan=False) + "\n",
         encoding="utf-8",
     )
+    diagnostics_path = write_uk_firm_calibration_diagnostics(
+        result.calibration_diagnostics, output / UK_FIRM_DIAGNOSTICS_FILE
+    )
     return {
         "table": table,
         "receipt": receipt,
         "result": result,
         "table_path": table_path,
         "receipt_path": receipt_path,
+        "diagnostics_path": diagnostics_path,
     }
 
 
