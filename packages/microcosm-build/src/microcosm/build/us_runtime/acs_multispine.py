@@ -83,6 +83,7 @@ from microcosm.build.us_runtime.acs_local_snap_asset_predictors import (
 from microcosm.build.us_runtime.acs_local_spm_units import (
     split_acs_adult_nonrelative_spm_units,
 )
+from microcosm.build.us_runtime.acs_local_ssi_disability import _acs_draw_keys
 from microcosm.build.us_runtime.acs_local_status_inputs import (
     map_acs_local_status_inputs,
 )
@@ -628,6 +629,9 @@ def build_optional_acs_multispine(
             mapped_frame,
             base,
             target_families=acs_local_income_transfer_target_families(),
+            disability_draw_keys=_acs_draw_keys(
+                mapped_frame.table("household"), mapped_frame.table("person")
+            ),
             donor_spine=donor_spine,
             donor_channel=ACS_LOCAL_INCOME_DONOR_CHANNEL,
             seed=seed,

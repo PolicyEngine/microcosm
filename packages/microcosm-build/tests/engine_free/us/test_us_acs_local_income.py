@@ -734,6 +734,7 @@ def _raw_acs(n: int = 24, *, children: int = 0, **person_columns: Any) -> Frame:
     person = pd.DataFrame(
         {
             "person_id": np.arange(500, 500 + n),
+            "SPORDER": 1 + np.arange(n) % 2,
             "person_household_id": households,
             "person_tax_unit_id": households,
             "person_spm_unit_id": households,
@@ -763,6 +764,7 @@ def _raw_acs(n: int = 24, *, children: int = 0, **person_columns: Any) -> Frame:
             "household": pd.DataFrame(
                 {
                     "household_id": unique,
+                    "SERIALNO": [f"HU{number:05d}" for number in unique],
                     "state_fips": np.resize([6, 36, 48], len(unique)),
                     "puma": "0600100",
                     "ADJHSG": 1_000_000,
@@ -1153,3 +1155,32 @@ def test_disability_plan_requires_the_exempt_subset():
     assert acs_derived_transfer_expectations(
         acs_local_income_transfer_target_families()
     ) == {"tax_exempt_disability_benefits": "person"}
+
+
+def test_local_disability_draw_uses_serial_and_order(monkeypatch, tmp_path):
+    from microcosm.build.stochastic_assignment import stable_identity_uniforms
+
+    donor = _support_donor()
+    donor = donor.with_columns(
+        "person",
+        tax_exempt_disability_benefits=donor.person.disability_benefits * 0.5,
+    )
+    raw = _raw_acs()
+    keys = [
+        f"acs_2024_1yr:HU{household:05d}:{order}"
+        for household, order in zip(
+            raw.person.person_household_id, raw.person.SPORDER, strict=True
+        )
+    ]
+    exempt = "tax_exempt_disability_benefits"
+    draws = stable_identity_uniforms(keys, seed=5, salt=exempt) < 0.5
+    for offset in (0, 1000):
+        trial = raw.with_columns("person", person_id=raw.person.person_id + offset)
+        with monkeypatch.context() as patch:
+            result = _multispine(patch, tmp_path, donor, trial, [])
+        people = result.frame.table("person")
+        acs = people.loc[people[TAG].eq(ACS_2024_1YR_SPINE)]
+        expected = np.where(draws, acs.disability_benefits, 0.0000)
+        assert (expected > 0).any()
+        assert ((~draws) & acs.disability_benefits.gt(0)).any()
+        np.testing.assert_array_equal(acs[exempt], expected)

@@ -1976,6 +1976,7 @@ def transfer_acs_inputs(
     execution_contract: Mapping[str, object] | None = None,
     regime_evidence_targets: Iterable[tuple[str, str]] = (),
     disability_rows: tuple[np.ndarray, np.ndarray] | None = None,
+    disability_draw_keys: pd.Series | None = None,
     person_predictor_extensions: Sequence[AcsPersonPredictorExtension] | None = None,
     semp_covers_partnership_income: bool = False,
 ) -> AcsTransferResult:
@@ -2227,7 +2228,11 @@ def transfer_acs_inputs(
         summary = None
         if "disability_benefits" in all_targets:
             recipient, summary = assign_acs_disability(
-                recipient, reference, seed, rows=disability_rows
+                recipient,
+                reference,
+                seed,
+                rows=disability_rows,
+                draw_keys=disability_draw_keys,
             )
         if _FEDERAL_PENSION in all_targets:
             person = recipient.table(recipient.schema.person_entity)
@@ -2454,7 +2459,11 @@ def transfer_acs_inputs(
     summary = None
     if "disability_benefits" in all_targets:
         frame, summary = assign_acs_disability(
-            frame, reference, seed, rows=disability_rows
+            frame,
+            reference,
+            seed,
+            rows=disability_rows,
+            draw_keys=disability_draw_keys,
         )
         provenance = [
             replace(item, disability_summary=summary)

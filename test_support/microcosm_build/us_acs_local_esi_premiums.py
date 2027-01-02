@@ -259,6 +259,7 @@ def raw_acs(
         }
     )
     if income_sources:
+        person["SPORDER"] = 1
         for column, every, amount in (
             ("SEMP", 7, 9_000.0),
             ("SSP", 6, 14_000.0),
@@ -278,6 +279,8 @@ def raw_acs(
             "TYPEHUGQ": 1,
         }
     )
+    if income_sources:
+        household["SERIALNO"] = [f"HU{number:05d}" for number in index]
     return _one_person_households(
         person,
         household,

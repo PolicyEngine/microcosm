@@ -299,8 +299,10 @@ def disability_dollars(person, weights):
     )
 
 
-def disability_draw(person, seed, s):
-    if "person_source_id" in person:
+def disability_draw(person, seed, s, *, draw_keys=None):
+    if draw_keys is not None:
+        identity = draw_keys
+    elif "person_source_id" in person:
         identity = person["person_source_id"]
     elif "PERIDNUM" in person:
         identity = person["PERIDNUM"]
@@ -349,6 +351,7 @@ def assign_acs_disability(
     seed: int,
     *,
     rows: tuple[np.ndarray, np.ndarray] | None = None,
+    draw_keys: pd.Series | None = None,
 ):
     """Classify final interpolated amounts while preserving both ASEC roles."""
     person = frame.table("person")
@@ -361,7 +364,14 @@ def assign_acs_disability(
         else np.zeros(len(person))
     )
     exempt[mask] = np.where(
-        disability_draw(person.loc[mask], seed, survey["s"]), total[mask], 0.0
+        disability_draw(
+            person.loc[mask],
+            seed,
+            survey["s"],
+            draw_keys=None if draw_keys is None else draw_keys.iloc[mask],
+        ),
+        total[mask],
+        0.0,
     )
     validate_disability(total, exempt)
     result = frame.with_columns("person", **{_EXEMPT: exempt})
