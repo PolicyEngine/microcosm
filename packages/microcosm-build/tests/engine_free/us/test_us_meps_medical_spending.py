@@ -284,6 +284,8 @@ def test_military_care_counts_only_without_other_coverage(column):
         ("or_healthier_oregon_eligible", 4),
         ("medicare_enrolled", 2),
         ("person_receives_aca", 1),
+        ("aca_enrollee_without_premium", 1),
+        ("co_omnisalud_eligible", 1),
         ("ssi", 0),
     ],
 )
@@ -314,7 +316,7 @@ ANSWERS_ABOUT_CALCULATED_PROGRAMS = [
 
 @pytest.mark.parametrize("answer", ANSWERS_ABOUT_CALCULATED_PROGRAMS)
 def test_a_survey_answer_about_a_calculated_program_changes_nothing(answer):
-    """Such an answer sets a take-up flag in the build and nothing else."""
+    """Whatever else reads such an answer, the match does not."""
 
     assert answer not in stage.ASEC_PREDICTOR_COLUMNS
     asec = _asec_rows(A_AGE=[0, 40, 70])
@@ -401,6 +403,7 @@ def pooled(tmp_path):
         )
     persons = pd.DataFrame(
         {
+            "person_id": [101, 102, 103, 104],
             "source_year": [2024, 2023, 2024, 2023],
             "PERIDNUM": [f"{i:022d}" for i in (1, 0, 0, 2)],
             "source_household_id": [2, 1, 1, 3],
@@ -411,6 +414,7 @@ def pooled(tmp_path):
         index=[11, 7, 5, 3],
     )
     engine = _engine_rows(4, medicaid_enrolled=[True, False, True, False])
+    engine["person_id"] = persons.person_id.tolist()
     return persons, sources, engine.set_axis(persons.index), pins
 
 
@@ -419,16 +423,22 @@ def test_persons_join_their_own_source_year_and_calculated_coverage(pooled):
     got = stage.person_medical_spending_predictors(persons, sources, engine, pins=pins)
     assert got.coverage.to_dict() == {11: 5, 7: 1, 5: 4, 3: 0}
     assert got.index.tolist() == persons.index.tolist()
-    with pytest.raises(ValueError, match="one row per person, in their order"):
+    # The last has the right index, but each row is another person's.
+    for other in (engine.sort_index(), engine.iloc[::-1].set_axis(engine.index)):
+        with pytest.raises(ValueError, match="one row per person, in their order"):
+            stage.person_medical_spending_predictors(persons, sources, other, pins=pins)
+    with pytest.raises(ValueError, match="missing columns .'person_id'"):
         stage.person_medical_spending_predictors(
-            persons, sources, engine.sort_index(), pins=pins
+            persons, sources, engine.drop(columns="person_id"), pins=pins
         )
 
 
 def test_clones_of_one_respondent_can_hold_different_calculated_coverage(pooled):
     persons, sources, engine, pins = pooled
     clones = pd.concat([persons, persons], ignore_index=True)
+    clones["person_id"] = range(8)
     given = pd.concat([engine, engine.assign(medicaid_enrolled=False)])
+    given["person_id"] = range(8)
     got = stage.person_medical_spending_predictors(
         clones, sources, given.reset_index(drop=True), pins=pins
     )
@@ -477,7 +487,8 @@ def test_calculated_coverage_is_read_by_person_id(tmp_path):
     persons = pd.Series([10, 20, 30], index=[7, 8, 9])
     table, receipt = stage.read_calculated_coverage(folder, persons, "d" * 64)
     assert table.ssi.to_dict() == {7: 10.0, 8: 20.0, 9: 30.0}
-    assert tuple(table.columns) == stage.CALCULATED_COLUMNS
+    assert table.person_id.to_dict() == persons.to_dict()
+    assert set(table.columns) == {"person_id", *stage.CALCULATED_COLUMNS}
     assert receipt["policyengine_us"] == "2.145.3"
 
 

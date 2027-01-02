@@ -13,7 +13,7 @@ import pandas as pd
 from test_support.microcosm_build.us_county_files import load_tool
 
 YEAR = 2024
-NEW_YORK, TEXAS = (36, 36061), (48, 48201)
+NEW_YORK, TEXAS, COLORADO = (36, 36061), (48, 48201), (8, 8031)
 #: (state and county, members as (age, wages), takes up a full-price plan)
 HOUSEHOLDS = [
     (NEW_YORK, [(30, 12_000), (5, 0)], False),  # Medicaid for both.
@@ -22,7 +22,11 @@ HOUSEHOLDS = [
     (TEXAS, [(40, 35_000)], False),  # A premium tax credit.
     (TEXAS, [(40, 300_000)], True),  # A credit of $0, and buys a plan anyway.
     (TEXAS, [(40, 300_000)], False),  # A credit of $0, and buys nothing.
+    # A premium tax credit for all five. Insurers charge for three children only.
+    (TEXAS, [(40, 110_000), (12, 0), (10, 0), (8, 0), (6, 0)], False),
+    (COLORADO, [(40, 15_000)], False),  # OmniSalud, because of immigration status.
 ]
+UNDOCUMENTED = 14
 
 
 def _tables() -> dict[str, pd.DataFrame]:
@@ -35,6 +39,9 @@ def _tables() -> dict[str, pd.DataFrame]:
         takes_up_medicare_if_eligible=True, takes_up_ssi_if_eligible=True
     )
     person["person_id"] = np.arange(1, len(person) + 1)
+    person["immigration_status"] = np.where(
+        person.person_id.eq(UNDOCUMENTED), "UNDOCUMENTED", "CITIZEN"
+    )
     households = np.arange(1, len(HOUSEHOLDS) + 1)
     for unit in ("tax_unit", "spm_unit", "family"):
         person[f"person_{unit}_id"] = person.person_household_id
@@ -52,7 +59,8 @@ def _tables() -> dict[str, pd.DataFrame]:
         "tax_unit": pd.DataFrame(
             {
                 "tax_unit_id": households,
-                "takes_up_aca_if_eligible": [False, False, False, True, True, False],
+                "takes_up_aca_if_eligible": [False] * 3
+                + [True, True, False, True, False],
                 "takes_up_unsubsidized_aca_marketplace": [
                     full for _, _, full in HOUSEHOLDS
                 ],
@@ -84,4 +92,7 @@ def test_the_engine_gives_plain_households_their_coverage() -> None:
     assert who("medicare_enrolled") == [5]
     assert who("ssi") == [5]
     # No income is too high for the 2024 credit, so both count as eligible for it.
-    assert who("person_receives_aca") == who("marketplace_enrolled") == [6, 7]
+    assert who("person_receives_aca") == [6, 7, 9, 10, 11, 12]
+    assert who("aca_enrollee_without_premium") == [13]
+    assert who("marketplace_enrolled") == [6, 7, 9, 10, 11, 12, 13]
+    assert who("co_omnisalud_eligible") == [14]

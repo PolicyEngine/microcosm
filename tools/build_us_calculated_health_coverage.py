@@ -22,8 +22,12 @@ only ``microcosm.data`` and ``tools/`` beside the engine::
 
 The engine runs in batches of whole households, with the release's SPM selection,
 as ``tools/us_household_measures.py`` does. Each batch is saved as it ends, in a folder
-in ``--out`` named for the H5, the engine and the batch size. A run that was stopped
-takes up from there when it is started again. The folder is removed at the end.
+in ``--out`` named for everything the values depend on: the H5, both engine packages,
+the SPM selection, the batch size and this code. A run that was stopped takes up from
+there when it is started again. The folder is removed at the end.
+
+The engine itself still reads some CPS answers about these programs. Which ones
+depends on its version, and this tool does not change them.
 """
 
 from __future__ import annotations
@@ -36,8 +40,9 @@ import os
 import platform
 import shutil
 import sys
+import tempfile
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -51,6 +56,11 @@ if str(_TOOLS_DIR) not in sys.path:
 
 import us_household_measures as measures  # noqa: E402 - needs tools/ on sys.path
 
+#: The engine's own flag for a Marketplace plan with the premium tax credit,
+#: ``person_receives_aca``, needs a premium charged for the person. Insurers charge for
+#: the three oldest children only, so the fourth is enrolled without it. This column,
+#: derived here, holds those members of a tax unit that has such a plan.
+WITHOUT_PREMIUM = "aca_enrollee_without_premium"
 #: Copied from ``microcosm.build.us_runtime.meps_medical_spending`` (a test holds
 #: them equal): importing that package needs microcosm's own engine pin.
 VARIABLES = (
@@ -60,6 +70,8 @@ VARIABLES = (
     "or_healthier_oregon_eligible",
     "medicare_enrolled",
     "person_receives_aca",
+    WITHOUT_PREMIUM,
+    "co_omnisalud_eligible",
     "ssi",
 )
 TABLE_NAME = "calculated_health_coverage.parquet"
@@ -71,9 +83,11 @@ FULL_PRICE_FLAG = "takes_up_unsubsidized_aca_marketplace"
 
 
 def batch_values(
-    simulation: Any, person_id: np.ndarray, year: int, *, full_price: bool
+    simulation: Any, person: pd.DataFrame, year: int, *, full_price: bool
 ) -> dict[str, np.ndarray]:
-    """Each variable of a batch engine, in the order of ``person_id``."""
+    """Each variable of a batch engine, in the order of the ``person`` table."""
+
+    person_id = person["person_id"].to_numpy()
 
     found = pd.Index(np.asarray(simulation.calculate("person_id", year)))
     if not found.is_unique or set(found) != set(person_id):
@@ -84,20 +98,33 @@ def batch_values(
         values = simulation.calculate(name, year, map_to="person")
         return np.asarray(values, dtype=np.float64)[take]
 
-    values = {name: persons(name) for name in VARIABLES}
+    values = {name: persons(name) for name in VARIABLES if name != WITHOUT_PREMIUM}
+    can = persons("is_aca_marketplace_enrollee") > 0
+    charged = pd.Series(values["person_receives_aca"] > 0)
+    unit_has_plan = charged.groupby(person["person_tax_unit_id"].to_numpy())
+    values[WITHOUT_PREMIUM] = (
+        unit_has_plan.transform("any").to_numpy()
+        & can
+        & (persons("is_aca_ptc_eligible_before_premium") > 0)
+        & ~charged.to_numpy()
+    ).astype(np.float64)
+    values = {name: values[name] for name in VARIABLES}
     if full_price:
         enrolls = persons("enrolls_in_aca_marketplace") > 0
-        can = persons("is_aca_marketplace_enrollee") > 0
         values[MARKETPLACE_COLUMN] = (enrolls & can).astype(np.float64)
     return values
 
 
-def _saved(path: Path, person_id: np.ndarray) -> pd.DataFrame | None:
+def _saved(
+    path: Path, person_id: np.ndarray, columns: Sequence[str]
+) -> pd.DataFrame | None:
     """The batch an earlier run saved, or None if it got no further."""
 
     if not path.is_file():
         return None
     rows = pd.read_parquet(path)
+    if list(rows.columns) != ["person_id", *columns]:
+        raise ValueError(f"{path} holds other variables than this run.")
     if not np.array_equal(rows.person_id, person_id):
         raise ValueError(f"{path} holds other persons than this batch.")
     return rows
@@ -107,9 +134,29 @@ def _save(rows: pd.DataFrame, path: Path) -> None:
     """Write beside ``path`` and move it there, so that a half-written batch never
     passes for a whole one."""
 
-    unfinished = path.with_suffix(".unfinished")
+    unfinished = path.with_suffix(f".{os.getpid()}.unfinished")
     rows.to_parquet(unfinished, index=False)
     os.replace(unfinished, path)
+
+
+def run_folder(dataset_sha256: str, batch_households: int) -> str:
+    """Name the folder of saved batches after everything their values depend on."""
+
+    basis = {
+        "dataset_sha256": dataset_sha256,
+        "engine": [
+            measures._package_version(name)
+            for name in ("policyengine-us", "policyengine-core")
+        ],
+        "spm_selection": dict(measures.US_RELEASE_SPM_SELECTION),
+        "batch_households": batch_households,
+        "code": [
+            measures.sha256_file(Path(source))
+            for source in (__file__, measures.__file__)
+        ],
+    }
+    text = json.dumps(basis, sort_keys=True)
+    return f"unfinished-{hashlib.sha256(text.encode()).hexdigest()[:16]}"
 
 
 def calculated_coverage(
@@ -123,13 +170,14 @@ def calculated_coverage(
 ) -> pd.DataFrame:
     """Every person's variables, from one engine per batch of whole households.
 
-    ``saved`` is a folder for this dataset, engine and batch size alone. Batches found
-    there are not calculated again.
+    ``saved`` is a folder that :func:`run_folder` named. Batches found there are not
+    calculated again.
     """
 
     if saved is not None:
         saved.mkdir(parents=True, exist_ok=True)
     full_price = FULL_PRICE_FLAG in tables["tax_unit"]
+    columns = (*VARIABLES, MARKETPLACE_COLUMN) if full_price else VARIABLES
     microsimulation_cls, dataset_cls, system = engine_factory()
     many = len(tables["household"]) > batch_households
     # An older engine lacks the newest of these.
@@ -143,7 +191,7 @@ def calculated_coverage(
         started = time.perf_counter()
         ids = batch["person"]["person_id"].to_numpy()
         path = None if saved is None else saved / f"{len(parts):04d}.parquet"
-        if path is not None and (rows := _saved(path, ids)) is not None:
+        if path is not None and (rows := _saved(path, ids, columns)) is not None:
             parts.append(rows)
             log(f"batch {len(parts)}: saved earlier")
             continue
@@ -155,7 +203,9 @@ def calculated_coverage(
             spm=dict(measures.US_RELEASE_SPM_SELECTION),
         )
         try:
-            values = batch_values(simulation, ids, year, full_price=full_price)
+            values = batch_values(
+                simulation, batch["person"], year, full_price=full_price
+            )
             computed = sorted({n for n, _ in measures._known(simulation, aggregates)})
         finally:
             del simulation
@@ -193,6 +243,26 @@ def weighted_people(
     }
 
 
+def write_coverage(
+    table: pd.DataFrame, receipt: Mapping[str, Any], out: Path
+) -> dict[str, Any]:
+    """Move the table and its receipt into ``out``, whole.
+
+    The receipt's digest is of the table this run wrote. If another run replaces the
+    table meanwhile, the two no longer agree and the stage refuses them.
+    """
+
+    with tempfile.TemporaryDirectory(dir=out, prefix=".coverage-") as folder:
+        new_table, new_receipt = Path(folder, TABLE_NAME), Path(folder, RECEIPT_NAME)
+        table.to_parquet(new_table, index=False)
+        done = {**receipt, "file_sha256": measures.sha256_file(new_table)}
+        text = json.dumps(done, indent=1) + "\n"
+        new_receipt.write_text(text, encoding="utf-8")
+        os.replace(new_table, out / TABLE_NAME)
+        os.replace(new_receipt, out / RECEIPT_NAME)
+    return done
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -216,12 +286,10 @@ def main() -> None:
 
     dataset_sha256 = measures.sha256_file(args.dataset)
     tables, year = measures.read_h5_tables(args.dataset)
-    saved = args.out / f"{dataset_sha256[:16]}-{installed}-{args.batch_households}"
+    saved = args.out / run_folder(dataset_sha256, args.batch_households)
     table = calculated_coverage(
         tables, year, saved=saved, batch_households=args.batch_households
     )
-    path = args.out / TABLE_NAME
-    table.to_parquet(path, index=False)
     receipt = {
         "generated": datetime.now(UTC).isoformat(timespec="seconds"),
         "dataset_sha256": dataset_sha256,
@@ -233,13 +301,10 @@ def main() -> None:
         "batch_households": args.batch_households,
         "persons": len(table),
         "millions_of_people": weighted_people(table, tables),
-        "file_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
-    (args.out / RECEIPT_NAME).write_text(
-        json.dumps(receipt, indent=1) + "\n", encoding="utf-8"
-    )
+    written = write_coverage(table, receipt, args.out)
     shutil.rmtree(saved)
-    print(json.dumps(receipt, indent=1))
+    print(json.dumps(written, indent=1))
 
 
 if __name__ == "__main__":

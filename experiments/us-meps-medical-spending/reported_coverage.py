@@ -21,7 +21,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -52,8 +52,8 @@ _TOOL = (
     Path(__file__).parents[2] / "tools" / "build_us_meps_medical_spending.py"
 ).resolve()
 #: Engine variable -> the CPS answers for the year that stand in for it, each with
-#: the answer at interview for a person born after the year. The two state programs
-#: have no CPS item of their own.
+#: the answer at interview for a person born after the year. The state programs and the
+#: members of a plan who are charged nothing have no CPS item of their own.
 ANSWERS: dict[str, dict[str, str]] = {
     "medicaid_enrolled": {"CAID": "NOW_CAID"},
     "chip_enrolled": {"PCHIP": "NOW_PCHIP"},
@@ -61,6 +61,8 @@ ANSWERS: dict[str, dict[str, str]] = {
     "or_healthier_oregon_eligible": {},
     "medicare_enrolled": {"MCARE": "NOW_MCARE"},
     "person_receives_aca": {"MRKS": "NOW_MRKS"},
+    "aca_enrollee_without_premium": {},
+    "co_omnisalud_eligible": {},
     "ssi": {"SSI_YN": "SSI_YN"},
 }
 #: Drawn totals of the merged results, in $ billions, at microcosm 96988b9c0b15 on
@@ -84,8 +86,9 @@ REPORTED, CALCULATED = "Reported", "Calculated"
 
 def reported_coverage(
     persons: pd.DataFrame, asec_sources: Mapping[int, Path]
-) -> pd.DataFrame:
-    """The CPS answers, in the columns the engine's values come in."""
+) -> tuple[pd.DataFrame, pd.Series]:
+    """The CPS answers, in the columns the engine's values come in, and who reports a
+    full-price Marketplace plan. The match reads that answer by itself."""
 
     direct = {"DIR": "NOW_DIR", "MRKUN": "NOW_MRKUN", "NONM": "NOW_NONM"}
     items = direct | {k: v for given in ANSWERS.values() for k, v in given.items()}
@@ -114,8 +117,77 @@ def reported_coverage(
             name: yes[list(given)].any(axis=1).astype(float)
             for name, given in ANSWERS.items()
         }
+        answers["full_price"] = yes.MRKUN
         parts.append(pd.DataFrame(answers).set_axis(group.index))
-    return pd.concat(parts).loc[persons.index, list(CALCULATED_COLUMNS)]
+    table = pd.concat(parts).loc[persons.index]
+    full_price = table.pop("full_price")
+    return table[list(CALCULATED_COLUMNS)].assign(
+        person_id=persons.person_id
+    ), full_price
+
+
+def switched(
+    reported: pd.DataFrame, calculated: pd.DataFrame
+) -> Iterator[tuple[str, pd.DataFrame]]:
+    """Switch one program at a time from the CPS answer to the calculated value, in the
+    order of :data:`CALCULATED_COVERAGE`. Each step keeps the ones before it."""
+
+    table = reported.copy()
+    for program, given in CALCULATED_COVERAGE.items():
+        if program == "marketplace" and MARKETPLACE_COLUMN in calculated:
+            given = (*given, MARKETPLACE_COLUMN)
+        for name in given:
+            table[name] = calculated[name].astype(float)
+        yield f"+ {program}", table.copy()
+
+
+def held_programs(
+    table: pd.DataFrame, rows: pd.DataFrame, full_price: pd.Series
+) -> pd.DataFrame:
+    """Who has each program as the match counts it.
+
+    ``table`` is what the match was given and ``rows`` the predictors it made of that.
+    Full-price Marketplace plans count, and SSI counts from the age the match uses it.
+    """
+
+    held = pd.DataFrame(
+        {
+            program: table[list(given)].gt(0).any(axis=1)
+            for program, given in CALCULATED_COVERAGE.items()
+        }
+    )
+    if MARKETPLACE_COLUMN in table:
+        full_price = table[MARKETPLACE_COLUMN].gt(0)
+    held["marketplace"] |= full_price
+    held["ssi"] = rows.ssi.eq(1)
+    return held
+
+
+def spending_by_age(
+    enough_respondents: Callable[[pd.DataFrame, np.ndarray], pd.DataFrame],
+    rows: pd.DataFrame,
+    donors: pd.DataFrame,
+    identity: pd.Series,
+    weight: pd.Series,
+    age: pd.Series,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """One match: its draw, the draw by payer and age, and the mean over donors.
+
+    Both tables hide a cell where this match's own draw rests on too few respondents.
+    """
+
+    labels = np.array([label for label, _start in AGE_GROUPS])
+    band = labels[np.digitize(age, [start for _, start in AGE_GROUPS[1:]])]
+    drawn = impute_meps_medical_spending(rows, donors, identity)
+    shown = enough_respondents(drawn, band).reindex(
+        columns=[*labels, "all"], fill_value=False
+    )
+    mean = expected_medical_spending(rows, donors)
+    draw_table, mean_table = (
+        payer_age_table(spending, weight, age).where(shown)
+        for spending in (drawn, mean)
+    )
+    return drawn, draw_table, mean_table
 
 
 def main() -> None:
@@ -140,40 +212,26 @@ def main() -> None:
     calculated, engine = read_calculated_coverage(
         args.coverage, persons.person_id, dataset_sha256
     )
-    reported = reported_coverage(persons, sources)
+    reported, full_price = reported_coverage(persons, sources)
     identity = persons.source_year.astype(str) + ":" + persons.PERIDNUM.astype(str)
     weight, columns = persons.weight, list(SPENDING_COLUMNS)
 
     def predictors(table: pd.DataFrame) -> pd.DataFrame:
         return person_medical_spending_predictors(persons, sources, table)
 
-    matched = {REPORTED: predictors(reported), CALCULATED: predictors(calculated)}
-    drawn = {
-        name: impute_meps_medical_spending(rows, donors, identity)
-        for name, rows in matched.items()
-    }
-    totals = drawn[REPORTED][columns].mul(weight, axis=0).sum() / 1e9
-    if dataset_sha256 == MERGED_DATASET:
-        np.testing.assert_allclose(totals, MERGED_TOTALS, atol=6e-5)
-
-    labels = np.array([label for label, _start in AGE_GROUPS])
-    band = labels[np.digitize(persons.A_AGE, [start for _, start in AGE_GROUPS[1:]])]
-    shown = {
-        name: tool.enough_respondents(rows, band).reindex(
-            columns=[*labels, "all"], fill_value=False
+    def by_age(rows: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+        return spending_by_age(
+            tool.enough_respondents, rows, donors, identity, weight, persons.A_AGE
         )
-        for name, rows in drawn.items()
-    }
 
-    def by_age(spending: pd.DataFrame, name: str) -> pd.DataFrame:
-        table = payer_age_table(spending, weight, persons.A_AGE)
-        return table.where(shown[name])
-
-    drawn_by_age = {name: by_age(rows, name) for name, rows in drawn.items()}
-    mean_by_age = {
-        name: by_age(expected_medical_spending(rows, donors), name)
-        for name, rows in matched.items()
-    }
+    matched = {REPORTED: predictors(reported), CALCULATED: predictors(calculated)}
+    results = {name: by_age(rows) for name, rows in matched.items()}
+    drawn_by_age = {name: result[1] for name, result in results.items()}
+    mean_by_age = {name: result[2] for name, result in results.items()}
+    if dataset_sha256 == MERGED_DATASET:
+        drawn = results[REPORTED][0][columns]
+        totals = drawn.mul(weight, axis=0).sum() / 1e9
+        np.testing.assert_allclose(totals, MERGED_TOTALS, atol=6e-5)
 
     def medicaid_classes(rows: pd.DataFrame) -> dict[str, float]:
         """Millions with Medicaid, by whether private coverage is beside it."""
@@ -185,17 +243,12 @@ def main() -> None:
             "without_private": round(float(weight[medicaid & ~private].sum()) / 1e6, 2),
         }
 
-    steps, table = {REPORTED: mean_by_age[REPORTED]["all"]}, reported.copy()
+    steps = {REPORTED: mean_by_age[REPORTED]["all"]}
     medicaid_people = {REPORTED: medicaid_classes(matched[REPORTED])}
-    for program, given in CALCULATED_COVERAGE.items():
-        if program == "marketplace" and MARKETPLACE_COLUMN in calculated:
-            given = (*given, MARKETPLACE_COLUMN)
-        for name in given:
-            table[name] = calculated[name].astype(float)
+    for step, table in switched(reported, calculated):
         rows = predictors(table)
-        medicaid_people[f"+ {program}"] = medicaid_classes(rows)
-        mean = expected_medical_spending(rows, donors)
-        steps[f"+ {program}"] = by_age(mean, CALCULATED)["all"]
+        medicaid_people[step] = medicaid_classes(rows)
+        steps[step] = by_age(rows)[2]["all"]
 
     paid = donors.meps_medicaid_paid_medical_spending
     groups = donors.coverage.astype(int)
@@ -232,22 +285,17 @@ def main() -> None:
     def millions(mask: pd.Series) -> float:
         return round(float(weight[mask].sum()) / 1e6, 2)
 
-    def has(frame: pd.DataFrame, program: str) -> pd.Series:
-        return frame[list(CALCULATED_COVERAGE[program])].gt(0).any(axis=1)
-
+    had = held_programs(reported, matched[REPORTED], full_price)
+    has = held_programs(calculated, matched[CALCULATED], full_price)
     overlap = {
         program: {
-            "both": millions(has(reported, program) & has(calculated, program)),
-            "reported_only": millions(
-                has(reported, program) & ~has(calculated, program)
-            ),
-            "calculated_only": millions(
-                has(calculated, program) & ~has(reported, program)
-            ),
+            "both": millions(had[program] & has[program]),
+            "reported_only": millions(had[program] & ~has[program]),
+            "calculated_only": millions(has[program] & ~had[program]),
         }
         for program in CALCULATED_COVERAGE
     }
-    lost = has(reported, "medicaid") & ~has(calculated, "medicaid")
+    lost = had.medicaid & ~has.medicaid
     lost_to = (
         weight[lost].groupby(matched[CALCULATED].coverage[lost]).sum() / 1e6
     ).rename(index=CLASSES)
@@ -303,7 +351,7 @@ def main() -> None:
             "Each cell is the match on CPS answers → the match on calculated coverage "
             f'(change). "{tool.TOO_FEW.capitalize()}" marks a cell resting on fewer than '
             f"{MINIMUM_REPORTED_RESPONDENTS} MEPS respondents with a positive amount in "
-            "either match.",
+            "either match, or in the match at that step.",
             "## Mean over donors, $ billions, 2024",
             side_by_side(mean_by_age),
             "## One draw, $ billions, 2024",
@@ -315,6 +363,8 @@ def main() -> None:
             "## Where people moved, millions: reported class (rows) to calculated",
             tool.markdown(moves.rename(index=CLASSES, columns=CLASSES), 2),
             "## People by program, millions",
+            "As the match counts them: Marketplace coverage includes full-price plans, and "
+            "SSI counts from age 15.",
             tool.markdown(pd.DataFrame(overlap).T, 2),
         ]
     )

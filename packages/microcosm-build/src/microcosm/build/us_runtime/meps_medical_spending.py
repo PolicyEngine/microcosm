@@ -20,9 +20,9 @@ MEPS level: MEPS undercounts the national accounts, and
 **Predictors.** Donors and recipients match on coverage during the year, age,
 disability, SSI receipt and fair or poor health. A donor's are its MEPS answers. A
 recipient's Medicaid, CHIP, Medicare, Marketplace coverage and SSI are what
-PolicyEngine-US calculates for the build (:data:`CALCULATED_COVERAGE`), so a
-person's amounts belong to the coverage the model gives them. What the person told
-the CPS about those programs sets only the build's take-up flags, never the match.
+PolicyEngine-US calculates for the build (:data:`CALCULATED_COVERAGE`), so a person
+takes the spending of someone with the coverage the model gives them. The match never
+reads what the person told the CPS about those programs.
 The rest are inputs PolicyEngine-US does not calculate, such as employer coverage,
 age and health. They come from the pinned Census ASEC person files by exact
 ``PERIDNUM``, because a build lacks health status and some calendar-year items.
@@ -215,10 +215,12 @@ _MEPS_COLUMNS: tuple[str, ...] = (
 #: What PolicyEngine-US calculates, as predictor -> the variables that give it.
 #: A person has it in the year if any of them is above 0. All are true or false
 #: except ``ssi``, which is dollars a year. ``person_receives_aca`` is a Marketplace
-#: plan held by someone eligible for the premium tax credit, even a credit of $0. The
-#: Basic Health Program and Healthier
-#: Oregon are free or nearly free managed care run by the state, which MEPS edits to
-#: Medicaid when a respondent names it as other public coverage at no premium.
+#: plan held by someone eligible for the premium tax credit, even a credit of $0. It
+#: leaves out children whose plan costs nothing extra, because insurers charge for the
+#: three oldest only; ``aca_enrollee_without_premium``, which the tool derives, adds
+#: them. Colorado's OmniSalud is a private plan. The Basic Health Program and Healthier
+#: Oregon are managed care run by the state. MEPS edits such coverage to Medicaid when
+#: the member pays no premium, so this approximates it for members who pay one.
 CALCULATED_COVERAGE: dict[str, tuple[str, ...]] = {
     "medicaid": (
         "medicaid_enrolled",
@@ -227,7 +229,11 @@ CALCULATED_COVERAGE: dict[str, tuple[str, ...]] = {
         "or_healthier_oregon_eligible",
     ),
     "medicare": ("medicare_enrolled",),
-    "marketplace": ("person_receives_aca",),
+    "marketplace": (
+        "person_receives_aca",
+        "aca_enrollee_without_premium",
+        "co_omnisalud_eligible",
+    ),
     "ssi": ("ssi",),
 }
 CALCULATED_COLUMNS: tuple[str, ...] = tuple(
@@ -476,7 +482,8 @@ def read_calculated_coverage(
 
     ``folder`` holds what ``tools/build_us_calculated_health_coverage.py`` wrote.
     Its receipt must name the same dataset, by SHA-256, and the donors' year. The
-    table keeps the index of ``person_id``; the receipt says which engine ran.
+    table keeps the index of ``person_id`` and its ids; the receipt says which engine
+    ran.
     """
 
     folder = Path(folder)
@@ -502,7 +509,7 @@ def read_calculated_coverage(
         table.person_id.is_unique and set(table.person_id) == set(person_id),
         "Calculated coverage does not hold exactly the dataset's persons.",
     )
-    table = table.set_index("person_id").loc[person_id]
+    table = table.set_index("person_id", drop=False).loc[person_id]
     return table.set_axis(person_id.index), receipt
 
 
@@ -581,16 +588,19 @@ def person_medical_spending_predictors(
     The inputs come from the pinned ASEC file of the person's source year. That join
     is exact on ``(source_year, PERIDNUM)`` and refuses a person the Census file does
     not hold, or whose household, person, line number or age there differs.
-    ``calculated`` shares the index of ``persons``, which the result keeps.
+    ``calculated`` has the index and the ``person_id`` of ``persons``, row by row. The
+    result keeps the index.
     """
 
     _require_columns(
         persons,
-        ("source_year", "PERIDNUM", *_ASEC_IDENTITY.values()),
+        ("person_id", "source_year", "PERIDNUM", *_ASEC_IDENTITY.values()),
         "Person table",
     )
+    _require_columns(calculated, ("person_id",), "Calculated coverage")
     _require(
-        calculated.index.equals(persons.index),
+        calculated.index.equals(persons.index)
+        and np.array_equal(calculated.person_id, persons.person_id),
         "Calculated coverage must have one row per person, in their order.",
     )
     years = sorted(persons.source_year.unique().tolist())

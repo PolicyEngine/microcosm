@@ -8,9 +8,11 @@ with the earlier match: `experiments/us-meps-medical-spending/`.
 The stage gives every person in a built US dataset one respondent from the
 Medical Expenditure Panel Survey's household component (MEPS-HC) and copies what
 each payer paid for that respondent's care in 2024. People are matched on the
-coverage PolicyEngine-US calculates for them, so that a person's spending belongs to
-the coverage they have in the model. The stage writes a companion file keyed by
-`person_id`. It does not change the dataset, and no release tool runs it.
+coverage PolicyEngine-US calculates for them, so that a person takes the spending of
+someone with the coverage they have in the model. That does not tie every dollar to
+that coverage: MEPS records payments from programs a respondent did not report having.
+The stage writes a companion file keyed by `person_id`. It does not change the dataset,
+and no release tool runs it.
 
 ## Who reads each output
 
@@ -67,9 +69,9 @@ A person and a donor match on coverage, age, disability, SSI and health. The don
 side is always what the respondent told MEPS. The person's side depends on whether
 PolicyEngine-US calculates the trait:
 
-- **What PolicyEngine-US calculates is taken from PolicyEngine-US.** The person's own
-  CPS answer about such a program sets a take-up flag in the build and has no other
-  use, here or in the model.
+- **What PolicyEngine-US calculates is taken from PolicyEngine-US.** The match does not
+  read the person's own CPS answer about such a program. In the build, that answer sets
+  a take-up flag.
 - **What it takes as given comes from the CPS**, because the model reads the same
   kind of answer.
 
@@ -77,7 +79,8 @@ PolicyEngine-US calculates the trait:
 |---|---|---|---|
 | Medicaid or CHIP in the year | `MCDEV24` | `medicaid_enrolled`, `chip_enrolled`, `basic_health_program_enrolled` or `or_healthier_oregon_eligible` | calculated |
 | Medicare in the year | `MCREV24` | `medicare_enrolled` | calculated |
-| Private coverage: Marketplace | `PRVEV24` | `person_receives_aca`: a plan held by someone eligible for the premium tax credit | calculated |
+| Private coverage: Marketplace | `PRVEV24` | `person_receives_aca`: a plan held by someone eligible for the premium tax credit. `aca_enrollee_without_premium` adds children beyond the three oldest, who are in the plan but cost nothing extra | calculated |
+| Private coverage: Colorado's OmniSalud | `PRVEV24` | `co_omnisalud_eligible` | calculated |
 | Private coverage: full-price Marketplace | `PRVEV24` | `MRKUN`, or the calculated enrollment if the build has a take-up flag for it | CPS |
 | Private coverage: employer, or bought off the Marketplace | `PRVEV24` | `GRP`, `NONM` | CPS |
 | TRICARE, CHAMPVA or VA care, with none of the above | `TRIEV24`, `VAEV24` | `MIL`, `CHAMPVA`, `VACARE` | CPS |
@@ -93,6 +96,12 @@ version the build was calibrated with**, which the release manifest names: the
 weights were fitted to that version's enrollment. The stage refuses a table made for
 another dataset or year.
 
+**CPS answers still reach the calculated values in two ways,** and the match inherits
+both. PolicyEngine-US 2.145.3 reads some interview answers when it decides who can get
+CHIP or the premium tax credit; its main branch no longer reads the Medicaid and CHIP
+answers there. And the build marks people under 65 who report SSI as meeting SSI's
+disability criteria (`meets_ssi_disability_criteria`), which the SSI rules read.
+
 The CPS values come from the pinned Census ASEC files by exact `PERIDNUM`, and
 the join checks household, person, line number and age. The release itself lacks
 health status and calendar-year employer, direct-purchase, VA and other public
@@ -101,8 +110,11 @@ MEPS that class is exactly the people whom the survey's own flag calls uninsured
 year (`UNINS24`).
 
 - The Basic Health Program (New York's Essential Plan, MinnesotaCare) and Healthier
-  Oregon count as Medicaid. MEPS does the same with other public managed care that
-  costs the member nothing.
+  Oregon count as Medicaid. This is an approximation: MEPS does the same with other
+  public managed care, but only where the member pays nothing, and MinnesotaCare has
+  charged most members over 20 a premium again since July 2024.
+- The model has no take-up flag for OmniSalud or Healthier Oregon, so everyone eligible
+  counts as covered.
 - A child born after the calendar year has no CPS answer for that year and takes
   coverage at interview for the CPS items.
 - Among people with none of private coverage, Medicare or Medicaid, military
@@ -112,7 +124,7 @@ year (`UNINS24`).
   Alone it counts as Medicaid; beside any other coverage it is ignored.
 - The CPS asks about difficulties only from age 15, so MEPS's answers for younger
   children are not used. SSI counts from 15 too: MEPS has 42 younger respondents with
-  SSI, spread over four age bands.
+  SSI, spread over three age bands.
 - Region and income relative to poverty are shared too, and are left out. The
   stage has not been tested on spending by income or region.
 - Reported out-of-pocket spending is left out on purpose. It would help only if
@@ -125,9 +137,9 @@ year (`UNINS24`).
 
 A person draws from the donors in the same cell, in proportion to MEPS weights.
 The draw is keyed on `(source_year, PERIDNUM)`, so row order does not matter and
-copies of one CPS respondent agree when their traits do. The release holds a second
-copy of most respondents with incomes from tax records. The model can give that copy
-other coverage, and then it draws from another cell.
+copies of one CPS respondent agree when their traits do. In the December build 30% of
+CPS respondents have more than one row, with different incomes. The model can give the
+copies different coverage, and then they draw from different cells.
 
 Cells with fewer than 20 donors are handled in two passes:
 

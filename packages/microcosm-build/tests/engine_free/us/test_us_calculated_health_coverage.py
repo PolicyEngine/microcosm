@@ -150,12 +150,37 @@ def test_a_half_written_batch_is_calculated_again(tool, engine, tmp_path, monkey
     assert engine_cls.seen == [5]
 
 
-def test_saved_batches_of_other_persons_are_refused(tool, engine, tmp_path):
+def test_saved_batches_of_other_persons_or_variables_are_refused(
+    tool, engine, tmp_path
+):
     pytest.importorskip("pyarrow")
     _engine_cls, factory = engine
-    _run(tool, _tables(4), factory, batch_households=2, saved=tmp_path)
+    options = {"batch_households": 2, "saved": tmp_path}
+    _run(tool, _tables(4), factory, **options)
     with pytest.raises(ValueError, match="holds other persons"):
         _run(tool, _tables(4), factory, batch_households=3, saved=tmp_path)
+    others = _tables(4)
+    others["person"]["person_id"] += 1_000  # As many people, and none the same.
+    with pytest.raises(ValueError, match="holds other persons"):
+        _run(tool, others, factory, **options)
+    with pytest.raises(ValueError, match="holds other variables"):
+        _run(tool, _tables(4, **{tool.FULL_PRICE_FLAG: False}), factory, **options)
+
+
+def test_members_of_a_plan_who_are_charged_nothing_are_enrolled(tool, engine):
+    """The engine's credit flag holds only the members charged a premium."""
+
+    engine_cls, factory = engine
+    engine_cls.values = {
+        # Households 1 to 3 have a plan, charged for one member each.
+        "person_receives_aca": lambda ids: ids.isin([10, 20, 30]),
+        "is_aca_marketplace_enrollee": lambda ids: ids.isin([10, 11, 20, 30, 31, 41]),
+        "is_aca_ptc_eligible_before_premium": lambda ids: ids.isin([10, 11, 20, 41]),
+    }
+    table = _run(tool, _tables(), factory, batch_households=2).set_index("person_id")
+    # 21 is not enrolled, 31 fails the credit's conditions and 41's unit has no plan.
+    assert table.index[table[tool.WITHOUT_PREMIUM]].tolist() == [11]
+    assert table.index[table.person_receives_aca].tolist() == [10, 20, 30]
 
 
 def test_full_price_plans_are_calculated_only_with_their_take_up_flag(tool, engine):
@@ -191,7 +216,8 @@ def test_an_engine_that_loses_a_person_is_refused(tool):
     simulation = SimpleNamespace(calculate=lambda *_, **__: np.array([1, 2, 2]))
     for ids in ([1, 2, 3], [1, 2]):
         with pytest.raises(ValueError, match="not the batch's"):
-            tool.batch_values(simulation, np.array(ids), 2024, full_price=False)
+            person = pd.DataFrame({"person_id": ids, "person_tax_unit_id": 1})
+            tool.batch_values(simulation, person, 2024, full_price=False)
 
 
 def test_a_batch_may_not_add_up_the_population(tool, engine):
@@ -241,20 +267,55 @@ def test_what_the_tool_writes_the_stage_reads(tool, engine, command, tmp_path):
     }
 
 
-def test_saved_batches_belong_to_one_dataset_engine_and_batch_size(
-    tool, command, tmp_path, monkeypatch
+def test_saved_batches_belong_to_everything_their_values_depend_on(
+    tool, tmp_path, monkeypatch
 ):
+    measures = tool.measures
+    versions = {"policyengine-us": "2.145.3", "policyengine-core": "3.36.1"}
+    monkeypatch.setattr(measures, "_package_version", versions.get)
+    names = [tool.run_folder("d" * 64, 5_000)]
+    assert tool.run_folder("d" * 64, 5_000) == names[0]
+    names += [tool.run_folder("e" * 64, 5_000), tool.run_folder("d" * 64, 1_000)]
+    for package in versions:
+        with monkeypatch.context() as patch:
+            patch.setitem(versions, package, "9.9.9")
+            names.append(tool.run_folder("d" * 64, 5_000))
+    with monkeypatch.context() as patch:
+        patch.setattr(measures, "US_RELEASE_SPM_SELECTION", {"geography_kind": "us"})
+        names.append(tool.run_folder("d" * 64, 5_000))
+    for module in (tool, measures):
+        changed = tmp_path / f"{module.__name__}.py"
+        changed.write_text("# changed")
+        with monkeypatch.context() as patch:
+            patch.setattr(module, "__file__", str(changed))
+            names.append(tool.run_folder("d" * 64, 5_000))
+    assert len(set(names)) == len(names) == 8
+
+
+def test_a_table_another_run_replaced_is_refused(tool, tmp_path, monkeypatch):
+    """Two runs that share a folder never pass off one dataset's values as another's."""
+
     pytest.importorskip("pyarrow")
-    folders = []
-    monkeypatch.setattr(tool.shutil, "rmtree", folders.append)
-    command("2.145.3")
-    (tmp_path / "x.h5").write_bytes(b"another")
-    command("2.145.3")
-    monkeypatch.setattr(tool.measures, "_package_version", lambda _: "2.145.4")
-    command("2.145.4")
-    assert len({folder.name for folder in folders}) == 3
-    assert all(folder.parent == tmp_path for folder in folders)
-    assert all(folder.name.endswith("-5000") for folder in folders)
+    mine, other = (
+        pd.DataFrame({"person_id": [1, 2], **dict.fromkeys(tool.VARIABLES, value)})
+        for value in (0.0, 1.0)
+    )
+    move = tool.os.replace
+
+    def interrupted(source, target):
+        move(source, target)
+        if target.name == tool.TABLE_NAME:
+            other.to_parquet(target, index=False)
+
+    monkeypatch.setattr(tool.os, "replace", interrupted)
+    receipt = {"dataset_sha256": "d" * 64, "period": 2024}
+    tool.write_coverage(mine, receipt, tmp_path)
+    with pytest.raises(ValueError, match="differs from its receipt"):
+        stage.read_calculated_coverage(tmp_path, pd.Series([1, 2]), "d" * 64)
+    monkeypatch.undo()
+    tool.write_coverage(mine, receipt, tmp_path)
+    table, _ = stage.read_calculated_coverage(tmp_path, pd.Series([1, 2]), "d" * 64)
+    assert not table[list(tool.VARIABLES)].any(axis=None)
 
 
 def test_the_tool_refuses_an_engine_the_build_was_not_calibrated_with(
