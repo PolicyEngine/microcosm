@@ -1,0 +1,70 @@
+{
+ "generated": "2027-01-02T16:17:11+00:00",
+ "microcosm_commit": "b04eb02a6f80e909db248117152e560c2fc841a7",
+ "build_id": "populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z",
+ "dataset_sha256": "23f749c812fca2c4674a51ec82d9e03c223816d26f72f3617f3856d602647f08",
+ "policyengine_us": "2.145.3",
+ "seeds": 100,
+ "billions": {
+  "meps_out_of_pocket_medical_spending": {
+   "expectation": 366.63,
+   "mean_of_draws": 366.54,
+   "standard_deviation": 4.29,
+   "lowest": 352.28,
+   "highest": 377.44
+  },
+  "meps_private_paid_medical_spending": {
+   "expectation": 1150.63,
+   "mean_of_draws": 1151.32,
+   "standard_deviation": 16.31,
+   "lowest": 1118.11,
+   "highest": 1195.47
+  },
+  "meps_medicare_paid_medical_spending": {
+   "expectation": 604.24,
+   "mean_of_draws": 605.04,
+   "standard_deviation": 10.69,
+   "lowest": 573.86,
+   "highest": 634.24
+  },
+  "meps_medicaid_paid_medical_spending": {
+   "expectation": 390.09,
+   "mean_of_draws": 387.96,
+   "standard_deviation": 13.61,
+   "lowest": 358.5,
+   "highest": 431.23
+  },
+  "meps_other_paid_medical_spending": {
+   "expectation": 132.57,
+   "mean_of_draws": 132.47,
+   "standard_deviation": 5.26,
+   "lowest": 120.74,
+   "highest": 145.03
+  },
+  "meps_medical_spending": {
+   "expectation": 2644.15,
+   "mean_of_draws": 2643.32,
+   "standard_deviation": 24.88,
+   "lowest": 2574.63,
+   "highest": 2712.43
+  }
+ },
+ "census_columns_read_from": {
+  "what": "extracts of the pinned archives, checked against both checksums",
+  "2023": {
+   "extract_sha256": "2e6cf9fec6c082a5f2ba2f535d15ddeea2795d434cae997bd31e1f217faad29a",
+   "archive_sha256": "cdb39cdac34bef99dd0940ab28e306f692404c2eea44d85dfd634214872a0a09",
+   "person_file_sha256": "21a2b9e0e4b08534563578a45acad77868af4ae9a7d46f23776b707d4a559aa7"
+  },
+  "2024": {
+   "extract_sha256": "1bd1f66ba4d93d6fa35b1900edec063dcca032829337e59afe652c1e758577cb",
+   "archive_sha256": "318845a2b5e0034eb2973898de1738f4df0025727de38499e7669cb9c0deef0b",
+   "person_file_sha256": "06921fe83fc66c907e6c7b86b82255dc70458ee7d76258fc48297cb34f0c06b5"
+  },
+  "2025": {
+   "extract_sha256": "96e36ac982741873ec1d1b8df04a318bb0221a500c446078c22bfa7992015ff3",
+   "archive_sha256": "fe819d0d2fc4470c282e76c247b8aa8b6054811619730307e9f2fe6186707d93",
+   "person_file_sha256": "f78920699bf671cc211cb720ff8c6274392524a22138aedaf9e3954f91ba4334"
+  }
+ }
+}

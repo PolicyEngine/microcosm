@@ -28,6 +28,7 @@ from microcosm.build.us_runtime import fiscal_targets as us_fiscal_targets
 from microcosm.build.ledger_artifact import load_ledger_consumer_artifact
 from score_us_fiscal_targets import add_soi_population_argument
 from build_us_fiscal_refresh_release import (
+    PERIOD,
     _soi_population_mask,
     _as_bound,
     _calculate_array,
@@ -137,7 +138,9 @@ def audit(
     from policyengine_us import Microsimulation
 
     frame = _load_frame(base_h5)
-    simulation = Microsimulation(dataset=_dataset_from_frame(frame))
+    simulation = Microsimulation(
+        dataset=_dataset_from_frame(frame, through_year=PERIOD)
+    )
     weights = _tax_unit_weights(frame)
     population = _soi_population_mask(
         frame, simulation, simulation.tax_benefit_system, soi_population

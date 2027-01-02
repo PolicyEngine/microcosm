@@ -73,7 +73,7 @@ from microcosm.build.us_runtime.spm_role_source import (
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
 from test_support.microcosm_build.us_declared_thresholds import at_declared_thresholds
 
-# The battery calls these at the thresholds us/gates.json declares.
+# The battery calls these at the thresholds us/checks.json declares.
 us_spm_independence_role_signal_gate = at_declared_thresholds(
     us_spm_independence_role_signal_gate, "us_national_spm_independence_role"
 )

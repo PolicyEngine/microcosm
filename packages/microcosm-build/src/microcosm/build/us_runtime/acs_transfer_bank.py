@@ -117,6 +117,7 @@ class AcsTransferTargetBankStore:
         exported_targets: tuple[str, ...],
         recipient_rows: int,
         expected_states: Mapping[str, QRFChainState],
+        federal_pension_policy: Mapping[str, object] | None = None,
     ) -> AcsTransferTargetCheckpoint | None:
         """Load one valid target, returning ``None`` for rebuildable artifacts."""
 
@@ -184,6 +185,7 @@ class AcsTransferTargetBankStore:
                 identity_sha256=self._identity_sha256,
                 descriptor=descriptor,
                 recipient_rows=recipient_rows,
+                federal_pension_policy=federal_pension_policy,
             )
             if len(raw_bits) != recipient_rows:
                 raise ValueError(
@@ -210,6 +212,7 @@ class AcsTransferTargetBankStore:
                 exported_targets=exported_targets,
                 raw_draw=raw_draw,
                 pattern_steps=pattern_steps,
+                federal_pension_policy=federal_pension_policy,
             )
             checkpoint_sha256 = _file_sha256(path)
             self._attempts[target_index] = {
@@ -276,6 +279,8 @@ class AcsTransferTargetBankStore:
                 for step in checkpoint.pattern_steps
             ],
         }
+        if checkpoint.federal_pension_policy is not None:
+            metadata["federal_pension_policy"] = checkpoint.federal_pension_policy
         metadata["content_metadata_sha256"] = _mapping_sha256(metadata)
 
         path = self.target_path(checkpoint.target_index, checkpoint.model_target)
@@ -487,6 +492,9 @@ def _read_checkpoint(path: Path) -> tuple[dict[str, object], np.ndarray]:
     return metadata, raw_bits
 
 
+_FEDERAL_PENSION_TARGET = "taxable_federal_pension_income"
+
+
 def _validate_metadata_envelope(
     metadata: Mapping[str, object],
     *,
@@ -494,6 +502,7 @@ def _validate_metadata_envelope(
     identity_sha256: str,
     descriptor: Mapping[str, object],
     recipient_rows: int,
+    federal_pension_policy: Mapping[str, object] | None,
 ) -> None:
     expected_keys = {
         "artifact_kind",
@@ -507,6 +516,23 @@ def _validate_metadata_envelope(
         "pattern_steps",
         "content_metadata_sha256",
     }
+    if federal_pension_policy is None and list(
+        descriptor.get("family_targets") or ()
+    ) == [_FEDERAL_PENSION_TARGET]:
+        # A federal share draw is replayable only against the policy it was
+        # drawn under, so a load that names no policy rebuilds it.
+        raise ValueError(
+            "ACS transfer bank federal pension share policy is missing or "
+            "differs from the execution contract."
+        )
+    if federal_pension_policy is not None:
+        expected_keys.add("federal_pension_policy")
+        if metadata.get("federal_pension_policy") != federal_pension_policy:
+            # A draw made under another share policy is stale: rebuild it.
+            raise ValueError(
+                "ACS transfer bank federal pension share policy is missing or "
+                "differs from the execution contract."
+            )
     if set(metadata) != expected_keys:
         raise ValueError(
             "ACS transfer target metadata keys changed: expected "

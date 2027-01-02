@@ -70,7 +70,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -80,7 +80,12 @@ from microcosm.build.source_manifest import SourceStageSpec
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.uk_runtime.cgt_structure import _assert_closed_world_operations
 from microcosm.build.uk_runtime.clone_strata import clone_strata
+from microcosm.build.uk_runtime.frs_take_up import (
+    take_up_signal_outputs,
+    uk_take_up_signal_receipt,
+)
 from microcosm.build.uk_runtime.national_frame import (
+    UK_NATIONAL_SCHEMA,
     uk_household_weight_kind,
     uk_national_frame,
     uk_time_period,
@@ -96,7 +101,15 @@ from microcosm.build.uk_runtime.receipt_counts import (
     support_band,
 )
 from microcosm.build.uk_runtime.rowwise_geography import FRS_REGION_TO_COUNTRY
-from microcosm.frame import Frame, MassChangeRecord
+from microcosm.frame import (
+    Frame,
+    MassChangeRecord,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
+
+if TYPE_CHECKING:
+    from microcosm.build.uk_runtime.purchase_probability import PurchaserFacts
 
 __all__ = [
     "HMRC_SDLT_MINIMUM_CONSIDERATION",
@@ -217,8 +230,36 @@ PROPERTY_PURCHASE_KINDS = (
         price_salt="non_residential_property_purchased_price",
     ),
 )
+#: The price each kind's purchase is at, zero for no purchase.
+PROPERTY_PURCHASE_PRICE_COLUMNS = tuple(kind.output for kind in PROPERTY_PURCHASE_KINDS)
+#: The main home's four columns (María's ruling of 18 December 2026,
+#: microcosm#1521): the yearly probability that an owner household buys its
+#: home and the share of such purchases that are first purchases, and the two
+#: flags the engine reads, each drawn from its rate. The engine's price of the
+#: purchase is the home's value where ``property_purchased`` holds. The rule
+#: is :mod:`~microcosm.build.uk_runtime.purchase_probability`'s.
+MAIN_RESIDENCE_PROBABILITY_COLUMN = "main_residence_purchase_probability"
+MAIN_RESIDENCE_FIRST_PURCHASE_SHARE_COLUMN = "main_residence_first_purchase_share"
+MAIN_RESIDENCE_PURCHASED_COLUMN = "property_purchased"
+MAIN_RESIDENCE_FIRST_HOME_COLUMN = "main_residential_property_purchased_is_first_home"
+MAIN_RESIDENCE_RATE_COLUMNS = (
+    MAIN_RESIDENCE_FIRST_PURCHASE_SHARE_COLUMN,
+    MAIN_RESIDENCE_PROBABILITY_COLUMN,
+)
+MAIN_RESIDENCE_FLAG_COLUMNS = (
+    MAIN_RESIDENCE_FIRST_HOME_COLUMN,
+    MAIN_RESIDENCE_PURCHASED_COLUMN,
+)
+MAIN_RESIDENCE_OUTPUT_COLUMNS = (
+    *MAIN_RESIDENCE_RATE_COLUMNS,
+    *MAIN_RESIDENCE_FLAG_COLUMNS,
+)
 PROPERTY_PURCHASES_OUTPUT_COLUMNS = tuple(
-    kind.output for kind in PROPERTY_PURCHASE_KINDS
+    sorted((*PROPERTY_PURCHASE_PRICE_COLUMNS, *MAIN_RESIDENCE_OUTPUT_COLUMNS))
+)
+#: The stage's outputs that are amounts or rates, never negative.
+PROPERTY_PURCHASES_NONNEGATIVE_OUTPUT_COLUMNS = tuple(
+    sorted((*PROPERTY_PURCHASE_PRICE_COLUMNS, *MAIN_RESIDENCE_RATE_COLUMNS))
 )
 _STREAM_SEED = 0
 
@@ -881,14 +922,22 @@ def property_purchases_operation_parameters() -> tuple[
 ]:
     """The reviewed operations the manifest must carry verbatim."""
 
-    return (
-        (
+    # The main home's rule imports this module's names.
+    from microcosm.build.uk_runtime.purchase_probability import (
+        PURCHASER_FACTS_ARTIFACT_ROLE,
+        PURCHASER_FACTS_RECORD_SETS,
+        PURCHASER_FACTS_RESOURCE,
+        main_residence_operation_parameters,
+    )
+
+    def verified(role: str, resource: str, record_sets: Sequence[str]):
+        return (
             "verify_vendored_fact_resource",
             {
-                "artifact_role": "stamp_tax_facts",
-                "resource": PROPERTY_PURCHASES_RESOURCE,
+                "artifact_role": role,
+                "resource": resource,
                 "feed_pin": "chronicle_feed.json",
-                "record_sets": list(PROPERTY_PURCHASES_RECORD_SETS),
+                "record_sets": list(record_sets),
                 "source_vintage": "2024-25",
                 "mapped_build_period": PROPERTY_PURCHASES_BUILD_PERIOD,
                 "period_mapping": "published_tax_year_equals_build_period",
@@ -896,11 +945,23 @@ def property_purchases_operation_parameters() -> tuple[
                 "runtime_sha256_required": True,
                 "fail_on_mismatch": True,
             },
+        )
+
+    return (
+        verified(
+            "stamp_tax_facts",
+            PROPERTY_PURCHASES_RESOURCE,
+            PROPERTY_PURCHASES_RECORD_SETS,
+        ),
+        verified(
+            PURCHASER_FACTS_ARTIFACT_ROLE,
+            PURCHASER_FACTS_RESOURCE,
+            PURCHASER_FACTS_RECORD_SETS,
         ),
         (
             PROPERTY_PURCHASES_OPERATION_KIND,
             {
-                "outputs": list(PROPERTY_PURCHASES_OUTPUT_COLUMNS),
+                "outputs": list(PROPERTY_PURCHASE_PRICE_COLUMNS),
                 "stocks": [kind.stock for kind in PROPERTY_PURCHASE_KINDS],
                 "port_of": "uk-data#573 at 07f6b460f",
                 "minimum_price": HMRC_SDLT_MINIMUM_CONSIDERATION,
@@ -947,6 +1008,7 @@ def property_purchases_operation_parameters() -> tuple[
                 "non_residential_targets": (
                     "Table 8b individuals' transactions, value and bands, 2024-25"
                 ),
+                "main_residence": main_residence_operation_parameters(),
             },
         ),
         (
@@ -963,11 +1025,16 @@ def property_purchases_operation_parameters() -> tuple[
 
 @dataclass(frozen=True)
 class UKPropertyPurchasesResult:
-    """The frame with both purchases, and the stage's aggregate receipt."""
+    """The frame with the purchases, and the stage's aggregate receipts.
+
+    ``receipts`` are the two kinds the stage's fit check reads;
+    ``main_residence`` is the main home's report, which no check judges.
+    """
 
     frame: Frame
     receipts: tuple[dict[str, object], ...]
     targets: UKPropertyPurchaseTargets
+    main_residence: Mapping[str, object] = field(default_factory=dict)
 
     def evidence(self) -> dict[str, object]:
         return {
@@ -975,6 +1042,7 @@ class UKPropertyPurchasesResult:
             "port_of": "uk-data#573 at 07f6b460f",
             "kinds": [dict(receipt) for receipt in self.receipts],
             "derivation": dict(self.targets.derivation),
+            "main_residence": dict(self.main_residence),
         }
 
 
@@ -988,10 +1056,25 @@ def sdlt_region_mask(regions: pd.Series) -> np.ndarray:
     return values.isin(SDLT_REGIONS).to_numpy()
 
 
+@fragmentation_warnings_silenced()
 def impute_property_purchases(
-    frame: Frame, *, targets: UKPropertyPurchaseTargets
+    frame: Frame,
+    *,
+    targets: UKPropertyPurchaseTargets,
+    purchaser_facts: PurchaserFacts | None = None,
 ) -> UKPropertyPurchasesResult:
-    """Add both annual purchases at the frame's household weights."""
+    """Add the annual purchases at the frame's household weights: the two
+    kinds' prices, and the main home's rates and flags (from
+    ``purchaser_facts``, the vendored HMRC facts when not given)."""
+
+    # The main home's rule imports this module's names.
+    from microcosm.build.uk_runtime.purchase_probability import (
+        ADDITIONAL_DWELLINGS,
+        DEFAULT_COLUMNS,
+        draw_main_residence_purchases,
+        load_purchaser_facts,
+        reference_person_ages,
+    )
 
     validate_uk_national_frame(frame)
     # Compared as the label the frame carries, so that a "2024-25" or a later
@@ -1002,7 +1085,7 @@ def impute_property_purchases(
             "The 2024-25 Stamp Tax facts are mapped to build period "
             f"{PROPERTY_PURCHASES_BUILD_PERIOD}, but the frame's period is {period!r}."
         )
-    household = frame.table("household").copy()
+    household = copy_for_pandas_writes(frame.table("household"))
     for kind in PROPERTY_PURCHASE_KINDS:
         if kind.output in household.columns:
             raise ValueError(
@@ -1010,6 +1093,26 @@ def impute_property_purchases(
             )
         if kind.stock not in household.columns:
             raise ValueError(f"Property purchases need the stock {kind.stock!r}.")
+    for column in MAIN_RESIDENCE_OUTPUT_COLUMNS:
+        if column in household.columns:
+            raise ValueError(
+                f"{column!r} is already stored: this stage is its only writer."
+            )
+    person = frame.table("person")
+    main_home_inputs = (
+        ("household", household, (DEFAULT_COLUMNS.tenure, DEFAULT_COLUMNS.value)),
+        ("person", person, (DEFAULT_COLUMNS.age, DEFAULT_COLUMNS.reference_person)),
+    )
+    for entity, table, needed in main_home_inputs:
+        absent = sorted(set(needed) - set(table.columns))
+        if absent:
+            raise ValueError(
+                f"Main-home purchases need the {entity} column(s) {absent}."
+            )
+    # The main home's facts are read, and refused where a price band keeps no
+    # main-home purchase, before any kind is fitted.
+    facts = purchaser_facts if purchaser_facts is not None else load_purchaser_facts()
+    facts.main_home_purchases(ADDITIONAL_DWELLINGS)
     weights = frame.weights_for("household")
     weight_values = np.asarray(weights.values, dtype=float)
     regions = household["region"].astype(str)
@@ -1022,10 +1125,11 @@ def impute_property_purchases(
         {"household": household}, "household", stage="The property purchases stage"
     )
     receipts = []
+    outputs: dict[str, np.ndarray] = {}
     for kind in PROPERTY_PURCHASE_KINDS:
         target = targets.for_kind(kind.name)
         if target is None:
-            household[kind.output] = 0.0
+            outputs[kind.output] = np.zeros(len(household), dtype=float)
             receipts.append({"property_type": kind.name, "imputed": False})
             continue
         stock = pd.to_numeric(household[kind.stock], errors="raise").to_numpy(
@@ -1042,8 +1146,30 @@ def impute_property_purchases(
             source_ids=source_ids,
             strata=strata,
         )
-        household[kind.output] = imputation.prices
+        outputs[kind.output] = imputation.prices
         receipts.append(imputation.receipt)
+    # The main home: each clone's rates fitted on its own, as the prices are,
+    # then each flag drawn from its rate.
+    main_residence = draw_main_residence_purchases(
+        household,
+        reference_person_ages(
+            ids,
+            person[UK_NATIONAL_SCHEMA.membership_column("household")].to_numpy(),
+            person[DEFAULT_COLUMNS.age].to_numpy(),
+            person[DEFAULT_COLUMNS.reference_person].to_numpy(),
+        ),
+        weight_values,
+        source_ids,
+        ids,
+        strata,
+        facts,
+    )
+    outputs.update(main_residence.columns())
+    # The columns are written in the declared order, which is the order the
+    # graph appends a node's outputs in: a frame's identity covers the order
+    # of its columns, so the two routes must agree on it.
+    for column in PROPERTY_PURCHASES_OUTPUT_COLUMNS:
+        household[column] = outputs[column]
     mass = MassChangeRecord(
         entity="household",
         old_total=weights.total,
@@ -1052,8 +1178,8 @@ def impute_property_purchases(
         reason=PROPERTY_PURCHASES_MASS_CHANGE_REASON,
     )
     result = uk_national_frame(
-        person=frame.table("person").copy(),
-        benunit=frame.table("benunit").copy(),
+        person=person,
+        benunit=frame.table("benunit"),
         household=household,
         time_period=uk_time_period(frame),
         weight_kind=uk_household_weight_kind(frame),
@@ -1062,7 +1188,10 @@ def impute_property_purchases(
     )
     validate_uk_national_frame(result)
     return UKPropertyPurchasesResult(
-        frame=result, receipts=tuple(receipts), targets=targets
+        frame=result,
+        receipts=tuple(receipts),
+        targets=targets,
+        main_residence=main_residence.receipt,
     )
 
 
@@ -1095,7 +1224,10 @@ class UKPropertyPurchasesStageTransform:
     #: The targets; read from the vendored HMRC facts when not given (the
     #: synthetic parity fixture sizes its own to its frame).
     targets: UKPropertyPurchaseTargets | None = field(default=None, repr=False)
+    #: The main home's facts, likewise.
+    purchaser_facts: PurchaserFacts | None = field(default=None, repr=False)
     last_result: UKPropertyPurchasesResult | None = field(default=None, init=False)
+    last_signal: Mapping[str, object] | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         _assert_stage_parameters(self.stage)
@@ -1107,8 +1239,22 @@ class UKPropertyPurchasesStageTransform:
             if self.targets is not None
             else load_property_purchase_targets()
         )
-        result = impute_property_purchases(frame, targets=targets)
+        result = impute_property_purchases(
+            frame, targets=targets, purchaser_facts=self.purchaser_facts
+        )
         object.__setattr__(self, "last_result", result)
+        # The two purchase flags at the stage's weights, for the stage-time
+        # take-up signal gate (microcosm#1095): each against the weighted
+        # mean of the rate it is drawn from, so no contract rate is read.
+        object.__setattr__(
+            self,
+            "last_signal",
+            uk_take_up_signal_receipt(
+                result.frame,
+                outputs=take_up_signal_outputs(PROPERTY_PURCHASES_OUTPUT_COLUMNS),
+                contract=None,
+            ),
+        )
         return result.frame
 
     @staticmethod
@@ -1116,6 +1262,11 @@ class UKPropertyPurchasesStageTransform:
         return PROPERTY_PURCHASES_OUTPUT_COLUMNS
 
     def checkpoint_metadata(self) -> dict[str, object]:
-        if self.last_result is None:
+        if self.last_result is None or self.last_signal is None:
             raise RuntimeError("checkpoint metadata requires a completed stage run.")
-        return {"evidence": self.last_result.evidence()}
+        return {
+            "evidence": {
+                **self.last_result.evidence(),
+                "take_up_signal": dict(self.last_signal),
+            }
+        }

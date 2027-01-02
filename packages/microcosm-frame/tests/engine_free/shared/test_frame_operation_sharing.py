@@ -177,11 +177,13 @@ def _source_and_result(request: pytest.FixtureRequest, name: str):
 
 
 def _tables_of(frame: Frame) -> dict[str, pd.DataFrame]:
-    """Every entity table and link table the frame stores, by name."""
+    """Every entity table and link table the frame stores, by name.
 
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables.update({name: frame.link(name) for name in frame.links})
-    return tables
+    ``frame.table`` and ``frame.link`` return a new object on each call, which
+    would hide two frames that store the same DataFrame.
+    """
+
+    return {**frame._tables, **frame._link_tables}
 
 
 def _numeric_columns_sharing_memory(

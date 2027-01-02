@@ -6,8 +6,9 @@ the executor's context tables once, with ``copy_table``, in the block layout
 ``copy(deep=True)`` gave them, and build the Frame with ``Frame.adopt``, which
 keeps the copies without copying them again. Before, pandas' deep copy of a
 context table, which holds one block per column, briefly held about three
-copies of it, and the ``Frame`` constructor copied the result once more. Every
-population here is invented.
+copies of it, and the ``Frame`` constructor copied the result once more. The
+older stage runner that the graph is compared with gives each stage the same
+kind of copy, of the whole tables. Every population here is invented.
 """
 
 from __future__ import annotations
@@ -29,10 +30,12 @@ from microcosm.frame import Frame, MassChangeRecord, WeightKind, Weights
 from microcosm.graph import executor as graph_executor
 from microcosm.graph.decl import Node, Owned, Slice
 from microcosm.graph.population import Population
+from test_support.microcosm_build.frame_contents import frame_contents_sha256
 from test_support.microcosm_frame.table_layouts import (
     block_layout,
     column_arrays,
     memory_digest,
+    shares_memory,
 )
 
 _NODE_KEY = hashlib.sha256(b"test_uk_kernel_frame_copies").hexdigest()
@@ -279,11 +282,11 @@ def test_the_kernel_frame_shares_no_memory_with_its_context(builder):
 
 @pytest.mark.parametrize("builder", BUILDERS)
 def test_a_pandas_write_into_the_kernel_frame_is_made_in_place(builder):
-    # Nothing else refers to the Frame's tables and strata, so pandas writes
-    # into their memory rather than copying first, as into the old Frame.
+    # Nothing else refers to the tables and strata the Frame stores, so pandas
+    # writes into their memory rather than copying first, as into the old Frame.
     build, _ = BUILDERS[builder]
     frame = build(_context(_population("int64")))
-    targets = {entity: frame.table(entity) for entity in UK_NATIONAL_SCHEMA.entities}
+    targets = {entity: frame._tables[entity] for entity in UK_NATIONAL_SCHEMA.entities}
 
     def addresses():
         located = {
@@ -295,7 +298,7 @@ def test_a_pandas_write_into_the_kernel_frame_is_made_in_place(builder):
         }
         located["strata"] = [
             array.__array_interface__["data"][0]
-            for array in column_arrays(frame.strata)
+            for array in column_arrays(frame._strata)
         ]
         return located
 
@@ -306,7 +309,7 @@ def test_a_pandas_write_into_the_kernel_frame_is_made_in_place(builder):
         for name, dtype in table.dtypes.items():
             if not isinstance(dtype, pd.CategoricalDtype):
                 _write_with_loc(table, name)
-    _write_with_loc(frame.strata, None)
+    _write_with_loc(frame._strata, None)
 
     assert addresses() == before
 
@@ -356,7 +359,7 @@ def _write_into_categories_array(values, name):
     categories[0] = categories[1]
 
 
-#: Writes a kernel might make into a column of its own Frame. Some raise for
+#: Writes into a column of a table the kernel's Frame stores. Some raise for
 #: some column types (a read-only array, a ufunc a type lacks), and
 #: ``to_numpy()`` and ``np.asarray`` can return a separate converted array, so
 #: those two writes may land nowhere; every other write that does not raise
@@ -438,7 +441,7 @@ def test_a_write_into_a_person_column_changes_neither_context_nor_population(
     context_before = _context_digests(context)
     frame = build(context)
 
-    _write_and_check_it_landed(write, frame.table("person"), name)
+    _write_and_check_it_landed(write, frame._tables["person"], name)
 
     assert _context_digests(context) == context_before
     assert _population_digests(population) == population_before
@@ -474,7 +477,7 @@ def test_a_write_into_a_table_index_stays_in_the_frame_or_is_rejected(
     population_before = _population_digests(population)
     context_before = _context_digests(context)
     frame = build(context)
-    table = frame.table(entity)
+    table = frame._tables[entity]
     index_before = np.asarray(table.index).tolist()
 
     if not np.asarray(table.index).flags.writeable:
@@ -521,7 +524,7 @@ def test_a_write_into_the_strata_changes_neither_context_nor_population(
     context_before = _context_digests(context)
     frame = build(context)
 
-    _write_and_check_it_landed(write, frame.strata, None)
+    _write_and_check_it_landed(write, frame._strata, None)
 
     assert _context_digests(context) == context_before
     assert _population_digests(population) == population_before
@@ -625,6 +628,64 @@ def test_projection_to_kernel_frame_holds_one_copy_at_its_peak(builder):
     assert (peak - baseline) / copied_bytes < 1.35
 
 
+def test_the_older_stage_runner_gives_each_stage_one_copy_of_each_column():
+    """The graph's stages read ``copy_table`` copies of their inputs, so the
+    runner the graph is compared with does too: the tables the previous stage
+    returned, in the block layout the ``Frame`` constructor's copy has. Without
+    the copy, the second stage here would read one block per column, and a sum
+    of products can round differently from one layout to the other.
+    """
+
+    from microcosm.build.source_manifest import SourceStageSpec
+    from tools.graph_uk_spine_fixture import _run_legacy_plan
+
+    returned = _population().frame
+    person = pd.DataFrame(index=returned.table("person").index)
+    for name, column in returned.table("person").items():
+        person[name] = column
+    returned = returned.replace_tables(person=person)
+    given: list[Frame] = []
+
+    def second_stage(frame: Frame) -> Frame:
+        given.append(frame)
+        return frame
+
+    _run_legacy_plan(
+        [
+            SourceStageSpec(
+                stage=name,
+                survey="invented",
+                source="invented",
+                grain="person",
+                artifacts=(),
+                operations=(),
+                outputs=(),
+            )
+            for name in ("first_stage", "second_stage")
+        ],
+        {"first_stage": lambda _seed: returned, "second_stage": second_stage},
+    )
+
+    (frame,) = given
+    copied = Frame(
+        {entity: returned.table(entity) for entity in returned.entities},
+        returned.schema,
+        {"household": returned.weights_for("household")},
+        returned.strata,
+        mass_log=returned.mass_log,
+        metadata=returned.metadata,
+    )
+    assert len(block_layout(person)) > len(block_layout(copied.table("person")))
+    assert frame_contents_sha256(frame) == frame_contents_sha256(copied)
+    for entity in returned.entities:
+        table = frame.table(entity)
+        # The same blocks; copy_table may list them in another order.
+        assert sorted(map(repr, block_layout(table))) == sorted(
+            map(repr, block_layout(copied.table(entity)))
+        ), entity
+        assert shares_memory(table, returned.table(entity)) == [], entity
+
+
 def test_a_change_to_table_copies_moves_the_hashes_of_the_kernels_copying_with_it(
     monkeypatch,
 ):
@@ -632,7 +693,8 @@ def test_a_change_to_table_copies_moves_the_hashes_of_the_kernels_copying_with_i
 
     The UK stage kernels copy their inputs through ``_minimal_frame``, and the
     national and calibration kernels through ``context_frame``; both call
-    ``copy_table``. An edit to it must re-key those nodes, so a graph store
+    ``copy_table``. The bound spine's kernel calls it through
+    ``load_uk_national_frame``. An edit to it must re-key those nodes, so a graph store
     built before the edit cannot serve them. The pool checkpoint kernel,
     whose own hash lists neither module, keeps its hash: the edit reaches
     only hashes that list ``table_copies``. The clone-first spine has no
@@ -641,6 +703,7 @@ def test_a_change_to_table_copies_moves_the_hashes_of_the_kernels_copying_with_i
     """
 
     from microcosm.build.uk_runtime import (
+        graph_build,
         graph_calibration,
         graph_national,
         graph_population,
@@ -659,6 +722,7 @@ def test_a_change_to_table_copies_moves_the_hashes_of_the_kernels_copying_with_i
         "calibration": lambda: (
             graph_calibration.UKSizeFilterKernel().implementation_hash()
         ),
+        "bound spine": lambda: graph_build.UKBoundSpineKernel().implementation_hash(),
     }
     control = graph_population.UKPoolCheckpointKernel
     before = {name: hash_of() for name, hash_of in hashes.items()}

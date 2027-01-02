@@ -946,12 +946,11 @@ class TestE3ManifestLockstep:
             "assign_period_constant",
             "assign_binary_from_rate",
         ]
-        # The first-home and property-purchase flags; the TV licence inputs
-        # are tv_licence_holding's (microcosm#2040).
+        # The stored Warm Home Discount receipt draw (microcosm#1815). The
+        # first-home and property-purchase flags are property_purchases'
+        # (microcosm#1521); the TV licence inputs are tv_licence_holding's
+        # (microcosm#2040).
         assert [op.kind for op in stages["frs_household_draws"].operations] == [
-            "assign_binary_from_rate",
-            "assign_binary_from_rate",
-            # The stored Warm Home Discount receipt draw (microcosm#1815).
             "assign_uniform_draw",
         ]
         assert [op.kind for op in stages["area_brma"].operations] == [
@@ -1315,8 +1314,6 @@ class TestE3ManifestLockstep:
             "extended_childcare_age_1_usage",
             "marriage_allowance",
             "apprentice_stock_19_to_24",
-            "first_time_buyer_rate",
-            "property_purchase_rate",
         ]
         # The TV licence rates level the LCFS licence gate after Pension
         # Credit take-up instead of drawing two independent flags here
@@ -1544,9 +1541,9 @@ class TestE3ManifestLockstep:
             UK_ALLOWED_EXTRA_EXPORT_COLUMNS,
         )
 
-        gates = _load_json(UK_PACKAGE / "gates.json")
+        gates = _load_json(UK_PACKAGE / "checks.json")
         export_gate = next(
-            gate for gate in gates["gates"] if gate["id"] == "uk_export_surface"
+            gate for gate in gates["checks"] if gate["id"] == "uk_export_surface"
         )
         allowed_extra = set(export_gate["parameters"]["allowed_extra_columns"])
         allowed_extra.update(UK_ALLOWED_EXTRA_EXPORT_COLUMNS)

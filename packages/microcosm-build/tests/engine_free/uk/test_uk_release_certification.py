@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import inspect
 import json
+import re
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,26 +15,19 @@ import pytest
 
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.uk_runtime import release_certification
-from microcosm.build.uk_runtime.calibration_run import (
-    UK_CALIBRATION_GATE_SCOPE,
-    UK_LOCAL_DIAGNOSTIC_GATE_SCOPE,
-    UK_LOCAL_GATE_SCOPE,
-    UK_NATIONAL_GATE_SCOPE,
-    UK_SHARED_GATE_IDS,
-    UK_SPINE_GATE_SCOPE,
-)
 from microcosm.build.uk_runtime.cgt_projection import UK_CGT_PROJECTION_PINS_ENGINE
 from microcosm.build.uk_runtime.release_certification import (
     UKReleaseCertificationError,
     compose_uk_release_certification,
+    evaluate_uk_national_release_parts,
     rehydrate_uk_fit_weight_records,
-    run_uk_release_cut_battery,
-    uk_release_cut_scope_exclusions,
+    run_uk_national_part,
 )
 from microcosm.data.release_certification import (
     RELEASE_CERTIFICATION_COUNTRY_PART_FIELDS,
     RELEASE_CERTIFICATION_FIELDS,
 )
+from test_support.microcosm_build.uk_check_parts import uk_part_ids
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -59,12 +53,76 @@ _stub_registry = _FIXTURES.stub_registry
 _SHARED_FIXTURES = (_green_certification_inputs_fixture,)
 
 
-def test_scope_exclusions_cover_every_non_national_gate():
-    exclusions = uk_release_cut_scope_exclusions()
-    declared = {entry.id for entry in load_country_spec("uk").gates.gates}
-    assert set(exclusions) | set(UK_NATIONAL_GATE_SCOPE) == declared
-    assert not set(exclusions) & set(UK_NATIONAL_GATE_SCOPE)
-    assert all(exclusions.values())
+def test_the_release_cut_battery_is_the_national_part():
+    """The release cut evaluates the entries the check file declares at the
+    national part's two stages, in declared order, and no other."""
+    declared = load_country_spec("uk").gates
+    national = release_certification._uk_part("national")
+    assert national.phases == ("national.preflight", "national.end")
+    assert [entry.id for entry in national.gates] == [
+        entry.id
+        for entry in declared.gates
+        if entry.phase in ("national.preflight", "national.end")
+    ]
+    assert len(national.gates) == 21
+
+
+def _union_parts(**extra_ids):
+    """Three certification parts over the parts' stages, as reports hold them."""
+
+    def part(ids, stages):
+        return ({"gates": dict.fromkeys(ids, {}), "phases": list(stages)}, b"")
+
+    ids = {
+        "spine": ["uk_stage_uc_take_up"],
+        "calibration_seam": ["uk_calibration_aggregate_admin"],
+        "release_cut": ["uk_aggregate_admin"],
+    }
+    for name, more in extra_ids.items():
+        ids[name] = [*ids[name], *more]
+    return {
+        "spine": part(ids["spine"], ("spine.assembled", "spine.transferred")),
+        "calibration_seam": part(ids["calibration_seam"], ("calibration.end",)),
+        "release_cut": part(ids["release_cut"], ("national.preflight", "national.end")),
+    }
+
+
+_UNION_STAGES = (
+    "spine.assembled",
+    "spine.transferred",
+    "calibration.end",
+    "national.preflight",
+    "national.end",
+)
+
+
+def test_the_certification_union_allows_no_entry_in_two_parts():
+    """Every entry has one stage, so no id may be certified by two parts, the
+    aggregate-admin entry included (1.1 · 4)."""
+
+    declared = {
+        "uk_stage_uc_take_up",
+        "uk_calibration_aggregate_admin",
+        "uk_aggregate_admin",
+    }
+    release_certification._verify_union(
+        _union_parts(), declared_ids=declared, declared_phases=_UNION_STAGES
+    )
+    with pytest.raises(
+        UKReleaseCertificationError,
+        match=r"more than one part: \['uk_aggregate_admin'\]",
+    ):
+        release_certification._verify_union(
+            _union_parts(calibration_seam=["uk_aggregate_admin"]),
+            declared_ids=declared,
+            declared_phases=_UNION_STAGES,
+        )
+    with pytest.raises(UKReleaseCertificationError, match="stage coverage"):
+        release_certification._verify_union(
+            _union_parts(),
+            declared_ids=declared,
+            declared_phases=(*_UNION_STAGES, "local.end"),
+        )
 
 
 def test_rehydrate_fit_weight_records():
@@ -176,10 +234,18 @@ def test_compose_green_certification(green_certification_inputs):
     for part in uk_part["parts"].values():
         union.update(part["entry_ids"])
     assert union | set(uk_part["spec"]["certification_excluded_gate_ids"]) == (declared)
+    # 2.1 · 5: the promotion parts' entries, decided when a build is
+    # promoted, are left out too.
     assert uk_part["spec"]["certification_excluded_gate_ids"] == sorted(
-        set(UK_LOCAL_GATE_SCOPE) | set(UK_LOCAL_DIAGNOSTIC_GATE_SCOPE)
+        set(uk_part_ids("local"))
+        | set(uk_part_ids("local_diagnostic"))
+        | set(uk_part_ids("local_release"))
+        | set(uk_part_ids("national_release"))
+        | set(uk_part_ids("national_feed"))
+        | set(uk_part_ids("national_promotion"))
+        | set(uk_part_ids("local_promotion"))
     )
-    assert uk_part["spec"]["shared_gate_ids"] == sorted(UK_SHARED_GATE_IDS)
+    assert "shared_gate_ids" not in uk_part["spec"]
     assert uk_part["doctrine"]["overrides"] == {
         "epochs": {"default": 256, "effective": 1500}
     }
@@ -187,6 +253,36 @@ def test_compose_green_certification(green_certification_inputs):
         green_certification_inputs["certification_path"].read_text(encoding="utf-8")
     )
     assert written["certified"] is True
+
+
+def test_the_local_release_part_is_left_out_like_the_local_parts(
+    green_certification_inputs, monkeypatch
+):
+    """The candidate preflight decides the ``local_release`` part's entries on
+    the local-area build, and no national part evaluates one, so a national
+    certification leaves the part out as it leaves out the local parts. Left
+    in, its entries are a certification gap."""
+
+    assert "local_release" in load_country_spec("uk").gates.parts
+    release_ids = uk_part_ids("local_release")
+    assert release_ids
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert certification["certified"] is True
+    excluded = certification["uk"]["spec"]["certification_excluded_gate_ids"]
+    assert set(release_ids) <= set(excluded)
+    assert not set(release_ids) & {
+        entry_id
+        for part in certification["uk"]["parts"].values()
+        for entry_id in part["entry_ids"]
+    }
+    monkeypatch.setattr(
+        release_certification,
+        "UK_CERTIFICATION_EXCLUDED_GATE_IDS",
+        frozenset(uk_part_ids("local")) | frozenset(uk_part_ids("local_diagnostic")),
+    )
+    with pytest.raises(UKReleaseCertificationError, match="certification gap") as gap:
+        compose_uk_release_certification(**green_certification_inputs)
+    assert all(entry_id in str(gap.value) for entry_id in release_ids)
 
 
 def test_compose_accepts_parts_that_carry_floats(green_certification_inputs):
@@ -228,7 +324,7 @@ def test_compose_refuses_entry_id_gap(green_certification_inputs):
 def test_compose_refuses_blocked_part(green_certification_inputs):
     spine_path = green_certification_inputs["spine_report_path"]
     payload = json.loads(spine_path.read_text(encoding="utf-8"))
-    payload["blocked_at_phase"] = "transferred"
+    payload["blocked_at_phase"] = "spine.transferred"
     spine_path.write_text(
         json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8"
     )
@@ -395,12 +491,37 @@ def test_compose_refuses_a_missing_reform_validation(green_certification_inputs)
     assert not green_certification_inputs["certification_path"].exists()
 
 
+def _receipt_failures(inputs, *, reviewed_unresolvable_measures=None) -> tuple:
+    """The certifier's score-receipt check's failures on the receipt at
+    ``inputs``' path, measured against ``inputs``' reference on its
+    evaluation date."""
+
+    from microcosm.build.uk_runtime.household_base_checks import score_receipt
+
+    return score_receipt(
+        json.loads(inputs["score_receipt_path"].read_text(encoding="utf-8")),
+        candidate_sha256=inputs["candidate_sha256"],
+        reference_record=inputs["reference_record"],
+        evaluated_on=inputs["exclusions_evaluated_on"],
+        reviewed_unresolvable_measures=reviewed_unresolvable_measures,
+    )
+
+
+def _assert_receipt_refused(inputs, match, *, reviewed_unresolvable_measures=None):
+    """The score-receipt check fails the receipt at ``inputs``' path once,
+    with a failure that ``match`` finds."""
+
+    (failure,) = _receipt_failures(
+        inputs, reviewed_unresolvable_measures=reviewed_unresolvable_measures
+    )
+    assert re.search(match, failure), failure
+
+
 def test_compose_refuses_unpinned_score_receipt(green_certification_inputs):
     green_certification_inputs["score_receipt_path"].write_text(
         '{"verdict": "scored"}', encoding="utf-8"
     )
-    with pytest.raises(UKReleaseCertificationError, match="score receipt"):
-        compose_uk_release_certification(**green_certification_inputs)
+    _assert_receipt_refused(green_certification_inputs, "score receipt")
 
 
 def test_compose_refuses_score_receipt_scored_on_another_artifact(
@@ -422,8 +543,7 @@ def test_compose_refuses_score_receipt_scored_on_another_artifact(
         ),
         encoding="utf-8",
     )
-    with pytest.raises(UKReleaseCertificationError, match="artifacts.candidate.sha256"):
-        compose_uk_release_certification(**green_certification_inputs)
+    _assert_receipt_refused(green_certification_inputs, "artifacts.candidate.sha256")
 
 
 def test_compose_refuses_a_receipt_measured_against_another_reference(
@@ -437,16 +557,14 @@ def test_compose_refuses_a_receipt_measured_against_another_reference(
     green_certification_inputs["score_receipt_path"].write_text(
         json.dumps(receipt), encoding="utf-8"
     )
-    with pytest.raises(UKReleaseCertificationError, match="another reference"):
-        compose_uk_release_certification(**green_certification_inputs)
+    _assert_receipt_refused(green_certification_inputs, "another reference")
 
     receipt = green_score_receipt(green_certification_inputs["candidate_sha256"])
     receipt["artifacts"]["reference"]["sha256"] = "7" * 64
     green_certification_inputs["score_receipt_path"].write_text(
         json.dumps(receipt), encoding="utf-8"
     )
-    with pytest.raises(UKReleaseCertificationError, match="another reference"):
-        compose_uk_release_certification(**green_certification_inputs)
+    _assert_receipt_refused(green_certification_inputs, "another reference")
 
 
 def test_compose_certifies_a_candidate_that_fits_worse_than_its_reference(
@@ -477,16 +595,14 @@ def test_compose_refuses_a_score_receipt_without_an_evaluation(
     green_certification_inputs["score_receipt_path"].write_text(
         json.dumps(receipt), encoding="utf-8"
     )
-    with pytest.raises(UKReleaseCertificationError, match="no schema-2 evaluation"):
-        compose_uk_release_certification(**green_certification_inputs)
+    _assert_receipt_refused(green_certification_inputs, "no schema-2 evaluation")
 
     receipt = green_score_receipt(green_certification_inputs["candidate_sha256"])
     receipt["evaluation"] = {"schema_version": 1, "verdict": "passed"}
     green_certification_inputs["score_receipt_path"].write_text(
         json.dumps(receipt), encoding="utf-8"
     )
-    with pytest.raises(UKReleaseCertificationError, match="no schema-2 evaluation"):
-        compose_uk_release_certification(**green_certification_inputs)
+    _assert_receipt_refused(green_certification_inputs, "no schema-2 evaluation")
 
 
 def test_compose_refuses_a_score_receipt_whose_surface_does_not_close(
@@ -497,8 +613,7 @@ def test_compose_refuses_a_score_receipt_whose_surface_does_not_close(
     green_certification_inputs["score_receipt_path"].write_text(
         json.dumps(receipt), encoding="utf-8"
     )
-    with pytest.raises(UKReleaseCertificationError, match="does not close"):
-        compose_uk_release_certification(**green_certification_inputs)
+    _assert_receipt_refused(green_certification_inputs, "does not close")
 
 
 def test_compose_refuses_a_score_receipt_pruned_through_an_unlisted_measure(
@@ -514,8 +629,7 @@ def test_compose_refuses_a_score_receipt_pruned_through_an_unlisted_measure(
     green_certification_inputs["score_receipt_path"].write_text(
         json.dumps(receipt), encoding="utf-8"
     )
-    with pytest.raises(UKReleaseCertificationError, match="not on the reviewed"):
-        compose_uk_release_certification(**green_certification_inputs)
+    _assert_receipt_refused(green_certification_inputs, "not on the reviewed")
 
     from microcosm.build.uk_runtime.weighted_integrity import UKReviewedExclusion
 
@@ -531,22 +645,25 @@ def test_compose_refuses_a_score_receipt_pruned_through_an_unlisted_measure(
         }
 
     # In force on the certification's evaluation date (2026-08-27): accepted.
-    compose_uk_release_certification(
-        **green_certification_inputs,
-        reviewed_unresolvable_measures=_listed("2026-08-01", "2027-03-01"),
+    assert (
+        _receipt_failures(
+            green_certification_inputs,
+            reviewed_unresolvable_measures=_listed("2026-08-01", "2027-03-01"),
+        )
+        == ()
     )
     # The same receipt does not outlive the entry: expired or not yet in
     # force on the evaluation date refuses (review finding A2).
-    with pytest.raises(UKReleaseCertificationError, match="expired 2026-08-20"):
-        compose_uk_release_certification(
-            **green_certification_inputs,
-            reviewed_unresolvable_measures=_listed("2026-08-01", "2026-08-20"),
-        )
-    with pytest.raises(UKReleaseCertificationError, match="takes force 2026-09-01"):
-        compose_uk_release_certification(
-            **green_certification_inputs,
-            reviewed_unresolvable_measures=_listed("2026-09-01", "2027-03-01"),
-        )
+    _assert_receipt_refused(
+        green_certification_inputs,
+        "expired 2026-08-20",
+        reviewed_unresolvable_measures=_listed("2026-08-01", "2026-08-20"),
+    )
+    _assert_receipt_refused(
+        green_certification_inputs,
+        "takes force 2026-09-01",
+        reviewed_unresolvable_measures=_listed("2026-09-01", "2027-03-01"),
+    )
 
 
 def test_compose_refuses_a_spine_that_is_not_the_recorded_parent(
@@ -643,7 +760,6 @@ def test_finalizing_a_scoped_report_needs_no_signing_key(monkeypatch):
         finalize_uk_scoped_gate_report(
             payload,
             posture="release_cut",
-            scope_exclusions={"uk_other_gate": "another part runs it"},
             aggregate_admin_measurement=None,
         )
     except RuntimeError as error:
@@ -651,7 +767,6 @@ def test_finalizing_a_scoped_report_needs_no_signing_key(monkeypatch):
     assert payload == {
         "attestation": {"schema_version": 7},
         "posture": "release_cut",
-        "scope_exclusions": {"uk_other_gate": "another part runs it"},
         "aggregate_admin_measurement": None,
     }
 
@@ -663,9 +778,10 @@ def test_release_cut_battery_refuses_a_compiled_period_with_no_unsupported_repor
     # only from the compile's own report, so a period that was compiled must
     # bring its report, empty or not.
     with pytest.raises(ValueError, match=r"national compile reported no .*\['2025'\]"):
-        run_uk_release_cut_battery(
+        run_uk_national_part(
             object(),
             report_path=tmp_path / "release_cut_gates.json",
+            results_path=tmp_path / "national.check_results.json",
             release_id="uk-757-first-certified-cut",
             diagnostics_sha256="a" * 64,
             coverage_engine=object(),
@@ -691,9 +807,10 @@ def test_release_cut_battery_runs_and_writes_its_report(tmp_path: Path, monkeypa
         lambda frame, manifest: ({}, {"stub": True}),
     )
     report_path = tmp_path / "release_cut_gates.json"
-    payload = run_uk_release_cut_battery(
+    payload = run_uk_national_part(
         object(),
         report_path=report_path,
+        results_path=tmp_path / "national.check_results.json",
         release_id="uk-757-first-certified-cut",
         diagnostics_sha256="a" * 64,
         coverage_engine=object(),
@@ -713,14 +830,9 @@ def test_release_cut_battery_runs_and_writes_its_report(tmp_path: Path, monkeypa
     assert payload["posture"] == "release_cut"
     assert payload["release_candidate"] is True
     assert payload["shippable"] is True
-    assert set(payload["gates"]) == set(UK_NATIONAL_GATE_SCOPE)
+    assert set(payload["gates"]) == set(uk_part_ids("national"))
     assert payload["blocked_at_phase"] is None
-    assert set(payload["scope_exclusions"]) == (
-        set(UK_SPINE_GATE_SCOPE)
-        | set(UK_CALIBRATION_GATE_SCOPE)
-        | set(UK_LOCAL_GATE_SCOPE)
-        | set(UK_LOCAL_DIAGNOSTIC_GATE_SCOPE)
-    ) - set(UK_NATIONAL_GATE_SCOPE)
+    assert "scope_exclusions" not in payload
     on_disk = json.loads(report_path.read_text(encoding="utf-8"))
     assert (
         on_disk["attestation"]["gate_outcomes_sha256"]
@@ -886,13 +998,13 @@ def test_compose_refuses_a_receipt_scored_under_another_register(
     receipt["evaluation"]["scored_surface"].update({"n_pruned": 1, "n_scored": 306})
     path = green_certification_inputs["score_receipt_path"]
     path.write_text(json.dumps(receipt), encoding="utf-8")
-    with pytest.raises(UKReleaseCertificationError, match="not the committed register"):
-        compose_uk_release_certification(**green_certification_inputs)
+    _assert_receipt_refused(green_certification_inputs, "not the committed register")
 
     receipt["reference_unresolvable_pruned"]["reviewed_register"]["sha256"] = (
         candidate_score.uk_reference_unresolvable_register_digest()["sha256"]
     )
     path.write_text(json.dumps(receipt), encoding="utf-8")
+    assert _receipt_failures(green_certification_inputs) == ()
     certification = compose_uk_release_certification(**green_certification_inputs)
     assert certification["uk"]["score_evaluation"]["n_pruned"] == 1
 
@@ -1037,12 +1149,13 @@ _GEOGRAPHY_LEAD = (
 
 
 def _geography_refusal(inputs) -> str:
-    """Compose ``inputs``, which the geography check must refuse, and return
-    the refusal past its lead; no certification is written."""
-    with pytest.raises(UKReleaseCertificationError) as refused:
-        compose_uk_release_certification(**inputs)
-    assert not inputs["certification_path"].exists()
-    message = str(refused.value)
+    """The certifier's household-base geography check on ``inputs``' spine
+    sidecar, which it must fail once: the failure past its lead."""
+    from microcosm.build.uk_runtime.household_base_checks import (
+        household_base_geography,
+    )
+
+    (message,) = household_base_geography(inputs["spine_sidecar"], clone_count=1)
     assert message.startswith(_GEOGRAPHY_LEAD), message
     return message[len(_GEOGRAPHY_LEAD) :]
 
@@ -1149,7 +1262,13 @@ def test_compose_reads_a_sidecar_without_a_clone_count_as_one_clone(
 ):
     """A sidecar that records no clone count describes a spine of one clone,
     as the bound checkpoint reads it (microcosm#931)."""
+    from microcosm.build.uk_runtime.household_base_checks import (
+        household_base_geography,
+    )
+
     del green_certification_inputs["spine_sidecar"]["geographic_clone_count"]
+    sidecar = green_certification_inputs["spine_sidecar"]
+    assert household_base_geography(sidecar, clone_count=1) == ()
     certification = compose_uk_release_certification(**green_certification_inputs)
     assert certification["certified"] is True
 
@@ -1206,3 +1325,298 @@ def test_compose_refuses_a_binding_off_the_register(
         )
         + "."
     )
+
+
+# ---------------------------------------------------------------------------
+# The certifier's two parts (2.1 · 1)
+# ---------------------------------------------------------------------------
+
+
+def _national_part_arguments(tmp_path: Path, monkeypatch, registry=None) -> dict:
+    """The ``national`` part's evidence as the release-cut tests above hand
+    it, with every check stubbed to pass unless ``registry`` says otherwise."""
+
+    monkeypatch.setattr(
+        release_certification,
+        "uk_aggregate_admin_totals",
+        lambda frame, manifest: ({}, {"stub": True}),
+    )
+    return {
+        "report_path": tmp_path / "build" / "release_cut_gates.json",
+        "release_id": "uk-757-first-certified-cut",
+        "diagnostics_sha256": "a" * 64,
+        "coverage_engine": object(),
+        "build_stage_names": ("frs_spine",),
+        "ledger_registries": {2025: object()},
+        "local_ledger_registries": {2025: object()},
+        "ledger_unsupported": {2025: ()},
+        "local_ledger_unsupported": {2025: ()},
+        "parity_evidence": SimpleNamespace(),
+        "fit_weight_records": None,
+        "input_mass_reference": {},
+        "reference_surface": SimpleNamespace(),
+        "exclusions_evaluated_on": date(2026, 8, 27),
+        "gate_registry": _stub_registry() if registry is None else registry,
+        "spine_frame": object(),
+    }
+
+
+def _part_file(path: Path) -> dict:
+    """The one part of the check results file at ``path``, which parses as
+    ``CheckResultsV1``."""
+
+    from microcosm.diagnostics.check_results import CheckResultsV1
+
+    document = json.loads(path.read_text(encoding="utf-8"))
+    CheckResultsV1.model_validate(document)
+    (part,) = document["parts"]
+    return part
+
+
+def test_uk_certifier_writes_both_parts(tmp_path: Path, monkeypatch):
+    """The certifier's checks write the ``national_release`` part, then the
+    ``national`` part, each a finished file of one part that enforces as a
+    release candidate, and ``release_cut_gates.json`` as today."""
+    from microcosm.build.gate_battery import EvidenceContext
+
+    arguments = _national_part_arguments(tmp_path, monkeypatch)
+    release_path = tmp_path / "build" / "national_release.check_results.json"
+    national_path = tmp_path / "build" / "national.check_results.json"
+    payload = evaluate_uk_national_release_parts(
+        object(),
+        national_release_evidence=EvidenceContext(),
+        national_release_results_path=release_path,
+        national_results_path=national_path,
+        **arguments,
+    )
+    release = _part_file(release_path)
+    national = _part_file(national_path)
+    assert [release["part"], national["part"]] == ["national_release", "national"]
+    for part in (release, national):
+        assert (part["finished"], part["stopped_at"]) == (True, None)
+        assert part["run"]["release_candidate"] is True
+        assert part["run"]["mode"] == "enforce"
+        assert {stage["status"] for stage in part["stages"]} == {"passed"}
+    assert [stage["stage"] for stage in release["stages"]] == ["national_release.final"]
+    assert [stage["stage"] for stage in national["stages"]] == [
+        "national.preflight",
+        "national.end",
+    ]
+    assert payload["posture"] == "release_cut"
+    assert set(payload["gates"]) == set(uk_part_ids("national"))
+    written = json.loads(arguments["report_path"].read_text(encoding="utf-8"))
+    assert written["blocked_at_phase"] is None
+
+
+def _failing_registry(entry_stage: str) -> tuple[dict, str]:
+    """The stub registry with the check of the first release-blocking entry
+    of ``entry_stage`` failing, and that entry's id."""
+    from microcosm.build.gate_battery import FunctionBinding
+    from microcosm.build.gates import GateResult
+
+    registry = _stub_registry()
+    entry = next(
+        entry
+        for entry in load_country_spec("uk").gates.gates
+        if entry.phase == entry_stage and entry.criticality == "release_blocking"
+    )
+    stub = registry[entry.gate]
+    registry[entry.gate] = FunctionBinding(
+        name=entry.gate,
+        gate=lambda **_kwargs: GateResult(
+            name=entry.gate, passed=False, failures=("synthetic failure",)
+        ),
+        parameter_keys=stub.parameter_keys,
+    )
+    return registry, entry.id
+
+
+def test_a_blocked_certification_records_its_block_as_today(
+    tmp_path: Path, monkeypatch
+):
+    """A candidate whose ``national.preflight`` blocks stops with
+    ``StageBlockedError`` from the ``national`` part's run, whose file is
+    written stopped there, and ``release_cut_gates.json`` is written as today:
+    ``blocked_at_phase`` names the stage, and it has no ``posture`` or
+    ``aggregate_admin_measurement``."""
+    from microcosm.build.check_run import StageBlockedError
+
+    registry, entry_id = _failing_registry("national.preflight")
+    arguments = _national_part_arguments(tmp_path, monkeypatch, registry)
+    national_path = tmp_path / "build" / "national.check_results.json"
+    with pytest.raises(StageBlockedError) as stopped:
+        run_uk_national_part(object(), results_path=national_path, **arguments)
+    assert stopped.value.stopped_at == "national.preflight"
+    assert entry_id in stopped.value.blocking_gate_ids
+    written = json.loads(arguments["report_path"].read_text(encoding="utf-8"))
+    assert written["blocked_at_phase"] == "national.preflight"
+    assert written["gates"][entry_id]["status"] == "failed"
+    assert "posture" not in written
+    assert "aggregate_admin_measurement" not in written
+    part = _part_file(national_path)
+    assert part["stopped_at"] == "national.preflight"
+
+
+def test_the_record_certifies_both_calibration_stages(green_certification_inputs):
+    """A ``terminal_gates.json`` holding both calibration stages composes the
+    record's ``calibration_seam`` part with every entry of the calibration
+    part passed; one holding only ``calibration.end`` is refused."""
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    seam = certification["uk"]["parts"]["calibration_seam"]
+    assert seam["phases"] == ["calibration.household_base", "calibration.end"]
+    assert seam["statuses"] == {"passed": len(uk_part_ids("calibration"))}
+    assert seam["entry_ids"] == sorted(uk_part_ids("calibration"))
+
+    household_base = {
+        entry.id
+        for entry in load_country_spec("uk").gates.gates
+        if entry.phase == "calibration.household_base"
+    }
+
+    def end_stage_only(payload):
+        payload["phases"] = ["calibration.end"]
+        payload["phases_evaluated"] = ["calibration.end"]
+        for entry_id in household_base:
+            del payload["gates"][entry_id]
+
+    _rewrite_seam_part(green_certification_inputs, end_stage_only)
+    with pytest.raises(UKReleaseCertificationError, match="calibration_seam"):
+        compose_uk_release_certification(**green_certification_inputs)
+
+
+def test_the_national_release_part_is_left_out_like_the_local_parts():
+    """The certifier's own checks are decided in their own part file, not
+    in the three reports the record composes, so the record leaves their
+    entries out as it does the local-area parts', the national build's feed
+    pin (``national_feed``) and the promotion parts' (2.1 · 5), decided when a
+    build is promoted."""
+    assert set(release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS) == (
+        set(uk_part_ids("local"))
+        | set(uk_part_ids("local_diagnostic"))
+        | set(uk_part_ids("local_release"))
+        | set(uk_part_ids("national_release"))
+        | set(uk_part_ids("national_feed"))
+        | set(uk_part_ids("national_promotion"))
+        | set(uk_part_ids("local_promotion"))
+    )
+    assert set(uk_part_ids("national_promotion")) == {
+        "uk_national_build_commit_on_main",
+        "uk_national_reference_is_current_build",
+        "uk_national_current_build_comparison",
+    }
+    assert set(uk_part_ids("local_promotion")) == {
+        "uk_local_build_commit_on_main",
+        "uk_local_current_build_comparison",
+    }
+    assert len(uk_part_ids("national_release")) == 5
+    certified_parts = {
+        str(spec["part"])
+        for spec in release_certification._CERTIFICATION_PARTS.values()
+    }
+    assert "national_release" not in certified_parts
+
+
+def test_the_promotion_parts_are_left_out_like_the_local_parts(
+    green_certification_inputs, monkeypatch
+):
+    """No national part evaluates a promotion entry: they are evaluated at
+    promotion, against the then-current build (2.1 · 5). The record composed
+    from the three national part files certifies and lists both promotion
+    entries among its excluded entries; without that exclusion, the
+    composer refuses each as a certification gap."""
+    promotion_ids = set(uk_part_ids("national_promotion")) | set(
+        uk_part_ids("local_promotion")
+    )
+    assert promotion_ids == {
+        "uk_national_build_commit_on_main",
+        "uk_national_reference_is_current_build",
+        "uk_national_current_build_comparison",
+        "uk_local_build_commit_on_main",
+        "uk_local_current_build_comparison",
+    }
+    assert promotion_ids <= set(
+        release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS
+    )
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert promotion_ids <= set(
+        certification["uk"]["spec"]["certification_excluded_gate_ids"]
+    )
+    for entry_id in sorted(promotion_ids):
+        monkeypatch.setattr(
+            release_certification,
+            "UK_CERTIFICATION_EXCLUDED_GATE_IDS",
+            frozenset(
+                release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS - {entry_id}
+            ),
+        )
+        with pytest.raises(
+            UKReleaseCertificationError, match=rf"certification gap.*{entry_id}"
+        ):
+            compose_uk_release_certification(**green_certification_inputs)
+        monkeypatch.undo()
+
+
+def test_a_waived_feed_pin_leaves_certification_unchanged(
+    green_certification_inputs, monkeypatch
+):
+    """The feed pin entry, which ``--allow-unpinned-feed`` waives, is decided
+    in the national build's ``national_feed`` part file, which certification
+    neither reads nor certifies: the record leaves the entry out as it leaves
+    out the local-area parts', and certifies the three parts it certified
+    before, so a national build made with the option certifies as one made
+    without it. Left in, the entry is a certification gap."""
+    (feed_entry,) = uk_part_ids("national_feed")
+    assert feed_entry == "uk_national_ledger_feed_pin"
+    certified_parts = {
+        str(spec["part"])
+        for spec in release_certification._CERTIFICATION_PARTS.values()
+    }
+    assert certified_parts == {"spine", "calibration", "national"}
+    certification = compose_uk_release_certification(**green_certification_inputs)
+    assert certification["certified"] is True
+    spec = certification["uk"]["spec"]
+    assert feed_entry in spec["certification_excluded_gate_ids"]
+    assert "national_feed.pin" in spec["declared_phases"]
+    assert not any(
+        feed_entry in part["entry_ids"]
+        for part in certification["uk"]["parts"].values()
+    )
+    assert len(certification["uk"]["parts"]["calibration_seam"]["entry_ids"]) == 14
+    monkeypatch.setattr(
+        release_certification,
+        "UK_CERTIFICATION_EXCLUDED_GATE_IDS",
+        release_certification.UK_CERTIFICATION_EXCLUDED_GATE_IDS - {feed_entry},
+    )
+    with pytest.raises(UKReleaseCertificationError, match="certification gap") as gap:
+        compose_uk_release_certification(**green_certification_inputs)
+    assert feed_entry in str(gap.value)
+
+
+def test_manifest_digests_do_not_depend_on_condition_values():
+    """The digests of a part whose entries apply under a condition are the
+    same whichever value a run states for it: they hash the declarations."""
+    from microcosm.build.check_registry import check_bindings
+    from microcosm.build.gate_battery import GateBatteryRun
+
+    manifest = release_certification._uk_part("calibration")
+
+    def digests(national_role: bool) -> dict[str, str]:
+        run = GateBatteryRun(
+            manifest,
+            release_id="uk-digest-test",
+            report_path=Path("/dev/null"),
+            release_candidate=False,
+            registry=check_bindings("uk"),
+            conditions={
+                "uk_national_role": national_role,
+                "uk_household_base_from_file": national_role,
+            },
+        )
+        return {
+            "gates_manifest_sha256": run.gates_manifest_sha256,
+            "policy_sha256": run.policy_sha256,
+            "spec_fingerprint": run.spec_fingerprint,
+        }
+
+    assert digests(True) == digests(False)
+    assert release_certification._part_digests("calibration") == digests(True)

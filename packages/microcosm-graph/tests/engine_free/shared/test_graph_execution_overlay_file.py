@@ -41,7 +41,14 @@ if "_toy" not in sys.modules:
 toy = sys.modules["_toy"]
 
 #: Modules a process that only reads the saved graph files must do without.
-RUNTIME_MODULES = ("numpy", "pandas", "microcosm.frame", "microcosm.graph.store")
+RUNTIME_MODULES = (
+    "numpy",
+    "pandas",
+    "pyarrow",
+    "microcosm.frame",
+    "microcosm.graph.store",
+    "microcosm.graph.text_buffers",
+)
 
 #: Installs the refusal before anything else imports, then runs the body.
 _REFUSE_RUNTIME_IMPORTS = r"""

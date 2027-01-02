@@ -12,25 +12,25 @@ profile on #456:
    self-cycles), stranding multi-hundred-MB cyclic graphs past the builder's
    generation-0-only collections.
 
-These tests pin the fix: one reform system per target family, and an explicit
-release of every finished simulation. The ``requires_us`` tests measure the
-real engine on a tiny synthetic frame and fail against the pre-#456 builder
-(which built one system per batch: 6 builds where the fixed code does 2).
+Target compilation now scores each JCT reform in a temporary branch of each
+batch's current-law simulation, so it builds no reform system; the JCT reform
+tests count the systems built during the branches. These tests pin the
+explicit release of every finished simulation and branch, and that the
+household batches give a reform the same target row as one batch. The
+``requires_us`` tests run the real engine on a tiny synthetic frame.
 """
 
 from __future__ import annotations
 
 import gc
 import importlib.util
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 
-from microcosm.build.us_runtime.engine_lifecycle import release_engine_simulation
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
+from microcosm.frame.adapters.engine_release import release_engine_simulation
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -216,137 +216,52 @@ def _tiny_us_frame(n_households: int = 12) -> Frame:
     )
 
 
-def _variable_module_count() -> int:
-    """Count engine variable modules registered in sys.modules.
+def _compiled_reform_row(builder, frame: Frame, *, batch_size: int | None):
+    """The target row of the first shipped JCT reform, as the serial target
+    compilation adds it with no reform values cache, at ``batch_size``
+    households a batch."""
 
-    policyengine-core names them ``{id(system)}_{path hash}_{file}``; the
-    leading id makes the first segment purely numeric, which no ordinary
-    package name has.
-    """
-    return sum(
-        1
-        for name in sys.modules
-        if name.split("_", 1)[0].isdigit() and name.count("_") >= 2
-    )
-
-
-def _isolated_family_measurement() -> None:
-    """Measure the per-family module registrations; asserts on failure.
-
-    Runs the pre-#456 leak canary end-to-end. Must execute in a fresh
-    interpreter: variable-module names are keyed by ``id(system)``, and in a
-    warm suite process CPython can hand a fresh system a dead prior system's
-    recycled address, re-registering its module set under already-existing
-    names — the measured delta then reads 0 and the liveness assert fails
-    spuriously (the nondeterministic main-CI red first seen on the merge run
-    for the FRS 2024-25 retarget). A virgin process has no dead systems to
-    recycle, so the count deltas measure real registrations.
-    """
-    builder = _load_builder_module()
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
-
-    frame = _tiny_us_frame()
-    before_metadata_system = _variable_module_count()
-    system = CountryTaxBenefitSystem()
-    after_metadata_system = _variable_module_count()
-    single_build_modules = after_metadata_system - before_metadata_system
-    assert single_build_modules > 1_000  # sanity: the leak metric is live
-
-    # Warm the builder's one-per-process formula-owned gate adapter so the
-    # measurement below isolates the per-family behavior (the adapter's own
-    # single engine build is bounded and expected).
-    builder._assert_no_formula_owned_columns(frame)
-    after_metadata_system = _variable_module_count()
+    from microcosm.calibrate.target_rows import TargetRowAssembler, household_values
 
     reform_spec = builder.US_JCT_TAX_EXPENDITURE_REFORMS[0]
-    values = builder._reform_household_income_tax(
-        base_frame=frame,
-        reform_spec=reform_spec,
-        system=system,
-        microsimulation_cls=Microsimulation,
-        n_households=frame.n("household"),
-        batch_size=4,  # 12 households -> 3 batches
+    n_households = frame.n("household")
+    batches = len(tuple(builder.household_position_batches(n_households, batch_size)))
+    target_rows = TargetRowAssembler(
+        frame.table("household")["household_id"].to_numpy()
     )
-    assert values.shape == (frame.n("household"),)
-    assert np.isfinite(values).all()
-
-    added = _variable_module_count() - after_metadata_system
-    # One family build (~1 set) with headroom; the per-batch builder adds ~3
-    # sets here and fails.
-    assert added <= int(1.5 * single_build_modules), (
-        f"reform materialization registered {added} variable modules for one "
-        f"family of 3 batches (single build ~{single_build_modules}); the "
-        "per-target-family system reuse of microcosm#456 has regressed"
+    _, reforms_computed = builder._compile_targets_here(
+        frame,
+        (),
+        requested_reforms=(reform_spec,),
+        cache=builder._ReformIncomeTaxCache(None, None, n_households=n_households),
+        maximum_microsim_batch_size=batch_size,
+        refuse_population_aggregates=None,
+        batch_count=batches,
+        target_rows=target_rows,
     )
-
-
-def test_reform_materialization_builds_one_engine_system_per_family() -> None:
-    """The pre-#456 builder rebuilt the full tax-benefit system every batch.
-
-    Each build permanently registers one set of variable modules in
-    ``sys.modules`` (measured: ~5,600 entries, ~55-60 MB RSS floor, immune to
-    gc). Three batches per family must therefore add ~one set, not three:
-    against the old builder this assertion sees three sets per family and
-    fails. The measurement runs in a fresh interpreter because the module
-    count is only meaningful there — see ``_isolated_family_measurement``.
-    """
-    import subprocess
-
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import runpy, sys; runpy.run_path(sys.argv[1], run_name='__main__')",
-            str(Path(__file__).resolve()),
-        ],
-        cwd=_TEST_PATHS.repository,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    assert result.returncode == 0, (
-        "isolated per-family measurement failed in the fresh interpreter:\n"
-        f"{result.stdout}\n{result.stderr}"
-    )
+    assert reforms_computed == 1
+    return batches, household_values(target_rows.finish(), reform_spec.measure)
 
 
 def test_reform_materialization_batching_is_bit_identical() -> None:
-    """Sharing one reform system across batches must not change results.
+    """Two household batches give a JCT reform the same target row, byte for
+    byte, as one batch: each batch's branch scores the reform on that batch's
+    own simulation."""
 
-    The family system sees ``apply_reform_set`` once per batch simulation
-    (idempotent variable replacement); a value drift here would mean batch
-    N+1's simulation saw different policy than batch 1's.
-    """
     builder = _load_builder_module()
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
-
     frame = _tiny_us_frame()
-    system = CountryTaxBenefitSystem()
-    reform_spec = builder.US_JCT_TAX_EXPENDITURE_REFORMS[0]
 
-    single = builder._reform_household_income_tax(
-        base_frame=frame,
-        reform_spec=reform_spec,
-        system=system,
-        microsimulation_cls=Microsimulation,
-        n_households=frame.n("household"),
-        batch_size=None,  # one batch
-    )
-    batched = builder._reform_household_income_tax(
-        base_frame=frame,
-        reform_spec=reform_spec,
-        system=system,
-        microsimulation_cls=Microsimulation,
-        n_households=frame.n("household"),
-        batch_size=4,  # three batches sharing the family system
-    )
-    np.testing.assert_array_equal(single, batched)
+    single_batches, single = _compiled_reform_row(builder, frame, batch_size=None)
+    batched_batches, batched = _compiled_reform_row(builder, frame, batch_size=6)
+    assert (single_batches, batched_batches) == (1, 2)
+    assert single.tobytes() == batched.tobytes()
 
 
 def test_released_simulations_do_not_accumulate() -> None:
-    """After a family completes, no engine simulations may remain alive."""
+    """After target compilation completes, no batch simulation or branch
+    remains alive."""
+
     builder = _load_builder_module()
-    from policyengine_us import CountryTaxBenefitSystem, Microsimulation
 
     def alive_microsimulations() -> int:
         gc.collect()
@@ -355,23 +270,11 @@ def test_released_simulations_do_not_accumulate() -> None:
         )
 
     frame = _tiny_us_frame()
-    system = CountryTaxBenefitSystem()
-    reform_spec = builder.US_JCT_TAX_EXPENDITURE_REFORMS[0]
     alive_before = alive_microsimulations()
-    builder._reform_household_income_tax(
-        base_frame=frame,
-        reform_spec=reform_spec,
-        system=system,
-        microsimulation_cls=Microsimulation,
-        n_households=frame.n("household"),
-        batch_size=4,
-    )
+    batches, _ = _compiled_reform_row(builder, frame, batch_size=4)
+    assert batches == 3
     alive_after = alive_microsimulations()
     assert alive_after <= alive_before, (
-        f"{alive_after - alive_before} finished batch simulations survived "
-        "the family boundary; release_engine_simulation has regressed"
+        f"{alive_after - alive_before} finished batch simulations or branches "
+        "survived target compilation; release_engine_simulation has regressed"
     )
-
-
-if __name__ == "__main__":
-    _isolated_family_measurement()

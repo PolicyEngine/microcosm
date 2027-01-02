@@ -369,11 +369,10 @@ def test_an_edit_to_the_annuity_and_trust_column_rekeys_the_measures(
 def test_an_edit_to_calibration_run_leaves_the_preflight_and_the_solve(
     tmp_path, monkeypatch
 ):
-    """The full gates' preflight computes through the spine and local gate
-    scopes and the scoped gate manifest, which moved unchanged from
-    calibration_run into gate_scopes, so the full gate kernels hash the small
-    module and not the runner (microcosm#931), as the target kernels hash
-    ledger_surface. Neither full gate kernel's own hash nor the preflight's
+    """The full gates' preflight computes through the spine and local parts
+    of the check file, which gate_battery's part_manifest selects, so the
+    full gate kernels hash gate_battery and not the runner (microcosm#931),
+    as the target kernels hash ledger_surface. Neither full gate kernel's own hash nor the preflight's
     own code moves on an edit to the runner. The calibrated gates' own code
     binds it, for the admin totals and the CGT projection artifact their gate
     context is built with. So in the in-graph build an edit to the runner
@@ -381,10 +380,10 @@ def test_an_edit_to_calibration_run_leaves_the_preflight_and_the_solve(
     on it. On a bound spine the checkpoint, whose kernel hashes the runner,
     still re-keys the preflight and the solve by key chaining, which this
     test leaves aside."""
+    from microcosm.build import gate_battery
     from microcosm.build.uk_runtime import (
         calibration_run,
         gate_phase_codes,
-        gate_scopes,
         graph_terminal,
     )
 
@@ -399,7 +398,7 @@ def test_an_edit_to_calibration_run_leaves_the_preflight_and_the_solve(
     terminal_code = gate_phase_codes.uk_terminal_only_code_hash.__wrapped__
     for kernel in kernels:
         hashed = hashed_module_names(kernel, graph_terminal)
-        assert gate_scopes.__name__ in hashed, kernel.ref
+        assert gate_battery.__name__ in hashed, kernel.ref
         assert calibration_run.__name__ not in hashed, kernel.ref
     before = [kernel.implementation_hash() for kernel in kernels]
     codes = (preflight_code(), terminal_code())

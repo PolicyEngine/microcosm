@@ -78,8 +78,8 @@ from microcosm.build.us_runtime.puf_capital_gains_tail import (
     PUF_CAPITAL_GAINS_TAIL_TRANSFER_WEIGHT_COLUMN,
 )
 from microcosm.build.us_runtime.puf_support import (
-    PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS,
     PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS,
+    PUF_TAX_DETAIL_PERSON_LEAVES,
 )
 from microcosm.build.us_runtime.qbi_inputs import US_QBI_RECONCILED_PERSON_COLUMNS
 from microcosm.build.us_runtime.relationship_inputs import (
@@ -354,7 +354,7 @@ PRE_ASSEMBLY_OPERATOR_OUTPUT_FAMILIES: OperatorOutputFamilies = {
         "person": frozenset(US_IMMIGRATION_OWNED_PERSON_COLUMNS),
     },
     "primary_puf_qrf": {
-        "person": frozenset(PUF_TAX_DETAIL_DEFAULT_PERSON_OUTPUTS),
+        "person": frozenset(PUF_TAX_DETAIL_PERSON_LEAVES),
         "tax_unit": frozenset(PUF_TAX_DETAIL_DEFAULT_TAX_UNIT_OUTPUTS),
     },
     "capital_gains_tail": {

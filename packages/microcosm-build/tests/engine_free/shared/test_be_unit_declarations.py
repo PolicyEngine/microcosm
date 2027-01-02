@@ -186,9 +186,9 @@ def test_no_income_default_ties_the_unit_to_another_pull_request() -> None:
         if UNITS_PATH.name in entry.get("reason", "")
     ]
     assert Counter(entry["input"] for entry in naming) == {
-        "brussels_family_benefits_social_supplement_household_annual_income": 4,
-        "flanders_family_benefits_family_annual_income": 3,
-        "wallonia_family_benefits_household_annual_income": 3,
+        "brussels_family_benefits_social_supplement_household_annual_income": 3,
+        "flanders_family_benefits_family_annual_income": 2,
+        "wallonia_family_benefits_household_annual_income": 2,
     }
     # Each leaves the income node to decide whether it sums over the unit or
     # the household, as the declaration's not_expressed note says.

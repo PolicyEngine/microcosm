@@ -18,10 +18,12 @@ right in aggregate and wrong in distribution. The interview band (the variable
 behind DfT table NTS0313) carries incidence and level; the diary supplies the
 mean annual trips per person in each band and residence group (London / rest
 of England), weighted by W5 x JJXSC (short walks grossed) over W2 persons and
-annualised by 52.14. If the deposited extract carries no band variable the
-stage falls back to the published NTS0313 / NTS0621 shares (the #890 draw) and
-scales declared band midpoints to the published trip rate; the receipt says
-which path ran.
+annualised by 52.14. A stage that declares no band variable uses the published
+NTS0313 / NTS0621 shares (the #890 draw) and scales declared band midpoints to
+the published trip rate; the receipt says which path ran. A declared band
+variable the individual table lacks is refused, like any declared column.
+Each tab is read for its declared columns only (:meth:`NTSColumns.tab_columns`):
+the trip and stage tabs are about 1 GB each.
 
 Every publisher value the stage checks itself against comes from vendored
 Chronicle rows (``nts_trip_rates.json``, ``nts_bus_use_frequency.json``,
@@ -71,7 +73,11 @@ from microcosm.build.uk_runtime.support_clip import (
     UKSupportClipReceipt,
     support_clip_to_donor_with_receipt,
 )
-from microcosm.frame import Frame
+from microcosm.frame import (
+    Frame,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 from microcosm.frame.rules import assert_rules_engine_country
 
 UK_NTS_BUS_TRAVEL_STAGE_NAME = "nts_bus_travel"
@@ -280,6 +286,53 @@ class NTSColumns:
     mode_codes: Mapping[str, int]
     frequency_codes: Mapping[int, int]
     survey_years: tuple[int, ...]
+
+    def tab_columns(self, role: str) -> tuple[str, ...]:
+        """The declared columns the cleaning reads from the tab of ``role``.
+
+        The individual tab's include the frequency column when one is declared.
+        """
+
+        by_role = {
+            UK_NTS_HOUSEHOLD_TAB_ROLE: (
+                self.household_id,
+                self.survey_year,
+                self.region,
+                self.income_band,
+                self.cars,
+                self.household_size,
+                self.household_weight,
+            ),
+            UK_NTS_INDIVIDUAL_TAB_ROLE: (
+                self.individual_id,
+                self.household_id,
+                self.age_band,
+                self.sex,
+                *(() if self.frequency is None else (self.frequency,)),
+            ),
+            UK_NTS_TRIP_TAB_ROLE: (
+                self.trip_id,
+                self.individual_id,
+                self.main_mode,
+                self.trip_weight,
+                self.short_walk_multiplier,
+            ),
+            UK_NTS_STAGE_TAB_ROLE: (
+                self.stage_id,
+                self.stage_trip_id,
+                self.stage_individual_id,
+                self.stage_ticket_id,
+                self.stage_mode,
+                self.stage_boardings,
+                self.stage_fare_cost,
+            ),
+            UK_NTS_TICKET_TAB_ROLE: (self.ticket_id, self.ticket_special),
+        }
+        if role not in by_role:
+            raise NTSBusTravelError(
+                f"{UK_NTS_BUS_TRAVEL_STAGE_NAME} declares no columns for {role!r}."
+            )
+        return tuple(dict.fromkeys(by_role[role]))
 
     @classmethod
     def from_parameters(cls, parameters: Mapping[str, Any]) -> NTSColumns:
@@ -542,7 +595,7 @@ def clean_nts_travel_tables(
     ``residence_group`` (``london`` / ``rest_of_england``), ``age_band``
     (declared ordinal), ``is_female``, ``num_vehicles`` (clipped), ``household_size``,
     ``income_band`` (1..3), ``weight`` (W2, the diary household weight), the
-    interview ``local_bus_use_band`` when the extract carries it, and the
+    interview ``local_bus_use_band`` when the stage declares its column, and the
     annual diary trips per series (52.14 x sum of trip weight x short-walk
     multiplier over the person's trips whose main mode is that series). With the
     stage and ticket tables, also the person's annual weighted bus boardings by
@@ -558,35 +611,10 @@ def clean_nts_travel_tables(
     hh = _lower(household)
     ind = _lower(individual)
     tr = _lower(trip)
-    _require(
-        hh,
-        (
-            columns.household_id,
-            columns.survey_year,
-            columns.region,
-            columns.income_band,
-            columns.cars,
-            columns.household_size,
-            columns.household_weight,
-        ),
-        "household",
-    )
-    _require(
-        ind,
-        (columns.individual_id, columns.household_id, columns.age_band, columns.sex),
-        "individual",
-    )
-    _require(
-        tr,
-        (
-            columns.trip_id,
-            columns.individual_id,
-            columns.main_mode,
-            columns.trip_weight,
-            columns.short_walk_multiplier,
-        ),
-        "trip",
-    )
+    # The columns each table must hold are the ones its tab is read for.
+    _require(hh, columns.tab_columns(UK_NTS_HOUSEHOLD_TAB_ROLE), "household")
+    _require(ind, columns.tab_columns(UK_NTS_INDIVIDUAL_TAB_ROLE), "individual")
+    _require(tr, columns.tab_columns(UK_NTS_TRIP_TAB_ROLE), "trip")
     years = pd.to_numeric(hh[columns.survey_year], errors="coerce")
     hh = hh.loc[years.isin(columns.survey_years)].copy()
     if hh.empty:
@@ -654,7 +682,7 @@ def clean_nts_travel_tables(
     person["is_female"] = (sex == columns.female_code).astype(np.int64)
     frequency_source = FREQUENCY_SOURCE_PUBLISHED_SHARES
     persons_unmapped_frequency = 0
-    if columns.frequency is not None and columns.frequency in ind.columns:
+    if columns.frequency is not None:
         freq = pd.to_numeric(
             ind.set_index(columns.individual_id)[columns.frequency], errors="coerce"
         )
@@ -701,20 +729,8 @@ def clean_nts_travel_tables(
         # inherits its trip's weight and is classed by how it was paid for.
         stg = _lower(stage)
         tkt = _lower(ticket)
-        _require(
-            stg,
-            (
-                columns.stage_id,
-                columns.stage_trip_id,
-                columns.stage_individual_id,
-                columns.stage_ticket_id,
-                columns.stage_mode,
-                columns.stage_boardings,
-                columns.stage_fare_cost,
-            ),
-            "stage",
-        )
-        _require(tkt, (columns.ticket_id, columns.ticket_special), "ticket")
+        _require(stg, columns.tab_columns(UK_NTS_STAGE_TAB_ROLE), "stage")
+        _require(tkt, columns.tab_columns(UK_NTS_TICKET_TAB_ROLE), "ticket")
         stg = stg.loc[
             stg[columns.stage_individual_id].isin(person[columns.individual_id])
         ].copy()
@@ -1851,7 +1867,15 @@ class UKNTSBusTravelStageTransform:
             return ()
         return tuple(self.last_fit_weight_records)
 
-    def _table(self, supplied: pd.DataFrame | None, path: str | Path | None, role: str):
+    def _table(
+        self,
+        supplied: pd.DataFrame | None,
+        path: str | Path | None,
+        role: str,
+        columns: NTSColumns,
+    ):
+        """The supplied table, or the pinned tab of ``role`` read for the
+        columns the cleaning declares for it."""
         if supplied is not None:
             return supplied
         if path is None:
@@ -1859,9 +1883,12 @@ class UKNTSBusTravelStageTransform:
                 f"{UK_NTS_BUS_TRAVEL_STAGE_NAME} requires the caller-supplied {role} tab."
             )
         return read_pinned_tab(
-            Path(path).expanduser().resolve(), _artifact(self.stage, role)
+            Path(path).expanduser().resolve(),
+            _artifact(self.stage, role),
+            columns=columns.tab_columns(role),
         )
 
+    @fragmentation_warnings_silenced()
     def __call__(self, frame: Frame) -> Frame:
         assert_rules_engine_country(self.engine, "uk")
         derive = _operation(self.stage, CLEAN_NTS_TRAVEL_TABLES_KIND)
@@ -1875,16 +1902,25 @@ class UKNTSBusTravelStageTransform:
                 self.nts_household,
                 self.nts_household_tab_path,
                 UK_NTS_HOUSEHOLD_TAB_ROLE,
+                columns,
             ),
             self._table(
                 self.nts_individual,
                 self.nts_individual_tab_path,
                 UK_NTS_INDIVIDUAL_TAB_ROLE,
+                columns,
             ),
-            self._table(self.nts_trip, self.nts_trip_tab_path, UK_NTS_TRIP_TAB_ROLE),
-            self._table(self.nts_stage, self.nts_stage_tab_path, UK_NTS_STAGE_TAB_ROLE),
             self._table(
-                self.nts_ticket, self.nts_ticket_tab_path, UK_NTS_TICKET_TAB_ROLE
+                self.nts_trip, self.nts_trip_tab_path, UK_NTS_TRIP_TAB_ROLE, columns
+            ),
+            self._table(
+                self.nts_stage, self.nts_stage_tab_path, UK_NTS_STAGE_TAB_ROLE, columns
+            ),
+            self._table(
+                self.nts_ticket,
+                self.nts_ticket_tab_path,
+                UK_NTS_TICKET_TAB_ROLE,
+                columns,
             ),
             columns=columns,
             cars_clip=(cars_clip[0], cars_clip[1]),
@@ -2023,7 +2059,7 @@ class UKNTSBusTravelStageTransform:
         )
         clipped = clip.clipped
         # Outputs.
-        person = frame.table("person").copy()
+        person = copy_for_pandas_writes(frame.table("person"))
         person[BAND_COLUMN] = clipped[BAND_COLUMN].to_numpy().astype(np.int64)
         for column in (
             SERIES_TRIP_COLUMNS[BUS_IN_LONDON],
@@ -2037,7 +2073,7 @@ class UKNTSBusTravelStageTransform:
         person[SINGLE_FARE_SHARE_COLUMN] = clipped[SINGLE_FARE_SHARE_COLUMN].to_numpy(
             dtype=float
         )
-        household = household_table.copy()
+        household = copy_for_pandas_writes(household_table)
         by_household = (
             pd.Series(
                 person[TRIPS_COLUMN].to_numpy(),
@@ -2091,7 +2127,7 @@ class UKNTSBusTravelStageTransform:
         }
         result = uk_national_frame(
             person=person,
-            benunit=frame.table("benunit").copy(),
+            benunit=frame.table("benunit"),
             household=household,
             time_period=uk_time_period(frame),
             weight_kind=uk_household_weight_kind(frame),

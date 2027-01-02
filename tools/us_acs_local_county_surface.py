@@ -1452,8 +1452,10 @@ def reliability_csv(report):
 # ---------------------------------------------------------------------------
 
 DEFAULT_COUNTY_MIN_SUPPORT = 3
-# R2 and the county support pre-check share the same simulation bounds.
-DEFAULT_MATERIALIZE_HH_CHUNK = 40_000
+# R2 and the county support pre-check share the same simulation bounds. 20,000
+# households is the size every documented release command sets, and the one the
+# December 2026 builds in the cost model ran at (tracker task 4.1 · 2).
+DEFAULT_MATERIALIZE_HH_CHUNK = 20_000
 DEFAULT_MATERIALIZE_BATCH = 5_000
 MAX_COUNTY_MIN_SUPPORT = 50
 COUNTY_MIN_SUPPORT_KEY = "acs-local-county-support-v1"
@@ -2871,73 +2873,19 @@ def refresh_recipe(command, materialize_rss):
     return command
 
 
-def _is_county(spec):
-    return (
-        spec.metadata.get(
-            "ledger_geography_level", spec.metadata.get("geography_level")
-        )
-        == "county"
-    )
-
-
-def _is_acs_family(spec):
-    return spec.family == ACS_HOUSEHOLDS_FAMILY
-
-
 def loss_row_mapping(specs):
     """Extend the existing loss formula with county count/amount budgets.
 
     Each county concept shares one budget across its state's counties, so
     adding thousands of counties does not multiply its loss budget. ACS
     household rows are counts; each state households parent has its own
-    budget, as each state population row does.
+    budget, as each state population row does. The mapping is
+    ``us_runtime.target_loss_weights.us_acs_local_county_loss_row_mapping``,
+    which the comparison of stored builds reads too.
     """
     from microcosm.build.us_runtime import target_loss_weights as weighting
 
-    base = weighting.US_ACS_LOCAL_TARGET_LOSS_ROW_MAPPING
-    if not any(_is_county(spec) or _is_acs_family(spec) for spec in specs):
-        return base
-
-    def basis(spec):
-        if _is_acs_family(spec) or (
-            _is_county(spec) and spec.family == "census_population"
-        ):
-            return weighting.COUNT_BASIS
-        return base.value_basis(spec)
-
-    def key(spec):
-        if _is_acs_family(spec) and not _is_county(spec):
-            return (basis(spec), spec.entity, spec.period, spec.family, spec.name)
-        if not _is_county(spec):
-            return base.concept_budget_key(spec)
-        code = spec.metadata["county_fips"]
-        concept = spec.metadata.get(PARENT_KEY, "resident_population")
-        return (
-            basis(spec),
-            spec.entity,
-            spec.period,
-            spec.family,
-            "county",
-            code[:2],
-            concept,
-        )
-
-    def validate(rows, bases, keys):
-        indices = [
-            index
-            for index, spec in enumerate(rows)
-            if not (_is_county(spec) or _is_acs_family(spec))
-        ]
-        if base.validate is not None:
-            base.validate(
-                [rows[index] for index in indices],
-                [bases[index] for index in indices],
-                [keys[index] for index in indices],
-            )
-
-    return weighting.TargetLossRowMapping(
-        "us_acs_local_county.v2", basis, key, validate
-    )
+    return weighting.us_acs_local_county_loss_row_mapping(specs)
 
 
 def target_loss_weights(specs, multipliers, *, rule=None):

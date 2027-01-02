@@ -13,6 +13,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from microcosm.frame.read_only import read_only_array
+
 __all__ = [
     "WeightKind",
     "Weights",
@@ -72,7 +74,13 @@ class Weights:
 
     Attributes:
         values: One-dimensional float64 array, one weight per entity row. The
-            stored array is a read-only copy of the input.
+            stored array is a copy of the input, over memory that an item
+            write, a write through ``.base`` and ``setflags(write=True)`` all
+            refuse with ``ValueError``. ``np.<ufunc>.at`` still writes into it
+            (:mod:`microcosm.frame.read_only`);
+            :meth:`Frame.check_shared_columns
+            <microcosm.frame.bundle.Frame.check_shared_columns>` finds such a
+            write in a vector that frames share.
         kind: Provenance of the vector (:class:`WeightKind`).
 
     Raises:
@@ -106,8 +114,7 @@ class Weights:
             )
         if not (values > 0).any():
             raise ValueError("Weights cannot be all zero.")
-        values.setflags(write=False)
-        object.__setattr__(self, "values", values)
+        object.__setattr__(self, "values", read_only_array(values))
 
     def __reduce_ex__(self, protocol: int):
         # Keep subclasses' existing state/custom protocols rather than assuming

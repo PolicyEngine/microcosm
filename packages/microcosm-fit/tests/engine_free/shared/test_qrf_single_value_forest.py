@@ -59,8 +59,8 @@ def _grid(forest: _Forest, features: np.ndarray) -> np.ndarray:
     """The prediction grid the draw reads, one row per feature row."""
     out = np.full((len(features), len(_QUANTILE_GRID)), np.nan)
 
-    def consume(start: int, stop: int, predictions: np.ndarray) -> None:
-        out[start:stop] = predictions
+    def consume(positions: np.ndarray, predictions: np.ndarray) -> None:
+        out[positions] = predictions
 
     forest._grid_predictions(features, consume)
     return out

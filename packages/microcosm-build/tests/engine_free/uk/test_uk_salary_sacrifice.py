@@ -35,6 +35,18 @@ from microcosm.build.uk_runtime.salary_sacrifice import (
     load_bonus_sacrifice_anchor,
     load_salary_sacrifice_anchor,
 )
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 from test_support.microcosm_build.uk_clone_first_frames import (
     GEOGRAPHIC_RADIX,
     clone_first_frame,
@@ -1289,3 +1301,74 @@ def test_the_forests_fold_receipt_is_absent_at_one_clone_and_rounded_at_three(
         "varied_records": 0,
         "varied_share": 0,
     }
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _salary_sacrifice_frame():
+    """The bonus draw's invented donors and SPI adults, half of the donors
+    asked, so the forest predicts for the rest, and a third of everyone
+    contributing to a pension, so the conversion moves pay."""
+
+    pay = np.concatenate([_DONOR_PAY, _SPI_PAY])
+    rows = np.arange(len(pay))
+    asked = np.where((rows < len(_DONOR_PAY)) & (rows % 2 == 0), 1, 0)
+    return with_receipts(
+        with_platform_independent_floats(
+            _frame(
+                asked=asked,
+                salary_sacrifice_values=np.where(
+                    (asked == 1) & (rows % 4 == 0), 1_500.0, 0.0
+                ),
+                employee_pension=np.where(rows % 3 == 0, 2_000.0, 0.0),
+                channels=["frs"] * len(_DONOR_PAY) + ["spi"] * len(_SPI_PAY),
+                weights=1.0 + 0.5 * (rows % 4),
+                employment_income=pay,
+                bonus=np.concatenate(
+                    [_DONOR_PAY * _DONOR_SHARES, np.full(len(_SPI_PAY), 99_000.0)]
+                ),
+            )
+        )
+    )
+
+
+def _sacrifice_salaries(frame):
+    return UKSalarySacrificeStageTransform(stage=_stage())(frame)
+
+
+#: The stage, on the packaged anchors, which runs ``impute_salary_sacrifice``.
+#: It adds columns to the person table. It fits a quantile forest, so its
+#: digest is recorded per machine.
+_SHARING_STEPS = {
+    "salary_sacrifice.UKSalarySacrificeStageTransform.__call__": SharingStep(
+        run=_sacrifice_salaries,
+        source=_salary_sacrifice_frame,
+        digest=on_this_machine(
+            "1d1e47835bf3f109e62f05b9d77cd92cae53b912a42586a897c98c8332e1abbe"
+        ),
+        written_entities=("person",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

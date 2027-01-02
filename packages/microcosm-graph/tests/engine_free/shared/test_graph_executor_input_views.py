@@ -1161,9 +1161,11 @@ def test_a_ufunc_at_write_is_rejected_and_the_store_keeps_the_source_bytes(
 
 
 def _stored_objects(store: ContentStore) -> dict[str, bytes]:
+    """Every file of the store's objects and payloads, by its path in the store."""
     return {
-        path.relative_to(store.objects).as_posix(): path.read_bytes()
-        for path in sorted(store.objects.rglob("*"))
+        path.relative_to(store.root).as_posix(): path.read_bytes()
+        for folder in (store.objects, store.payloads)
+        for path in sorted(folder.rglob("*"))
         if path.is_file()
     }
 
@@ -1432,13 +1434,8 @@ def test_a_write_has_the_same_outcome_whatever_the_population_layout(
     assert outcomes[0] == ("refused" if through_array else "ran")
 
 
-def test_a_table_kept_after_its_context_is_freed_stays_read_only() -> None:
-    """Documented limit: a table sharing a context's memory must be copied to write.
-
-    While the kernel runs, pandas copies before writing. Once the context is
-    freed, a shallow table derived from it is the only owner of read-only
-    memory, so an in-place pandas write into it raises.
-    """
+def test_a_table_kept_after_its_context_is_freed_can_be_written_into() -> None:
+    """pandas copies the column first, though no other object holds its memory."""
 
     population = _kinds_population()
     before = _population_storage(population)
@@ -1446,10 +1443,8 @@ def test_a_table_kept_after_its_context_is_freed_stays_read_only() -> None:
     derived = context.tables["person"].reset_index()
     del context
     gc.collect()
-    with pytest.raises(ValueError, match="read-only"):
-        derived.iloc[0, derived.columns.get_loc("float64")] = 99.0
-    copied = derived.copy()
-    copied.iloc[0, copied.columns.get_loc("float64")] = 99.0
+    derived.iloc[0, derived.columns.get_loc("float64")] = 99.0
+    assert derived["float64"].iloc[0] == 99.0
     assert _population_storage(population) == before
 
 

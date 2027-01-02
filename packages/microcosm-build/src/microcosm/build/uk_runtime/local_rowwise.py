@@ -57,6 +57,8 @@ from microcosm.build.uk_runtime.weighted_integrity import (
     exclusion_evaluation_date,
     load_uk_reviewed_exclusion_register,
 )
+from microcosm.calibrate.artifacts import compiled_row_targets
+from microcosm.calibrate.matrix import CalibrationProblem, build_constraint_matrix
 from microcosm.calibrate.registry import TargetRegistry
 from microcosm.calibrate.solve import (
     CONSERVE_MASS,
@@ -67,7 +69,12 @@ from microcosm.calibrate.solve import (
     relative_error_loss,
 )
 from microcosm.calibrate.target import Target, TargetSet
-from microcosm.frame import Frame, WeightKind
+from microcosm.frame import (
+    Frame,
+    WeightKind,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "UK_LOCAL_BINDING_ADJUDICATION_REGISTER_RESOURCE",
@@ -76,6 +83,7 @@ __all__ = [
     "UKRowwiseNationalRows",
     "build_uk_rowwise_local_matrix",
     "build_uk_rowwise_local_surface_matrix",
+    "compile_uk_full_problem",
     "past_cap_census",
     "require_adjudicated_uk_local_binding",
     "rotated_uk_local_holdout",
@@ -1326,6 +1334,89 @@ def prepare_uk_full_solve(
     )
 
 
+def _targets_follow_local_rows(
+    targets: Sequence[Target], target_frame: pd.DataFrame
+) -> bool:
+    """Whether ``targets`` are ``target_frame``'s rows, one each, in order,
+    by the area type, area code, metric and value each was declared with."""
+
+    if len(targets) != len(target_frame):
+        return False
+    declared_keys = [
+        (
+            target.metadata.get("area_type"),
+            target.metadata.get("area_code"),
+            target.metadata.get("metric"),
+        )
+        for target in targets
+    ]
+    row_keys = list(
+        zip(
+            target_frame["area_type"].astype(str),
+            target_frame["area_code"].astype(str),
+            target_frame["metric"].astype(str),
+            strict=True,
+        )
+    )
+    return declared_keys == row_keys and np.array_equal(
+        np.asarray([target.value for target in targets], dtype=np.float64),
+        target_frame["value"].to_numpy(dtype=np.float64),
+        equal_nan=True,
+    )
+
+
+def compile_uk_full_problem(prepared: UKPreparedFullSolve) -> CalibrationProblem:
+    """Compile the prepared solve's targets, reading local-area rows as stored.
+
+    The local-area targets come first in ``prepared.target_set``, one per row
+    of the local-area matrix the problem was built with, which already holds
+    each one's metric values for its area's households. They compile from
+    that matrix's entries (:func:`compiled_row_targets`), so no local-area
+    target is evaluated again as a full-length row; the national targets
+    follow, compiled as they are. The rows are those
+    ``build_constraint_matrix(prepared.frame, prepared.target_set)`` gives.
+
+    When nothing was skipped, the problem carries ``prepared.target_set``'s
+    own targets, so a problem file written from it records each local-area
+    target's filter as before; otherwise it is returned as compiled, with
+    its skips.
+
+    Raises:
+        ValueError: If the prepared targets do not begin with one local-area
+            target per row of the local-area matrix, in its order (each
+            target's area type, area code, metric and value are its row's in
+            ``prepared.problem.target_frame``), or if the compiled row names
+            are not the prepared targets' row names in order.
+    """
+
+    declared = prepared.target_set.targets
+    local = prepared.problem
+    n_local = local.matrix.shape[0]
+    if not _targets_follow_local_rows(declared[:n_local], local.target_frame):
+        raise ValueError(
+            "the prepared local-area targets are not the local-area matrix's "
+            "rows, in order."
+        )
+    local_targets = compiled_row_targets(
+        declared[:n_local],
+        local.matrix,
+        entity="household",
+        entity_ids=local.household_ids,
+    )
+    problem = build_constraint_matrix(
+        prepared.frame,
+        TargetSet([*local_targets.targets, *declared[n_local:]]),
+        "household",
+    )
+    if problem.skipped:
+        return problem
+    if problem.names != tuple(target.row_name for target in declared):
+        raise ValueError(
+            "compiled full-problem rows are not the prepared targets in order."
+        )
+    return replace(problem, targets=declared)
+
+
 def solve_uk_dense_reference(
     prepared: UKPreparedFullSolve,
     *,
@@ -1683,7 +1774,7 @@ def finish_uk_full_solve(
             .isin(expected_ids)
             .to_numpy()
         )
-        clean_result = Frame(
+        clean_result = Frame.adopt(
             {entity: clean_subset.table(entity) for entity in clean_subset.entities},
             clean_subset.schema,
             {
@@ -1717,10 +1808,11 @@ def finish_uk_full_solve(
             "prepared slash-named measure columns survived the rowwise solve "
             f"restore and cannot reach an H5 writer: {slash_columns}."
         )
-    calibrated_household = clean_result.table("household").copy()
-    calibrated_household["household_weight"] = np.asarray(
-        result.weights, dtype=np.float64
-    )
+    calibrated_household = copy_for_pandas_writes(clean_result.table("household"))
+    with fragmentation_warnings_silenced():
+        calibrated_household["household_weight"] = np.asarray(
+            result.weights, dtype=np.float64
+        )
     finished = uk_national_frame(
         person=clean_result.table("person"),
         benunit=clean_result.table("benunit"),

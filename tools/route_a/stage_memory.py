@@ -76,20 +76,47 @@ STAGES: Final = (
     "preflight-base",
     "release-dry-run",
     "release",
+    "sparse-release-dry-run",
+    "sparse-release",
     "probe-sample",
     "probe",
     "certify",
     "preflight-release",
-    "publisher-preflight",
+    # Verification, staging and upload (tracker task 3.1 · 6): none runs a
+    # pooled stage.
+    "verify",
+    "stage-bundle",
+    "upload",
+    # The dense build's certification, verification, staging and upload, and
+    # the US local-area build (tracker task 3.1 · 9, local_area.sh): only
+    # the dense build's certification runs a pooled stage, certification's.
+    "dense-certify",
+    "dense-verify",
+    "dense-stage-bundle",
+    "dense-upload",
+    "local-staging",
+    "local-fills-check",
+    "local-materialize",
+    "local-calibrate",
+    "local-qa",
+    "local-finalize",
+    "local-package",
+    "local-verify",
+    "local-stage-bundle",
+    "local-upload",
 )
 #: The telemetry pipeline and run kind of the command a stage runs: a pooled
 #: stage of the same pipeline and run kind runs in it. A stage not named here
-#: runs no pooled stage.
+#: runs no pooled stage. The sparse release runs the release tool as the
+#: dense release does, on its L0 and refit arm.
 STAGE_RUNS: Final[Mapping[str, tuple[str, str]]] = {
     "base": ("us_puf_support_base", "build"),
     "release-dry-run": ("us_fiscal_refresh", "dry_run"),
     "release": ("us_fiscal_refresh", "release"),
+    "sparse-release-dry-run": ("us_fiscal_refresh", "dry_run"),
+    "sparse-release": ("us_fiscal_refresh", "release"),
     "certify": ("us_fiscal_refresh", "certification"),
+    "dense-certify": ("us_fiscal_refresh", "certification"),
 }
 #: The probe (tools/probe_us_post_export.py) runs certification's post-export
 #: scoring alone.
@@ -99,8 +126,9 @@ PROBE_POOLED_STAGE: Final = "post_export_scoring"
 #: driver does not set (``DEFAULT_BATCH_SIZE`` there, which a test holds this
 #: to).
 PROBE_BATCH_SIZE: Final = 2_000
-#: Certification plans at the batch size its build recorded.
-CERTIFY: Final = "certify"
+#: Certification, of the sparse build or the dense one, plans at the batch
+#: size its build recorded.
+CERTIFY_STAGES: Final = ("certify", "dense-certify")
 #: The release's options for its largest household batch.
 BATCH_SIZE_OPTIONS: Final = (
     "--maximum-microsim-batch-size",
@@ -192,7 +220,7 @@ def stage_batch_size(
     """The largest household batch ``stage``'s pooled stages score."""
     if stage == PROBE:
         return PROBE_BATCH_SIZE
-    if stage == CERTIFY and build_record is not None:
+    if stage in CERTIFY_STAGES and build_record is not None:
         return recorded_batch_size(build_record)
     return release_batch_size(release_args)
 
