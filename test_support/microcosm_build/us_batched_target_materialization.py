@@ -16,6 +16,7 @@ import hashlib
 import importlib.util
 import re
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from types import MethodType, SimpleNamespace
 
@@ -87,6 +88,11 @@ _VARIABLE_ENTITIES = {
     "aggregate_probe": "person",
 }
 _FILING_STATUSES = ("SINGLE", "JOINT", "HEAD_OF_HOUSEHOLD", "SEPARATE")
+#: The variables the fake's ``income_tax`` formula calculates on its way, as
+#: policyengine-us's calculates each JCT reform's variable: a batch
+#: simulation that calculated ``income_tax`` holds them, so target
+#: compilation may branch it for their reforms.
+_INCOME_TAX_READS = ("mock_credit", "eitc")
 
 
 def _record_value(variable: str, record_id: int):
@@ -110,16 +116,25 @@ def _record_value(variable: str, record_id: int):
 
 
 class _FakeEngineLedger:
-    """Records every engine the materializer builds, in order, and each
-    behavioral-response parameter comparison it makes."""
+    """Records every engine the materializer builds, in order, each branch it
+    makes of one (``temporary_branch``), and each behavioral-response
+    parameter comparison it makes."""
 
     def __init__(self) -> None:
         self.simulations: list[object] = []
         self.constructions: list[dict[str, object]] = []
+        # Every tax-benefit system built after the fake engine was installed.
         self.reform_systems: list[object] = []
-        # The fake engine's shared baseline system, which a JCT reform system's
-        # behavioral-response parameters are compared with.
-        self.shared_baseline_system = SimpleNamespace(name="shared baseline system")
+        # One entry per ``temporary_branch``: its name, the simulation it was
+        # made of, the branch, its households, the variables the simulation
+        # held then and the inputs set on the branch.
+        self.branches: list[dict[str, object]] = []
+        # The fake engine's shared baseline system, which policyengine-us builds
+        # when it is imported (``Microsimulation.default_tax_benefit_system_instance``):
+        # the system target compilation reads variables from, and the one a JCT
+        # reform system's behavioral-response parameters are compared with.
+        # ``_install_fake_engine`` sets it.
+        self.shared_baseline_system: object = None
         self.behavioral_response_checks: list[tuple[object, object, int]] = []
 
 
@@ -181,16 +196,23 @@ def _install_fake_engine(
     clone_branches: bool | str = False,
     stored_inputs: dict[str, tuple[str, ...]] | None = None,
     moved_behavioral_response_parameters: tuple[str, ...] = (),
+    income_tax_reads: tuple[str, ...] = _INCOME_TAX_READS,
 ):
     """``aggregate_reads`` maps a variable to the watched formulas (population
     aggregates or baseline-branch readers) its formula computes, in the
     slash-delimited ``aggregate_branch`` if given; ``stored_inputs`` are known
-    from construction, as dataset inputs are. Every reform system reports
+    from construction, as dataset inputs are; ``income_tax_reads`` are
+    calculated, and known, with ``income_tax``. Every reform system reports
     ``moved_behavioral_response_parameters`` as set off baseline.
 
     As in policyengine-us, an engine computes under the reform it is given
     with ``reform=`` or else the one its supplied system was built with, and
-    only an engine given ``reform=`` carries a ``baseline`` branch."""
+    only an engine given ``reform=`` carries a ``baseline`` branch. A branch
+    (``temporary_branch``) starts from every value its simulation holds; an
+    input set on it drops the values of the fake's formulas
+    (``_VARIABLE_ENTITIES``), which may have read the variable, keeps every
+    other value, and computes ``income_tax`` under the variable set to zero,
+    as an engine given that reform does."""
 
     ledger = _FakeEngineLedger()
     aggregate_reads = dict(aggregate_reads or {})
@@ -204,9 +226,12 @@ def _install_fake_engine(
             name: FakeVariable(entity) for name, entity in _VARIABLE_ENTITIES.items()
         }
 
-        def __init__(self, reform=None) -> None:
+        def __init__(self, reform=None, *, built_on_import: bool = False) -> None:
             self.reform = reform
-            ledger.reform_systems.append(self)
+            if not built_on_import:
+                ledger.reform_systems.append(self)
+
+    ledger.shared_baseline_system = FakeSystem(built_on_import=True)
 
     class FakeMicrosimulation(_FakeHolders):
         default_tax_benefit_system = FakeSystem
@@ -264,9 +289,66 @@ def _install_fake_engine(
                 )
             return np.asarray([_record_value(variable, int(id_)) for id_ in ids])
 
+        @contextmanager
+        def temporary_branch(self, name):
+            assert self.dataset is not None, "a branch of a released engine"
+            assert name not in self.branches, name
+            branch = object.__new__(FakeMicrosimulation)
+            branch.known = {
+                variable: list(periods) for variable, periods in self.known.items()
+            }
+            branch.branches = {}
+            branch.clone_branches = self.clone_branches
+            branch.dataset = self.dataset
+            branch.reform = self.reform
+            branch.tax_benefit_system = self.tax_benefit_system
+            branch.baseline = None
+            branch.branch_name = name
+            branch.parent_branch = self
+            entry = {
+                "name": name,
+                "simulation": self,
+                "branch": branch,
+                "households": tuple(
+                    int(value)
+                    for value in self.dataset["frame"].table("household")[
+                        "household_id"
+                    ]
+                ),
+                # What the simulation had calculated when the branch was made.
+                "simulation_held": frozenset(self.known),
+                "inputs": [],
+            }
+            branch.ledger_entry = entry
+            ledger.branches.append(entry)
+            self.branches[name] = branch
+            try:
+                yield branch
+            finally:
+                if self.branches.get(name) is branch:
+                    del self.branches[name]
+
+        def set_input(self, variable, period, value):
+            assert self.dataset is not None, "set_input on a released engine"
+            entry = getattr(self, "ledger_entry", None)
+            assert entry is not None, "the fake takes inputs on branches only"
+            values = np.asarray(value)
+            entry["inputs"].append(
+                (variable, str(period), values.dtype.str, values.tolist())
+            )
+            for name in _VARIABLE_ENTITIES:
+                if name not in (stored_inputs or {}):
+                    self.known.pop(name, None)
+            self.record(variable, period)
+            self.reform = variable
+
         def calculate(self, variable, *, period, map_to=None):
             assert self.dataset is not None, "calculate on a released engine"
             self.record(variable, period)
+            if variable == "income_tax":
+                for read in income_tax_reads:
+                    if str(period) not in self.known.get(read, ()):
+                        self.record(read, period)
             for aggregate in aggregate_reads.get(variable, ()):
                 if aggregate_reform_only and self.reform is None:
                     continue
@@ -311,12 +393,10 @@ def _install_fake_engine(
     def fake_dataset_from_frame(
         frame_arg,
         *,
-        zero_variables=(),
-        system=None,
         assert_no_formula_owned_columns=True,
-        period_only=False,
+        through_year,
     ):
-        return {"frame": frame_arg, "zero_variables": tuple(zero_variables)}
+        return {"frame": frame_arg}
 
     def fake_moved_behavioral_response_parameters(
         reform_system, baseline_system, period
@@ -340,11 +420,6 @@ def _install_fake_engine(
         builder,
         "_moved_behavioral_response_parameters",
         fake_moved_behavioral_response_parameters,
-    )
-    monkeypatch.setattr(
-        builder,
-        "_make_zero_variable_reform",
-        lambda system, variable_name: variable_name,
     )
     monkeypatch.setattr(builder, "US_JCT_TAX_EXPENDITURE_REFORMS", reform_specs)
     monkeypatch.setattr(
@@ -684,7 +759,7 @@ def _record_computed_columns(builder, monkeypatch) -> _ComputedColumns:
 
     recorded = _ComputedColumns()
     base_columns = builder._base_simulation_household_columns
-    reform_household_income_tax = builder._reform_household_income_tax
+    write_reform_income_tax = builder._ReformIncomeTaxCache.write
 
     def recording_base_columns(frame, target_specs, **kwargs):
         columns = base_columns(frame, target_specs, **kwargs)
@@ -696,18 +771,19 @@ def _record_computed_columns(builder, monkeypatch) -> _ComputedColumns:
         )
         return columns
 
-    def recording_reform_income_tax(*, reform_spec, **kwargs):
-        values = reform_household_income_tax(reform_spec=reform_spec, **kwargs)
+    # Target compilation hands the reform values cache every reform it
+    # computes, whole, whether or not the cache is on.
+    def recording_reform_income_tax(cache, reform_spec, values):
         recorded.reform_income_tax[reform_spec.measure] = np.array(
             values, dtype=np.float64, copy=True
         )
-        return values
+        return write_reform_income_tax(cache, reform_spec, values)
 
     monkeypatch.setattr(
         builder, "_base_simulation_household_columns", recording_base_columns
     )
     monkeypatch.setattr(
-        builder, "_reform_household_income_tax", recording_reform_income_tax
+        builder._ReformIncomeTaxCache, "write", recording_reform_income_tax
     )
     return recorded
 

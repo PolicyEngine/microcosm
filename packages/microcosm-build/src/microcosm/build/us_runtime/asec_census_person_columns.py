@@ -35,8 +35,8 @@ Reviewed columns and their build readers (grep of ``packages/*/src`` and
 ======================  ======================================================
 Column                  Build reader
 ======================  ======================================================
-``NOW_MCAID``           ``cps_carried._fill_health_coverage_inputs`` ->
-                        ``has_medicaid_health_coverage_at_interview``
+``NOW_CAID``            ``cps_carried._fill_health_coverage_inputs`` ->
+                        ``has_medicaid_health_coverage_at_interview`` (#1412)
 ``NOW_NONM``            same -> ``has_non_marketplace_direct_purchase_…``
 ``NOW_CHAMPVA``         same -> ``has_champva_health_coverage_at_interview``
 ``NOW_MIL``             same -> ``has_tricare_health_coverage_at_interview``
@@ -223,7 +223,7 @@ _MICROUNIT_OPTIONAL_READER = (
 #: ``PERRP`` (#38) in pppub23/24/25/26 on 2026-12-01.
 ASEC_CENSUS_PERSON_COLUMNS: tuple[AsecCensusPersonColumn, ...] = (
     AsecCensusPersonColumn(
-        "NOW_MCAID",
+        "NOW_CAID",
         _NOW_YES_NO,
         (f"{_HEALTH_COVERAGE_READER} -> has_medicaid_health_coverage_at_interview",),
     ),
@@ -394,9 +394,15 @@ _SELF_CHECK = (
 #: appended: it is extractor-derived and absent from the Census files.
 ASEC_CENSUS_PERSON_COLUMNS_NOT_RESTORED: MappingProxyType[str, str] = MappingProxyType(
     {
-        "NOW_CAID": _UNREAD,
         "NOW_COV": _UNREAD,
         "NOW_DIR": _UNREAD,
+        "NOW_MCAID": (
+            "Superseded by NOW_CAID (microcosm#1412): NOW_MCAID is a Census "
+            "recode combining Medicaid (NOW_CAID), CHIP (NOW_PCHIP) and other "
+            "means-tested coverage (NOW_OTHMT). "
+            "cps_carried._fill_health_coverage_inputs reads NOW_CAID instead "
+            "and refuses rows carrying NOW_MCAID without NOW_CAID."
+        ),
         "NOW_MCARE": _UNREAD,
         "NOW_MRKUN": (
             "Carried on 2024/2025 ASEC; on 2023 ASEC where NOW_MRKUN is absent, "

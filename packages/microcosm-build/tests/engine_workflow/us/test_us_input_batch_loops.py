@@ -112,7 +112,9 @@ def test_input_loop_writes_mains_bytes_and_releases_each_batch_engine(
 
         direct_sim = Microsimulation(
             dataset=builder._dataset_from_frame(
-                frame, assert_no_formula_owned_columns=False, period_only=True
+                frame,
+                assert_no_formula_owned_columns=False,
+                through_year=builder.PERIOD,
             )
         )
         direct_ptc = np.asarray(
@@ -284,7 +286,9 @@ def test_aca_source_candidate_support_is_invariant_to_prior_take_up_for_nonfiler
     # while aca_ptc_before_filing_gate is strictly positive.
     sim_false = Microsimulation(
         dataset=builder._dataset_from_frame(
-            frame_false, assert_no_formula_owned_columns=False, period_only=True
+            frame_false,
+            assert_no_formula_owned_columns=False,
+            through_year=builder.PERIOD,
         )
     )
     assert float(sim_false.calculate("tax_unit_is_filer", builder.PERIOD)[0]) == 0.0

@@ -702,9 +702,8 @@ FLOORS = ((0.0, 0.0), (0.3, 0.0), (0.0, 20.0), (0.5, 40.0), (1.0, 200.0))
 
 
 @pytest.mark.parametrize("seed", SEEDS)
-@pytest.mark.parametrize("blocking", (False, True))
 def test_gate_reports_distinct_household_floors_and_changes_nothing_else(
-    seed, blocking
+    seed,
 ) -> None:
     frame = _households(seed)
     origin = _weight_origin(frame)
@@ -718,11 +717,7 @@ def test_gate_reports_distinct_household_floors_and_changes_nothing_else(
         for code, held in rows.items()
     }
     for relative_floor, absolute_floor in FLOORS:
-        floors = {
-            "relative_floor": relative_floor,
-            "absolute_floor": absolute_floor,
-            "blocking": blocking,
-        }
+        floors = {"relative_floor": relative_floor, "absolute_floor": absolute_floor}
         entry = _GATE(origin, **floors)
         without = _GATE(_without_distinct(origin), **floors)
         assert "distinct_households" not in without
@@ -758,7 +753,7 @@ def test_gate_verdict_reads_rows_even_when_distinct_households_fail() -> None:
     origin = _weight_origin(frame)
     for half in origin.values():
         half[_DISTINCT] = {code: 0.5 for code in half[_DISTINCT]}
-    entry = _GATE(origin, relative_floor=0.0, absolute_floor=1.0, blocking=True)
+    entry = _GATE(origin, relative_floor=0.0, absolute_floor=1.0)
     assert entry["passed"] is True and entry["criteria_met"] is True
     report = entry["distinct_households"]
     assert report["n_below_floor"] == report["n_districts"]
@@ -795,18 +790,11 @@ def test_gate_says_when_distinct_household_ess_cannot_be_read() -> None:
     assert gate["distinct_households"]["n_districts"] == len(_rows_of(frame.district))
 
 
-@pytest.mark.parametrize("blocking", (False, True))
-def test_limitation_states_the_distinct_household_report_before_the_mode(
-    blocking,
-) -> None:
+def test_limitation_states_the_distinct_household_report_before_the_mode() -> None:
     frame = _households(8)
     origin = _weight_origin(frame)
     for relative_floor, absolute_floor in FLOORS:
-        floors = {
-            "relative_floor": relative_floor,
-            "absolute_floor": absolute_floor,
-            "blocking": blocking,
-        }
+        floors = {"relative_floor": relative_floor, "absolute_floor": absolute_floor}
         entry = _GATE(origin, **floors)
         without = _GATE(_without_distinct(origin), **floors)
         reason = _LIMITATION(entry)["reason"]

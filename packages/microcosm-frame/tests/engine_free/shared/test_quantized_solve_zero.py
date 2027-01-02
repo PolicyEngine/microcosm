@@ -172,7 +172,7 @@ def _run_masked(
     engine, mask_values, *, source="person", override=False, frame=None, **params
 ):
     frame = _frame(np.ones(len(mask_values))) if frame is None else frame
-    frame.table(source)["eligible"] = mask_values
+    frame = frame.with_columns(source, eligible=mask_values)
     mask = {"entity": source, "column": "eligible", "equals": True}
     terms = _terms()
     if override:
@@ -378,8 +378,9 @@ def test_mapping_distinguishes_boolean_group_ids_from_integer_membership(
     quantized, selective_lookup, rows, monkeypatch
 ):
     frame = _frame([1, 2])
-    frame.table("family")["family_id"] = [False, True]
-    frame.table("person")["person_family_id"] = np.asarray([0, 1], dtype=np.int64)
+    # A frame refuses these ids, so they go into the tables it stores.
+    frame._tables["family"]["family_id"] = [False, True]
+    frame._tables["person"]["person_family_id"] = np.asarray([0, 1], dtype=np.int64)
     if quantized:
         kernel = SimulateSolveZeroKernel({REF: ScheduleEngine()})
         node = _node(kernel, terms=_terms("family"))
@@ -476,14 +477,15 @@ def test_trial_as_engine_output_refuses_the_old_route():
     assert engine.calls == []
 
 
-@pytest.mark.parametrize("term", [_terms()[0], _terms()[2]], ids=["source", "trial"])
-def test_counterfactual_refuses_affine_terms(term):
+def test_counterfactual_refuses_trial_terms():
     engine = ScheduleEngine()
     kernel = SimulateCounterfactualKernel({REF: engine})
     with pytest.raises(ValueError, match="Invalid output coefficient fields"):
         kernel.run(
             _context(
-                _frame([80]), _node(kernel, terms=[term]), weighted_entities=("family",)
+                _frame([80]),
+                _node(kernel, terms=[_terms()[2]]),
+                weighted_entities=("family",),
             )
         )
     assert engine.calls == []
@@ -496,6 +498,7 @@ def test_counterfactual_refuses_affine_terms(term):
         ({**_terms()[0], "source_column": "person_id"}, "structural"),
         ({**_terms()[0], "source_column": "person_family_id"}, "structural"),
         ({**_terms()[0], "aggregation": "sum"}, "Invalid source"),
+        ({**_terms()[0], "mask": {}}, "Invalid source"),
         (
             {**_terms()[0], "source_entity": "family", "source_column": "family_id"},
             "structural",
@@ -516,7 +519,7 @@ def test_affine_terms_have_closed_fields_and_finite_coefficients(term, match):
 @pytest.mark.parametrize("net", [float("nan"), float("inf"), float("-inf"), "bad"])
 def test_source_columns_refuse_nonfinite_or_nonnumeric_values(net):
     frame = _frame([80])
-    frame.table("person")["net"] = [net]
+    frame = frame.with_columns("person", net=[net])
     engine = ScheduleEngine()
     with pytest.raises(ValueError, match="finite numbers"):
         _run(engine, [], frame=frame)
@@ -618,8 +621,8 @@ def test_exact_affine_residual_refuses_float_sign_underflow():
 
 def test_subnormal_exact_source_underflow_names_only_affected_rows():
     frame = _frame([0, 1])
-    frame.table("person")["net"] = pd.Series(
-        [Fraction(1, 10**324), Fraction(1)], dtype=object
+    frame = frame.with_columns(
+        "person", net=pd.Series([Fraction(1, 10**324), Fraction(1)], dtype=object)
     )
     with pytest.raises(
         ValueError, match=r"exact coefficient sum underflows float64; rows \[11\]"
@@ -651,8 +654,8 @@ def test_exact_coefficient_overflow_names_only_affected_rows():
 @pytest.mark.parametrize("quantized", [True, False])
 def test_nonfinite_decimal_source_names_only_affected_rows(quantized):
     frame = _frame([0, 1])
-    frame.table("person")["net"] = pd.Series(
-        [Decimal("NaN"), Fraction(1)], dtype=object
+    frame = frame.with_columns(
+        "person", net=pd.Series([Decimal("NaN"), Fraction(1)], dtype=object)
     )
     with pytest.raises(
         ValueError,
@@ -697,7 +700,7 @@ def test_unrepresentable_final_center_refuses_even_when_boundaries_round_trip(
     assert _shortest_decimal(float(center + step / 2)) == center + step / 2
     assert _shortest_decimal(float(center)) != center
     frame = _frame([0])
-    frame.table("person")["net"] = pd.Series([center], dtype=object)
+    frame = frame.with_columns("person", net=pd.Series([center], dtype=object))
     with pytest.raises(
         ValueError,
         match=r"quantized values must round-trip exactly.*rows \[11\]",
@@ -713,8 +716,11 @@ def test_unrepresentable_final_center_refuses_even_when_boundaries_round_trip(
 
 def test_float64_bisection_tolerance_refusal_names_only_affected_rows():
     frame = _frame([0, 0])
-    frame.table("person")["net"] = pd.Series(
-        [Fraction(10000000000000001), Fraction(10000000000000000)], dtype=object
+    frame = frame.with_columns(
+        "person",
+        net=pd.Series(
+            [Fraction(10000000000000001), Fraction(10000000000000000)], dtype=object
+        ),
     )
     with pytest.raises(
         ValueError,
@@ -823,7 +829,7 @@ def test_distinct_boundaries_above_int64_refuse_their_decimal_roundtrip(monkeypa
 
     monkeypatch.setattr(SimulateSolveZeroKernel, "_quantize", inspect_candidate)
     frame = _frame([0])
-    frame.table("person")["net"] = pd.Series([center], dtype=object)
+    frame = frame.with_columns("person", net=pd.Series([center], dtype=object))
     with pytest.raises(
         ValueError, match=r"boundaries must round-trip exactly.*rows \[11\]\.$"
     ):
@@ -1039,8 +1045,10 @@ def test_exact_affine_residual_bound_never_rounds_down_through_float64():
 
 def test_integer_affine_source_enters_exactly_before_small_coefficient():
     frame = _frame([0])
-    frame.table("person")["net"] = np.asarray([9007199254740993], dtype=np.int64)
-    frame.table("family")["family_net"] = [0.1142800745259007]
+    frame = frame.with_columns(
+        "person", net=np.asarray([9007199254740993], dtype=np.int64)
+    )
+    frame = frame.with_columns("family", family_net=[0.1142800745259007])
     terms = _terms(coefficient=1e-16)
     terms.insert(1, _terms("family")[0])
     exact_root = Fraction(9007199254740993) * Fraction("0.0000000000000001")
@@ -1320,7 +1328,7 @@ def test_legacy_counterfactual_engine_terms_preserve_output_and_receipt_bytes():
         {"variable": "tax", "coefficient": 1, "entity": "person", "column": "gross"}
     ]
     frame = _frame([80])
-    frame.table("person")["income"] = [5.0]
+    frame = frame.with_columns("person", income=[5.0])
     result = kernel.run(
         _context(frame, _node(kernel, terms=terms), weighted_entities=("family",))
     )

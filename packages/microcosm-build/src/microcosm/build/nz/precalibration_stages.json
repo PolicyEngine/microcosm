@@ -45,7 +45,13 @@
       "id": "nz.precal.benefit_gross_up",
       "rules_binding": "income_tax_schedule_1",
       "rulespec_path": "nz/statutes/income_tax/schedule_1/individual_income_tax.yaml",
-      "outputs": [],
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "individual_income_tax_before_credits",
+          "purpose": "calibration_measure"
+        }
+      ],
       "derived_outputs": [
         {
           "entity": "person",
@@ -104,6 +110,94 @@
         }
       ],
       "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/new_zealand_superannuation/core.yaml (SHA-256 d8ea0d15d97081031dcba242e66704c800bcf295e19d73bd173c56bd92d497b4). The NZS stage supplies eligibility for the receipt layer and the before-tax weekly amount; its cents node rounds that amount half-even, and the annual-transfers node feeds it to the stand-in income measure."
+    },
+    {
+      "id": "nz.precal.family_tax_credits_best_start",
+      "rules_binding": "family_tax_credits_best_start",
+      "rulespec_path": "nz/statutes/income_tax/family_scheme/tax_credits.yaml",
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "best_start_tax_credit",
+          "purpose": "calibration_measure"
+        }
+      ],
+      "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/income_tax/family_scheme/tax_credits.yaml (SHA-256 d4bde4b4a72ec495dc516af1c95c9f438c0778d4f07cc02f64f242532a6efe05). The Child view selects children aged under three on the person table. The TY2027 snapshot applies a full year of care and income testing at ages zero, one and two. The graph sums the resulting amounts by family.",
+      "derived_outputs": [
+        {
+          "entity": "family",
+          "column": "family_best_start_tax_credit",
+          "purpose": "calibration_measure"
+        }
+      ]
+    },
+    {
+      "id": "nz.precal.family_tax_credits",
+      "rules_binding": "family_tax_credits",
+      "rulespec_path": "nz/statutes/income_tax/family_scheme/tax_credits.yaml",
+      "outputs": [
+        {
+          "entity": "family",
+          "column": "family_tax_credit_after_abatement",
+          "purpose": "calibration_measure"
+        },
+        {
+          "entity": "family",
+          "column": "in_work_or_child_tax_credit_after_abatement",
+          "purpose": "calibration_measure"
+        },
+        {
+          "entity": "family",
+          "column": "abating_wff_tax_credit",
+          "purpose": "calibration_measure"
+        },
+        {
+          "entity": "family",
+          "column": "minimum_family_tax_credit",
+          "purpose": "calibration_measure"
+        }
+      ],
+      "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/income_tax/family_scheme/tax_credits.yaml (SHA-256 d4bde4b4a72ec495dc516af1c95c9f438c0778d4f07cc02f64f242532a6efe05). The reg 17 bridge requests only the prescribed family tax credit with its own care units. Calibration uses the family amounts after abatement and the minimum family tax credit. A separate person binding evaluates Best Start on a Child view.",
+      "derived_outputs": [
+        {
+          "entity": "family",
+          "column": "wff_total_entitlement_nzd",
+          "purpose": "calibration_measure"
+        }
+      ]
+    },
+    {
+      "id": "nz.precal.individual_credits",
+      "rules_binding": "individual_credits",
+      "rulespec_path": "nz/statutes/income_tax/credits/individual_credits.yaml",
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "independent_earner_tax_credit",
+          "purpose": "calibration_measure"
+        }
+      ],
+      "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/income_tax/credits/individual_credits.yaml (SHA-256 23dd40e4675a7f49cad77c586ea2137ed841af1c30b18aa577b73f14f75a68ce). The annual IRD tax measure subtracts the independent earner tax credit from Schedule 1 tax. Assigned benefit and NZ Super receipt and calculated Working for Families entitlement supply the exclusions.",
+      "derived_outputs": [
+        {
+          "entity": "person",
+          "column": "individual_income_tax_after_ietc",
+          "purpose": "calibration_measure"
+        }
+      ]
+    },
+    {
+      "id": "nz.precal.winter_energy_payment",
+      "rules_binding": "winter_energy_payment",
+      "rulespec_path": "nz/statutes/social_security/winter_energy_payment/core.yaml",
+      "outputs": [
+        {
+          "entity": "person",
+          "column": "winter_energy_payment_amount_per_winter_period",
+          "purpose": "calibration_measure"
+        }
+      ],
+      "citation": "https://github.com/TheAxiomFoundation/rulespec-nz/blob/8dc2507d5f10a0467c285fed54d018ee37246798/nz/statutes/social_security/winter_energy_payment/core.yaml (SHA-256 e223154bd0dec999abe9b32e1f428346e5a99aa34140c6bc7a86630cf1790791). The per-winter amount uses assigned qualifying benefit receipt and family composition. Where both partners qualify, the head receives the payment for the couple."
     }
   ]
 }

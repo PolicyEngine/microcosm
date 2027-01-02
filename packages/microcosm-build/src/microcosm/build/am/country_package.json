@@ -33,7 +33,7 @@
       "schema_id": "vintages.schema.json"
     },
     {
-      "path": "gates.json",
+      "path": "checks.json",
       "kind": "legacy_json",
       "schema_id": "legacy_json"
     },

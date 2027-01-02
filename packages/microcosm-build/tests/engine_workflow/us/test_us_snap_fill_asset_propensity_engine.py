@@ -166,7 +166,7 @@ def test_snap_fill_draw_and_fixed_mask_flags_are_invariant_to_bbce_reform(monkey
     shares, flags, negative_controls, computed = [], [], [], []
     for policy in (None, reform):
         sim = Microsimulation(
-            dataset=builder._dataset_from_frame(frame, period_only=True),
+            dataset=builder._dataset_from_frame(frame, through_year=builder.PERIOD),
             reform=policy,
         )
         for column in _REPORTED_INCOME:

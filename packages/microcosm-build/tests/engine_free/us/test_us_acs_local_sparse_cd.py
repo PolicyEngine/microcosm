@@ -14,6 +14,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -34,7 +35,11 @@ from microcosm.frame import (
     WeightKind,
     Weights,
 )
-from test_support.microcosm_build.us_local_materialize_pool import (
+from test_support.microcosm_build.us_acs_local_release_tool import (
+    materialize_chunked_from_staging,
+    no_formula_outputs_or_reviewed_nulls,
+)
+from test_support.microcosm_build.us_pool_stand_ins import (
     with_fractional_fake_values,
 )
 from test_support.paths import paths_for
@@ -209,7 +214,8 @@ def _identity(digests: dict, *, households: int) -> dict:
 
 
 def _install_fake_materialization(module, fixtures, release, monkeypatch):
-    """The fake engine, with the projection and null fill as no-ops.
+    """The fake engine, with nothing for the projection to hold back and no
+    reviewed null to fill.
 
     Returns the fake engine's ledger of the engines it builds.
     """
@@ -217,18 +223,19 @@ def _install_fake_materialization(module, fixtures, release, monkeypatch):
     ledger = fixtures._install_fake_engine(
         release, monkeypatch, reform_specs=fixtures._REFORMS
     )
-    monkeypatch.setattr(
-        module, "project_input_only", lambda frame, **options: (frame, {})
-    )
-    monkeypatch.setattr(module, "fill_reviewed_nulls", lambda *args, **options: None)
+    no_formula_outputs_or_reviewed_nulls(module, monkeypatch)
     return ledger
 
 
 def _materialize(module, fixtures, release, monkeypatch, tmp_path, specs, hh_chunk):
     _install_fake_materialization(module, fixtures, release, monkeypatch)
-    return module.materialize_chunked(
+    # The chunks read their columns from the frame written as the staging H5
+    # (tracker task 3.1 · 8).
+    return materialize_chunked_from_staging(
+        module,
         fixtures._nested_frame(),
         specs,
+        tmp_path,
         hh_chunk=hh_chunk,
         batch=2,
         summary_path=tmp_path / "summary.json",
@@ -349,6 +356,59 @@ def test_sparse_materialization_equals_the_dense_columns_row_for_row(
     assert check["district_rows_materialized_directly"] == 1
     assert check["all_equal"] is True
     assert check["checked_district_rows"] == len(_DISTRICT_CONCEPTS)
+
+
+def test_materialize_chunks_build_no_tax_benefit_system(monkeypatch, tmp_path) -> None:
+    """Target compilation for each chunk reads variables from the system
+    policyengine-us built when it was imported
+    (``Microsimulation.default_tax_benefit_system_instance``) and builds no
+    ``CountryTaxBenefitSystem`` of its own.
+
+    The fake engine requests no tax-expenditure reform and the fixture's JCT
+    target is left out, as the local-area build's target families request
+    none, so no reform system is built either."""
+
+    module = _load_tool_module()
+    import build_us_fiscal_refresh_release as release
+
+    fixtures = _load_fixtures()
+    fixtures._install_fake_engine(release, monkeypatch, reform_specs=())
+    no_formula_outputs_or_reviewed_nulls(module, monkeypatch)
+    system_class = sys.modules["policyengine_us"].CountryTaxBenefitSystem
+    build_system = system_class.__init__
+    systems_built = []
+
+    def counting_build(self, *args, **kwargs):
+        systems_built.append(self)
+        build_system(self, *args, **kwargs)
+
+    monkeypatch.setattr(system_class, "__init__", counting_build)
+    materialize = release._materialize_target_frame_and_rows
+    chunk_household_ids = []
+
+    def recording_materialize(frame, target_specs, **kwargs):
+        chunk_household_ids.append(frame.table("household")["household_id"].tolist())
+        return materialize(frame, target_specs, **kwargs)
+
+    monkeypatch.setattr(
+        release, "_materialize_target_frame_and_rows", recording_materialize
+    )
+    specs = tuple(
+        spec for spec in _cd_surface_specs(fixtures) if spec.name != "jct_mock_credit"
+    )
+    assert len(specs) == len(_cd_surface_specs(fixtures)) - 1
+    materialize_chunked_from_staging(
+        module,
+        fixtures._nested_frame(),
+        specs,
+        tmp_path,
+        hh_chunk=3,
+        batch=2,
+        summary_path=tmp_path / "summary.json",
+    )
+
+    assert chunk_household_ids == [[1, 2, 3], [4, 5]]
+    assert systems_built == []
 
 
 @pytest.mark.parametrize("hh_chunk", [2, 5])
@@ -708,9 +768,11 @@ def _materialize_layout(
         *_cd_surface_specs(fixtures),
         fixtures._variable(_UNCOMPILED_TARGET, base_variable="unmodelled_benefit"),
     )
-    materialized = module.materialize_chunked(
+    materialized = materialize_chunked_from_staging(
+        module,
         _copied_frame(fixtures),
         specs,
+        tmp_path,
         hh_chunk=hh_chunk,
         batch=batch,
         summary_path=tmp_path / "summary.json",
@@ -718,23 +780,32 @@ def _materialize_layout(
     return materialized, ledger
 
 
+def _batches(household_ids, chunk_sizes, batch) -> list[tuple]:
+    """The household ids of each engine batch, in order: each chunk's
+    households in consecutive batches of at most ``batch``."""
+
+    batches = []
+    low = 0
+    for chunk in chunk_sizes:
+        chunk_ids = tuple(int(value) for value in household_ids[low : low + chunk])
+        batches += [
+            chunk_ids[start : start + batch] for start in range(0, chunk, batch)
+        ]
+        low += chunk
+    return batches
+
+
 def _engine_runs(household_ids, chunk_sizes, batch) -> list[tuple]:
     """Each engine the fake engine should build, in order: its pass and its
     household ids.
 
-    Each chunk runs the base pass, then the one JCT reform family, each over
-    consecutive batches of at most ``batch`` of the chunk's households.
+    Each chunk runs the base pass over consecutive batches of at most
+    ``batch`` of the chunk's households. The one JCT reform family builds no
+    engine: it runs in a branch of each batch's simulation
+    (:func:`_branch_households`).
     """
 
-    runs = []
-    low = 0
-    for chunk in chunk_sizes:
-        chunk_ids = tuple(int(value) for value in household_ids[low : low + chunk])
-        batches = [chunk_ids[start : start + batch] for start in range(0, chunk, batch)]
-        runs += [("base", ids) for ids in batches]
-        runs += [("reform", ids) for ids in batches]
-        low += chunk
-    return runs
+    return [("base", ids) for ids in _batches(household_ids, chunk_sizes, batch)]
 
 
 def _ledger_runs(ledger) -> list[tuple]:
@@ -744,6 +815,12 @@ def _ledger_runs(ledger) -> list[tuple]:
         ("base" if run["reform"] is None else "reform", run["households"])
         for run in ledger.constructions
     ]
+
+
+def _branch_households(ledger) -> list[tuple]:
+    """The household ids of each branch the fake engine made, in order."""
+
+    return [entry["households"] for entry in ledger.branches]
 
 
 def _compiled_names(materialized) -> list[str]:
@@ -823,17 +900,22 @@ def test_every_chunk_and_batch_size_gives_the_one_chunk_target_matrix(
         module, fixtures, release, monkeypatch, tmp_path, hh_chunk=hh_chunk, batch=batch
     )
 
-    # The reference ran one chunk, each engine over every household; the
-    # layout ran its chunks, each engine over one batch of a chunk.
+    # The reference ran one chunk, each engine and its JCT reform branch over
+    # every household; the layout ran its chunks, each engine and its branch
+    # over one batch of a chunk.
     household_ids = _copied_frame(fixtures).table("household")["household_id"]
     assert [stat["households"] for stat in reference.chunk_stats] == [15]
     assert _ledger_runs(reference_ledger) == _engine_runs(
+        household_ids, (15,), _COPIED_HOUSEHOLDS
+    )
+    assert _branch_households(reference_ledger) == _batches(
         household_ids, (15,), _COPIED_HOUSEHOLDS
     )
     assert [stat["households"] for stat in materialized.chunk_stats] == list(
         chunk_sizes
     )
     assert _ledger_runs(ledger) == _engine_runs(household_ids, chunk_sizes, batch)
+    assert _branch_households(ledger) == _batches(household_ids, chunk_sizes, batch)
     # Chunk 0's direct check covered other rows than the reference's when the
     # layout has several chunks (0601 against 3601).
     assert "3601" in _directly_checked_districts(reference)
@@ -1260,8 +1342,8 @@ def test_holdout_needs_the_state_cd_surface(tmp_path) -> None:
         soi_mode="state",
         cd_holdout_fraction=0.1,
     )
-    # The refusal comes before any gate, so the stage runs without the gate
-    # battery it arms for its gates.
+    # The refusal comes before any check, so the step runs without the check
+    # run it opens for its checks.
     with pytest.raises(SystemExit, match="needs --soi-mode state_cd"):
         module.do_materialize.__wrapped__(args)
     assert module._cd_holdout_fraction(

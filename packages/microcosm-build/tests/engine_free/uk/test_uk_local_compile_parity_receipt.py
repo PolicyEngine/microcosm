@@ -8,12 +8,12 @@ from importlib import resources as importlib_resources
 
 import pytest
 
+from microcosm.build.check_registry import check_bindings
 from microcosm.build.country_spec import load_country_spec
 from microcosm.build.gate_battery import EvidenceContext
 from microcosm.build.gates import PARITY_DIFFERENCE_REASONS
 from microcosm.build.uk_runtime.battery_bindings import (
     _LEDGER_COMPILE_PARITY_UNSUPPORTED_ARTIFACTS,
-    UK_GATE_REGISTRY,
 )
 from microcosm.build.uk_runtime.ledger_targets import (
     load_uk_local_target_reference_membership,
@@ -88,7 +88,7 @@ def _replay(registry: TargetRegistry, **parameters):
             _LEDGER_COMPILE_PARITY_UNSUPPORTED_ARTIFACTS[artifact]: {period: ()},
         }
     )
-    return UK_GATE_REGISTRY[entry.gate].evaluate(context, declared)
+    return check_bindings("uk")[entry.gate].evaluate(context, declared)
 
 
 @pytest.fixture(scope="module")
@@ -213,10 +213,72 @@ def test_the_uc_drift_rationales_quote_the_spread_of_the_rows_they_cover():
     )
 
 
-def test_the_receipt_tool_streams_every_row_of_the_feed(tmp_path):
+class _RecordingFactFilter:
+    """Stands for ``uk_fact_filter``: records the lists asked for, and keeps
+    the rows marked ``kept``."""
+
+    def __init__(self) -> None:
+        self.asked: list[dict[str, bool]] = []
+
+    def __call__(self, *, national: bool, local: bool):
+        self.asked.append({"national": national, "local": local})
+        return lambda fact: fact.get("kept") is True
+
+
+@pytest.mark.parametrize(
+    ("surface", "lists"),
+    [
+        ("national", {"national": True, "local": False}),
+        ("local", {"national": False, "local": True}),
+        ("all", {"national": True, "local": True}),
+    ],
+)
+def test_the_receipt_tool_keeps_the_rows_its_surface_compiles(
+    tmp_path, monkeypatch, surface, lists
+):
+    """The tool reads every row of the feed and keeps the rows the UK
+    selectors of its surface keep, both lists for ``all``."""
+
     feed = tmp_path / "consumer_facts.jsonl"
-    feed.write_bytes(b'{"a": 1}\n\n{"b": "x"}\r\n   \n{"c": [1, 2]}')
-    assert parity_tool._load_jsonl(feed) == [{"a": 1}, {"b": "x"}, {"c": [1, 2]}]
+    feed.write_bytes(
+        b'{"kept": true, "id": 1}\n\n{"id": 2}\r\n   \n{"kept": true, "id": 3}'
+    )
+    fact_filter = _RecordingFactFilter()
+    monkeypatch.setattr(parity_tool, "uk_fact_filter", fact_filter)
+
+    artifact = parity_tool._read_feed(feed, surface)
+
+    assert fact_filter.asked == [lists]
+    assert artifact.facts == ({"kept": True, "id": 1}, {"kept": True, "id": 3})
+    assert artifact.fact_row_count == 3
+
+
+def test_the_receipt_tool_refuses_a_dropped_row_on_an_undeclared_row_contract(
+    tmp_path, monkeypatch
+):
+    """The row contracts are checked over every row read, kept or not, before
+    anything is compiled or written."""
+
+    feed = tmp_path / "consumer_facts.jsonl"
+    feed.write_text(
+        json.dumps({"id": 1, "schema_version": "chronicle.consumer_fact.v6"}) + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(parity_tool, "uk_fact_filter", _RecordingFactFilter())
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "build_uk_ledger_compile_parity_signed_differences.py",
+            "--ledger-facts",
+            str(feed),
+            "--output-dir",
+            str(tmp_path / "receipts"),
+        ],
+    )
+
+    with pytest.raises(ValueError, match=r"\['chronicle.consumer_fact.v6'\]"):
+        parity_tool.main()
+    assert not (tmp_path / "receipts").exists()
 
 
 def test_a_receipt_without_uc_drift_rows_formats_no_uc_rationale():

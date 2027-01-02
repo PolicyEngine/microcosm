@@ -1,6 +1,8 @@
 """Tests split from packages/microcosm-build/tests/test_uk_ladder_rowwise_clone.py."""
 
 # ruff: noqa: F403, F405
+from dataclasses import replace
+
 from test_support.microcosm_build.uk_ladder_rowwise_clone import *
 
 
@@ -286,6 +288,33 @@ def test_ladder_clone_keeps_the_source_files_savings_income_rule(
             assert file.attrs[UK_SAVINGS_INCOME_PROJECTION_ATTR] == expected
         loaded, _provenance = load_uk_rowwise_dataset(output)
         assert uk_savings_income_projection(loaded) == expected
+
+
+def test_a_loaded_rowwise_files_number_columns_each_lie_in_one_piece(
+    toy_ladder, tmp_path
+) -> None:
+    """The rowwise loader copies each table once, as the national loader does:
+    PyTables' table format gives number columns that are spread out."""
+
+    pytest.importorskip("tables")
+    pytest.importorskip("h5py")
+    from microcosm.build.uk_runtime.national_frame import _read_uk_national_tables
+    from microcosm.build.uk_runtime.rowwise_dataset import load_uk_rowwise_dataset
+    from test_support.microcosm_build.frame_contents import (
+        number_columns_not_in_one_piece,
+    )
+
+    ladder, _ = toy_ladder
+    result = clone_uk_dataset_with_ladder_geography(_seam_frame(), ladder, n_clones=2)
+    path = write_uk_rowwise_dataset(result, tmp_path / "rowwise.h5")
+
+    loaded, _provenance = load_uk_rowwise_dataset(path)
+
+    payload, _fingerprint, _path = _read_uk_national_tables(path)
+    stored = {entity: payload[entity] for entity in loaded.entities}
+    assert set(number_columns_not_in_one_piece(stored)) == set(loaded.entities)
+    tables = {entity: loaded.table(entity) for entity in loaded.entities}
+    assert number_columns_not_in_one_piece(tables) == {}
 
 
 def test_driver_ladder_route_builds_with_gate(monkeypatch, toy_ladder, tmp_path):
@@ -943,10 +972,12 @@ def test_write_refuses_post_gate_geography_mutation(toy_ladder, tmp_path) -> Non
     pytest.importorskip("h5py")
     ladder, _ = toy_ladder
     result = clone_uk_dataset_with_ladder_geography(_seam_frame(), ladder, n_clones=1)
-    # Collapse every region code after the gate passed; Frame.table returns
-    # the stored internals, so this models exactly the post-gate mutation
-    # the writer must catch by re-gating the frame it actually writes.
-    result.frame.table("household").loc[:, "region_code"] = "E12000007"
+    # Collapse every region code after the gate passed: the writer must catch
+    # it by re-gating the frame it actually writes.
+    result = replace(
+        result,
+        frame=result.frame.with_columns("household", region_code="E12000007"),
+    )
     with pytest.raises(ValueError, match="gate failed on the frame"):
         write_uk_rowwise_dataset(result, tmp_path / "mutated.h5")
     assert not (tmp_path / "mutated.h5").exists()

@@ -1,0 +1,1 @@
+Belgium's calibration uses a learning rate of 0.02 instead of 0.15, which New Zealand dropped on 10 December. At 0.15 the household weights kept drifting apart, and the full-donor build reached 5.367 times the median source household, over the limit of 5. No limit changes. Every weighted Belgian result changes, so results from earlier builds are out of date.

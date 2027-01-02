@@ -53,9 +53,28 @@ NO_POOLED_STAGE = (
     "preflight-base",
     "release-dry-run",
     "release",
+    "sparse-release-dry-run",
+    "sparse-release",
     "probe-sample",
     "preflight-release",
-    "publisher-preflight",
+    "verify",
+    "stage-bundle",
+    "upload",
+    # The dense build's verification, staging and upload, and the US
+    # local-area build's stages (tracker task 3.1 · 9).
+    "dense-verify",
+    "dense-stage-bundle",
+    "dense-upload",
+    "local-staging",
+    "local-fills-check",
+    "local-materialize",
+    "local-calibrate",
+    "local-qa",
+    "local-finalize",
+    "local-package",
+    "local-verify",
+    "local-stage-bundle",
+    "local-upload",
 )
 
 
@@ -131,6 +150,20 @@ def test_certification_waits_for_the_planned_parent_and_one_worker(
     # 2.6 · 3), so the stage waits for less than its whole planned peak.
     assert planned.workers is not None and planned.workers > 1
     assert _parent_and_one_worker(planned) < (planned.planned_peak_bytes or 0)
+
+
+def test_the_dense_build_s_certification_plans_as_the_sparse_build_s(
+    capsys, tmp_path: Path
+) -> None:
+    """dense-certify runs certification's pooled stage at the batch size its
+    build recorded, as certify does (tracker task 3.1 · 9)."""
+    record = _build_record(tmp_path, {"maximum_batch_size": 5_000})
+    sparse = _run(capsys, "admission", "certify", "--build-record", str(record))
+    dense = _run(capsys, "admission", "dense-certify", "--build-record", str(record))
+    assert dense == sparse
+    returncode, out, err = dense
+    assert returncode == 0, err
+    assert out == f"{_parent_and_one_worker(_planned(maximum_batch_size=5_000))}\n"
 
 
 @pytest.mark.parametrize(
@@ -228,7 +261,8 @@ def test_a_stage_that_runs_no_pooled_stage_waits_for_no_memory(
 
 def test_a_pooled_stage_of_a_stage_s_run_makes_it_wait(capsys, monkeypatch) -> None:
     """A pooled stage the planner adds to a run, such as the release's, makes
-    the stage that starts that run wait for it, with no change here."""
+    the stage that starts that run wait for it, with no change here: the
+    dense release's stage and the sparse one's, which runs the same tool."""
     stage_memory = _stage_memory()
     planner = stage_memory.load_build_modules(REPOSITORY).pool_planner
     release_stage = dataclasses.replace(
@@ -255,7 +289,17 @@ def test_a_pooled_stage_of_a_stage_s_run_makes_it_wait(capsys, monkeypatch) -> N
         + release_stage.interim_worker_peak_bytes["up_to_2000"]
     )
     assert out == f"{interim}\n"
+    assert (
+        _run(
+            capsys,
+            "admission",
+            "sparse-release",
+            "--release-args=--maximum-microsim-batch-size 2000",
+        )[1]
+        == f"{interim}\n"
+    )
     assert _run(capsys, "admission", "release-dry-run")[1] == "0\n"
+    assert _run(capsys, "admission", "sparse-release-dry-run")[1] == "0\n"
 
 
 def test_a_serial_setting_waits_for_the_parent_alone(capsys, tmp_path: Path) -> None:
@@ -421,8 +465,18 @@ def test_an_unknown_stage_is_refused(capsys) -> None:
 
 
 def test_the_command_knows_every_stage_the_driver_configures() -> None:
-    source = (ROUTE_A_TOOLS / "route_a.sh").read_text(encoding="utf-8")
-    configured = set(re.findall(r"write_config ([a-z][a-z-]*) ", source))
+    """Every stage route_a.sh and its local_area.sh configure, with the
+    local-area tool's steps, which local_area.sh configures in a loop
+    (tracker task 3.1 · 9)."""
+    configured: set[str] = set()
+    for script in ("route_a.sh", "local_area.sh"):
+        source = (ROUTE_A_TOOLS / script).read_text(encoding="utf-8")
+        configured |= set(re.findall(r"write_config ([a-z][a-z-]*) ", source))
+    local_area = (ROUTE_A_TOOLS / "local_area.sh").read_text(encoding="utf-8")
+    [steps] = re.findall(r'^LOCAL_RELEASE_STEPS="([a-z ]+)"$', local_area, re.M)
+    assert re.search(r"^    stage=local-\$step$", local_area, re.M)
+    assert 'write_config "$stage" ' in local_area
+    configured |= {f"local-{step}" for step in steps.split()}
     assert configured == set(_stage_memory().STAGES)
 
 

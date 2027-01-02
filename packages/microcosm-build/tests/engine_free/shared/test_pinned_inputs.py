@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from microcosm.build.pinned_inputs import (
@@ -170,6 +171,134 @@ def test_verify_pinned_file_refuses_a_link(tmp_path: Path) -> None:
         verify_pinned_file(link, files["2026"])
     with pytest.raises(ValueError, match="regular local file"):
         verify_pinned_file(tmp_path / "absent.csv", files["2026"])
+
+
+def _pinned_tab(tmp_path: Path, text: str, name: str = "survey.tab") -> tuple:
+    """A file written with ``text`` and an entry pinning its bytes, without a
+    file name, as a stage's survey tab artifact may be."""
+    tab = tmp_path / name
+    tab.write_text(text, encoding="utf-8")
+    payload = tab.read_bytes()
+    return tab, {
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "size_bytes": len(payload),
+    }
+
+
+def test_verify_pinned_file_records_the_files_own_name_without_one(
+    tmp_path: Path,
+) -> None:
+    tab, entry = _pinned_tab(tmp_path, "a\tb\n1\t2\n")
+    record = verify_pinned_file(tab, entry)
+    assert record["filename"] == "survey.tab"
+    assert record["size_bytes"] == tab.stat().st_size
+
+
+def test_read_pinned_columns_reads_the_named_columns_as_text_in_blocks(
+    tmp_path: Path,
+) -> None:
+    """A column whose values turn from numbers to text in a later block of
+    rows reads, each block's values join in row order, and nothing is
+    converted: every value is the file's own text, and a blank is missing."""
+    from microcosm.build import pinned_inputs
+
+    rows = 2_500
+    lines = ["ID\tAmount\tUnused\tFlag"]
+    for row in range(rows):
+        amount = "007" if row == 0 else "" if row == 7 else f"{row}.50"
+        if row == rows - 1:
+            amount = "x"
+        lines.append(f"{row}\t{amount}\tjunk{row}\t{'True' if row % 2 else 'False'}")
+    tab, entry = _pinned_tab(tmp_path, "\n".join(lines) + "\n")
+
+    table = pinned_inputs.read_pinned_columns(
+        tab, entry, ("flag", "id", "AMOUNT"), block_rows=1_000
+    )
+
+    # The header's names, in the file's order.
+    assert list(table.columns) == ["ID", "Amount", "Flag"]
+    assert len(table) == rows
+    assert isinstance(table.index, pd.RangeIndex)
+    for column in table.columns:
+        assert pd.api.types.is_string_dtype(table[column]), column
+    assert table["ID"].iloc[-1] == str(rows - 1)
+    assert table["Amount"].iloc[0] == "007"
+    assert pd.isna(table["Amount"].iloc[7])
+    assert table["Amount"].iloc[-1] == "x"
+    assert table["Flag"].iloc[1] == "True"
+    one_pass = pd.read_csv(tab, sep="\t", usecols=["ID", "Amount", "Flag"], dtype=str)
+    pd.testing.assert_frame_equal(table, one_pass)
+
+
+def test_read_pinned_columns_reads_another_separator(tmp_path: Path) -> None:
+    from microcosm.build import pinned_inputs
+
+    tab, entry = _pinned_tab(tmp_path, "A,B\n1,2\n3,4\n", name="survey.csv")
+    table = pinned_inputs.read_pinned_columns(tab, entry, ["b"], separator=",")
+    assert table["B"].tolist() == ["2", "4"]
+
+
+def test_read_pinned_columns_refuses_missing_and_repeated_names(
+    tmp_path: Path,
+) -> None:
+    """A name is matched without regard to case, so the header may give it
+    once only, in any case; a name the header lacks is refused, naming it."""
+    from microcosm.build import pinned_inputs
+
+    tab, entry = _pinned_tab(tmp_path, "Age\tAGE\tSex\tSex\tWeight\n1\t2\t1\t2\t3\n")
+
+    assert pinned_inputs.read_pinned_columns(tab, entry, ["weight"])[
+        "Weight"
+    ].tolist() == ["3"]
+    with pytest.raises(ValueError, match=r"duplicate column\(s\).*\['age'\]"):
+        pinned_inputs.read_pinned_columns(tab, entry, ["age", "weight"])
+    # Two names pandas would rename (Sex, Sex.1) are refused too.
+    with pytest.raises(ValueError, match=r"duplicate column\(s\).*\['sex'\]"):
+        pinned_inputs.read_pinned_columns(tab, entry, ["SEX"])
+    with pytest.raises(ValueError, match=r"missing required column\(s\): \['income'\]"):
+        pinned_inputs.read_pinned_columns(tab, entry, ["weight", "income"])
+    with pytest.raises(ValueError, match="needs at least one column name"):
+        pinned_inputs.read_pinned_columns(tab, entry, [])
+
+
+def test_read_pinned_columns_refuses_a_first_row_with_more_fields_than_names(
+    tmp_path: Path,
+) -> None:
+    """A first row of data with more fields than the header has names (every
+    row ending in a tab, say) would have pandas read its first field as a row
+    label and shift each column, so the file is refused, naming it. A later
+    row's extra field is left out, as the old selective read left it out."""
+    from microcosm.build import pinned_inputs
+
+    trailing_tabs, trailing_entry = _pinned_tab(
+        tmp_path, "A\tB\tC\n1\t2\t3\t\n4\t5\t6\t\n", name="trailing.tab"
+    )
+    with pytest.raises(
+        ValueError,
+        match=r"trailing\.tab: its first row of data has 4 fields, "
+        r"but its header has 3 names",
+    ):
+        pinned_inputs.read_pinned_columns(trailing_tabs, trailing_entry, ["a", "c"])
+
+    later_extra, later_entry = _pinned_tab(
+        tmp_path, "A\tB\tC\n1\t2\t3\n4\t5\t6\t7\n", name="later.tab"
+    )
+    table = pinned_inputs.read_pinned_columns(later_extra, later_entry, ["a", "c"])
+    assert table.to_dict("list") == {"A": ["1", "4"], "C": ["3", "6"]}
+
+
+def test_read_pinned_columns_checks_the_pin_first(tmp_path: Path) -> None:
+    from microcosm.build import pinned_inputs
+
+    tab, entry = _pinned_tab(tmp_path, "A\tB\n1\t2\n")
+    with pytest.raises(ValueError, match="sha256 differs from the registered pin"):
+        pinned_inputs.read_pinned_columns(tab, {**entry, "sha256": "f" * 64}, ["a"])
+    with pytest.raises(ValueError, match="differs from the registered 1"):
+        pinned_inputs.read_pinned_columns(tab, {**entry, "size_bytes": 1}, ["a"])
+    link = tmp_path / "link.tab"
+    link.symlink_to(tab)
+    with pytest.raises(ValueError, match="regular local file"):
+        pinned_inputs.read_pinned_columns(link, entry, ["a"])
 
 
 def test_registration_orders_the_files(tmp_path: Path) -> None:

@@ -58,6 +58,8 @@ from typing import Any
 
 import pandas as pd
 
+from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES
+
 _TOOLS_DIR = Path(__file__).resolve().parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
@@ -98,6 +100,18 @@ DECLARED_RENAMES: tuple[Mapping[str, str], ...] = (
             "takes_up_wic_if_eligible; it defines no would_claim_wic."
         ),
     },
+    *(
+        {
+            "table": "person",
+            "from": build_name,
+            "to": stored_name,
+            "reason": (
+                f"policyengine-us reads the Social Security amount as the input "
+                f"{stored_name} and computes {build_name} from it."
+            ),
+        }
+        for build_name, stored_name in REPORTED_SOCIAL_SECURITY_NAMES.items()
+    ),
 )
 
 #: Microcosm's frame codec attribute (``microcosm.frame.materialize``; a test

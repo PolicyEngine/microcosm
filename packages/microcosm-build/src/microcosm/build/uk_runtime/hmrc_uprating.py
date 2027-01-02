@@ -94,7 +94,7 @@ UK_ENGINE_INDEX_PARAMETERS: tuple[str, ...] = (
     "gov.economic_assumptions.indices.obr.private_pension_index",
     "gov.economic_assumptions.indices.ons.household_interest_income",
     "gov.dwp.state_pension.new_state_pension.amount",
-    "gov.hmrc.national_insurance.class_1.rates.employer",
+    "gov.hmrc.national_insurance.class_1.employer_scale[1].rate",
 )
 UK_ENGINE_INDEX_CONCEPTS: tuple[str, ...] = tuple(
     f"{UK_ENGINE_PARAMETER_INDEX_PREFIX}{path}" for path in UK_ENGINE_INDEX_PARAMETERS
@@ -408,15 +408,14 @@ def installed_engine_version() -> str:
 def live_engine_parameter_value(path: str, instant: str) -> float:
     """The installed engine's value of ``path`` at ``instant`` (``YYYY-MM-DD``).
 
-    Only the pin tool and its lockstep test read the engine; the compile reads
-    the vendored pins. Cached per (path, instant): the engine materialises a
-    whole parameter snapshot per instant, which is seconds of work.
+    The pin tools, their tests and the company car stage read the engine; the
+    compile reads the vendored pins. ``path`` may name a bracket of a scale by
+    its position, as in ``employer_scale[1].rate``.
     """
 
-    node = _engine_system().parameters(instant)
-    for part in path.split("."):
-        node = getattr(node, part)
-    return float(node)
+    from policyengine_core.parameters.operations.get_parameter import get_parameter
+
+    return float(get_parameter(_engine_system().parameters, path)(instant))
 
 
 @cache
@@ -875,7 +874,8 @@ def _spi_band_edges(
     band tables spell a band by its lower edge alone (``band_200000``, upper
     edge implied by the next band), the liabilities and regional tables spell
     both edges (``band_200000_300000``) or an open top (``band_200000_plus``).
-    The ledger filters supply the lower edge when the id carries none.
+    The ledger filters supply the lower edge when the id carries none. All of
+    these describe one fact.
     """
 
     lower = _spi_band_lower_edge(spec, reference)
@@ -944,10 +944,26 @@ def align_hmrc_row_by_itl_growth(
     engine's own indices agrees with HMRC's direction. The SPI State Pension
     rows are the exception: they move by their own population's level, not by
     all taxpayers' band growth (``UK_HMRC_STATE_PENSION_AGE_GROWTH_INDEX_CONCEPT``).
+
+    Only an ``identity`` target can move this way. Every other operation may
+    combine several facts, and the target carries the metadata of one of them,
+    which can't show whether the others share its band.
     """
 
     if reference.uprating_index != index_concept:
         return registry
+    # The compiler writes each target's operation last, so no metadata hides it.
+    operations = {reference.value_operation} | {
+        spec.metadata.get("ledger_value_operation", "identity")
+        for spec in registry.specs
+    }
+    if operations != {"identity"}:
+        raise ValueError(
+            f"UK target {reference.name!r}: uprating_index {index_concept!r} moves "
+            "a target by the growth of one fact's total-income band, so it needs "
+            f"value_operation 'identity', not {sorted(operations - {'identity'})}. "
+            "Declare one target per fact."
+        )
     concept, measure_id = UK_HMRC_ITL_GROWTH_MEASURES[index_concept]
     target_year = _target_year(reference)
     rows = list(_vendored_itl_rows(concept)) if rows is None else rows

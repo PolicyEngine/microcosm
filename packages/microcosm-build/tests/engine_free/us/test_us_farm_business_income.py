@@ -181,13 +181,16 @@ def test_signal_gate_rejects_clipped_losses_and_asec_rent(
     person = clipped.table("person")
     person[_OPERATIONS] = person[_OPERATIONS].clip(lower=0.0)
     person[_RENT] = person[_RENT].clip(lower=0.0)
+    clipped = clipped.replace_tables(person=person)
     gate = us_farm_business_income_signal_gate(clipped)
     assert not gate.passed
     assert any("farm losses" in failure for failure in gate.failures)
 
     misplaced = _imputed_frame(monkeypatch)
     asec_mask = misplaced.table("person")["person_support_channel"] == "asec"
-    misplaced.table("person").loc[asec_mask, _RENT] = 1.0
+    changed_person = misplaced.table("person")
+    changed_person.loc[asec_mask, _RENT] = 1.0
+    misplaced = misplaced.replace_tables(person=changed_person)
     gate = us_farm_business_income_signal_gate(misplaced)
     assert not gate.passed
     assert any("ASEC support carries nonzero" in failure for failure in gate.failures)

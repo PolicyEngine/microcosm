@@ -140,7 +140,7 @@ def test_kernel_registration_is_explicit_idempotent_and_country_neutral():
         )
 
 
-def test_aggregate_population_registration_installs_exactly_sixteen_kernels():
+def test_aggregate_population_registration_installs_exactly_the_declared_kernels():
     registry = KernelRegistry()
     assert register_transport_population_kernels(registry) is registry
     assert register_transport_population_kernels(registry) is registry
@@ -155,10 +155,17 @@ def test_aggregate_population_registration_installs_exactly_sixteen_kernels():
         "transport.currency@1",
         "transport.quantile_map@1",
         "transport.quantile_map@2",
+        "transport.quantile_map@3",
         "transport.unit_attributes@1",
+        "transport.group_columns@1",
+        "transport.positive_flags@1",
         "concepts.encode@1",
         "concepts.encode_groups@1",
         "takeup.assign@1",
+        "takeup.assign_ordered@1",
+        "takeup.draw@1",
+        "measure.prorate@1",
+        "pensions.boundary@1",
         "geography.support_from_facts@1",
         "transport.scenario_override@1",
     }

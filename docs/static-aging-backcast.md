@@ -742,15 +742,16 @@ different frame.
   - run the full base build.
 
   Per-stage list prices in `docs/us-modal-stage-runbook.md` sum to about
-  $2.73 at locally measured wall time (materialize 1.71, calibrate 0.14, qa
-  to package 0.04, PUF-support base 0.84; inferred, 1.71 + 0.14 + 0.04 +
+  $8.53 at locally measured wall time (materialize 7.51, calibrate 0.14, qa
+  to package 0.04, PUF-support base 0.84; inferred, 7.51 + 0.14 + 0.04 +
   0.84). The runbook measured Modal 3.3 to 7.6 times slower per chunk, and
-  3.93 times over chunks 1 to 29. Applied to the whole run, that is about $9
-  to $21 at the per-chunk range (2.73 × 3.3 = 9.0 and 2.73 × 7.6 = 20.7;
-  inferred), or about $10.73 at the 3.93 figure (2.73 × 3.93; inferred). The sum leaves
+  3.93 times over chunks 1 to 29. Applied to the whole run, that is about $28
+  to $65 at the per-chunk range (8.53 × 3.3 = 28.1 and 8.53 × 7.6 = 64.8;
+  inferred), or about $33.52 at the 3.93 figure (8.53 × 3.93; inferred). The sum leaves
   out ACS multispine staging, whose output the materialize stage reads. If a
   new-period base reruns it, add the runbook's $2.79 at local wall time, or
   about $9 to $21 at the same slowdown (2.79 × 3.3 = 9.2 and 2.79 × 7.6 =
   21.2; inferred, since the slowdown was measured on materialize, not on
-  staging). Those are standard prices, like the figures above; the runbook
-  lists staging at $8.38 non-preemptible at local wall time.
+  staging). Those are standard prices, like the figures above other than
+  materialize's, which is always non-preemptible, at three times the standard
+  price; the runbook lists staging at $8.38 non-preemptible at local wall time.

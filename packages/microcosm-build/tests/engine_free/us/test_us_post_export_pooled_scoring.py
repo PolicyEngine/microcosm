@@ -967,6 +967,10 @@ def test_the_plan_records_each_consumers_requests_and_passes(builder) -> None:
 
 GIB = 2**30
 WORKERS_VARIABLE = "MICROCOSM_POST_EXPORT_WORKERS"
+#: The planned peak of certification's comparison's two large processes, the
+#: certifying process and the scoring tool's, whose room beside them holds
+#: the post-export plan's count and caps (microcosm#2355).
+COMPARISON_PROCESSES = 11_274_289_153
 
 
 def _unmeasured_cost_model():
@@ -1004,14 +1008,16 @@ def test_the_environment_chooses_pooled_or_serial_scoring(builder, capsys) -> No
         "cost_model": _unmeasured_cost_model(),
     }
     plan = builder._post_export_worker_plan_from_environment({}, **resources)
-    assert plan.planned_peak_bytes == 22 * GIB
+    # 24 GiB less the comparison's two processes leaves room for one 8 GiB
+    # worker, capped at that room.
+    assert plan.planned_peak_bytes == 14 * GIB
     pooling = builder._post_export_pooling(plan)
     assert pooling.chosen_by == "planner"
     settings = pooling.settings
-    assert (settings.workers, settings.max_units_per_worker) == (2, 2)
-    assert settings.memory_cap_bytes == 9 * GIB
+    assert (settings.workers, settings.max_units_per_worker) == (1, 2)
+    assert settings.memory_cap_bytes == 24 * GIB - COMPARISON_PROCESSES
     assert settings.worker_environment is None
-    assert "2 pool workers" in capsys.readouterr().out
+    assert "up to 1 pool worker (" in capsys.readouterr().out
     named = builder._post_export_pooling(
         builder._post_export_worker_plan_from_environment(
             {WORKERS_VARIABLE: "6"}, **resources
@@ -1091,8 +1097,10 @@ def test_certification_plans_each_worker_for_the_build_s_batch_size(
         cost_model=_unmeasured_cost_model(),
     )
     pooling = builder._post_export_pooling(plan)
-    assert pooling.settings.workers == 15
-    assert pooling.settings.memory_cap_bytes == 6 * GIB
+    # 96 GiB less the comparison's two processes leaves room for 14 of the
+    # 6 GiB workers, which share it out (microcosm#2355).
+    assert pooling.settings.workers == 14
+    assert pooling.settings.memory_cap_bytes == (96 * GIB - COMPARISON_PROCESSES) // 14
     assert plan.record()["worker_peak_bytes"] == 6 * GIB
     assert "6.00 GiB per worker" in capsys.readouterr().out
 
@@ -2109,7 +2117,7 @@ def _record_for_certification(builder, plan, fit, tmp_path: Path, **settings):
     artifact_root = tmp_path / "build" / "artifacts"
     artifact_root.mkdir(parents=True)
     options = {name: False for name in builder.US_BUILD_RECORD_SETTINGS}
-    options.update(maximum_microsim_batch_size=BATCH_SIZE, **settings)
+    options.update(checks="enforce", maximum_microsim_batch_size=BATCH_SIZE, **settings)
 
     def empty():
         return defaultdict(lambda: None)
@@ -2623,9 +2631,8 @@ def test_a_stage_error_kills_the_units_still_running(
     [
         (False, {}),
         (True, {}),
-        (False, {"allow_reform_coverage_smoke_failures": True}),
     ],
-    ids=["certified", "evidence_with_no_owner", "allow_option"],
+    ids=["certified", "evidence_with_no_owner"],
 )
 def test_no_smoke_result_stops_certification(
     builder,
@@ -2640,7 +2647,7 @@ def test_no_smoke_result_stops_certification(
     certification goes on and cancels nothing: every later stage is scored in
     the pool and writes its file, the smoke's file lists each probe below its
     floor with ``enforced`` false, and the build's register of certification
-    failures gains nothing. The old allow option changes nothing."""
+    failures gains nothing."""
     probes = _use_probes(monkeypatch, passing=False)
     plan, fit = _release_plan(builder)
 

@@ -406,11 +406,11 @@ TOY_PREFIT_EVIDENCE = [
 
 
 def prefit_gate_entry(*, tables=("toy_coarse",), evidence=None, **overrides):
-    """A fixture ``gates.json`` entry carrying R2C-3's numbers."""
+    """A fixture ``checks.json`` entry carrying R2C-3's numbers."""
     return {
         "id": "measurement_prefit_toy",
-        "gate": "measurement_prefit",
-        "phase": "terminal",
+        "check": "measurement_prefit",
+        "stage": "build.end",
         "criticality": "release_blocking",
         "parameters": {
             **deepcopy(R2C3_PREFIT_THRESHOLDS),
