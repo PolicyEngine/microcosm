@@ -90,6 +90,13 @@ def _private_directory(text: str) -> Path:
     return path
 
 
+def _write_person_file(rows: pd.DataFrame, path: Path) -> None:
+    """Write a new file at ``path``: a link there could lead into a repository."""
+
+    path.unlink(missing_ok=True)
+    rows.to_parquet(path, index=False)
+
+
 def read_persons(dataset: Path) -> pd.DataFrame:
     """Read the identity columns and each person's household weight."""
 
@@ -154,12 +161,16 @@ def comparison_tables(
     rematched = expected_medical_spending(donors, donors)
     rematched_totals = by_age(rematched, donors.weight, donors.age, donors)
     imputed_totals = by_age(imputed, weight, age, imputed)
+    # The drawn donors are among those the mean covers, so a mean is shown only
+    # where the draw alone rests on enough of them.
+    mean = payer_age_table(expected, weight, age)["all"]
+    mean = mean.where(imputed_totals["all"].notna())
     accounts = national_accounts_in_meps_scope()
     by_payer = pd.DataFrame(
         {
             "MEPS respondents": donor_totals["all"],
             "MEPS matched to itself": rematched_totals["all"],
-            "Imputed, mean over donors": payer_age_table(expected, weight, age)["all"],
+            "Imputed, mean over donors": mean,
             "Imputed, drawn": imputed_totals["all"],
             "National accounts, MEPS scope": accounts["in_meps_scope"],
             "National accounts, published": accounts["as_published"],
@@ -283,6 +294,10 @@ def render(tables: dict[str, pd.DataFrame], stamp: str) -> str:
             f"{MINIMUM_REPORTED_RESPONDENTS} MEPS respondents with a positive amount. "
             "AHRQ asks for at least that many sample persons behind a published MEPS "
             "estimate. Totals include the cell.",
+            "AHRQ also asks for a warning where a standard error is 30% to 50% of the "
+            "estimate. These tables carry no standard errors, so they mark no such "
+            "figure: `docs/us-meps-medical-spending.md` lists them, and `holdout.json` "
+            "has the standard errors.",
             "## By payer, $ billions, 2024",
             markdown(tables["payer"]),
             "## By payer and age, $ billions, 2024: imputed / accounts (ratio)",
@@ -395,7 +410,7 @@ def main() -> None:
     companion = imputed.assign(person_id=persons.person_id)[
         ["person_id", *SPENDING_COLUMNS, "meps_person_id", "meps_match_rung"]
     ]
-    companion.to_parquet(args.out / "meps_medical_spending.parquet", index=False)
+    _write_person_file(companion, args.out / "meps_medical_spending.parquet")
     (args.out / "meps_medical_spending_receipt.json").write_text(
         json.dumps(receipt, indent=1) + "\n", encoding="utf-8"
     )

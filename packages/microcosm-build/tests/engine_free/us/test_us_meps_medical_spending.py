@@ -745,6 +745,60 @@ def test_tool_refuses_to_write_person_rows_inside_a_repository(
     assert tool._private_directory(str(outside)) == outside.resolve()
 
 
+def test_tool_writes_person_rows_only_to_its_own_folder(tool, tmp_path, monkeypatch):
+    """A link left at the file's name must not carry the rows elsewhere."""
+
+    pytest.importorskip("pyarrow")
+    donors = _cell(80, 1e6, "m").assign(age=40, weight=1e4)
+    persons = pd.DataFrame(
+        {
+            "person_id": range(1, 81),
+            "source_year": 2024,
+            "PERIDNUM": [f"{i:022d}" for i in range(80)],
+            "A_AGE": 40,
+            "weight": 1e4,
+        }
+    )
+    for name, value in {
+        "fetch_meps_public_file": None,
+        "load_meps_medical_spending_donors": donors,
+        "read_persons": persons,
+        "person_medical_spending_predictors": donors[list(stage.PREDICTORS)],
+        "_commit": "0" * 40,
+    }.items():
+        monkeypatch.setattr(tool, name, lambda *_, value=value, **__: value)
+    (tmp_path / "x.h5").write_bytes(b"")
+    repository, out = tmp_path / "repository", tmp_path / "out"
+    (repository / ".git").mkdir(parents=True)
+    out.mkdir()
+    leaked = repository / "rows.parquet"
+    leaked.write_text("before")
+    file = out / "meps_medical_spending.parquet"
+    file.symlink_to(leaked)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "tool",
+            f"--dataset={tmp_path / 'x.h5'}",
+            "--build-id=b",
+            "--asec-source=2024=x.zip",
+            f"--out={out}",
+        ],
+    )
+    tool.main()
+    assert leaked.read_text() == "before"
+    assert not file.is_symlink()
+    rows = pd.read_parquet(file)
+    assert rows.person_id.tolist() == persons.person_id.tolist()
+    assert set(rows.meps_person_id) <= set(donors.meps_person_id)
+    for name in (
+        "meps_medical_spending_receipt.json",
+        "meps_medical_spending_tables.md",
+    ):
+        text = (out / name).read_text()
+        assert not any(donor in text for donor in donors.meps_person_id)
+
+
 def test_tool_reads_household_weights_and_refuses_other_years(tool, tmp_path):
     pytest.importorskip("tables")
     assert tool.read_persons(_dataset(tmp_path / "a.h5")).weight.tolist() == [5.0, 7.0]
@@ -840,6 +894,22 @@ def test_tool_hides_what_rests_on_fewer_respondents_than_ahrq_publishes(
     row = next(line for line in by_age.splitlines() if line.startswith(f"| {payer} |"))
     # Ages 0-18, 45-64 and 85+ have no respondents at all.
     assert row.count("too few") == (3 if shown else 4)
+
+
+@pytest.mark.parametrize(("respondents", "shown"), [(59, False), (60, True)])
+def test_tool_hides_a_mean_over_too_few_respondents(tool, respondents, shown):
+    donors = _cell(respondents, 1e6, "a").assign(age=40, weight=1e4)
+    tables = tool.comparison_tables(
+        imputed=donors,
+        expected=donors,
+        weight=donors.weight,
+        age=donors.age,
+        predictors=donors,
+        donors=donors,
+    )
+    shares = tables["payer"].loc["Medicaid and CHIP"]
+    assert pd.notna(shares["Imputed, mean over donors"]) == shown
+    assert pd.notna(shares["Imputed, drawn"]) == shown
 
 
 def test_tool_hides_thin_classes_of_respondents_but_not_of_the_dataset(tool):
