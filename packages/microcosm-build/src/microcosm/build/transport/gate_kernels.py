@@ -1,16 +1,21 @@
 """``gates.battery@1``: one gate-battery phase as a graph GATE node.
 
-The kernel is a thin wrapper over the shared battery
-(:func:`microcosm.build.gate_battery.evaluate_phase`). A node declares one
-stage of any country's ``checks.json`` in its ``phase`` parameter (for
-example ``build.end``); the kernel evaluates that stage's gates in one batch
-against the evidence the node declares, and returns:
+A node declares one stage of any country's ``checks.json`` in its ``phase``
+parameter (for example ``build.end``). The kernel runs that stage in a check
+run of the stage's part, one that records without stopping
+(:func:`microcosm.build.graph_check_runs.run_stage_in_node`), against the
+evidence the node declares, and returns:
 
 - the phase report as a ``microcosm.gates.phase-report`` artifact: the
   battery's own portable payload
   (:func:`~microcosm.build.gate_battery.gate_phase_report_payload`), the gate
   manifest it was evaluated against, and the enforcement decision for the
-  node's posture; and
+  node's posture;
+- the stage's results as the check run saved them, a
+  ``microcosm.check-results-stage`` artifact (``check_results``), which the
+  command that assembles a release carries into the part it finishes after
+  the graph (:func:`~microcosm.build.graph_check_runs.finish_part`). A node
+  whose stage an earlier block stopped saves the part with no stage; and
 - exactly one graph outcome (``microcosm.graph.GATE_OUTCOMES``) in the
   receipt, from :func:`phase_outcome`.
 
@@ -58,10 +63,12 @@ gap, exactly as the battery does.
 
 Determinism. Gate details must be plain data (the battery would otherwise keep
 an object's ``repr``). Common Python repr addresses (`` at 0x...>`` or
-`` at 0x...,``) inside failure text and details are blanked. Other text and
-detail ordering are the binding's: failure lines, details and exception text
-must not depend on unordered set iteration, or the report's bytes would vary
-between runs of one computation.
+`` at 0x...,``) inside failure text and details are blanked, in the report
+and in the saved stage. Other text and detail ordering are the binding's:
+failure lines, details and exception text must not depend on unordered set
+iteration, or the bytes would vary between runs of one computation. The
+saved stage names the check file by its repository path, the node's
+``gates_sha256`` and the document's own version, never by a file read here.
 
 Phase order. The battery runs phases in their declared order and none after a
 block (``GateBatteryRun.run_phase``). In the graph, a node names the reports of
@@ -90,13 +97,19 @@ from types import MappingProxyType
 
 import numpy as np
 
+import microcosm.build.check_run as check_run_module
 import microcosm.build.country_spec as country_spec_module
 import microcosm.build.gate_battery as gate_battery_module
 import microcosm.build.gates as gates_module
+import microcosm.build.graph_check_runs as graph_check_runs_module
+import microcosm.build.trace as trace_module
 import microcosm.calibrate.artifacts as calibrate_artifacts_module
 import microcosm.diagnostics.check_constants as check_constants_module
+import microcosm.diagnostics.check_results as check_results_module
+import microcosm.diagnostics.schema as diagnostics_schema_module
 import microcosm.frame.bundle as frame_bundle_module
 import microcosm.frame.schema as frame_schema_module
+from microcosm.build.check_run import CHECKS_FILE_PATH
 from microcosm.build.country_spec import GatesManifest
 from microcosm.build.gate_battery import (
     EvidenceContext,
@@ -104,10 +117,15 @@ from microcosm.build.gate_battery import (
     GateOutcome,
     GatePhaseReport,
     GateStatus,
-    evaluate_phase,
     gate_phase_report_from_payload,
     gate_phase_report_payload,
+    part_manifest,
     validate_gate_parameters,
+)
+from microcosm.build.graph_check_runs import (
+    NODE_RUN_RELEASE_ID,
+    run_stage_in_node,
+    saved_without_stages,
 )
 from microcosm.calibrate.artifacts import (
     PROBLEM_TYPE,
@@ -548,29 +566,53 @@ def _require_plain_details(report: GatePhaseReport) -> None:
             )
 
 
+def _blank_addresses(value: object) -> object:
+    """``value`` with the memory addresses in its strings blanked."""
+
+    if isinstance(value, str):
+        return _ADDRESS.sub("0x", value)
+    if isinstance(value, dict):
+        return {
+            _blank_addresses(key): _blank_addresses(item) for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_blank_addresses(item) for item in value]
+    return value
+
+
 def _without_addresses(payload: dict[str, object]) -> dict[str, object]:
     """Blank memory addresses inside failure text and string details."""
-
-    def clean(value: object) -> object:
-        if isinstance(value, str):
-            return _ADDRESS.sub("0x", value)
-        if isinstance(value, dict):
-            return {clean(key): clean(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [clean(item) for item in value]
-        return value
 
     return {
         **payload,
         "outcomes": [
             {
                 **row,
-                "failures": clean(row["failures"]),
-                "details": clean(row["details"]),
+                "failures": _blank_addresses(row["failures"]),
+                "details": _blank_addresses(row["details"]),
             }
             for row in payload["outcomes"]
         ],
     }
+
+
+def _saved_without_addresses(saved: bytes) -> bytes:
+    """A check run's saved file as canonical JSON, with the memory addresses
+    in its stages' failure text and details blanked as the report's are."""
+
+    document = json.loads(saved)
+    return canonical_json(
+        {
+            **document,
+            "parts": [
+                {
+                    **part,
+                    "stages": [_without_addresses(stage) for stage in part["stages"]],
+                }
+                for part in document["parts"]
+            ],
+        }
+    )
 
 
 def require_terminal_gate_reports(
@@ -582,7 +624,11 @@ def require_terminal_gate_reports(
     least one is required; all must carry the same country, manifest
     document, manifest resource hash and posture; and the last phase that can
     block must be among them, because its permission already folds in every
-    earlier blocking phase. A phase that cannot block needs no report.
+    earlier blocking phase. A phase that cannot block needs no report, and
+    nor does a phase of a part that no report belongs to: the graph runs only
+    the build's own part, and the commands that run after it run the later
+    parts (the release assembly the release part,
+    ``microcosm-verify-release-build`` the promotion part).
     """
 
     reports = {
@@ -611,8 +657,10 @@ def require_terminal_gate_reports(
             "terminal node reads one battery's reports."
         )
     gates = next(iter(reports.values())).gates
-    blocking = _blocking_phases(gates)
-    if blocking and blocking[-1] not in {report.phase for report in reports.values()}:
+    reported = {report.phase for report in reports.values()}
+    parts = {_part(phase) for phase in reported}
+    blocking = [phase for phase in _blocking_phases(gates) if _part(phase) in parts]
+    if blocking and blocking[-1] not in reported:
         raise ValueError(
             f"{ref} needs the report of the last phase that can block, "
             f"{blocking[-1]!r}."
@@ -704,6 +752,12 @@ def _blocking_phases(gates: GatesManifest) -> list[str]:
         if entry.criticality == "release_blocking" and entry.not_applicable is None
     }
     return [phase for phase in gates.phases if phase in phases]
+
+
+def _part(phase: str) -> str:
+    """The part a phase belongs to: its name before the first dot."""
+
+    return phase.split(".", 1)[0]
 
 
 def _required_upstream_phases(gates: GatesManifest, phase: str) -> set[str]:
@@ -800,6 +854,14 @@ class GateBatteryKernel(KernelBase):
             target_kernels.reference_selection_module,
             gate_battery_module,
             check_constants_module,
+            # The check run the stage runs in and the saved file it returns,
+            # with the results' model, the shared types that model is built
+            # from and the record of what the run evaluated.
+            graph_check_runs_module,
+            check_run_module,
+            check_results_module,
+            diagnostics_schema_module,
+            trace_module,
             gates_module,
             country_spec_module,
             calibrate_artifacts_module,
@@ -937,6 +999,21 @@ class GateBatteryKernel(KernelBase):
         upstream_blocked = sorted(
             alias for alias, report in upstream.items() if not report.artifact_permitted
         )
+        # The settings of the stage's run, which the command that finishes the
+        # part states again (graph_check_runs.finish_part).
+        part = _part(phase)
+        stage_run = {
+            "release_id": NODE_RUN_RELEASE_ID,
+            "release_candidate": release_candidate,
+            "reduced_build": None,
+            "synthetic_smoke": synthetic_smoke,
+            "conditions": None,
+            "checks_file": {
+                "path": CHECKS_FILE_PATH.format(country=gates.country),
+                "sha256": gates_sha256,
+                "version": gates.version,
+            },
+        }
         if upstream_blocked:
             report = _unreached_report(
                 gates,
@@ -944,6 +1021,7 @@ class GateBatteryKernel(KernelBase):
                 "an earlier phase blocked: "
                 + ", ".join(f"{a} ({upstream[a].phase})" for a in upstream_blocked),
             )
+            saved = saved_without_stages(part_manifest(gates, part), part, **stage_run)
         else:
             frame = None
             if "entities" in context.params:
@@ -963,7 +1041,15 @@ class GateBatteryKernel(KernelBase):
                     GRAPH_EVIDENCE: MappingProxyType(graph_evidence),
                 },
             )
-            report = evaluate_phase(gates, phase, evidence, registry=self.registry)
+            result, saved = run_stage_in_node(
+                part_manifest(gates, part),
+                part,
+                phase,
+                evidence=evidence,
+                registry=self.registry,
+                **stage_run,
+            )
+            report = GatePhaseReport(phase, tuple(result.outcomes.values()))
         _require_plain_details(report)
         enforcement = phase_enforcement(
             report,
@@ -1004,7 +1090,10 @@ class GateBatteryKernel(KernelBase):
         # The artifact must replay to the decision it records.
         decode_gate_report(payload)
         return KernelResult(
-            artifacts={"gate_report": payload},
+            artifacts={
+                "gate_report": payload,
+                "check_results": _saved_without_addresses(saved),
+            },
             receipt={
                 "outcome": enforcement.outcome,
                 "evidence": {

@@ -606,8 +606,14 @@ class TestRegistry:
             | set(PENDING)
             | set(EVIDENCE)
             | {"cell_support", "cell_support_target", "measurement_prefit"}
+            # The checks that run after the graph (3.1 · 16).
+            | {
+                "release_source_coverage",
+                "build_commit_on_main",
+                "current_build_comparison",
+            }
         )
-        assert len(SHARED_CHECK_BINDINGS) == len(SHARED_BINDINGS) == 18
+        assert len(SHARED_CHECK_BINDINGS) == len(SHARED_BINDINGS) == 21
         for name, binding in SHARED_BINDINGS.items():
             assert binding.name == name
         assert set(UNBOUND).isdisjoint(SHARED_BINDINGS)

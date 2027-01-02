@@ -42,6 +42,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from microcosm.data import releases_record
 from microcosm.data.release import build_folder_identity
 
 __all__ = ["FinishedBuild", "finish_verified_build"]
@@ -150,7 +151,8 @@ def finish_verified_build(
         release_folder: The build's release folder, named after its release.
         artifact_root: Where the artifacts the folder doesn't hold are.
         part_results: The build's part results files.
-        checks: ``--checks``' values for verification.
+        checks: ``--checks``' values for verification; with none, the option
+            is left out and verification takes its defaults.
         staging: Whether to stage the build.
         repository: The release repository the build uploads to.
         upload_arguments: Further arguments of the upload command, such as a
@@ -174,8 +176,7 @@ def finish_verified_build(
             for path in part_results
             for argument in ("--part-results", str(path))
         ),
-        "--checks",
-        *checks,
+        *(("--checks", *checks) if checks else ()),
     ]
     stage_argv = [str(folder), "--artifact-root", str(root)]
     upload_argv = [
@@ -276,10 +277,12 @@ def finish_verified_build(
         )
     _, release, build = build_folder_identity(folder)
     # None when releases.json can't be read: not current, as far as is known.
-    made_current = release_publication._current_build(repository, release) == build
+    current = releases_record.current_build(
+        repository, release, hub_download=release_publication.download_afresh
+    )
     return FinishedBuild(
         verdict=verdict,
         staged_run_id=staged_run_id,
         uploaded=True,
-        made_current=made_current,
+        made_current=current == build,
     )

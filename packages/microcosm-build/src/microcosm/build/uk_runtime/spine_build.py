@@ -31,6 +31,7 @@ from microcosm.build.gate_battery import (
     GateBatteryRun,
     part_manifest,
 )
+from microcosm.build.graph_check_runs import finish_part
 from microcosm.build.logbook import canonical_json_bytes
 from microcosm.build.logbook_adoption import (
     AttemptState,
@@ -165,7 +166,6 @@ from microcosm.build.uk_runtime.graph import (
     uk_spine_graph,
     uk_spine_operation_inventory,
 )
-from microcosm.build.uk_runtime.graph_check_runs import finish_part
 from microcosm.build.uk_runtime.graph_evidence import (
     add_uk_spine_gate_nodes,
     load_spine_stage_artifacts,

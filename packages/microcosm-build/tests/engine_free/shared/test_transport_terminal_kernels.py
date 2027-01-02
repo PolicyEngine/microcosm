@@ -82,6 +82,7 @@ from test_support.microcosm_build.transport_graph import (
     PERIOD,
     TOY_BINDINGS,
     canonical_text,
+    outputs,
     run_through,
     run_toy,
     toy_frame,
@@ -517,7 +518,7 @@ def _report(
             "phase": phase,
             "release_candidate": release_candidate,
         },
-        artifact_outputs=(ArtifactOutput("gate_report", GATE_REPORT_TYPE),),
+        artifact_outputs=outputs("gates.battery@1"),
     )
     context = KernelContext(
         node=node,
@@ -597,6 +598,36 @@ def test_prepare_reads_one_batterys_reports_through_its_last_blocking_phase() ->
     for other in (other_manifest, other_resource):
         with pytest.raises(ValueError, match="different manifests or postures"):
             EXPORT_PREPARE.run(_prepare_context({"terminal": terminal, "other": other}))
+
+
+def test_prepare_needs_no_report_of_a_part_that_runs_after_the_graph() -> None:
+    """``be/checks.json``'s release and promotion parts can block, and run
+    after the export: the reports' own part decides which one is the last."""
+
+    gates = toy_gates(
+        extra=(
+            {
+                "id": "toy_release_floor",
+                "check": "support",
+                "stage": "toy_release.final",
+                "criticality": "release_blocking",
+                "parameters": {"min_persons": 1},
+            },
+        )
+    )
+    gates["stages"].append({"name": "toy_release.final"})
+    last = _value(_report(release_candidate=False, gates=gates), GATE_REPORT_TYPE)
+    preflight = _value(
+        _report(release_candidate=False, gates=gates, phase="build.preflight"),
+        GATE_REPORT_TYPE,
+    )
+
+    result = EXPORT_PREPARE.run(_prepare_context({"gate_report": last}))
+
+    bindings = json.loads(result.artifacts["export_descriptor"])["bindings"]["gates"]
+    assert bindings["gate_report"]["phase"] == "build.end"
+    with pytest.raises(ValueError, match="last phase that can block, 'build.end'"):
+        EXPORT_PREPARE.run(_prepare_context({"preflight": preflight}))
 
 
 def _package_context(artifacts) -> KernelContext:

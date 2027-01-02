@@ -78,7 +78,7 @@ PR CI (`.github/workflows/test.yml`) has `lint`, `engine-free`, `engine-us`,
 A second workflow, `.github/workflows/us-chronicle-feed.yml`, rebuilds the US
 facts feed when a pull request changes its pin, scope or build tool. A third,
 `.github/workflows/staged-bundle-cleanup.yml`, runs every day from `main` and
-deletes expired staged bundles from the US and UK staging repositories
+deletes expired staged bundles from the US, UK and BE staging repositories
 ([staged bundles](staged-bundles.md)).
 
 `ci` gives the `main` ruleset one check that covers the country jobs. It fails
@@ -473,8 +473,8 @@ publish each build into its own folder
 through the emitter (`microcosm-publish-release-build`, from
 `microcosm.build.release_publication`), which records it in the repository's
 `releases.json`; making a published build current is a separate deliberate
-call to the same command with `--promote`, except that for the four releases
-whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`) the build's verification report decides at
+call to the same command with `--promote`, except that for the six releases
+whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national`, `microcosm-uk-2024-25-dense`, `microcosm-be-2025-national` and `microcosm-be-2026-national`) the build's verification report decides at
 upload whether the build becomes current, and a promotion needs
 `--forced-reason` where the report does not allow it
 ([automatic promotion](automatic-promotion.md)); withdrawing one is
@@ -494,7 +494,21 @@ package stage prints both commands itself.
 A spec country's transport build (BE's releases) goes through
 `tools/assemble_spec_release_dir.py`, which reads the build's `--out` folder,
 writes the release directory with the files the country's release contract
-lists and prints both commands (microcosm#1800).
+lists (microcosm#1800), and then verifies it, stages it and uploads it, which
+makes the build current when its verification report passes. Its checks run in
+three parts: `build` is the stage the build's check node (`gates.battery@1`)
+evaluated and stored, `national_release` checks the release's source coverage
+as the directory is assembled, and `national_promotion` runs in verification.
+The command prints one JSON record; when a step fails it exits 1 and names the
+command for each step not done, to be run as printed. `--checks
+promotion=report` or `promotion=skip` changes the promotion part's mode, never
+the build's, and `--no-staging` leaves out the staged bundle only. A build
+made before the check node stored its results is refused: build it again. The
+builds both BE releases have had since August 2026 came from an earlier
+builder, whose diagnostics can't be compared with a new build's, so each
+release's first new build is uploaded without becoming current, and a person
+makes it current with `microcosm-promote-release-build <repository> <release>
+<build> --forced-reason "<why>"`.
 `tools/preflight_us_release_gates.py` runs the US national release checks that
 need no calibration on the base before a build, and again with the finished
 build's `--release-manifest`. The emitter changes

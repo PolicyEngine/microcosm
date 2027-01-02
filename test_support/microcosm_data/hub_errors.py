@@ -15,6 +15,7 @@ from huggingface_hub.errors import (
     HfHubHTTPError,
     LocalEntryNotFoundError,
     RemoteEntryNotFoundError,
+    RepositoryNotFoundError,
 )
 
 #: A host that never resolves; no fake makes a request to it.
@@ -51,6 +52,14 @@ def missing_on_hub(
             f"revision {revision!r}"
         ),
         response=httpx.Response(404, request=_request(repo_id, filename, revision)),
+    )
+
+
+def repository_missing(repo_id: str, filename: str) -> RepositoryNotFoundError:
+    """The error for a repository the Hub has not, or doesn't show the reader."""
+    return RepositoryNotFoundError(
+        f"404 Client Error: repository {repo_id} not found",
+        response=httpx.Response(404, request=_request(repo_id, filename, None)),
     )
 
 

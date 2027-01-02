@@ -1,9 +1,10 @@
 # Build verification
 
 `microcosm-verify-release-build` writes a build's verification into its
-release folder. It verifies builds of four releases:
+release folder. It verifies builds of six releases:
 `microcosm-us-2024-national`, `microcosm-us-2024-local`,
-`microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`. It also
+`microcosm-uk-2024-25-national`, `microcosm-uk-2024-25-dense`,
+`microcosm-be-2025-national` and `microcosm-be-2026-national`. It also
 verifies a source-enrichment build (`release_type` `source_enrichment`) of
 `microcosm-us-2024-national` or `microcosm-us-2024-receipt-donor`, only with
 its promotion group skipped ([Source-enrichment
@@ -30,7 +31,10 @@ uv run microcosm-verify-release-build <release folder> \
   comparison reads, by their paths in that build's folder
   (`build_verification.CURRENT_BUILD_FILES`), with the Hugging Face
   credential the machine has. The UK release repository is private, so a UK
-  verification needs a token that can read it. `releases.json` is read
+  verification needs a token that can read it. A BE release has no entry in
+  the dataset registry, so its current build is the one named by
+  `releases.json` in the repository BE's release contract names
+  (`hf.artifact_repo`). `releases.json` is read
   into a cache folder of the command's own, which starts empty, so a copy
   an earlier read left in the Hugging Face cache, which may name a build
   that is no longer current, is never used.
@@ -64,7 +68,8 @@ stages, in order:
      comparison selection `pinned`: certification compared the build with a
      build that `--reference-build` named. Such a build is never promoted. A
      folder without the record leaves the entry without evidence, which
-     blocks.
+     blocks. BE declares no such entry: its builds have no certification
+     record.
 2. `<part>.current_build` compares the build with the release's current
    build (`current_build_comparison`). When the release has no current
    build, or its files can't be read, the entry has no evidence, which
@@ -75,6 +80,10 @@ stages, in order:
    So a release's first build, which has no current build to compare with,
    always fails its promotion part: only a forced promotion
    (`microcosm-promote-release-build --forced-reason`) can make it current.
+   So does a BE build compared with a current build whose
+   `calibration_diagnostics.json` is not schema 9, as both BE releases'
+   builds of August 2026 are: their rows can't be compared, and the reason
+   names the schema version.
 
 The run's conditions (the US exact-k arm's `exact_k_arm`) come from the
 build parts' own runs. It is a release candidate when
@@ -93,6 +102,18 @@ candidate when part `source_enrichment` says so
 (`release_candidacy_part(release, release_type)`). The upload and promotion
 treat the build as they did before it was verified: the upload never makes
 it current, and a person promotes it.
+
+## BE builds
+
+`tools/assemble_spec_release_dir.py` runs this command on each folder it
+assembles, with the build's two part files. `build` holds the checks that
+the build's check node evaluated and stored (`gates.battery@1`), so it isn't
+a release candidate's part, and `national_release` holds
+`be_national_source_coverage`, which runs as the folder is assembled;
+`national_release` decides whether the build is a release candidate. The
+promotion part compares every calibrated target of the two builds, each with
+the same weight, and caps each target's error at 10, as BE's calibration
+does.
 
 ## `--checks`
 

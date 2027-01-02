@@ -2,9 +2,10 @@
 
 Downloads ``staged/<run_id>/`` from the repository that holds the bundle into
 a local directory, checking every file against the bundle's
-``sha256sums.txt``, and prints one local path per line. ``--release`` reads
-the repository from the dataset registry (the release's
-``staged_bundle_repo``); ``--repo-id`` names it directly. Scorecards, the
+``sha256sums.txt``, and prints one local path per line. ``--release`` finds
+the repository the release's bundles are staged in
+(``build_folder_staging.staging_repository``); ``--repo-id`` names it
+directly. Scorecards, the
 evaluation legs and the calibration dashboard's local-directory mode take
 those paths as they take any run directory. ``--h5-only`` fetches just the
 dataset.
@@ -16,13 +17,13 @@ import argparse
 import sys
 from pathlib import Path
 
+from microcosm.build.build_folder_staging import staging_repository
 from microcosm.build.staging_dataset import (
     DEFAULT_STAGED_DATASET_PREFIX,
     StagedDatasetError,
     fetch_bundle,
 )
 from microcosm.build.staging_storage import HuggingFaceDatasetStorage
-from microcosm.data.registry import spec_for_release
 
 
 def _hub_api():
@@ -37,10 +38,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--release",
-        help=(
-            "The release whose staged-bundle repository holds the bundle, as "
-            "the dataset registry names it (staged_bundle_repo)."
-        ),
+        help="The release whose staged-bundle repository holds the bundle.",
     )
     source.add_argument(
         "--repo-id",
@@ -67,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     if args.release is not None:
         try:
-            repo_id = spec_for_release(args.release).staged_bundle_repo
+            repo_id = staging_repository(args.release)
         except ValueError as error:
             raise SystemExit(f"error: {error}") from error
     else:

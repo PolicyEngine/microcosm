@@ -2,7 +2,8 @@
 
 Each release's promotion part declares one entry of this check (the US
 entries name it ``us_current_build_comparison``, the UK entries
-``uk_current_build_comparison``). The check reads the per-target rows the two
+``uk_current_build_comparison``, the entry of Belgium's two national
+releases ``current_build_comparison``). The check reads the per-target rows the two
 builds stored, through the reader its entry's ``release`` parameter names,
 compares them with
 :func:`microcosm.build.stored_target_comparison.compare_stored_builds`, and
@@ -66,9 +67,11 @@ __all__ = [
 #: the check's declared name.
 CURRENT_BUILD_COMPARISON = "current_build_comparison"
 
-#: Each release's reader of two stored builds, as ``module:function``. A
-#: reader takes the build's folder and the current build's folder and returns
-#: a :class:`~microcosm.build.stored_target_comparison.StoredComparisonInputs`.
+#: Each release's reader of two stored builds, as ``module:function``, by the
+#: ``release`` its entry names: a release's id, or ``be_national`` for either
+#: of Belgium's national releases, which one entry serves. A reader takes the
+#: build's folder and the current build's folder and returns a
+#: :class:`~microcosm.build.stored_target_comparison.StoredComparisonInputs`.
 RELEASE_READERS: Mapping[str, str] = {
     "microcosm-us-2024-national": (
         "microcosm.build.us_runtime.stored_builds:us_national_comparison_inputs"
@@ -82,6 +85,7 @@ RELEASE_READERS: Mapping[str, str] = {
     "microcosm-uk-2024-25-dense": (
         "microcosm.build.uk_runtime.stored_builds:uk_local_area_comparison_inputs"
     ),
+    "be_national": "microcosm.build.spec_stored_builds:spec_national_comparison_inputs",
 }
 
 #: The part of the candidate's check results each release's reader takes, as
@@ -206,7 +210,8 @@ def current_build_comparison(
         candidate_folder: The folder of the build being promoted.
         current_build_folder: The folder of the release's current build, or
             ``None`` when there is none to compare with.
-        release: The release's id; it names the reader of both folders.
+        release: The release's name in :data:`RELEASE_READERS`; it names the
+            reader of both folders.
         tolerance: How much higher than the current build's total loss the
             build's may be, as a share of it: 0.02 lets the build's loss be
             1.02 times the current build's.
@@ -281,7 +286,9 @@ def current_build_comparison(
         )
     except ValueError as error:
         if _NOTHING_COMPARABLE in str(error):
-            raise EvidenceAbsent(str(error)) from error
+            # The limits say why, such as a build whose stored results the
+            # reader cannot take.
+            raise EvidenceAbsent(" ".join([str(error), *inputs.limits])) from error
         raise
     candidate_build = inputs.candidate.build
     current_build = inputs.reference.build

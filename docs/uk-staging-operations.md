@@ -258,7 +258,7 @@ repository (see the re-stage command below).
 
 Every bundle's `staged_manifest.json` records when it expires (`expires_at`,
 30 days after it was staged, as `YYYY-MM-DDTHH:MM:SSZ`), and a daily job
-deletes the bundles whose expiry has passed from the US and UK staging
+deletes the bundles whose expiry has passed from the US, UK and BE staging
 repositories; a bundle without `expires_at` is kept. A build run with
 `--no-staging` or `--no-staged-dataset` stages no bundle, so there is nothing
 to delete. See [Staged bundles](staged-bundles.md).

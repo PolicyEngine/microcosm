@@ -120,7 +120,7 @@ certification, the UK national and dense assemblers, the US annual
 assembler (`tools/assemble_us_annual_release_dir.py`), the `package` stage of
 the US local-area builder (`tools/build_us_acs_local_release.py`) and the
 spec-driven assembler (`microcosm.build.spec_release_assembly`, which BE's
-builds are to use; none runs through it yet). It:
+builds use). It:
 
 1. refuses a reform validation that skipped its out-of-sample reforms
    (`reform_validation_failure`), and, in US certification, a missing one,
@@ -228,7 +228,7 @@ certification record of their own:
 | US source enrichments (into the national release and `microcosm-us-2024-receipt-donor`) | `tools/build_us_spm_role_enrichment.py`, `tools/build_us_receipt_enrichment_release.py`; their contract is `validate_source_enrichment_candidate` |
 | US compatibility recertifications | none: Microcosm no longer makes them, and upload and the contract refuse one ([the recertification page](us-compatibility-recertification.md)) |
 | UK dense (`microcosm-uk-2024-25-dense`) | `tools/assemble_uk_dense_release_dir.py`; its check report, `uk_local_gates.json`, is its verdict |
-| BE (`BE_RELEASES`) | `tools/assemble_spec_release_dir.py`, which no BE build runs through yet |
+| BE (`BE_RELEASES`) | `tools/assemble_spec_release_dir.py`, which also verifies, stages and uploads the build |
 
 ## Step 2: upload and promotion
 
@@ -1116,7 +1116,10 @@ writes one.
   (`-receipt-donor`, `-evidence`, `-annual` and `-local-annual`), BE's
   releases or any UK local-area release, so `microcosm.data.load` reaches
   none of them, and a promotion of one is checked against `releases.json`
-  instead of a load. BE's releases have no entry because there is no
+  instead of a load. `microcosm-verify-release-build` likewise reads the
+  current build of a BE release from the `releases.json` of the repository
+  BE's release contract names, instead of the registry's entry. BE's
+  releases have no entry because there is no
   policyengine-be package, and a BE build without compatibility lists would
   need `built_with_core_package` to be certified, which a BE build need not
   carry (`contract.py`, `_check_build_folder_release_details`).

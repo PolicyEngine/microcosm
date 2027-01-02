@@ -1,11 +1,11 @@
 """Verify a build for its release: ``microcosm-verify-release-build`` (3.1 · 1).
 
-A build of one of the four releases whose builds are verified (the US and
-UK national releases and their local-area releases) runs its checks in
-parts: each build tool writes its own part's check results file. This
-command gathers those parts for one build folder, runs the release's
-promotion part (``national_promotion`` or ``local_promotion``), and writes
-two files into the folder:
+A build of one of the releases whose builds are verified (the US and UK
+national releases, their local-area releases and Belgium's two national
+releases) runs its checks in parts: each build tool writes its own part's
+check results file. This command gathers those parts for one build folder,
+runs the release's promotion part (``national_promotion`` or
+``local_promotion``), and writes two files into the folder:
 
 - ``check_results.json``: every build part exactly as its own file recorded
   it, in the order the build manifest lists them (``code.check_parts``),
@@ -57,8 +57,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final, Literal, NamedTuple
 
 from microcosm.build.check_run import StageBlockedError, open_check_run
-from microcosm.build.country_spec import load_gates_manifest
+from microcosm.build.country_spec import load_country_spec, load_gates_manifest
 from microcosm.build.gate_battery import EvidenceAbsent, part_manifest
+from microcosm.data.contract import is_be_release
 from microcosm.data.loader import huggingface_download_function, resolve_certified
 from microcosm.data.registry import spec_for_release
 from microcosm.data.release import build_folder_identity, missing_on_hub
@@ -66,6 +67,7 @@ from microcosm.data.releases_record import (
     RELEASES_RECORD_PATH,
     build_folder,
     parse_releases_record,
+    read_releases_record,
 )
 from microcosm.data.source_enrichment import SOURCE_ENRICHMENT_RELEASE_TYPE
 from microcosm.diagnostics import (
@@ -119,6 +121,8 @@ PROMOTION_PARTS: Final[Mapping[str, str]] = {
     "microcosm-us-2024-local": "local_promotion",
     "microcosm-uk-2024-25-national": "national_promotion",
     "microcosm-uk-2024-25-dense": "local_promotion",
+    "microcosm-be-2025-national": "national_promotion",
+    "microcosm-be-2026-national": "national_promotion",
 }
 
 #: Parts a build's checks ran in another run, before the build itself: the
@@ -144,10 +148,11 @@ class CurrentBuildFile(NamedTuple):
 #: both manifests and the diagnostics, and reads ``run_identity.json`` when
 #: the folder has it (``us_runtime.stored_builds.load_build``, which the UK
 #: readers share); the US local-area reader also reads the folder's check
-#: results for the build's effective sample sizes. They are read by their
-#: paths in the folder, whether or not that build's release manifest lists
-#: them: the release manifests of UK builds and of US local-area builds
-#: don't list ``build_manifest.json``.
+#: results for the build's effective sample sizes. Belgium's reader
+#: (``spec_stored_builds``) reads the release manifest and the diagnostics
+#: only. The files are read by their paths in the folder, whether or not that
+#: build's release manifest lists them: the release manifests of UK builds and
+#: of US local-area builds don't list ``build_manifest.json``.
 CURRENT_BUILD_FILES: Final[Mapping[str, tuple[CurrentBuildFile, ...]]] = {
     "microcosm-us-2024-national": (
         CurrentBuildFile(_RELEASE_MANIFEST, required=True),
@@ -173,6 +178,14 @@ CURRENT_BUILD_FILES: Final[Mapping[str, tuple[CurrentBuildFile, ...]]] = {
         CurrentBuildFile(_BUILD_MANIFEST, required=True),
         CurrentBuildFile("calibration_diagnostics.json", required=True),
         CurrentBuildFile("run_identity.json", required=False),
+    ),
+    "microcosm-be-2025-national": (
+        CurrentBuildFile(_RELEASE_MANIFEST, required=True),
+        CurrentBuildFile("calibration_diagnostics.json", required=True),
+    ),
+    "microcosm-be-2026-national": (
+        CurrentBuildFile(_RELEASE_MANIFEST, required=True),
+        CurrentBuildFile("calibration_diagnostics.json", required=True),
     ),
 }
 
@@ -214,9 +227,10 @@ def release_is_verified(release_dir: Path | str) -> bool:
 
     True for a build of a release that ``report_release_candidate`` has a
     deciding part for whatever its ``release_type``
-    (``release_candidacy_part``: the two national and the two local-area
-    releases), except a source-enrichment build (``release_type``
-    ``source_enrichment``), which is uploaded and promoted as before, though
+    (``release_candidacy_part``: the US and UK national and local-area
+    releases and Belgium's two national releases), except a
+    source-enrichment build (``release_type`` ``source_enrichment``), which
+    is uploaded and promoted as before, though
     this command verifies it (:func:`source_enrichment_is_verified`). False
     for every other release, and for a folder whose release manifest can't
     be read.
@@ -501,40 +515,13 @@ def _described(error: BaseException) -> str:
     return _ADDRESS_QUERY.sub(r"\1?<query removed>", described)
 
 
-def current_build_folder(
-    release: str, *, into: Path | str, hub_download: HubDownload | None = None
-) -> Path | None:
-    """Download the files of ``release``'s current build that its comparison reads.
-
-    Reads the release repository's ``releases.json`` from the Hub, into a
-    cache of its own under ``into`` (never a copy an earlier read cached),
-    resolves the current build with the loader's
-    ``resolve_certified`` (which checks the build's release manifest), then
-    downloads each file :data:`CURRENT_BUILD_FILES`
-    names by its path in the build's folder, into
-    ``into/releases/<release>/<build>/``.
-
-    Args:
-        release: One of the four verified releases.
-        into: The directory the build's folder is made in.
-        hub_download: The download function, with ``hf_hub_download``'s
-            keywords; by default the loader's.
-
-    Returns:
-        The build's folder, or ``None`` when ``releases.json`` names no
-        current build of the release.
-
-    Raises:
-        EvidenceAbsent: The release record, the build's manifest or a file
-            the comparison needs could not be read; the reason names the
-            release, the build and the file.
-    """
+def _registered_current_build(
+    release: str, *, download: HubDownload
+) -> tuple[str, str] | None:
+    """The repository and id of a release's current build, by the dataset
+    registry's entry; see :func:`current_build_folder`."""
 
     spec = spec_for_release(release)
-    download = _releases_record_read_afresh(
-        hub_download or huggingface_download_function(),
-        Path(into) / "releases-record-cache",
-    )
     try:
         record_path = download(
             repo_id=spec.hf_repo, filename=RELEASES_RECORD_PATH, repo_type="dataset"
@@ -545,8 +532,8 @@ def current_build_folder(
             f"{RELEASES_RECORD_PATH} of {release} could not be read: "
             f"{_described(error)}"
         ) from error
-    entry = record.releases.get(release)
-    if entry is None or entry.current is None:
+    current = record.current_build(release)
+    if current is None:
         return None
     try:
         certified = resolve_certified(
@@ -554,17 +541,82 @@ def current_build_folder(
         )
     except Exception as error:  # noqa: BLE001
         raise EvidenceAbsent(
-            f"the current build {entry.current} of {release} could not be resolved: "
+            f"the current build {current} of {release} could not be resolved: "
             f"{_described(error)}"
         ) from error
-    build = certified.build or entry.current
+    return certified.artifact_repo_id, certified.build or current
+
+
+def _be_current_build(release: str, *, download: HubDownload) -> tuple[str, str] | None:
+    """The repository and id of a Belgian release's current build. The
+    dataset registry has no entry for either release, so the repository is
+    the one BE's release contract names."""
+
+    repository = load_country_spec("be").release_contract.artifact_repo
+    try:
+        record = read_releases_record(repository, hub_download=download)
+    except Exception as error:  # noqa: BLE001 - every failure is absent evidence
+        raise EvidenceAbsent(
+            f"{RELEASES_RECORD_PATH} of {release} could not be read: "
+            f"{_described(error)}"
+        ) from error
+    if record is None:
+        raise EvidenceAbsent(
+            f"the repository of {release} holds no {RELEASES_RECORD_PATH}"
+        )
+    current = record.current_build(release)
+    return None if current is None else (repository, current)
+
+
+def current_build_folder(
+    release: str, *, into: Path | str, hub_download: HubDownload | None = None
+) -> Path | None:
+    """Download the files of ``release``'s current build that its comparison reads.
+
+    Reads the release repository's ``releases.json`` from the Hub, into a
+    cache of its own under ``into`` (never a copy an earlier read cached),
+    resolves the current build with the loader's
+    ``resolve_certified`` (which checks the build's release manifest), or,
+    for a Belgian release, takes the build the record names, then
+    downloads each file :data:`CURRENT_BUILD_FILES`
+    names by its path in the build's folder, into
+    ``into/releases/<release>/<build>/``.
+
+    Args:
+        release: One of the verified releases (:data:`PROMOTION_PARTS`).
+        into: The directory the build's folder is made in.
+        hub_download: The download function, with ``hf_hub_download``'s
+            keywords; by default the loader's.
+
+    Returns:
+        The build's folder, or ``None`` when ``releases.json`` names no
+        current build of the release.
+
+    Raises:
+        EvidenceAbsent: The repository holds no release record, or the
+            record, the build's manifest or a file
+            the comparison needs could not be read; the reason names the
+            release, the build and the file.
+    """
+
+    download = _releases_record_read_afresh(
+        hub_download or huggingface_download_function(),
+        Path(into) / "releases-record-cache",
+    )
+    read_current = (
+        _be_current_build if is_be_release(release) else _registered_current_build
+    )
+    current = read_current(release, download=download)
+    if current is None:
+        return None
+    repository, build = current
     remote_folder = build_folder(release, build)
     local_folder = Path(into) / remote_folder
     local_folder.mkdir(parents=True, exist_ok=True)
     for name, required in CURRENT_BUILD_FILES[release]:
         try:
             downloaded = download(
-                repo_id=certified.artifact_repo_id,
+                repo_id=repository,
                 filename=f"{remote_folder}/{name}",
                 repo_type="dataset",
             )
@@ -952,8 +1004,13 @@ def verify_release_build(
     except (OSError, ValueError) as error:
         raise VerificationRefusedError(str(error)) from error
     # Both source-enrichment releases are US releases; the reported-receipt
-    # donor release has no registry entry.
-    country = "us" if enrichment else spec_for_release(release).country
+    # donor release has no registry entry, nor have Belgium's releases.
+    if enrichment:
+        country = "us"
+    elif is_be_release(release):
+        country = "be"
+    else:
+        country = spec_for_release(release).country
     commit, listed = _build_code(release_dir)
     gates = load_gates_manifest(country)
     promotion_parts = frozenset(

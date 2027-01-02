@@ -94,6 +94,10 @@ EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
             "without one. calibration.prepare@1 and targets.problem@1, which "
             "apply interval tables, hash it"
         ),
+        "microcosm.build.graph_check_runs": (
+            "artifact_types imports CHECK_RESULTS_STAGE_TYPE to declare "
+            "gates.battery@1's output; target compilation runs no check"
+        ),
         "microcosm.calibrate.artifacts": (
             "artifact_types imports PROBLEM_TYPE to declare targets.problem@1's "
             "output; target compilation checks only its own surface output"

@@ -17,7 +17,7 @@ described here.
 | `calibrate.ordered_adam@1` | `calibrate/ordered_kernels.py` | REWEIGHT | one slice on the weight entity; artifact `problem`; params `epochs`, `learning_rate`, `mass`, optional `max_weight_ratio` with `weight_anchor="design"` | weights; `solution`, `result` |
 | `takeup.compare@1` | `transport/target_kernels.py` | compute | one declared source (hold-out facts); population slices; params as `targets.compile@1` plus `entities`, `weight_entity` | `comparison` (`microcosm.targets.comparison` v1) |
 | `diagnostics.calibration@1` | `transport/terminal_kernels.py` | compute | one slice on the weight entity; artifacts `problem`, `solution`, `result`, `surface`; params `weight_entity`, optional `build` | `diagnostics` (`microcosm.diagnostics.calibration` v9) |
-| `gates.battery@1` | `transport/gate_kernels.py` | GATE | params `country`, `gates`, `gates_sha256`, `phase`, `release_candidate`, optional `synthetic_smoke`, `upstream`, and `entities` with `weight_entity`; any artifacts as evidence | `gate_report` (`microcosm.gates.phase-report` v1) |
+| `gates.battery@1` | `transport/gate_kernels.py` | GATE | params `country`, `gates`, `gates_sha256`, `phase`, `release_candidate`, optional `synthetic_smoke`, `upstream`, and `entities` with `weight_entity`; any artifacts as evidence | `gate_report` (`microcosm.gates.phase-report` v1), `check_results` (`microcosm.check-results-stage` v1) |
 | `export.prepare@1` | `transport/terminal_kernels.py` | compute | population slices; the gate reports; params `entities`, `weight_entity`, `time_period`, optional `bindings` | `export_descriptor` |
 | `export.readback@1` | `transport/terminal_kernels.py` | GATE | one declared source (the written H5); artifact `export_descriptor` | `export_readback` |
 | `transport.package@1` | `transport/terminal_kernels.py` | compute | artifact `export_readback`, the gate reports, any others; optional `bindings` | `receipt` |
@@ -125,8 +125,11 @@ calibration.
 
 ## Gates
 
-`gates.battery@1` evaluates one stage of the check file with `evaluate_phase`
-and the binding registry passed to its constructor. Its `phase` parameter
+`gates.battery@1` evaluates one stage of the check file in a check run of the
+stage's part (`graph_check_runs.run_stage_in_node`), with the binding registry
+passed to its constructor. Beside its report it stores the stage's results as
+the check run saved them (`check_results`), which the release assembly carries
+into the part's results file. Its `phase` parameter
 holds the stage's full name (`build.end` for the countries with one stage),
 and the phases below are those stages. Every artifact input is offered to the
 battery under its alias, decoded by type where a decoder exists
@@ -242,8 +245,11 @@ verdict the gate computed from one written by hand, so a report cannot prove
 which manifest it was meant to use: `export.prepare@1` and
 `transport.package@1` require every report they read to carry the same
 manifest document, resource hash and posture, and the report of the last
-phase that can block (it folds in every earlier blocking phase); every phase
-that can block must therefore come before export. The package also requires
+phase that can block among the parts the reports belong to (it folds in every
+earlier blocking phase of those parts); every such phase must therefore come
+before export. A part that runs after the graph, as Belgium's
+`national_release` and `national_promotion` do, needs no report here. The
+package also requires
 its reports to be exactly the ones `export.prepare@1` recorded in the
 descriptor, which the readback carries through. The composer must wire
 `gate_report` edges from `gates.battery@1` nodes only.

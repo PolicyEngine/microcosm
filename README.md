@@ -663,7 +663,7 @@ local-area build of about 10 GB, and five minutes for a promotion.
 `--preflight-only` checks and simulates the build and lists what would be
 published, reads nothing from the Hub, and starts no emitter.
 
-For the four releases whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national` and `microcosm-uk-2024-25-dense`), the build's verification report decides instead
+For the six releases whose builds are verified (`microcosm-us-2024-national`, `microcosm-us-2024-local`, `microcosm-uk-2024-25-national`, `microcosm-uk-2024-25-dense`, `microcosm-be-2025-national` and `microcosm-be-2026-national`), the build's verification report decides instead
 ([automatic promotion](docs/automatic-promotion.md)). Upload refuses a folder
 whose report is missing, no longer matches the folder's files, disagrees with
 its check results, is not a release candidate's or failed its build checks.

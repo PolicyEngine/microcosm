@@ -70,8 +70,8 @@ the withdrawn build, the verification report's SHA-256 and the forced reason.
 
 A build of a release whose builds are verified
 (``microcosm.build.build_verification.release_is_verified``: the US national
-and local-area releases and the UK national and dense releases) is uploaded
-only from a folder that
+and local-area releases, the UK national and dense releases and Belgium's two
+national releases) is uploaded only from a folder that
 ``microcosm-verify-release-build`` verified: its ``release_manifest.json``
 lists ``verification_report.json`` and ``check_results.json``, the report
 names the folder's release and build, its digests match
@@ -208,7 +208,6 @@ from microcosm.data.contract import (
 from microcosm.data.release import (
     TAGGED_RELEASE_ADVICE,
     BuildFolderRelease,
-    _is_absent_entry_error,
     build_folder_files,
     build_folder_identity,
     complete_build_checks_at_upload,
@@ -220,8 +219,9 @@ from microcosm.data.release_certification import RELEASE_CERTIFICATION_FILENAME
 from microcosm.data.releases_record import (
     RELEASES_RECORD_PATH,
     ReleasesRecord,
+    ReleasesRecordReadError,
     build_folder,
-    parse_releases_record,
+    read_releases_record,
 )
 from microcosm.diagnostics import (
     CheckResultsV1,
@@ -908,9 +908,10 @@ def _download_build_file(repository: str, release: str, build: str, name: str) -
         ) from error
 
 
-class _ReleasesRecordReadError(ValueError):
-    """``releases.json`` could not be read from the Hub, as opposed to read
-    and found invalid."""
+def download_afresh(**keywords: Any) -> str:
+    """``hf_hub_download`` that never answers from the local cache."""
+
+    return _hub_api().hf_hub_download(**keywords, force_download=True)
 
 
 def _releases_record(repository: str) -> ReleasesRecord | None:
@@ -920,21 +921,7 @@ def _releases_record(repository: str) -> ReleasesRecord | None:
     Raises:
         ValueError: If it cannot be read or is not a valid record.
     """
-    try:
-        path = _hub_api().hf_hub_download(
-            repo_id=repository,
-            filename=RELEASES_RECORD_PATH,
-            repo_type="dataset",
-            force_download=True,
-        )
-    except _listing_errors() as error:
-        if _is_absent_entry_error(error):
-            return None
-        raise _ReleasesRecordReadError(
-            f"could not read {RELEASES_RECORD_PATH} from {repository} "
-            f"({type(error).__name__}: {error})"
-        ) from error
-    return parse_releases_record(Path(path).read_bytes())
+    return read_releases_record(repository, hub_download=download_afresh)
 
 
 def _current_build(repository: str, release: str) -> str | None:
@@ -944,8 +931,7 @@ def _current_build(repository: str, release: str) -> str | None:
         record = _releases_record(repository)
     except ValueError:
         return None
-    entry = None if record is None else record.releases.get(release)
-    return None if entry is None else entry.current
+    return None if record is None else record.current_build(release)
 
 
 def _previous_current_build(repository: str, release: str, build: str) -> str | None:
@@ -1673,8 +1659,7 @@ def _upload_current_decision(
             f"{unknown}. Nothing was uploaded; run the command again once "
             f"{RELEASES_RECORD_PATH} can be read",
         )
-    entry = None if record is None else record.releases.get(prepared.release)
-    current = None if entry is None else entry.current
+    current = None if record is None else record.current_build(prepared.release)
     if current == prepared.build:
         return _UploadDecision(current, kept is None)
     if kept is not None:
@@ -1927,10 +1912,9 @@ def _check_promotion(
             "releases_json",
             False,
             str(error),
-            compared=not isinstance(error, (_ReleasesRecordReadError, OSError)),
+            compared=not isinstance(error, (ReleasesRecordReadError, OSError)),
         )
-    entry = None if record is None else record.releases.get(release)
-    current = None if entry is None else entry.current
+    current = None if record is None else record.current_build(release)
     if current != build:
         return CheckAfterHandOver(
             "releases_json",

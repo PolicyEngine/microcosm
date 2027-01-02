@@ -37,18 +37,21 @@ from microcosm.data import ReleaseContractError, validate_release_dir
 from microcosm.data.registry import spec_for_release
 from microcosm.diagnostics import CheckResultsV1, VerificationReportV1
 from test_support.microcosm_build.verification_folders import (
+    BE_RELEASES,
     CHECK_PARTS,
     CURRENT_BUILD,
     FAILING_ERROR,
+    PASSING_ERROR,
     RELEASES,
     BuildFolder,
     FakeHub,
     part_document,
+    release_repository,
     releases_record,
     verifying_checkout,
     write_build_folder,
 )
-from test_support.microcosm_data.hub_errors import hub_unreachable
+from test_support.microcosm_data.hub_errors import hub_unreachable, repository_missing
 from test_support.microcosm_data.release_certification import (
     write_us_release_certification,
 )
@@ -858,7 +861,8 @@ def test_a_source_enrichment_build_is_still_not_a_verified_release(tmp_path):
         "microcosm-us-2024-evidence",
         "microcosm-us-2024-receipt-donor",
         "microcosm-us-2024-annual",
-        "microcosm-be-2025-national",
+        # Neither of Belgium's two releases: another population year.
+        "microcosm-be-2024-national",
     ],
 )
 def test_other_releases_are_not_verified(tmp_path, release):
@@ -1151,6 +1155,191 @@ def test_each_release_s_verified_folder_meets_the_release_contract(
     }
     assert set(WRITTEN) <= listed
     assert _contract_failures(folder) == []
+
+
+# ---------------------------------------------------------------------------
+# Belgium's two releases (3.1 · 16)
+# ---------------------------------------------------------------------------
+
+BE_CASES = sorted(BE_RELEASES)
+BE_COMPARISON_ENTRY = "be_national_current_build_comparison"
+
+
+def _be_folder(tmp_path: Path, case: str, **options: object) -> BuildFolder:
+    """A BE build's folder. Its ``build`` part ran in the build's check node,
+    which is not a release candidate's; its assembly's part is one's."""
+
+    return write_build_folder(
+        tmp_path, case, parts={"build": {"release_candidate": False}}, **options
+    )
+
+
+@pytest.mark.parametrize("case", BE_CASES)
+def test_be_releases_are_verified(tmp_path, verify, case):
+    folder = _be_folder(tmp_path, case)
+
+    assert release_is_verified(folder.release_dir)
+    assert verify(folder) == 0
+
+    results = CheckResultsV1.model_validate(_results(folder))
+    report = VerificationReportV1.model_validate(_report(folder))
+    assert [part.part for part in results.parts] == [
+        "build",
+        "national_release",
+        "national_promotion",
+    ]
+    assert (report.country, report.release) == ("be", BE_RELEASES[case])
+    assert report.verdict == "passed"
+    # The assembly's part, not the check node's, says whether the build is a
+    # release candidate.
+    assert report.release_candidate is True
+    assert _outcomes(_results(folder), "national_promotion").keys() == {
+        "be_national_build_commit_on_main",
+        BE_COMPARISON_ENTRY,
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "exit_code", "status"),
+    [(PASSING_ERROR, 0, "passed"), (FAILING_ERROR, 1, "failed")],
+    ids=["lower loss", "higher loss"],
+)
+@pytest.mark.parametrize("case", BE_CASES)
+def test_a_be_build_is_compared_with_its_current_build(
+    tmp_path, verify, case, error, exit_code, status
+):
+    """The dataset registry has no entry for a BE release, so the current
+    build is read from ``releases.json`` in the repository the release
+    contract names."""
+
+    folder = _be_folder(tmp_path, case, error=error)
+
+    assert verify(folder) == exit_code
+
+    outcome = _outcomes(_results(folder), "national_promotion")[BE_COMPARISON_ENTRY]
+    assert outcome["status"] == status
+    assert outcome["details"]["current_build"] == CURRENT_BUILD
+    assert outcome["details"]["compared_share"]["share"] == 1.0
+    # The current build may change between two verifications, so the record
+    # is never read from a copy an earlier read left on the machine.
+    record_reads = [
+        cache_dir
+        for filename, cache_dir in folder.hub.cache_dirs
+        if filename == "releases.json"
+    ]
+    assert record_reads and all(cache_dir is not None for cache_dir in record_reads)
+
+
+def test_a_be_current_build_from_the_earlier_builder_is_evidence_absent(
+    tmp_path, verify
+):
+    """The earlier builder wrote no schema 9 diagnostics, whose rows name
+    their target and geography; such a build can't be compared with."""
+
+    folder = _be_folder(tmp_path, "be_2025")
+    current_folder = f"releases/{folder.release}/{CURRENT_BUILD}"
+    repository = release_repository(folder.release)
+    diagnostics = folder.hub.files[
+        (repository, f"{current_folder}/calibration_diagnostics.json")
+    ]
+    diagnostics.write_text(json.dumps({"schema_version": 6, "targets": []}))
+    manifest_path = folder.hub.files[
+        (repository, f"{current_folder}/release_manifest.json")
+    ]
+    manifest = _json(manifest_path)
+    manifest["artifacts"]["calibration_diagnostics"]["sha256"] = _sha256(diagnostics)
+    manifest_path.write_text(json.dumps(manifest))
+
+    assert verify(folder) == 1
+
+    outcome = _outcomes(_results(folder), "national_promotion")[BE_COMPARISON_ENTRY]
+    assert outcome["status"] == "evidence_absent"
+    assert outcome["blocking"] is True
+    report = _report(folder)
+    assert report["groups"]["build"]["verdict"] == "passed"
+    assert report["groups"]["promotion"]["blocking"] == [BE_COMPARISON_ENTRY]
+
+
+@pytest.mark.parametrize(
+    ("problem", "expected"),
+    [
+        ("no_repository_record", "holds no releases.json"),
+        ("no_current_build", "names no current build"),
+        ("record_unreadable", "releases.json of microcosm-be-2026-national could not"),
+        ("no_repository", "releases.json of microcosm-be-2026-national could not"),
+        ("missing_file", "calibration_diagnostics.json"),
+    ],
+)
+def test_a_be_build_with_no_readable_current_build_is_evidence_absent(
+    tmp_path, verify, problem, expected
+):
+    folder = _be_folder(tmp_path, "be_2026", current=problem != "no_current_build")
+    repository = release_repository(folder.release)
+    if problem == "no_repository_record":
+        folder.hub.remove(repository, "releases.json")
+    elif problem == "record_unreadable":
+        folder.hub.cached["releases.json"] = folder.hub.files[
+            (repository, "releases.json")
+        ]
+        folder.hub.fail["releases.json"] = hub_unreachable(repository, "releases.json")
+    elif problem == "no_repository":
+        folder.hub.fail["releases.json"] = repository_missing(
+            repository, "releases.json"
+        )
+    elif problem == "missing_file":
+        folder.hub.remove(
+            repository,
+            f"releases/{folder.release}/{CURRENT_BUILD}/calibration_diagnostics.json",
+        )
+
+    assert verify(folder) == 1
+
+    outcome = _outcomes(_results(folder), "national_promotion")[BE_COMPARISON_ENTRY]
+    assert outcome["status"] == "evidence_absent"
+    assert expected in outcome["reason"]
+
+
+def test_a_be_build_off_main_fails_promotion(tmp_path, verify):
+    folder = _be_folder(tmp_path, "be_2026", on_main=False)
+
+    assert verify(folder) == 1
+
+    outcome = _outcomes(_results(folder), "national_promotion")[
+        "be_national_build_commit_on_main"
+    ]
+    assert outcome["status"] == "failed"
+    assert folder.commit in outcome["failures"][0]
+
+
+def test_be_declares_its_promotion_stages_as_the_other_countries_do():
+    """Provenance, then the comparison. BE has no certification record, so
+    no entry asks which reference build one compared with."""
+
+    from microcosm.build.country_spec import load_gates_manifest
+
+    gates = load_gates_manifest("be")
+    stages = [
+        stage for stage in gates.phases if stage.startswith("national_promotion.")
+    ]
+    assert stages == [
+        "national_promotion.provenance",
+        "national_promotion.current_build",
+    ]
+    assert {gates.group_of(stage) for stage in stages} == {"promotion"}
+    declared = {
+        entry.id: (entry.phase, entry.criticality, entry.evidence_absent_blocks)
+        for entry in gates.gates
+        if entry.phase in {*stages, "national_release.final"}
+    }
+    assert declared == {
+        "be_national_source_coverage": (
+            "national_release.final",
+            "release_blocking",
+            True,
+        ),
+        "be_national_build_commit_on_main": (stages[0], "release_blocking", True),
+        BE_COMPARISON_ENTRY: (stages[1], "release_blocking", True),
+    }
 
 
 # ---------------------------------------------------------------------------

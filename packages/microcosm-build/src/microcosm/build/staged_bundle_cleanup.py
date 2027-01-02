@@ -40,6 +40,7 @@ from typing import Any, Literal
 
 from microcosm_emitter_interface import DeleteStagedBundle
 
+from microcosm.build.country_spec import load_country_spec
 from microcosm.build.staging_dataset import (
     RECEIPT_POLL_SECONDS,
     hub_offline,
@@ -71,7 +72,8 @@ DEFAULT_WAIT_SECONDS = 1800.0
 #: The first ``microcosm-emitter`` release that deletes staged bundles; an
 #: older one answers every deletion ``unavailable``.
 DELETING_EMITTER_VERSION = "0.24.0"
-#: The countries whose staging repositories the job cleans by default.
+#: The countries whose staging repositories, as the dataset registry names
+#: them, the job cleans by default, beside Belgium's.
 _DEFAULT_COUNTRIES = frozenset({"us", "uk"})
 #: Receipt statuses after which a deletion changes no more.
 _FINAL = frozenset({"deleted", "already_absent", "refused", "failed"})
@@ -157,7 +159,9 @@ class _Deletion:
 
 
 def default_repositories() -> list[str]:
-    """The US and UK staging repositories, as the dataset registry names them."""
+    """The US and UK staging repositories, as the dataset registry names them,
+    and Belgium's, which its release contract names: the registry has no
+    entry for a Belgian release."""
 
     return sorted(
         {
@@ -165,6 +169,7 @@ def default_repositories() -> list[str]:
             for spec in REGISTRY.values()
             if spec.country in _DEFAULT_COUNTRIES
         }
+        | {load_country_spec("be").release_contract.staging_repo}
     )
 
 
@@ -405,8 +410,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar="OWNER/NAME",
         help=(
             "A Hugging Face dataset repository to clean; repeat for more "
-            "(default: the US and UK staging repositories the dataset registry "
-            "names)."
+            "(default: the US, UK and BE staging repositories)."
         ),
     )
     parser.add_argument(
