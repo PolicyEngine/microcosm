@@ -93,8 +93,12 @@ What this check does not see, so does not refuse:
   ``np.asarray(index)``, which is writable although the index is shared even
   between deep copies.
 
-Catching these needs a check at run time, such as hashing each shared column
-when a frame is built and again before its outputs are written.
+In a table, strata or weights taken from a frame, the memory itself is
+read-only (:mod:`microcosm.frame.read_only`), so all of these raise there
+instead, except ``ufunc.at`` and private attributes. In any other table sharing
+a frame's memory, such as one handed to :meth:`Frame.adopt`, catching them needs
+a check at run time: :meth:`Frame.check_shared_columns` hashes the columns that
+frames share.
 
 A finding that cannot write into memory a pandas object shares goes in
 ``_REVIEWED_FINDINGS`` with the reason.
@@ -171,30 +175,70 @@ _REVIEWED_FINDINGS: dict[tuple[str, str, str, str, str], str] = {
         "missing-value mask. pandas exposes only a copy of it."
     ),
     (
-        "packages/microcosm-graph/src/microcosm/graph/executor.py",
+        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
         "_read_only_masked",
         "pandas-private-attribute",
         "values._data",
-        "f08675645fa1",
+        "3b3bf162672a",
     ): (
-        "Read only: the graph executor passes a nullable column's values to "
-        "_read_only_view, which builds a read-only array whose base is a "
-        "_ReadOnlyMemory, so a kernel's item write into it, into its .base or "
-        "after setflags(write=True) raises instead of reaching the stored "
-        "population (graph amendment 31). Review again if either changes."
+        "Read only: a nullable column's values go to read_only_array, which "
+        "returns a read-only array that reaches its memory only through "
+        "read-only arrays and a ReadOnlyMemory: one it builds, or, for a view "
+        "pandas made of one it built, the one already there "
+        "(_views_read_only_memory). So an item write into a column that a "
+        "frame or a kernel's context (graph amendment 31) returns, into any "
+        ".base on the way or after setflags(write=True) raises instead of "
+        "reaching the stored table. Review again if any of the three changes."
     ),
     (
-        "packages/microcosm-graph/src/microcosm/graph/executor.py",
+        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
         "_read_only_masked",
         "pandas-private-attribute",
         "values._mask",
-        "f08675645fa1",
+        "3b3bf162672a",
     ): (
-        "Read only: the graph executor passes a nullable column's mask to "
-        "_read_only_view, which builds a read-only array whose base is a "
-        "_ReadOnlyMemory, so a kernel's item write into it, into its .base or "
-        "after setflags(write=True) raises instead of reaching the stored "
-        "population (graph amendment 31). Review again if either changes."
+        "Read only: a nullable column's mask goes to read_only_array, which "
+        "returns a read-only array that reaches its memory only through "
+        "read-only arrays and a ReadOnlyMemory: one it builds, or, for a view "
+        "pandas made of one it built, the one already there "
+        "(_views_read_only_memory). So an item write into a column that a "
+        "frame or a kernel's context (graph amendment 31) returns, into any "
+        ".base on the way or after setflags(write=True) raises instead of "
+        "reaching the stored table. Review again if any of the three changes."
+    ),
+    (
+        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
+        "copied_before_written",
+        "pandas-private-attribute",
+        "data._mgr",
+        "2a13c54415d8",
+    ): (
+        "Writes no column memory: it reads each block's reference counts and "
+        "registers one more reference with pandas, so that pandas copies the "
+        "block before writing into it. pandas has no public way to do this."
+    ),
+    (
+        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
+        "_views_of_blocks",
+        "pandas-private-attribute",
+        "table._mgr",
+        "64c35d5ab886",
+    ): (
+        "Read only: each block's values go to _read_only_values, which views "
+        "them through read_only_array, or to _frozen_values, which copies "
+        "them. pandas has no public way to list a table's blocks. Review "
+        "again if any of the three changes."
+    ),
+    (
+        "packages/microcosm-graph/src/microcosm/graph/population.py",
+        "_numpy_block_count",
+        "pandas-private-attribute",
+        "table._mgr",
+        "f1248e42c867",
+    ): (
+        "Writes nothing: it counts the blocks that hold NumPy arrays, so that "
+        "_patch_columns knows when to rebuild a table it writes. pandas has no "
+        "public way to list a table's blocks."
     ),
 }
 
@@ -219,13 +263,25 @@ _REVIEWED_HELPERS: dict[tuple[str, str], str] = {
         "_pre_split_household_weights",
     ): "88cad28e8a13",
     (
-        "packages/microcosm-graph/src/microcosm/graph/executor.py",
-        "_read_only_view",
-    ): "9e403641598e",
+        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
+        "read_only_array",
+    ): "127e42868d2a",
     (
-        "packages/microcosm-graph/src/microcosm/graph/executor.py",
-        "_ReadOnlyMemory",
-    ): "fa358510ff88",
+        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
+        "_views_read_only_memory",
+    ): "788da794a27e",
+    (
+        "packages/microcosm-frame/src/microcosm/frame/shared_columns.py",
+        "ReadOnlyMemory",
+    ): "55ecd464a57c",
+    (
+        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
+        "_read_only_values",
+    ): "597d8452bac3",
+    (
+        "packages/microcosm-frame/src/microcosm/frame/read_only.py",
+        "_frozen_values",
+    ): "04fc982be0e5",
 }
 
 _MAKES_ARRAY_WRITABLE = "makes-array-writable"

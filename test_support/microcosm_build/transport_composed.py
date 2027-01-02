@@ -766,8 +766,8 @@ def _blueprint(create_outputs: tuple[Owned, ...]) -> dict:
             inputs=population,
             params={
                 "country": COUNTRY,
-                **_document("gates", "gates"),
-                "phase": "terminal",
+                **_document("gates", "checks"),
+                "phase": "build.end",
                 "release_candidate": False,
                 "entities": list(ENTITIES),
                 "weight_entity": "household",
@@ -1146,16 +1146,16 @@ def make_composed_fixture(root: Path) -> ComposedFixture:
             "weight_anchor": "design",
             "time_period": 2026,
         },
-        "gates": {
+        "checks": {
             "country": COUNTRY,
             "version": 1,
             "policy": "Synthetic non-publication skeleton gates.",
-            "phases": ["terminal"],
-            "gates": [
+            "stages": [{"name": "build.end"}],
+            "checks": [
                 {
                     "id": "toy_weight_ratio",
-                    "gate": "weight_ratio",
-                    "phase": "terminal",
+                    "check": "weight_ratio",
+                    "stage": "build.end",
                     "criticality": "release_blocking",
                     "parameters": {"maximum_max_to_median_ratio": 4.0},
                 }

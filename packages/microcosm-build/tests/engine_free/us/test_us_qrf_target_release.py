@@ -24,16 +24,20 @@ Two kinds of comparison:
   wages and, in the shared ACS run, 2 short-term capital gains, 5 private
   pensions and 2 mortgage balances by floating-point rounding alone (at most
   2.5e-15 of the value, none between zero and non-zero), so they were
-  recorded once more. QRF draws are bitwise reproducible only within one
+  recorded once more. scikit-learn 1.10.0 (microcosm#2239) computes the sign
+  classifier's weighted bin edges with one call per column instead of one
+  per edge; on the same code it gives the same tables as 1.9.1, so only the
+  recorded versions moved. QRF draws are bitwise reproducible only within one
   platform (see ``docs/graph-qrf-cross-platform.md``), so the digests are
   kept per operating system and machine. Only macOS arm64 is recorded:
   Linux x86_64 (CI's platform) had digests under scikit-learn 1.8.0, recorded
-  under Docker emulation on Apple silicon, and has none for 1.9.1, so these
+  under Docker emulation on Apple silicon, and has none since 1.9.1, so these
   tests skip there and the in-process comparisons cover it. They are checked
   only where the platform and the versions of the libraries that compute the
-  draws match the recording (``_RECORDED_DEPENDENCIES``); elsewhere they
-  skip. Those versions must be the ones ``uv.lock`` holds, so a lock change
-  that moves one of them fails here until the digests are recorded again.
+  draws match ``_RECORDED_DEPENDENCIES``; elsewhere they skip. Those
+  versions must be the ones ``uv.lock`` holds, so a lock change that moves
+  one of them fails here until the versions are recorded again, with the
+  digests where the outputs move.
 
 A change that is meant to move these outputs records new digests from its
 own code on each recorded platform, says why the outputs move, and updates
@@ -54,12 +58,14 @@ import pandas as pd
 import pytest
 
 import microcosm.build.us_runtime.acs_transfer as acs_transfer_module
+import microcosm.build.us_runtime.immigration as immigration_module
 from microcosm.build.us_runtime.acs_transfer import (
     AcsPersonPredictorExtension,
     AcsTransferResult,
     transfer_acs_inputs,
 )
 from microcosm.build.us_runtime.acs_transfer_bank import AcsTransferTargetBankStore
+from microcosm.build.us_runtime.immigration import ImmigrationControls
 from microcosm.build.us_runtime.org_wages import ORG_QRF_TARGETS, impute_us_org_wages
 from microcosm.fit import RegimeGatedQRF
 from microcosm.frame import Frame
@@ -115,12 +121,16 @@ _RECORDED_DIGESTS: dict[tuple[str, str], dict[str, dict]] = {
 }
 
 
-#: Versions of the libraries that compute the draws, on the recording.
+#: Versions of the libraries that compute the draws, which the digests are
+#: checked under: those ``uv.lock`` holds. The digests were recorded under
+#: scikit-learn 1.9.1 and no longer match the current code on macOS arm64
+#: (microcosm#2210). On the same code 1.10.0 gives the tables that 1.9.1
+#: gives (microcosm#2239).
 _RECORDED_DEPENDENCIES = {
     "numpy": "2.4.6",
     "pandas": "3.0.3",
     "scipy": "1.17.1",
-    "scikit-learn": "1.9.1",
+    "scikit-learn": "1.10.0",
     "quantile-forest": "1.5.0",
 }
 
@@ -419,6 +429,9 @@ def _with_joint_immigration_codec(donor: Frame) -> Frame:
     tables = {name: donor.table(name).copy() for name in donor.entities}
     person = tables["person"]
     non_citizen = np.random.default_rng(13).random(len(person)) < 0.3
+    person["PRCITSHP"] = np.where(non_citizen, 5, 1).astype(np.int64)
+    person["PENATVTY"] = np.where(non_citizen, 303, 57).astype(np.int64)
+    person["PEINUSYR"] = np.where(non_citizen, 24, 0).astype(np.int64)
     person["ssn_card_type"] = np.where(non_citizen, "NONE", "CITIZEN")
     person["immigration_status_str"] = np.where(non_citizen, "UNDOCUMENTED", "CITIZEN")
     return Frame(
@@ -426,6 +439,23 @@ def _with_joint_immigration_codec(donor: Frame) -> Frame:
         donor.schema,
         {name: donor.weights_for(name) for name in donor.weighted_entities},
         donor.strata,
+    )
+
+
+def _with_joint_immigration_evidence(recipient: Frame) -> Frame:
+    """The recipient with ACS citizenship/origin/arrival evidence for the joint codec."""
+
+    tables = {name: recipient.table(name).copy() for name in recipient.entities}
+    person = tables["person"]
+    non_citizen = np.random.default_rng(17).random(len(person)) < 0.3
+    person["CIT"] = np.where(non_citizen, 5, 1).astype(np.int64)
+    person["POBP"] = np.where(non_citizen, 303, 6).astype(np.int64)
+    person["YOEP"] = np.where(non_citizen, 2015.0, np.nan)
+    return Frame(
+        tables,
+        recipient.schema,
+        {name: recipient.weights_for(name) for name in recipient.weighted_entities},
+        recipient.strata,
     )
 
 
@@ -437,6 +467,16 @@ def test_joint_codec_transfer_matches_fitting_every_target_first(
 ) -> None:
     """Two exported columns drawn from one model target, as before."""
 
+    base_controls = immigration_module.us_immigration_controls()
+    monkeypatch.setattr(
+        immigration_module,
+        "us_immigration_controls",
+        lambda: ImmigrationControls(
+            undocumented=base_controls.undocumented,
+            humanitarian=(),
+        ),
+    )
+
     families = {
         "person": {
             "fixture_immigration": ("ssn_card_type", "immigration_status_str"),
@@ -447,7 +487,7 @@ def test_joint_codec_transfer_matches_fitting_every_target_first(
     def run(target_bank: AcsTransferTargetBankStore | None) -> AcsTransferResult:
         recipient, donor = acs_transfer_fixture()
         return transfer_acs_inputs(
-            recipient,
+            _with_joint_immigration_evidence(recipient),
             _with_joint_immigration_codec(donor),
             target_families=families,
             seed=ACS_FIXTURE_SEED,

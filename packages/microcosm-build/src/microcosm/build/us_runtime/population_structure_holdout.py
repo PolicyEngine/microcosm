@@ -47,6 +47,7 @@ import pandas as pd
 # module; it stays importable from here under its name.
 from microcosm.build.cps_constants import A_MARITL_STATUS
 from microcosm.build.us_runtime.spm_universe_source import ASEC_NATIVE_UNIT_COLUMN
+from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES, build_tables
 
 SOCIAL_SECURITY_COMPONENTS = (
     "social_security_retirement",
@@ -690,7 +691,10 @@ def population_structure_holdout_from_h5(
         "A_MARITL",
         "is_surviving_spouse",
         "is_separated",
+        # A release file stores the four amounts under their ``_reported``
+        # names; one written before stores the build names.
         *SOCIAL_SECURITY_COMPONENTS,
+        *(REPORTED_SOCIAL_SECURITY_NAMES[name] for name in SOCIAL_SECURITY_COMPONENTS),
     ]
     household_columns = [
         "household_id",
@@ -705,7 +709,9 @@ def population_structure_holdout_from_h5(
         return store.select(name, columns=[c for c in columns if c in available])
 
     with pd.HDFStore(str(dataset_path), "r") as store:
-        person = read(store, "person", person_columns)
+        person = build_tables({"person": read(store, "person", person_columns)})[
+            "person"
+        ]
         household = read(store, "household", household_columns)
     weight_by_household = pd.Series(
         household["household_weight"].to_numpy(dtype=np.float64),

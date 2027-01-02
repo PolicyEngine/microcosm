@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import gc
 import importlib.util
+import json
 import weakref
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -24,9 +25,10 @@ import pandas as pd
 import pytest
 
 from microcosm.build import outer_stage_runtime
-from microcosm.build.us_runtime.gate_enforcement import current_gate_enforcement
+from microcosm.build.check_run import current_check_run
 from microcosm.frame import US_SCHEMA, Frame, WeightKind, Weights
-from test_support.microcosm_build.us_gate_shadow import stand_in_gates
+from microcosm.frame.shared_columns import memory_owner
+from test_support.microcosm_build.us_tool_checks import stand_in_gates
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-build")
@@ -131,8 +133,9 @@ def _rewrite_input_person_ids_in_place(frame: Frame) -> Frame:
     change.
     """
 
-    person = frame.table("person")
-    person["person_id"] = person["person_id"] + 1_000
+    stored_person = frame._tables["person"]
+    stored_person["person_id"] = stored_person["person_id"] + 1_000
+    frame.revalidate()
     return _with_person_column(frame, "after_in_place_rewrite")
 
 
@@ -256,15 +259,16 @@ def _completed_steps(builder, checkpoint_dir: Path, stage: str) -> tuple[str, ..
 def _stored_objects(frame: Frame) -> list[object]:
     """The tables and strata ``frame`` stores (it holds each of them).
 
+    ``Frame.table`` would return a new object, which nothing else holds.
     ``Frame`` defines ``__slots__`` without ``__weakref__``, so a weak
     reference cannot point at the frame itself. Once every object it stores
     is gone, the frame is gone too.
     """
 
     return [
-        *(frame.table(entity) for entity in frame.entities),
-        *(frame.link(name) for name in frame.links),
-        frame.strata,
+        *frame._tables.values(),
+        *frame._link_tables.values(),
+        frame._strata,
     ]
 
 
@@ -278,25 +282,18 @@ def _column_buffers(frame: Frame) -> list[np.ndarray]:
     """
 
     buffers: list[np.ndarray] = []
-    tables = (
-        *(frame.table(entity) for entity in frame.entities),
-        *(frame.link(name) for name in frame.links),
-    )
-    for table in tables:
+    for table in (*frame._tables.values(), *frame._link_tables.values()):
         for column in table.columns:
             series = table[column]
             if not isinstance(series.dtype, np.dtype):
                 continue
-            owner = series.to_numpy()
-            while isinstance(owner.base, np.ndarray):
-                owner = owner.base
-            buffers.append(owner)
+            buffers.append(memory_owner(series.to_numpy()))
     return buffers
 
 
-def _battery_armed() -> bool:
+def _check_run_open() -> bool:
     try:
-        current_gate_enforcement("us_base")
+        current_check_run("base")
     except RuntimeError:
         return False
     return True
@@ -311,9 +308,9 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
 ) -> None:
     """At the checkpoint write, nothing holds the frame the step was given.
 
-    The steps run their real ``_run_outer_stage`` branch, whose gates the
-    gate battery evaluates (stand-in gates that pass) and saves before the
-    step is recorded; the capital gain distribution split and the post-QRF
+    The steps run their real ``_run_outer_stage`` branch, whose stages the
+    base part's check run evaluates (stand-in checks that pass) and saves
+    before the step is recorded; the capital gain distribution split and the post-QRF
     step dispatch also run their real step functions. Garbage collection is off
     while the step runs, so only reference counting can free the input.
     Column arrays the result itself holds and weights the step passes
@@ -332,7 +329,7 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
     else:
         transform = lambda frame: _with_person_column(frame, stage)  # noqa: E731
     _patch_step(monkeypatch, builder, stage, transform)
-    stand_in_gates(monkeypatch, "us_base", builder)
+    stand_in_gates(monkeypatch, "base", builder)
 
     input_objects: list[weakref.ref] = []
     input_buffers: list[weakref.ref] = []
@@ -364,7 +361,7 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
                     buffer is not None and id(buffer) not in result_buffers
                     for buffer in live_buffers
                 ),
-                "battery_armed": _battery_armed(),
+                "check_run_open": _check_run_open(),
             }
         )
         del live_buffers
@@ -396,9 +393,17 @@ def test_each_step_frees_its_input_frame_before_its_checkpoint_write(
         f"{len(input_buffers)} column arrays were alive at the checkpoint write "
         "without being part of the result"
     )
-    assert record["battery_armed"]
-    # The step saved its gate outcomes before it was recorded.
-    assert builder._stage_gate_outcomes_path(args, stage).is_file()
+    assert record["check_run_open"]
+    # The step saved the stages it ran before it was recorded. Here only the
+    # post-QRF step runs its real stages (its WIC and Medicare take-up
+    # checks); a step that runs none saves a file without stages.
+    saved = json.loads(builder._step_check_results_path(args, stage).read_text())
+    (part,) = saved["parts"]
+    assert [row["stage"] for row in part["stages"]] == (
+        ["base.wic_claim_post_clone", "base.medicare_take_up_post_clone"]
+        if stage == "wic_post_clone"
+        else []
+    )
     assert _completed_steps(builder, tmp_path, stage)[-1] == stage
 
 

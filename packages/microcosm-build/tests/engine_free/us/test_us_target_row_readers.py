@@ -802,7 +802,9 @@ def _ctc_audit(
             )
         )
     monkeypatch.setattr(audit, "_load_frame", lambda path: frame)
-    monkeypatch.setattr(audit, "_dataset_from_frame", lambda frame: frame)
+    monkeypatch.setattr(
+        audit, "_dataset_from_frame", lambda frame, *, through_year: frame
+    )
     system = SimpleNamespace(variables={"files_return_for_aca_ptc", "ctc"})
     amounts = np.select([ids == 10, ids == 20], [900.0, 25.0])
     ctc = amounts.copy()

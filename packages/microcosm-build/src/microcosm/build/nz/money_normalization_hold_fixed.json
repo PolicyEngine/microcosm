@@ -43,7 +43,6 @@
       "interest_income",
       "dividend_income",
       "rental_income",
-      "realized_capital_gains",
       "private_pension_income",
       "liquid_financial_assets"
     ],
@@ -103,6 +102,14 @@
     }
   },
   "pending": {
+    "person": {
+      "realized_capital_gains": {
+        "awaits": [
+          "a New Zealand distribution of realized gains, or a rule for the US donor's tail records"
+        ],
+        "reason": "The US donor's extreme-gains records carry very small weights there, but the build starts every source household at the same weight, so their New Zealand total means nothing. No New Zealand rule, target or income measure reads the column. While it waits, the build neither converts nor exports it."
+      }
+    },
     "household": {
       "mortgage_principal": {
         "awaits": [

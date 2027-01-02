@@ -1,0 +1,1 @@
+Belgium's country package now includes sourced income tax rates for all 565 communes for income year 2025 and all three regions for income years 2017–2026. The graph builder embeds the rates in the income tax calculations.

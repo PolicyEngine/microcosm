@@ -316,9 +316,12 @@ class TestFrameIntegration:
                 {"ED_VAL": 0.0, "qualified_tuition_expenses": 2_000.25},
             ]
         )
-        frame.table("person")["qualified_tuition_expenses"] = frame.table("person")[
-            "qualified_tuition_expenses"
-        ].astype(np.float32)
+        frame = frame.with_columns(
+            "person",
+            qualified_tuition_expenses=frame.table("person")[
+                "qualified_tuition_expenses"
+            ].astype(np.float32),
+        )
         expected = frame.table("person")["qualified_tuition_expenses"]
         expected_bytes = expected.to_numpy().tobytes()
 
@@ -469,9 +472,9 @@ class TestGate:
         frame = with_us_education_inputs(
             _us_frame(_plausible_rows()), seed=0, time_period=TIME_PERIOD
         )
-        frame.table("person").loc[
-            0, "has_american_opportunity_credit_institution_ein"
-        ] = False
+        person = frame.table("person")
+        person.loc[0, "has_american_opportunity_credit_institution_ein"] = False
+        frame = frame.replace_tables(person=person)
 
         gate = us_education_inputs_signal_gate(frame)
 

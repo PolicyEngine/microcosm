@@ -79,6 +79,33 @@ def _object_bytes(path: Path) -> dict[str, bytes]:
     }
 
 
+def test_a_column_whose_ids_are_strings_of_object_dtype_loads_with_string_inference(
+    tmp_path: Path,
+) -> None:
+    """A column whose ids are strings of dtype ``object`` loads as it was put.
+
+    String inference is on, as it is by default in pandas 3, where a Series
+    built from an object index's strings takes the ``str`` dtype unless it is
+    given the index's own. The store records the index's dtype as ``object``,
+    so it must write the ids as an object column, or ``load_column`` refuses
+    the column it stored.
+    """
+
+    store = ContentStore(tmp_path / "store")
+    ids = pd.Index(["p0", "p1", "é中😀"], dtype=object, name="person_id")
+    series = pd.Series([1.5, 2.5, 3.5], index=ids)
+    with pd.option_context("future.infer_string", True):
+        store.put_column(_key("b"), series, declared_dtype="float64")
+        stored_ids = store.metadata(_key("b"))["ids"]
+        assert stored_ids["dtype"] == "object"
+        assert stored_ids["series"]["encoding"] == "object-scalars-v1"
+
+        loaded = store.load_column(_key("b"), declared_dtype="float64", entity_ids=ids)
+
+    assert loaded.index.identical(ids)
+    pd.testing.assert_series_equal(loaded, series, check_exact=True)
+
+
 def test_column_round_trip_preserves_exact_dtype_masks_and_signed_zero(
     tmp_path: Path,
 ) -> None:
@@ -123,11 +150,14 @@ def test_column_round_trip_preserves_exact_dtype_masks_and_signed_zero(
     assert store.load_column(_key("b")).dtype == pd.BooleanDtype()
 
     string_path = store.object_path(_key("e"))
-    for array_path in string_path.rglob("*.npy"):
-        with array_path.open("rb") as stream:
-            assert not np.load(stream, allow_pickle=False).dtype.hasobject
-    assert np.load(string_path / "values.npy", allow_pickle=False).dtype == np.uint8
-    assert (string_path / "mask.npy").is_file()
+    string_metadata = store.metadata(_key("e"))
+    for name in string_metadata["payloads"]:
+        if name.endswith(".npy"):
+            with store.payload_path(_key("e"), name).open("rb") as stream:
+                assert not np.load(stream, allow_pickle=False).dtype.hasobject
+    values_path = store.payload_path(_key("e"), "values.npy")
+    assert np.load(values_path, allow_pickle=False).dtype == np.uint8
+    assert store.payload_path(_key("e"), "mask.npy").is_file()
 
     metadata = json.loads((string_path / "meta.json").read_text())
     assert metadata["declared_dtype"] == "string"
@@ -162,7 +192,7 @@ def test_frame_round_trip_is_byte_identical_across_stores(tmp_path: Path) -> Non
     )
     assert loaded.weights_for("household").kind is WeightKind.DESIGN
     assert np.signbit(loaded.table("household")["income"].iloc[0])
-    assert (first_path / "schema.json").is_file()
+    assert first.payload_path(key, "schema.json").is_file()
 
 
 def test_corrupt_payload_is_fatal_not_a_miss(tmp_path: Path) -> None:
@@ -174,7 +204,7 @@ def test_corrupt_payload_is_fatal_not_a_miss(tmp_path: Path) -> None:
         declared_dtype="float64",
     )
     assert store.metadata(key)["node_key"] is None
-    payload = store.object_path(key) / "values.npy"
+    payload = store.payload_path(key, "values.npy")
     damaged = bytearray(payload.read_bytes())
     damaged[-1] ^= 0x01
     payload.write_bytes(damaged)
@@ -234,7 +264,14 @@ def test_write_only_collision_serializes_without_reading_incumbent(
             key, b"recomputed", verify_existing=False
         ) == store.object_path(key)
 
-    assert len(replacements) == 3
+    # The new payload file is published first, then the object: one failed
+    # replacement of the incumbent, then the move aside and the publication.
+    assert [Path(destination).parent.name for _, destination in replacements] == [
+        store.payload_path(key, "payload.bin").parent.name,
+        key[:2],
+        "tmp",
+        key[:2],
+    ]
     assert list(store.tmp.iterdir()) == []
     assert store.load_bytes(key) == b"recomputed"
 
@@ -245,8 +282,13 @@ def test_interrupted_write_only_collision_preserves_complete_incumbent(
     store = ContentStore(tmp_path / "store")
     key = _key("6")
     store.put_bytes(key, b"incumbent")
+    real_replace = store_module.os.replace
 
-    def crash(_source: Path, _destination: Path) -> None:
+    def crash(source: Path, destination: Path) -> None:
+        # The new payload file is published before the collision.
+        if Path(destination).is_relative_to(store.payloads):
+            real_replace(source, destination)
+            return
         raise OSError("simulated collision interruption")
 
     with monkeypatch.context() as interrupted:
@@ -269,6 +311,10 @@ def test_interrupted_write_only_swap_rolls_back_complete_incumbent(
 
     def crash_after_displacement(source: Path, destination: Path) -> None:
         nonlocal calls
+        # The new payload file is published before the collision.
+        if Path(destination).is_relative_to(store.payloads):
+            real_replace(source, destination)
+            return
         calls += 1
         if calls == 3:
             raise OSError("simulated publication interruption")

@@ -814,13 +814,13 @@ lock unchanged:
     population, within the declared column. B4's comparison rejects that
     node before its result is applied or stored and the run stops: the
     store is unchanged, the failed run's in-memory population is not. The
-    comparison now also hashes the raw bytes of a NumPy bool column, whose
-    value stream reads every non-zero byte as `True`. Writes through private
-    attributes (`_data`, `_ndarray`, `_mgr`, the view object's `_owner`),
-    raw pointers and pyarrow `Buffer` memoryviews are not guarded and can
-    reach undeclared columns; the pyarrow case predates this change. A
-    kernel that keeps an array and writes into it with one of these while a
-    later node runs is caught only if that later node reads the column. A
+    comparison hashes the memory each NumPy or masked column stores, so a
+    bool byte that such a write sets to 2 counts as a change. Writes through
+    private attributes (`_data`, `_ndarray`, `_mgr`, the view object's
+    `_owner`), raw pointers and pyarrow `Buffer` memoryviews are not guarded
+    and can reach undeclared columns; the pyarrow case predates this change.
+    A kernel that keeps an array and writes into it with one of these while
+    a later node runs is caught only if that later node reads the column. A
     table a kernel derives from its context without copying and keeps after
     the context is freed holds read-only memory nothing else refers to, so
     pandas writes into it raise; copy it first. No workspace code writes
@@ -852,6 +852,60 @@ lock unchanged:
     node's result is applied, which would also catch the kept array, was
     declined for its cost of about one SHA-256 pass over the population per
     node.
+
+32. **A store of the earlier format is converted, never computed again.**
+    Store format `microcosm-graph-content-store-v2` keeps each payload file
+    once per store, at `payloads/<sha256[:2]>/<sha256>`, and an object's
+    folder, `objects/<key[:2]>/<key>/`, holds only its `meta.json`. The
+    payload table in `meta.json` is unchanged: it still names each payload
+    and records its SHA-256 and size, and every object that records a
+    SHA-256 reads the one file of that name, so a column object and the
+    frame it belongs to share their value and id files. `StoreCorrupt`
+    names a damaged or missing payload's file under `payloads/`.
+
+    An object of the earlier format, `microcosm-graph-content-store-v1`,
+    which kept its payload files in its own folder, is `StoreUnavailable`
+    with a message that names the format, the store root and the command
+    `python -m microcosm.graph.store_convert <store root>`, as E2 and
+    amendment 22 require of a format the store cannot read; it is never a
+    cache miss. The command converts the store in place, while no run uses
+    it, and `--to-v1` converts it back. It checks every payload's size and
+    SHA-256 before it moves or copies the payload, changes no payload's
+    bytes and no field of `meta.json` but `format`, and touches nothing
+    outside `objects/`, `payloads/` and `tmp/`. Each move, copy and
+    `meta.json` replacement is one `os.replace`, so a conversion that
+    stopped finishes when it is run again.
+
+    Convert each existing store once, right after this change merges, while
+    no run uses it. A run refuses an object of the earlier format only when
+    it reads one, so a run whose steps all have new keys finishes and
+    leaves a store that holds both formats. Its earlier objects keep their
+    own copies of their payload files until the store is converted, and the
+    first later run that reads one of them stops there.
+
+    A write publishes the payload files before the `meta.json` that names
+    them. It keeps an existing payload file only when the same
+    `ContentStore` instance wrote or checked that SHA-256; it writes any
+    other over whatever bytes the file holds, so `resume="forbid"` and a
+    run after an eviction still replace a damaged file. Eviction removes the
+    object's folder and leaves its payload files, which other objects may
+    name; nothing removes a payload file that no object names.
+
+    A cache hit of a step that changes rows loads its frame first, which
+    reads and checks the SHA-256 of each of the frame's files. Each of the
+    step's column objects, its weights' included, names only files of that
+    frame, so it is checked with `check_metadata`, its `meta.json` and its
+    files' sizes, and hashed with `metadata` only when it names a payload
+    the frame lacks. The weights come from the loaded frame when the weight
+    column's `values.npy` holds the bytes of the frame's weights for that
+    entity; otherwise the weight column is loaded.
+
+    A source read with the `frame-store` codec is an object folder in its
+    store, and its content key hashes that folder's `meta.json`, which names
+    each payload by SHA-256 and size. Converting the store rewrites the
+    `format` field of each `meta.json`, so the steps that read such a source
+    get new keys and run again once. No graph in this repository reads a
+    `frame-store` source. Adopted 2026-12-30 for issue #2455.
 
 Adding a normative field with a default changes the canonical projection
 of every node that carries it, so node keys moved with amendments 11 and

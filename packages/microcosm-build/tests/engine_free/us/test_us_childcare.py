@@ -72,7 +72,9 @@ def test_with_inputs_materializes_spm_unit_values() -> None:
 
 def test_existing_output_is_recomputed_from_measured_source() -> None:
     frame = _frame()
-    frame.table("spm_unit")[_OUTPUT] = [111.0, 222.0, 333.0, 444.0, 555.0]
+    frame = frame.with_columns(
+        "spm_unit", **{_OUTPUT: [111.0, 222.0, 333.0, 444.0, 555.0]}
+    )
 
     result = with_us_childcare_inputs(frame, seed=0, time_period=2024)
 
@@ -240,7 +242,7 @@ def test_signal_gate_rejects_missing_default_and_invalid_surfaces() -> None:
     ):
         candidate = _frame()
         if values is not None:
-            candidate.table("spm_unit")[_OUTPUT] = values
+            candidate = candidate.with_columns("spm_unit", **{_OUTPUT: values})
         gate = us_childcare_signal_gate(candidate)
         assert not gate.passed
 
