@@ -1484,11 +1484,12 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         for output in contract.outputs
         if (key := (output.entity, output.column)) in by_column
     ]
-    assert len(registered_occurrences) == 180
+    # Both the survey producer and the late transfer write the exempt subset.
+    assert len(registered_occurrences) == 182
     assert Counter(
         metric for _producer, _entity, _column, metric in registered_occurrences
     ) == {
-        "monetary_sign_separated": 126,
+        "monetary_sign_separated": 128,
         "boolean_incidence": 48,
         "categorical_tvd": 6,
     }
@@ -1496,9 +1497,9 @@ def test_registry_drives_every_late_callback_dtype_family_check() -> None:
         (entity, column): metric
         for _producer, entity, column, metric in registered_occurrences
     }
-    assert len(unique_late_targets) == 96
+    assert len(unique_late_targets) == 97
     assert Counter(unique_late_targets.values()) == {
-        "monetary_sign_separated": 71,
+        "monetary_sign_separated": 72,
         "boolean_incidence": 22,
         "categorical_tvd": 3,
     }

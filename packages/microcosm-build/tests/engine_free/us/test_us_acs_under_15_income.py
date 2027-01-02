@@ -563,12 +563,16 @@ def test_every_planned_person_target_is_covered_or_left_out_for_a_reason() -> No
     assert covered.isdisjoint(left_out)
     assert planned - covered == set(left_out)
     # The exempt subset follows the total and never has a separate fit.
-    derived = {"tax_exempt_disability_benefits"}
-    assert covered - planned == derived | {
+    derived = stacked_spine.CANONICAL_STACKED_DECLARED_SURFACE["person"][
+        "derived_transfer"
+    ]
+    assert "tax_exempt_disability_benefits" in derived
+    assert "tax_exempt_disability_benefits" in covered
+    assert covered - planned == {
         "employment_income_before_lsr",
         "self_employment_income_before_lsr",
     }
-    assert covered - planned - derived <= set(ACS_NATIVE_PERSON_INPUTS)
+    assert covered - planned <= set(ACS_NATIVE_PERSON_INPUTS)
 
 
 def test_the_rule_covers_every_business_column() -> None:
