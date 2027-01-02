@@ -551,3 +551,23 @@ def test_finished_gate_and_code_free_donor_need_exempt_dollars():
         module.normalize_acs_disability_donor(old)
     empty = old.with_columns("person", disability_benefits=np.zeros(old.n("person")))
     assert module.survey_disability_dollars(empty)["weighted_exempt"] == 0.0000
+
+
+def test_stacked_summary_separates_acs_and_survey_copies():
+    from test_support.microcosm_build.us_stacked_spine import _post_puf_transfer_fixture
+
+    frame = _post_puf_transfer_fixture()
+    people = frame.table("person")
+    acs = people.person_support_channel.eq("acs")
+    survey = ~acs & people.person_support_clone_index.eq(0)
+    frame = frame.with_columns(
+        "person",
+        disability_benefits=np.full(len(people), 10.0000),
+        tax_exempt_disability_benefits=np.where(
+            acs, 10.0000, np.where(survey, 5.0000, 0.0000)
+        ),
+    )
+    summary = module.us_disability_benefits_summary(frame)
+    assert summary["s"] == summary["channels"]["asec"]["s"] == 0.5
+    assert summary["channels"]["acs"]["s"] == 1.0
+    assert summary["channels"]["puf_tax_detail"]["s"] == 0.0

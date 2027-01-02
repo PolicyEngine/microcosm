@@ -42,6 +42,7 @@ from microcosm.build.source_runtime import (
 from microcosm.build.stochastic_assignment import stable_identity_uniforms
 from microcosm.build.us_runtime.support_provenance import (
     has_support_role_metadata,
+    support_gate_source_channel_series,
     support_role_series,
 )
 from microcosm.frame import (
@@ -715,10 +716,19 @@ def us_disability_benefits_summary(frame: Frame) -> dict[str, object]:
         "negative": int(np.count_nonzero(finite & (values < 0.0))),
     }
     if has_support_role_metadata(person, entity="person"):
-        channel = support_role_series(person, entity="person").to_numpy()
+        roles = support_role_series(person, entity="person").to_numpy()
+        origins = support_gate_source_channel_series(person, entity="person")
+        acs = origins.eq("acs").to_numpy(dtype=bool)
+        masks = {
+            _BASE_ASEC_SUPPORT_CHANNEL: (roles == _BASE_ASEC_SUPPORT_CHANNEL) & ~acs,
+            _PUF_TAX_DETAIL_SUPPORT_CHANNEL: (
+                (roles == _PUF_TAX_DETAIL_SUPPORT_CHANNEL) & ~acs
+            ),
+        }
+        if acs.any():
+            masks["acs"] = acs
         channels: dict[str, dict[str, float | int]] = {}
-        for name in (_BASE_ASEC_SUPPORT_CHANNEL, _PUF_TAX_DETAIL_SUPPORT_CHANNEL):
-            mask = channel == name
+        for name, mask in masks.items():
             channel_weight = float(weights[mask].sum())
             channels[name] = {
                 "positive_rows": int(np.count_nonzero(mask & positive)),
