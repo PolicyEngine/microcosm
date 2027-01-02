@@ -52,6 +52,7 @@ from microcosm.build.uk_runtime.receipt_counts import (
     record_source_households,
     rounded_count,
 )
+from microcosm.frame import copy_for_pandas_writes, fragmentation_warnings_silenced
 
 #: Each benefit unit's true source household, which every count counts by
 #: (receipt_counts), so a household's clones and copies count once.
@@ -222,24 +223,26 @@ def main() -> None:
     lha_category = engine.materialize(frame, ("LHA_category",), uk_time_period(frame))[
         "LHA_category"
     ]
-    benunit = frame.table("benunit").copy()
-    benunit["LHA_category"] = [_enum_name(value) for value in lha_category]
-    benunit["region"] = _benunit_regions(
-        frame.table("person"), frame.table("household"), benunit
-    )
-    benunit[SOURCE_COLUMN] = record_source_households(
-        frame, "benunit", stage="The BRMA distribution diagnostics"
-    )
+    benunit = copy_for_pandas_writes(frame.table("benunit"))
+    with fragmentation_warnings_silenced():
+        benunit["LHA_category"] = [_enum_name(value) for value in lha_category]
+        benunit["region"] = _benunit_regions(
+            frame.table("person"), frame.table("household"), benunit
+        )
+        benunit[SOURCE_COLUMN] = record_source_households(
+            frame, "benunit", stage="The BRMA distribution diagnostics"
+        )
     benunit = benunit.loc[benunit["region"].eq(NORTHERN_IRELAND)].reset_index(drop=True)
     count_resource = load_brma_count_resource()
     # Deterministic re-derivation of the benefit-unit draw that fed each
     # Northern Ireland household's pick (area_brma's, and spi_copy_areas' on
     # the SPI copies), keyed on each unit's own id.
-    benunit["brma"] = assign_brma_by_cell(
-        benunit,
-        count_resource=count_resource,
-        seed=UK_BRMA_DECLARED_SEEDS["brma"],
-    )
+    with fragmentation_warnings_silenced():
+        benunit["brma"] = assign_brma_by_cell(
+            benunit,
+            count_resource=count_resource,
+            seed=UK_BRMA_DECLARED_SEEDS["brma"],
+        )
     payload = brma_cell_distribution(
         benunit,
         count_resource=count_resource,

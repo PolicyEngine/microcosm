@@ -1,15 +1,9 @@
 """The New Zealand input closure, against the committed engine surface.
 
-``build/nz/axiom_input_closure.json`` decides how every root input of the six
-Axiom modules the NZ v0 graph binds is fed: the main-benefit entitlement and
-rates modules, New Zealand Superannuation, the Accommodation Supplement, the
-family tax credits the base-rate bridge reads, and the benefit gross-up's
-solver-owned Schedule 1 input. The family tax credits binding declares 15
-Family roots unreached (``unreached_roots``), and the module's four Child
-roots sit on an engine entity the schema does not map, so ``check`` runs on
-the surface and mapping that
-:func:`~microcosm.build.transport.evidence_contract.without_unreached`
-returns.
+``build/nz/axiom_input_closure.json`` decides how the graph feeds every
+reachable root of its bound modules. The Best Start binding adds the Child
+view to the mapped entities. Only the declared unreached donation and ACC
+inputs and the unmapped Invoice entity are outside the live surface.
 These tests hold it to the engine-generated input surface and the ``axiom:nz``
 concept mapping, show that encoding plus the closure's defaults supplies every
 input a run needs, and replay the Axiom oracle's golden-08 household: the
@@ -32,12 +26,18 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from microcosm.build.transport.evidence_contract import (
+    binding_view_entities,
     unreached_refs,
     without_unreached,
 )
-from microcosm.frame.adapters.axiom import _batch_from_table, axiom_concept_mapping
+from microcosm.frame.adapters.axiom import _batch_from_table
 from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surface
-from microcosm.frame.concept_mapping import Allocation, GroupRule, Identity
+from microcosm.frame.concept_mapping import (
+    Allocation,
+    ConceptMapping,
+    GroupRule,
+    Identity,
+)
 from microcosm.frame.concepts import CONCEPTS, ContentBasis, split_for_transport
 from microcosm.frame.input_closure import (
     ClosureClass,
@@ -69,21 +69,29 @@ NZS = "nz/statutes/new_zealand_superannuation/core.yaml"
 AS = "nz/statutes/social_security/accommodation_supplement/core.yaml"
 TAX = "nz/statutes/income_tax/schedule_1/individual_income_tax.yaml"
 FTC = "nz/statutes/income_tax/family_scheme/tax_credits.yaml"
-PERSON_MODULES = (ENTITLEMENT, RATES, NZS)
+ACC = "nz/regulations/acc/earners_levy.yaml"
+IETC = "nz/statutes/income_tax/credits/individual_credits.yaml"
+WEP = "nz/statutes/social_security/winter_energy_payment/core.yaml"
+PERSON_MODULES = (ENTITLEMENT, RATES, NZS, ACC, IETC, WEP)
 BINDINGS_PATH = _BUILD.package / "src/microcosm/build/nz/axiom_rules_bindings.json"
 
 CLOSURE = InputClosure.from_dict(json.loads(CLOSURE_PATH.read_text(encoding="utf-8")))
 #: The committed engine-generated surface, Child roots and unreached roots
 #: included.
 COMMITTED_SURFACE = load_axiom_input_surface(SURFACE_PATH)
-MAPPING_FULL = axiom_concept_mapping("nz")
+MAPPING_FULL = ConceptMapping.from_dict(
+    json.loads((CLOSURE_PATH.parent / "concept_mapping.json").read_text())
+)
 _BINDINGS = json.loads(BINDINGS_PATH.read_text(encoding="utf-8"))
 UNREACHED = unreached_refs(_BINDINGS["bindings"])
+LIVE_ENTITIES = set(_BINDINGS["entity_names"].values()).union(
+    *(binding_view_entities(row) for row in _BINDINGS["bindings"])
+)
 #: The surface and mapping ``check`` reads: the unreached roots and every root
 #: on an unmapped engine entity removed, and the mapping without the bindings
 #: of the unreached roots.
 SURFACE, MAPPING = without_unreached(
-    COMMITTED_SURFACE, MAPPING_FULL, UNREACHED, _BINDINGS["entity_names"].values()
+    COMMITTED_SURFACE, MAPPING_FULL, UNREACHED, LIVE_ENTITIES
 )
 #: Concept-encoded inputs whose binding lands in a later change. None does now:
 #: the cash-asset binding arrived with the liquid-asset concept (work package
@@ -165,47 +173,44 @@ class TestClosure:
             assert entry.closure_class is ClosureClass.DEFAULTED
             assert "receipt_requirements" in entry.reason
 
-    def test_the_six_modules_are_closed_at_their_surface_sizes(self) -> None:
+    def test_the_modules_are_closed_at_their_live_surface_sizes(self) -> None:
         sizes = {path: len(SURFACE.modules[path].refs()) for path in CLOSURE.modules}
-        assert sizes == {ENTITLEMENT: 60, RATES: 28, NZS: 13, AS: 39, FTC: 2, TAX: 1}
+        assert sizes == {
+            ENTITLEMENT: 60,
+            RATES: 28,
+            NZS: 13,
+            AS: 39,
+            FTC: 21,
+            TAX: 1,
+            ACC: 1,
+            IETC: 11,
+            WEP: 19,
+        }
         for path, size in sizes.items():
             assert len(CLOSURE.entries_for(path)) == size
 
-    def test_the_family_tax_credit_roots_are_closed_unreached_or_unmapped(
-        self,
-    ) -> None:
-        # Engine-free H37: the surface's Family roots are the two closed
-        # care-unit entries plus the 15 declared unreached names, and the
-        # unmapped remainder is exactly the four Child roots.
+    def test_family_tax_credits_close_both_the_family_and_child_surface(self) -> None:
         committed = COMMITTED_SURFACE.modules[FTC].inputs
-        closed = {entry.input for entry in CLOSURE.entries_for(FTC)}
-        declared = {ref.name for ref in UNREACHED if ref.module == FTC}
-        assert closed == {
-            "family_tax_credit_eldest_dependent_child_care_units",
-            "family_tax_credit_subsequent_dependent_child_care_units",
-        }
-        assert len(declared) == 15 and not closed & declared
-        assert set(committed["Family"]) == closed | declared
-        assert set(committed) - set(_BINDINGS["entity_names"].values()) == {"Child"}
-        assert len(committed["Child"]) == 4
-        assert CLOSURE.defaults(FTC, "Family") == {}
+        assert set(committed) == {"Family", "Child"} <= LIVE_ENTITIES
+        for entity in committed:
+            assert {
+                entry.input
+                for entry in CLOSURE.entries_for(FTC)
+                if entry.entity == entity
+            } == set(committed[entity])
+        assert not any(ref.module == FTC for ref in UNREACHED)
+        assert {ref.module for ref in UNREACHED} == {IETC, ACC}
+        assert len(UNREACHED) == 36 + 5
 
     def test_without_the_mapping_step_the_bound_unread_input_is_reported(
         self,
     ) -> None:
-        # The mutant that skips the mapping half of without_unreached: the
-        # concept-bound in_work_tax_credit_allowed_children_count is reported.
-        surface, _ = without_unreached(
-            COMMITTED_SURFACE,
-            MAPPING_FULL,
-            UNREACHED,
-            _BINDINGS["entity_names"].values(),
+        bound = {binding.ref for binding in MAPPING_FULL.bindings} & UNREACHED
+        assert bound
+        assert CLOSURE.check(MAPPING_FULL, SURFACE) == tuple(
+            f"{ref.label()} is bound by the mapping but not closed."
+            for ref in sorted(bound)
         )
-        assert CLOSURE.check(MAPPING_FULL, surface) == (
-            "in_work_tax_credit_allowed_children_count (Family, "
-            f"{FTC}) is bound by the mapping but not closed.",
-        )
-        assert len(CLOSURE.check(MAPPING_FULL, COMMITTED_SURFACE)) == 20
 
     def test_every_default_is_cited_and_listed_for_review(self) -> None:
         for entry in CLOSURE.entries:
@@ -272,9 +277,10 @@ class TestClosure:
         assert set(non_beneficiary.columns) == receipt
         assert non_beneficiary.negate
 
-    def test_the_bridge_values_come_from_their_nodes(self) -> None:
+    def test_the_calculation_inputs_come_from_their_nodes(self) -> None:
+        sources = CLOSURE.graph_node_inputs()
         assert {
-            ref.name: node for ref, node in CLOSURE.graph_node_inputs().items()
+            ref.name: node for ref, node in sources.items() if ref.module in (AS, TAX)
         } == {
             "accommodation_supplement_base_rate_weekly_amount": (
                 "nz.scn.S0.bridge.base_rate"
@@ -282,14 +288,16 @@ class TestClosure:
             "accommodation_supplement_non_beneficiary_income_cutout_weekly_amount": (
                 "nz.as.bridge.cutout"
             ),
-            "family_tax_credit_eldest_dependent_child_care_units": (
-                "nz.scn.S0.bridge.base_rate"
-            ),
-            "family_tax_credit_subsequent_dependent_child_care_units": (
-                "nz.scn.S0.bridge.base_rate"
-            ),
             "taxable_income": "nz.gross_up.jobseeker_support",
         }
+        for module, node, count in (
+            (FTC, "nz.wff.prep", 12),
+            (IETC, "nz.tax.after_ietc", 5),
+            (WEP, "nz.wep.calc", 4),
+        ):
+            assert [v for ref, v in sources.items() if ref.module == module] == [
+                node
+            ] * count
 
     def test_central_knobs_are_the_central_encoding(self) -> None:
         assert CLOSURE.group_knobs().targets() == frozenset()
@@ -442,8 +450,11 @@ class TestExecutableClosure:
                 encoded.loc[:, sorted(concept_encoded)],
                 CLOSURE.defaults(module, "Person"),
             )
-            assert set(table.columns) == names, module
-            assert all(table[name].dtype.kind in "bif" for name in names), module
+            dynamic = {
+                ref.name for ref in CLOSURE.graph_node_inputs() if ref.module == module
+            }
+            assert set(table.columns) == names - dynamic, module
+            assert all(table[name].dtype.kind in "bif" for name in table), module
 
 
 # --- The Axiom oracle's golden-08 household ---------------------------------
@@ -613,6 +624,69 @@ def _formula_reads(module: dict, output: str) -> tuple[set[str], set[str]]:
     return seen, names
 
 
+@pytest.mark.skipif(not RULESPEC_NZ, reason="needs the pinned RuleSpec tree")
+def test_unreached_roots_match_the_pinned_formula_dependencies() -> None:
+    """Check all branches of every output that excuses donation or levy inputs."""
+    import yaml
+
+    for binding in _BINDINGS["bindings"]:
+        if "unreached_roots" not in binding:
+            continue
+        path = binding["rulespec_path"]
+        module = Path(RULESPEC_NZ) / path
+        assert hashlib_sha256(module) == binding["sha256"]
+        document = yaml.safe_load(module.read_text())
+        mentioned = set().union(
+            *(_formula_reads(document, output)[1] for output in binding["variables"])
+        )
+        roots = COMMITTED_SURFACE.modules[path].inputs[binding["engine_entity"]]
+        assert set(roots) - mentioned == set(binding["unreached_roots"]["names"])
+
+
+@pytest.mark.skipif(
+    not _DENSE_AVAILABLE or not RULESPEC_NZ,
+    reason="needs the dense Axiom engine and the pinned RuleSpec tree",
+)
+def test_live_engine_inputs_match_the_packaged_closure_slices() -> None:
+    from microcosm.build.transport.evidence_contract import closure_partition
+    from microcosm.build.transport.evidence_kernels import engine_root_inputs
+    from microcosm.build.transport.registry import build_transport_registry
+
+    spec_dir = CLOSURE_PATH.parent
+    registry = build_transport_registry(
+        _BINDINGS,
+        Path(RULESPEC_NZ),
+        unit_rule=BenefitUnitRule.from_spec(
+            json.loads((spec_dir / "benefit_unit_rule.json").read_text())
+        ),
+    )
+    nodes = json.loads((spec_dir / "transport_graph.json").read_text())["nodes"]
+    producer = next(node for node in nodes if node["id"] == "nz.evidence.input_closure")
+    rows = _BINDINGS["bindings"]
+    entities = _BINDINGS["entity_names"]
+    partition = closure_partition(
+        CLOSURE,
+        MAPPING_FULL,
+        rows,
+        {
+            row["id"]: engine_root_inputs(
+                registry.engines[registry.engine_refs[row["id"]]], row, entities
+            )
+            for row in rows
+        },
+        module_sha256={row["id"]: row["sha256"] for row in rows},
+        module_imports={row["id"]: row["imports_declared"] for row in rows},
+        mapped_entities=entities.values(),
+        frame_columns={
+            item["entity"]: frozenset(item["columns"]) for item in producer["inputs"]
+        },
+        entity_names=entities,
+    )
+    assert partition["check"] == []
+    for row in partition["modules"]:
+        assert row["gap"] == row["unexpected"] == row["frame_missing"] == [], row
+
+
 @pytest.mark.skipif(
     not _DENSE_AVAILABLE or not RULESPEC_NZ,
     reason=(
@@ -724,8 +798,7 @@ def test_the_family_tax_credit_request_reads_only_the_two_care_units() -> None:
     roots = set(committed["Family"]) | set(committed["Child"])
     assert mentioned & roots == {FTC_ELDEST, FTC_SUBSEQUENT}
     assert FTC_OUTPUT in reached_rules
-    declared = set(binding["unreached_roots"]["names"])
-    assert not declared & mentioned
+    assert "unreached_roots" not in binding
 
     # The bundle path: the overrides reach the engine with neither column.
     reference = "axiom:family_tax_credits(engine-present test)"
@@ -783,7 +856,7 @@ def test_the_family_tax_credit_request_reads_only_the_two_care_units() -> None:
         mapped_entities=_BINDINGS["entity_names"].values(),
     )
     (row,) = partition["modules"]
-    assert row["gap"] == [] and len(row["unreached"]) == 15
+    assert row["gap"] == row["unreached"] == []
     print(
         "engine-present H37:",
         {

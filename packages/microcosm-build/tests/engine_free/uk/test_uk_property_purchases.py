@@ -11,6 +11,18 @@ from microcosm.build.replicate_strata import replicate_strata
 from microcosm.build.uk_runtime import property_purchases as pp
 from microcosm.build.uk_runtime.national_frame import uk_national_frame
 from microcosm.frame import WeightKind
+from test_support.microcosm_build.frame_contents import (
+    with_platform_independent_floats,
+    with_receipts,
+)
+from test_support.microcosm_build.step_table_sharing import (
+    SharingStep,
+    check_input_unchanged_and_receipts_carried,
+    check_no_fragmentation_warning,
+    check_recorded_contents,
+    check_result_shares_unchanged_columns,
+    on_this_machine,
+)
 
 _HRAD = "hmrc.stamp_taxes_2024_25.table_6b.hrad.fy2024"
 _RES_IND = "hmrc.stamp_taxes_2024_25.table_8a.individuals.fy2024"
@@ -499,6 +511,12 @@ def _frame(n: int = 300, seed: int = 3, time_period: str = "2024"):
             "non_residential_property_value": np.where(
                 rng.random(n) < 0.4, rng.lognormal(12.4, 0.9, n), 0.0
             ),
+            # The main home the stage draws a purchase of (microcosm#1521).
+            "tenure_type": pd.array(
+                np.where(rng.random(n) < 0.7, "OWNED_OUTRIGHT", "RENT_PRIVATELY"),
+                dtype="string",
+            ),
+            "main_residence_value": rng.lognormal(12.5, 0.6, n),
         }
     )
     benunit = pd.DataFrame({"benunit_id": np.arange(1, n + 1, dtype="int64")})
@@ -507,7 +525,8 @@ def _frame(n: int = 300, seed: int = 3, time_period: str = "2024"):
             "person_id": np.arange(1, n + 1, dtype="int64"),
             "person_household_id": np.arange(1, n + 1, dtype="int64"),
             "person_benunit_id": np.arange(1, n + 1, dtype="int64"),
-            "age": np.full(n, 50, dtype="int64"),
+            "age": rng.integers(20, 85, n).astype("int64"),
+            "is_household_head": np.ones(n, dtype=bool),
         }
     )
     return uk_national_frame(
@@ -540,8 +559,13 @@ def test_the_stage_writes_both_purchases_and_conserves_mass() -> None:
     frame = _frame()
     result = pp.impute_property_purchases(frame, targets=_frame_targets())
     household = result.frame.table("household")
-    for column in pp.PROPERTY_PURCHASES_OUTPUT_COLUMNS:
-        assert column in household.columns
+    # The stage appends its outputs in the declared order, which is the order
+    # the graph appends a node's outputs in: a frame's identity covers the
+    # order of its columns.
+    assert list(household.columns) == [
+        *frame.table("household").columns,
+        *pp.PROPERTY_PURCHASES_OUTPUT_COLUMNS,
+    ]
     assert np.all(
         household["additional_residential_property_purchased"]
         <= household["other_residential_property_value"] + 1e-6
@@ -551,7 +575,7 @@ def test_the_stage_writes_both_purchases_and_conserves_mass() -> None:
         <= household["non_residential_property_value"] + 1e-6
     )
     # Both kinds buy: positive prices, and the fit reaches its targets.
-    for column in pp.PROPERTY_PURCHASES_OUTPUT_COLUMNS:
+    for column in pp.PROPERTY_PURCHASE_PRICE_COLUMNS:
         assert (household[column] > 0).any(), column
     for kind in result.evidence()["kinds"]:
         assert kind["fitted_transactions"] > 0
@@ -677,7 +701,7 @@ def test_the_stage_refuses_a_stored_output_or_a_missing_lineage() -> None:
     nulls = _frame()
     sources = nulls.table("household")["source_household_id"].astype("Int64")
     sources.iloc[0] = None
-    nulls.table("household")["source_household_id"] = sources
+    nulls = nulls.with_columns("household", source_household_id=sources)
     with pytest.raises(ValueError, match="null"):
         pp.impute_property_purchases(nulls, targets=_frame_targets())
 
@@ -698,6 +722,8 @@ def _copies_frame():
             "region": pd.array(["LONDON"] * n, dtype="string"),
             "other_residential_property_value": np.full(n, 200_000.0),
             "non_residential_property_value": np.zeros(n),
+            "tenure_type": pd.array(["OWNED_OUTRIGHT"] * n, dtype="string"),
+            "main_residence_value": np.full(n, 300_000.0),
         }
     )
     return uk_national_frame(
@@ -707,6 +733,7 @@ def _copies_frame():
                 "person_household_id": ids,
                 "person_benunit_id": ids,
                 "age": np.full(n, 50, dtype="int64"),
+                "is_household_head": np.ones(n, dtype=bool),
                 # The node's shape anchor, the preceding stage's receipts.
                 "property_rental_income": np.zeros(n),
             }
@@ -792,3 +819,50 @@ def test_the_packaged_stage_carries_the_reviewed_operations_in_order() -> None:
     assert order.index("high_value_home_support") < position
     assert order.index("property_components") < position
     assert position < order.index("cgt_support_split")
+
+
+# --- the stage shares the columns it leaves unchanged ------------------------
+
+
+def _purchases_frame():
+    return with_receipts(with_platform_independent_floats(_frame()))
+
+
+def _impute_purchases(frame):
+    return pp.impute_property_purchases(frame, targets=_frame_targets()).frame
+
+
+#: The stage's function. Its price scale is chosen from ``np.dot``, a BLAS
+#: product, so its digest is recorded per machine.
+_SHARING_STEPS = {
+    "property_purchases.impute_property_purchases": SharingStep(
+        run=_impute_purchases,
+        source=_purchases_frame,
+        digest=on_this_machine(
+            "8aeaf3cdb5e6f820bce73716118f2f650ce54fc7df1ba83755f88309e95fb752"
+        ),
+        written_entities=("household",),
+    ),
+}
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_shares_the_columns_it_leaves_unchanged(step_name) -> None:
+    check_result_shares_unchanged_columns(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_leaves_its_input_unchanged_and_carries_its_receipts(step_name) -> None:
+    check_input_unchanged_and_receipts_carried(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_adds_columns_to_a_table_of_many_blocks_without_a_warning(
+    step_name,
+) -> None:
+    check_no_fragmentation_warning(_SHARING_STEPS[step_name])
+
+
+@pytest.mark.parametrize("step_name", sorted(_SHARING_STEPS))
+def test_step_result_has_the_recorded_contents(step_name) -> None:
+    check_recorded_contents(step_name, _SHARING_STEPS[step_name])

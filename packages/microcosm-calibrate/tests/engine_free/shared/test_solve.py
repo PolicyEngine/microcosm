@@ -544,6 +544,36 @@ def test_max_weight_ratio_is_respected(feasible_frame) -> None:
     assert (w <= 2.0 * w0 + 1e-9).all()
 
 
+def test_the_log_of_the_weight_caps_is_taken_once_per_solve(
+    feasible_frame, monkeypatch
+) -> None:
+    """The caps are fixed for the whole solve, so their log is too.
+
+    Each step clamps the log-weights to the log of the caps, twice under
+    conserved mass; the solve takes that log once, not once per clamp.
+    """
+    frame, truths = feasible_frame()
+    initial_weights = frame.resolve_weights("household").values
+    caps = torch.tensor(5.0 * initial_weights, dtype=torch.float32)
+    unwrapped_log = torch.log
+    logs_of_the_caps = []
+
+    def counting_log(tensor, *args, **kwargs):
+        if (
+            isinstance(tensor, torch.Tensor)
+            and tensor.dtype == torch.float32
+            and tensor.shape == caps.shape
+            and torch.equal(tensor, caps)
+        ):
+            logs_of_the_caps.append(tensor)
+        return unwrapped_log(tensor, *args, **kwargs)
+
+    monkeypatch.setattr(torch, "log", counting_log)
+    targets = TargetSet((_income_target(truths["income"], 3.0),))
+    calibrate(frame, targets, epochs=20, seed=0, mass="conserve", max_weight_ratio=5.0)
+    assert len(logs_of_the_caps) == 1
+
+
 def test_weight_ratio_bound_prevents_a_landmine(landmine_frame) -> None:
     """A capital-gains target reachable only by inflating one rare donor.
 

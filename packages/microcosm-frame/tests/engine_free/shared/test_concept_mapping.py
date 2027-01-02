@@ -1547,8 +1547,9 @@ def _faults(first, second) -> set[str]:
     """The ids that keep a product of ``first`` and ``second`` from validating.
 
     The rule as stated: a product reads one usual rate held as a float and one
-    annual flow counted in weeks (an int or a float), in either order. An
-    empty set means the product validates.
+    annual flow counted in weeks (an int or a float), in either order. The
+    weeks must be ones the rate held over, so never weeks looking for work.
+    An empty set means the product validates.
     """
     items = (first, second)
     faults = {
@@ -1563,7 +1564,9 @@ def _faults(first, second) -> set[str]:
         if item.temporal_basis is TemporalBasis.USUAL_RATE and item.dtype != "float":
             faults.add(item.id)
         if item.temporal_basis is TemporalBasis.ANNUAL_FLOW and (
-            item.unit is not Unit.WEEKS or item.dtype not in ("int", "float")
+            item.unit is not Unit.WEEKS
+            or item.dtype not in ("int", "float")
+            or item.id == "fact:person.weeks_looking_for_work"
         ):
             faults.add(item.id)
     return faults
@@ -2088,6 +2091,18 @@ class TestArithmeticReadsAnnualFlows:
             for concept_id, basis, fields in fix:
                 stack.enter_context(_redeclared(concept_id, basis, **fields))
             assert _product(*concepts).concepts == concepts
+
+    @pytest.mark.parametrize("weeks_first", [False, True])
+    def test_hours_never_multiply_weeks_looking_for_work(self, weeks_first) -> None:
+        # Both concepts have the right basis, unit and dtype; the usual hours
+        # do not hold in weeks without work.
+        pair = (_HOURS, "fact:person.weeks_looking_for_work")
+        message = (
+            "a product multiplies a usual rate by the weeks it held over, and "
+            "fact:person.weeks_looking_for_work counts other weeks."
+        )
+        with pytest.raises(ValueError, match=re.escape(message)):
+            _product(*(reversed(pair) if weeks_first else pair))
 
     def test_redeclaring_either_operand_of_a_committed_product_refuses_it(
         self,

@@ -1,0 +1,135 @@
+{
+ "income_year": 2023,
+ "pinned_sha256": "cb57817327799f42b741caed5f9be94d04021c2e6809c1ad7bd0686da5428d88",
+ "rebuilt_sha256": "3055c0dadfac3f156b0a91216929e2f58208e00ee244dea87e42b4cf61bd6e75",
+ "tables_equal": {
+  "family": true,
+  "household": true,
+  "person": false,
+  "spm_unit": true,
+  "tax_unit": false
+ },
+ "store_structure": {
+  "store_keys_equal": true,
+  "nodes_outside_frames": {
+   "candidate": [],
+   "reference": []
+  },
+  "named_datatypes": {
+   "candidate": [],
+   "reference": []
+  },
+  "outside_attributes_equal": true,
+  "differing_frames": {
+   "person": {
+    "group_attrs_equal": true,
+    "labels_cover_axis": {
+     "candidate": true,
+     "reference": true
+    },
+    "duplicate_labels": {
+     "candidate": [],
+     "reference": []
+    },
+    "unexpected_nodes": {
+     "candidate": [],
+     "reference": []
+    },
+    "frame_read_error": {
+     "candidate": null,
+     "reference": null
+    },
+    "mismatched_columns": [
+     "TAX_ID"
+    ]
+   },
+   "tax_unit": {
+    "group_attrs_equal": true,
+    "labels_cover_axis": {
+     "candidate": true,
+     "reference": true
+    },
+    "duplicate_labels": {
+     "candidate": [],
+     "reference": []
+    },
+    "unexpected_nodes": {
+     "candidate": [],
+     "reference": []
+    },
+    "frame_read_error": {
+     "candidate": null,
+     "reference": null
+    },
+    "mismatched_columns": [
+     "TAX_ID"
+    ]
+   }
+  },
+  "person_index_equal": true,
+  "sound": true
+ },
+ "person": {
+  "rows": [
+   144265,
+   144265
+  ],
+  "pinned_columns": 138,
+  "rebuilt_columns": 162,
+  "pinned_columns_other_than_tax_id_equal": true,
+  "unequal_pinned_columns_other_than_tax_id": [],
+  "census_tax_id_equals_pinned_tax_id": true,
+  "pinned_column_order_kept": true,
+  "rebuilt_only_columns": [
+   "PECOHAB",
+   "A_ENRLW",
+   "A_FTPT",
+   "A_FAMREL",
+   "A_FAMTYP",
+   "A_EXPRRP",
+   "NOW_CAID",
+   "NOW_CHAMPVA",
+   "NOW_COV",
+   "NOW_DIR",
+   "NOW_IHSFLG",
+   "NOW_MCAID",
+   "NOW_MCARE",
+   "NOW_MIL",
+   "NOW_MRKS",
+   "NOW_MRKUN",
+   "NOW_NONM",
+   "NOW_OTHMT",
+   "NOW_PCHIP",
+   "NOW_PRIV",
+   "NOW_PUB",
+   "NOW_VACARE",
+   "PTOTVAL",
+   "CENSUS_TAX_ID"
+  ],
+  "persons_whose_tax_unit_members_differ": 9534,
+  "tax_units": [
+   75608,
+   77426
+  ]
+ },
+ "tax_unit": {
+  "pinned_shape": [
+   77426,
+   11
+  ],
+  "rebuilt_shape": [
+   75608,
+   1
+  ],
+  "pinned_equals_pre_824_rule_on_pinned_person": true,
+  "rebuilt": {
+   "store_keys_are_the_five_tables": true,
+   "person_columns_are_exactly_the_builder_columns": true,
+   "reconstruction_equals_rebuilt_tax_id": true,
+   "tax_unit_table_equals_reconstruction": true,
+   "tax_unit_table_lists_person_ids": true,
+   "units_within_one_household": true
+  }
+ },
+ "explained": true
+}

@@ -1,11 +1,14 @@
 """Belgium's input closure, against the committed engine surface.
 
-``build/be/axiom_rules_bindings.json`` binds the twelve rulespec-be
-family-benefit modules whose programs run on the engine entity ``Child``, and
-``build/be/axiom_input_closure.json`` decides how each of their 277 ``Child``
+``build/be/axiom_rules_bindings.json`` binds fifteen rulespec-be modules. Four
+compute contributions, income tax and a credit on ``Person``, with some couples' inputs on
+``Household``; ``INCOME_MODULES`` holds their counts. The rest of this text covers
+the eleven family-benefit modules, whose programs run on the engine entity ``Child``, and
+``build/be/axiom_input_closure.json`` decides how each of their 170 ``Child``
 root inputs is fed: a ``person_role`` binding of the ``axiom:be`` concept
-mapping encodes 39, and the other 238 take a default with a reason and a
-citation. No frame entity maps to ``Child``, so each binding declares a
+mapping encodes 25, and the other 145 take a default with a reason and a
+citation. The surface's twelfth ``Child`` module, the regional router, stays
+unbound because its rules start in 2026. No frame entity maps to ``Child``, so each binding declares a
 binding-local view on it (``docs/transport-declared-units.md``).
 
 Belgium's transport skeleton includes export and leaves execution of the
@@ -32,24 +35,60 @@ from microcosm.build.transport.evidence_contract import (
 )
 from microcosm.frame.adapters.axiom import BE_SCHEMA, axiom_concept_mapping
 from microcosm.frame.adapters.axiom_input_surface import load_axiom_input_surface
-from microcosm.frame.concept_mapping import GroupRule, Predicate
+from microcosm.frame.concept_mapping import ConceptMapping, GroupRule, Predicate
 from microcosm.frame.concepts import AlignmentRelation, ContentBasis
 from microcosm.frame.input_closure import ClosureClass, EncodedBy, InputClosure
+from test_support.microcosm_build.be_pensions_on import turn_pensions_on
+from test_support.microcosm_build.be_self_employment_on import (
+    park,
+    turn_income_on,
+    turn_self_employment_on,
+)
 from test_support.paths import paths_for
+from tools import build_be_transport_graph as builder
 
 _BUILD = paths_for("microcosm-build")
 _FRAME = paths_for("microcosm-frame")
 _BE = _BUILD.package / "src/microcosm/build/be"
 CLOSURE_PATH = _BE / "axiom_input_closure.json"
 BINDINGS_PATH = _BE / "axiom_rules_bindings.json"
-GATES_PATH = _BE / "gates.json"
+GATES_PATH = _BE / "checks.json"
 SURFACE_PATH = _FRAME.tests / "fixtures/axiom_input_surfaces/be.json"
 
 LOGICAL_ENTITY = "Child"
-MODULES = 12
-ROOTS = 277
-ENCODED = 39
-DEFAULTED = 238
+# The family-benefit modules' own counts.
+MODULES = 11
+ROOTS = 170
+ENCODED = 25
+DEFAULTED = 145
+#: The income modules: roots, encoded and defaulted. No view: they run on Person.
+#: The credit module's other 36 roots are declared unreached.
+INCOME_MODULES = {
+    "be/regulations/social_security/workers/employee_contributions.yaml": (4, 2, 2),
+    "be/regulations/social_security/self_employed/contributions.yaml": (20, 5, 15),
+    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml": (
+        59,
+        12,
+        47,
+    ),
+    "be/statutes/income_tax/individual/tax_reductions_and_credits.yaml": (42, 4, 2),
+}
+INCOME_BINDINGS = {
+    "worker_contributions",
+    "self_employed_contributions",
+    "individual_income_tax",
+    "low_income_credit",
+}
+#: The roots that no bound output reads, per binding. They have no closure entry.
+UNREACHED = {"low_income_credit": 36}
+#: The same sums over all fifteen modules.
+ALL_ROOTS = 295
+ALL_ENTRIES = 259
+ALL_ENCODED = 48
+ALL_DEFAULTED = 211
+#: The one module on Child that no binding names. Its rules start on
+#: 2026-01-01, so it can't run in 2025. The surface and the mapping keep it.
+UNBOUND_MODULE = "be/statutes/family_benefits/regional_routing.yaml"
 #: Roots, encoded and defaulted per module, in rulespec_path order.
 PER_MODULE = {
     "be-bru/statutes/family_benefits/basic_amounts.yaml": (3, 2, 1),
@@ -63,7 +102,6 @@ PER_MODULE = {
     "be-wal/statutes/family_benefits/amounts.yaml": (11, 2, 9),
     "be-wal/statutes/family_benefits/eligibility.yaml": (33, 4, 29),
     "be/statutes/family_benefits/lgaf_amounts.yaml": (18, 2, 16),
-    "be/statutes/family_benefits/regional_routing.yaml": (107, 14, 93),
 }
 
 #: Each binding's module, the selector column of its Child view, and the
@@ -158,13 +196,6 @@ BINDINGS = {
             "belgium_lgaf_selected_monthly_indexed_amount": 0.0,
         },
     ),
-    "belgium_family_benefits_regional_routing": (
-        "be/statutes/family_benefits/regional_routing.yaml",
-        "belgium_family_benefits_child_candidate",
-        {
-            "belgium_family_benefits_eligibility_gated_monthly_amount": 0.0,
-        },
-    ),
 }
 
 SURFACE = load_axiom_input_surface(SURFACE_PATH)
@@ -179,7 +210,15 @@ def _bindings_payload() -> dict:
     return json.loads(BINDINGS_PATH.read_text(encoding="utf-8"))
 
 
-def _partition(closure_payload: dict, bindings_payload: dict) -> dict:
+def _family_rows(bindings_payload: dict) -> list:
+    """The bindings on Child: every one that isn't named as an income rule."""
+
+    return [
+        row for row in bindings_payload["bindings"] if row["id"] not in INCOME_BINDINGS
+    ]
+
+
+def _partition(closure_payload: dict, bindings_payload: dict, mapping=MAPPING) -> dict:
     """The closure kernel's partition, fed from the surface and the bindings.
 
     The closure, the mapping, the binding rows and ``mapped_entities`` (the
@@ -196,7 +235,7 @@ def _partition(closure_payload: dict, bindings_payload: dict) -> dict:
     modules = {row["id"]: SURFACE.modules[row["rulespec_path"]] for row in rows}
     return closure_partition(
         InputClosure.from_dict(closure_payload),
-        MAPPING,
+        mapping,
         rows,
         {binding: dict(module.inputs) for binding, module in modules.items()},
         module_sha256={binding: module.sha256 for binding, module in modules.items()},
@@ -211,25 +250,38 @@ def partition() -> dict:
 
 
 class TestPartition:
-    def test_the_bindings_cover_the_twelve_child_modules(self) -> None:
+    def test_the_income_bindings_are_the_four_that_run_on_person(self) -> None:
         rows = _bindings_payload()["bindings"]
+        assert len(rows) == MODULES + len(INCOME_BINDINGS)
+        income = [row for row in rows if row["id"] in INCOME_BINDINGS]
+        assert [row["rulespec_path"] for row in income] == list(INCOME_MODULES)
+        assert not any("views" in row for row in income)
+        assert all(
+            LOGICAL_ENTITY not in SURFACE.modules[path].inputs
+            for path in INCOME_MODULES
+        )
+
+    def test_the_bindings_cover_every_child_module_but_the_router(self) -> None:
+        rows = _family_rows(_bindings_payload())
         assert len(rows) == MODULES
         assert len({row["id"] for row in rows}) == MODULES
         assert {row["id"]: row["rulespec_path"] for row in rows} == {
             binding: path for binding, (path, _, _) in BINDINGS.items()
         }
         assert {row["rulespec_path"] for row in rows} == set(PER_MODULE)
-        # The surface holds no other module with a root on Child.
+        # The surface holds one other module with a root on Child.
         assert {
             path
             for path, module in SURFACE.modules.items()
             if LOGICAL_ENTITY in module.inputs
-        } == set(PER_MODULE)
+        } == {*PER_MODULE, UNBOUND_MODULE}
 
     def test_every_root_is_encoded_or_defaulted(self, partition: dict) -> None:
         rows = partition["modules"]
-        assert len(rows) == MODULES
+        assert len(rows) == MODULES + len(INCOME_MODULES)
         totals: Counter[str] = Counter()
+        family: Counter[str] = Counter()
+        by_node = {}
         for row in rows:
             counts = partition_counts(row)
             assert sum(counts.values()) == len(row["roots"])
@@ -237,24 +289,55 @@ class TestPartition:
                 len(row["roots"]),
                 counts["encoded"],
                 counts["defaulted"],
-            ) == PER_MODULE[row["rulespec_path"]]
+            ) == {**PER_MODULE, **INCOME_MODULES}[row["rulespec_path"]]
+            # Child is the only entity of a family-benefit module's inputs. The
+            # surface also lists an empty Scalar entity for some modules.
+            inputs = {
+                entity: names
+                for entity, names in SURFACE.modules[
+                    row["rulespec_path"]
+                ].inputs.items()
+                if names
+            }
+            assert set(inputs) <= (
+                {LOGICAL_ENTITY}
+                if row["rulespec_path"] in PER_MODULE
+                else {"Person", "Household"}
+            )
             assert row["roots"] == sorted(
-                f"{LOGICAL_ENTITY}.{name}"
-                for name in SURFACE.modules[row["rulespec_path"]].inputs[LOGICAL_ENTITY]
+                f"{entity}.{name}" for entity, names in inputs.items() for name in names
             )
-            assert row["encoded"][EncodedBy.CONCEPT_BINDING.value] == sorted(
-                name for names in row["encoded"].values() for name in names
-            )
+            encoded = {kind: names for kind, names in row["encoded"].items() if names}
+            if row["rulespec_path"] in PER_MODULE:
+                assert encoded.keys() <= {EncodedBy.CONCEPT_BINDING.value}
+                family.update(counts)
+                family["roots"] += len(row["roots"])
+            else:
+                by_node[row["rulespec_path"]] = len(
+                    encoded.get(EncodedBy.GRAPH_NODE.value, ())
+                )
             assert row["sha256"] == row["reviewed_sha256"]
             for name in ("gap", "unexpected", "unmapped_entity"):
                 assert row[name] == [], (row["binding"], name)
-            for name in ("engine_optional", "knob_targeted", "relation", "unreached"):
+            for name in ("engine_optional", "knob_targeted", "relation"):
                 assert row[name] == [], (row["binding"], name)
+            assert len(row["unreached"]) == UNREACHED.get(row["binding"], 0)
             totals.update(counts)
             totals["roots"] += len(row["roots"])
-        assert totals["roots"] == ROOTS
-        assert totals["encoded"] == ENCODED
-        assert totals["defaulted"] == DEFAULTED
+        assert [family[name] for name in ("roots", "encoded", "defaulted")] == [
+            ROOTS,
+            ENCODED,
+            DEFAULTED,
+        ]
+        assert [totals[name] for name in ("roots", "encoded", "defaulted")] == [
+            ALL_ROOTS,
+            ALL_ENCODED,
+            ALL_DEFAULTED,
+        ]
+        assert ALL_ENTRIES == ALL_ROOTS - sum(UNREACHED.values())
+        # Graph nodes write 15 of the income modules' 23 encoded inputs.
+        assert by_node.keys() == INCOME_MODULES.keys()
+        assert sum(by_node.values()) == 15
 
     def test_the_closure_check_is_empty(self, partition: dict) -> None:
         assert partition["check"] == []
@@ -264,11 +347,13 @@ class TestPartition:
         # partition reports every root unmapped instead of checking it.
         bindings = _bindings_payload()
         assert LOGICAL_ENTITY not in bindings["entity_names"].values()
-        for row in bindings["bindings"]:
+        for row in _family_rows(bindings):
             del row["views"]
         rows = _partition(_closure_payload(), bindings)["modules"]
         assert sum(len(row["unmapped_entity"]) for row in rows) == ROOTS
-        assert all(row["roots"] == [] for row in rows)
+        # The income modules need no view, so they keep their roots.
+        for row in rows:
+            assert (row["roots"] == []) == (row["rulespec_path"] in PER_MODULE)
 
     def test_dropping_any_default_leaves_a_gap_that_names_it(self) -> None:
         payload = _closure_payload()
@@ -279,7 +364,7 @@ class TestPartition:
             for index, entry in enumerate(payload["entries"])
             if entry["class"] == ClosureClass.DEFAULTED.value
         ]
-        assert len(defaults) == DEFAULTED
+        assert len(defaults) == ALL_DEFAULTED
         for index in defaults:
             mutant = copy.deepcopy(payload)
             dropped = mutant["entries"].pop(index)
@@ -335,15 +420,21 @@ class TestPartition:
 
 
 class TestClosure:
-    def test_it_closes_child_roots_only_and_each_once(self) -> None:
+    def test_it_closes_child_and_income_roots_and_each_once(self) -> None:
         closure = InputClosure.from_dict(_closure_payload())
         assert closure.country == "be"
         assert closure.content_basis is ContentBasis.TRANSPORT
-        assert {entry.entity for entry in closure.entries} == {LOGICAL_ENTITY}
-        assert len(closure.entries) == ROOTS
-        assert set(closure.modules) == set(PER_MODULE)
+        assert Counter(entry.entity for entry in closure.entries) == {
+            LOGICAL_ENTITY: ROOTS,
+            "Person": 78,
+            "Household": 11,
+        }
+        assert len(closure.entries) == ALL_ENTRIES
+        child = {row.module for row in closure.entries if row.entity == LOGICAL_ENTITY}
+        assert child == set(PER_MODULE)
         assert closure.modules == {
-            path: SURFACE.modules[path].sha256 for path in PER_MODULE
+            path: SURFACE.modules[path].sha256
+            for path in (*PER_MODULE, *INCOME_MODULES)
         }
         assert closure.knobs == ()
 
@@ -354,7 +445,7 @@ class TestClosure:
         assert closure.surface_rulespec_commit == SURFACE.rulespec_commit
         assert closure.surface_engine_commit == SURFACE.engine_commit
 
-    def test_every_default_is_cited_under_the_be_mc13_ruling(self) -> None:
+    def test_every_default_is_cited_and_says_who_set_it(self) -> None:
         payload = _closure_payload()
         closure = InputClosure.from_dict(payload)
         defaults = [
@@ -362,13 +453,20 @@ class TestClosure:
             for entry in closure.entries
             if entry.closure_class is ClosureClass.DEFAULTED
         ]
-        assert len(defaults) == DEFAULTED
+        assert len(defaults) == ALL_DEFAULTED
+        family = [entry for entry in defaults if entry.entity == LOGICAL_ENTITY]
+        assert (len(family), len(defaults) - len(family)) == (DEFAULTED, 66)
         assert closure.new_defaults() == tuple(defaults)
         # ClosureEntry refuses an empty reason or citation; a stub is no better.
         assert all(len(entry.reason) > 40 for entry in defaults)
         assert all(len(entry.citation) > 20 for entry in defaults)
-        # METHOD-CARD-BE row BE-MC13 (d2865) adopted the default directions;
-        # every default still lists itself as new.
+        # METHOD-CARD-BE row BE-MC13 (d2865) adopted the family-benefit default
+        # directions; every default still lists itself as new. The session set the
+        # income modules' defaults, and the text must not lend them that ruling.
+        assert (
+            "The Belgium session set the 66 defaults of the four income modules: "
+            "BE-MC13 doesn't cover them, and Max hasn't ruled on them."
+        ) in payload["status"]
         assert "BE-MC13" in payload["status"]
         assert "d2865" in payload["status"]
         assert "new_default" in payload["status"]
@@ -380,23 +478,49 @@ class TestClosure:
             for binding in MAPPING.bindings
             if binding.ref.entity == LOGICAL_ENTITY
         )
-        encoded = {
-            entry.ref
+        entries = [
+            entry
             for entry in closure.entries
             if entry.closure_class is ClosureClass.ENCODED
-        }
+        ]
+        encoded = {entry.ref for entry in entries if entry.entity == LOGICAL_ENTITY}
         assert all(
             entry.encoded_by is EncodedBy.CONCEPT_BINDING
-            for entry in closure.entries
-            if entry.closure_class is ClosureClass.ENCODED
+            for entry in entries
+            if entry.entity == LOGICAL_ENTITY
         )
         bound = {
             binding.ref
             for binding in MAPPING.bindings
-            if binding.ref.entity == LOGICAL_ENTITY
+            if binding.ref.entity == LOGICAL_ENTITY and binding.module in PER_MODULE
         }
         assert encoded == bound
         assert len(encoded) == ENCODED
+        # The mapping writes eight income inputs, and graph nodes write the other 15.
+        income = [entry for entry in entries if entry.entity != LOGICAL_ENTITY]
+        assert Counter(entry.encoded_by for entry in income) == {
+            EncodedBy.CONCEPT_BINDING: 8,
+            EncodedBy.GRAPH_NODE: 15,
+        }
+        # The mapping also binds the pension receipt, from the donor's pension. That
+        # column is dropped at CREATE, so a graph node writes the declared scenario.
+        bound = {
+            binding.ref
+            for binding in MAPPING.bindings
+            if binding.module in INCOME_MODULES
+        }
+        mapped = {
+            entry.ref
+            for entry in income
+            if entry.encoded_by is EncodedBy.CONCEPT_BINDING
+        }
+        assert mapped < bound
+        assert {ref.name for ref in bound - mapped} == {
+            "belgium_self_employed_receives_retirement_or_survivor_pension"
+        }
+        assert bound - mapped <= {
+            entry.ref for entry in income if entry.encoded_by is EncodedBy.GRAPH_NODE
+        }
 
     def test_the_post_18_education_flags_read_one_enrolment_predicate(self) -> None:
         # Each scheme extends entitlement past 18 for a child in education
@@ -427,7 +551,7 @@ class TestClosure:
             for name, unit in flags.items()
             for module in (
                 f"{unit}/statutes/family_benefits/eligibility.yaml",
-                "be/statutes/family_benefits/regional_routing.yaml",
+                UNBOUND_MODULE,
             )
         )
         for binding in bindings:
@@ -446,8 +570,8 @@ class TestClosure:
         assert classes == {(name, ClosureClass.ENCODED) for name in flags}
 
     def test_a_name_keeps_one_default_across_modules(self) -> None:
-        # The routing module reads the four regional schemes' roots through
-        # its imports, so one name must not take two values.
+        # An eligibility module reads its amounts module's roots through its
+        # imports, so one name must not take two values.
         closure = InputClosure.from_dict(_closure_payload())
         values: dict[str, set] = {}
         for entry in closure.entries:
@@ -456,17 +580,6 @@ class TestClosure:
                     (type(entry.value).__name__, entry.value)
                 )
         assert {name: found for name, found in values.items() if len(found) > 1} == {}
-
-    def test_the_routing_region_default_routes_no_child(self) -> None:
-        # The bridge returns a scheme's amount for codes 0 to 3 and 0 for any
-        # other code. A default inside 0 to 3 would pay every child the bridge
-        # runs on that one scheme's amount, whatever the child's region.
-        closure = InputClosure.from_dict(_closure_payload())
-        (entry,) = [
-            e for e in closure.entries if e.input == "belgium_family_benefits_region"
-        ]
-        assert entry.closure_class is ClosureClass.DEFAULTED
-        assert type(entry.value) is int and entry.value not in (0, 1, 2, 3)
 
     def test_every_engine_line_citation_is_pinned_at_the_surface_engine(self) -> None:
         # A line citation into axiom-rules-engine names one file version only
@@ -521,6 +634,9 @@ class TestBindings:
         assert structural == {"person_id", "person_household_id"}
         membership = re.compile(r"person(?:_\w+)?_id")
         for row in payload["bindings"]:
+            if row["id"] in INCOME_BINDINGS:
+                assert "views" not in row and not binding_view_entities(row)
+        for row in _family_rows(payload):
             assert binding_view_entities(row) == {LOGICAL_ENTITY}
             (view,) = row["views"]
             assert set(view) == {"logical_entity", "selector", "outside"}
@@ -588,9 +704,158 @@ class TestBindings:
 
 class TestGate:
     def test_release_input_coverage_never_lets_an_engine_default_close(self) -> None:
-        gates = json.loads(GATES_PATH.read_text(encoding="utf-8"))["gates"]
-        (gate,) = (gate for gate in gates if gate["gate"] == "release_input_coverage")
+        gates = json.loads(GATES_PATH.read_text(encoding="utf-8"))["checks"]
+        (gate,) = (gate for gate in gates if gate["check"] == "release_input_coverage")
         assert gate["id"] == "release_input_coverage"
         assert gate["criticality"] == "release_blocking"
         assert gate["parameters"] == {"allow_engine_optional": False}
         assert gate["evidence_absent_blocks"] is True
+
+
+def test_the_pension_step_leaves_the_packaged_closure_alone(monkeypatch, tmp_path):
+    """Its entries come on top, and only four reasons change."""
+    turn_pensions_on(monkeypatch, tmp_path, amounts=True)
+    packaged = _closure_payload()
+    closure = builder.documents()["axiom_input_closure.json"]
+    entries = closure["entries"]
+    kept = entries[: len(packaged["entries"])]
+    reworded = {
+        old["input"]
+        for old, new in zip(packaged["entries"], kept, strict=True)
+        if old != new
+    }
+    assert reworded == {
+        "belgium_self_employed_early_retirement_pension_suspended_for_income_ceiling",
+        "belgium_self_employed_receives_retirement_or_survivor_pension",
+        # Nobody with a pension gets the low-income credit.
+        "belgium_pit_article_289ter_low_activity_credit_conditions_met",
+        "belgium_pit_article_289ter_total_net_income",
+    }
+    added = entries[len(kept) :]
+    assert Counter(row.get("encoded_by", "default") for row in added) == {
+        "graph_node": 9,
+        "concept_binding": 4,
+        "default": 73,
+    }
+    assert {row["rulespec_path"] for row in added} == {builder.PENSIONER_FILE}
+    assert set(closure["rulespec_paths"]) - set(packaged["rulespec_paths"]) == {
+        builder.PENSIONER_FILE
+    }
+
+
+#: Defaults, and encoded inputs by what writes them, while the draw of main
+#: self-employment is off and while it says who is self-employed.
+STATES = {"off": (211, 33, 15), "who": (213, 31, 15), "income": (211, 31, 17)}
+GROSS = "belgium_self_employed_gross_professional_income"
+GROSS_MODULES = [
+    "be/regulations/social_security/self_employed/contributions.yaml",
+    "be/statutes/income_tax/individual/self_employed_oracle_pipeline.yaml",
+]
+
+
+@pytest.fixture(scope="module")
+def made_states(tmp_path_factory):
+    """The closure and the mapping that documents() returns in each state.
+
+    The shared mapping keeps both bindings of gross income. While the draw is on, only
+    the returned copy is right, so the closure is compared with that one.
+    """
+    found = {}
+    for state in STATES:
+        with pytest.MonkeyPatch.context() as patch:
+            turn_on = turn_income_on if state == "income" else turn_self_employment_on
+            served = turn_on(patch, tmp_path_factory.mktemp(state))
+            if state == "off":
+                park(served)
+            made = builder.documents()
+            found[state] = (
+                made["axiom_input_closure.json"],
+                made["concept_mapping.json"],
+            )
+    return found
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_the_closure_fits_the_returned_mapping_in_each_state(made_states, state):
+    closure, mapping = made_states[state]
+    result = _partition(closure, _bindings_payload(), ConceptMapping.from_dict(mapping))
+    assert result["check"] == []
+    for row in result["modules"]:
+        for name in ("gap", "unexpected", "unmapped_entity"):
+            assert row[name] == [], (row["binding"], name)
+    kinds = Counter(row.get("encoded_by", "default") for row in closure["entries"])
+    assert (kinds["default"], kinds["concept_binding"], kinds["graph_node"]) == (
+        STATES[state]
+    )
+    assert sum(kinds.values()) == ALL_ENTRIES
+    # The texts count the defaults, so they follow.
+    income = STATES[state][0] - DEFAULTED
+    assert f"This closure holds {STATES[state][0]} defaults" in closure["status"]
+    assert f"set the {income} defaults of the four income modules" in closure["status"]
+    assert f"89 entries, {income} of them defaults" in closure["description"]
+
+
+def test_both_gross_suppliers_change_together(made_states):
+    packaged = _closure_payload()
+    assert made_states["off"][0] == packaged
+    closure, mapping = made_states["who"]
+    changed = [
+        (old["rulespec_path"], old["input"])
+        for old, new in zip(packaged["entries"], closure["entries"], strict=True)
+        if old != new
+    ]
+    assert changed == [(path, GROSS) for path in GROSS_MODULES]
+    entries = [row for row in closure["entries"] if row["input"] == GROSS]
+    assert [(row["class"], row["value"]) for row in entries] == [("defaulted", 0.0)] * 2
+    assert all(type(row["value"]) is float for row in entries)
+    assert all(len(row["reason"]) > 40 and len(row["citation"]) > 20 for row in entries)
+    assert {row["reason"] for row in entries} == {entries[0]["reason"]}
+
+    shared = json.loads(builder.MAPPING.read_text())
+    gone = [row for row in shared["bindings"] if row not in mapping["bindings"]]
+    assert [(row["module"], row["engine_input"]) for row in gone] == changed
+    assert set(mapping["unmapped"]) - set(shared["unmapped"]) == {
+        "fact:person.farm_self_employment_income",
+        "fact:person.nonfarm_self_employment_income",
+    }
+    # With the shared mapping the same closure is refused, in both modules.
+    problems = _partition(closure, _bindings_payload())["check"]
+    for path in GROSS_MODULES:
+        assert any(
+            GROSS in problem and path in problem and "bound by the mapping" in problem
+            for problem in problems
+        )
+
+
+def test_the_state_sets_the_closure_from_any_state(made_states):
+    """In every direction, and twice in a row. Off gives the packaged bytes back."""
+    packaged = CLOSURE_PATH.read_text(encoding="utf-8")
+    shared = json.loads(builder.MAPPING.read_text())
+    for before in STATES:
+        for after in STATES:
+            closure, mapping = builder.set_gross_income(
+                after, made_states[before][0], shared
+            )
+            assert (closure, mapping) == made_states[after]
+            again = builder.set_gross_income(after, closure, mapping)
+            assert again == (closure, mapping)
+            rendered = json.dumps(closure, indent=2, ensure_ascii=False) + "\n"
+            assert (rendered == packaged) == (after == "off")
+    with pytest.raises(ValueError, match="No closure is declared .*'other'"):
+        builder.set_gross_income("other", made_states["off"][0], shared)
+    short = copy.deepcopy(made_states["off"][0])
+    short["entries"] = [
+        row
+        for row in short["entries"]
+        if (row["rulespec_path"], row["input"]) != (GROSS_MODULES[0], GROSS)
+    ]
+    with pytest.raises(ValueError, match="must close .* once in each file"):
+        builder.set_gross_income("who", short, shared)
+
+
+def test_one_changed_gross_entry_is_a_conflict(made_states):
+    closure, mapping = copy.deepcopy(made_states["who"])
+    entry = next(row for row in closure["entries"] if row["input"] == GROSS)
+    entry["value"] = 1.0
+    with pytest.raises(ValueError, match=f"Conflicting .* entries for {GROSS}"):
+        builder.closure_dtypes_and_inputs(closure["entries"], mapping)

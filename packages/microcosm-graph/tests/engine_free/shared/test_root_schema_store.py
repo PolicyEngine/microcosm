@@ -40,21 +40,13 @@ def test_codec_reads_the_stored_form_of_a_root_schema() -> None:
 def test_a_root_frame_round_trips_through_the_content_store(tmp_path: Path) -> None:
     frame = _root_frame()
     store = ContentStore(tmp_path / "store")
-    path = store.put_frame("a" * 64, frame)
+    store.put_frame("a" * 64, frame)
     back = store.load_frame("a" * 64)
     assert back.schema == EntitySchema.root("firm")
     pd.testing.assert_frame_equal(back.table("firm"), frame.table("firm"))
     np.testing.assert_array_equal(
         back.resolve_weights("firm").values, frame.resolve_weights("firm").values
     )
-    stored = [
-        json.loads(p.read_text())
-        for p in Path(path).rglob("*.json")
-        if "group_entities" in p.read_text()
-    ]
-    assert stored, "the store wrote no schema document"
-    for document in stored:
-        raw = document.get("schema", document)
-        assert raw["person_entity"] == "firm"
-        assert raw["group_entities"] == []
-        assert raw["links"] == []
+    # The schema is a payload file, named in the object's meta.json.
+    stored = json.loads(store.payload_path("a" * 64, "schema.json").read_text())
+    assert stored == {"person_entity": "firm", "group_entities": [], "links": []}

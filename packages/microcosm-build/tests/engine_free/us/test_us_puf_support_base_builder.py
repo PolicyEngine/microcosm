@@ -53,16 +53,16 @@ def _load_support_builder_module():
     return module
 
 
-def _armed_stage_battery(builder, tmp_path: Path):
-    """Arm the base's gate battery around a stage function called alone.
+def _stage_check_run(builder, tmp_path: Path):
+    """Open the base part's check run around a stage function called alone.
 
-    ``_run_all`` and each checkpointed step's process arm it themselves. A
-    stage run alone reaches none of the gates before it, so it runs as a
+    ``_run_all`` and each checkpointed step's process open it themselves. A
+    stage run alone reaches none of the stages before it, so it runs as a
     sample build does: not a release candidate, so the entries it never
-    reaches do not stop it, while a failed gate still does.
+    reaches do not stop it, while a failed check still does.
     """
 
-    return builder._armed_base_gate_battery(
+    return builder._base_check_run(
         SimpleNamespace(out=tmp_path / "out", asec_max_households=1)
     )
 
@@ -267,6 +267,7 @@ def _education_source() -> pd.DataFrame:
             "A_LINENO": [1, 2, 1],
             "PERIDNUM": [f"{value:022d}" for value in (1, 2, 3)],
             "ED_VAL": [0.0, 500.0, 1_000.0],
+            "A_LFSR": [1, 3, 7],
         }
     )
     source.attrs["source_audit"] = {2022: {"rows": 3}}
@@ -474,7 +475,7 @@ class TestBaseBuildWeightsAudit:
     ) -> None:
         builder = _load_support_builder_module()
 
-        with _armed_stage_battery(builder, tmp_path):
+        with _stage_check_run(builder, tmp_path):
             _imputed, weights_audit = builder.impute_and_audit_us_puf_support(
                 clone_us_frame_for_puf_support(_minimal_us_puf_support_frame()),
                 _support_donor(),
@@ -492,7 +493,7 @@ class TestBaseBuildWeightsAudit:
         # The audit record must survive JSON serialization the summary uses.
         builder = _load_support_builder_module()
 
-        with _armed_stage_battery(builder, tmp_path):
+        with _stage_check_run(builder, tmp_path):
             _imputed, weights_audit = builder.impute_and_audit_us_puf_support(
                 clone_us_frame_for_puf_support(_minimal_us_puf_support_frame()),
                 _support_donor(),
@@ -531,7 +532,7 @@ class TestBaseBuildWeightsAudit:
             "finalize_primary_puf_qrf_chain",
             fake_finalize,
         )
-        with _armed_stage_battery(builder, tmp_path):
+        with _stage_check_run(builder, tmp_path):
             _frame, metadata = builder._qrf_finalization_stage(
                 SimpleNamespace(checkpoint_dir=tmp_path),
                 _minimal_us_frame(),
@@ -730,8 +731,8 @@ class TestBaseBuildWeightsAudit:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         # Prove the wiring can actually fail the build: a fit that resolves
-        # unweighted (simulated by recording a "none" record) makes the gate
-        # battery stop the build with SystemExit naming the fit, so a release
+        # unweighted (simulated by recording a "none" record) makes the check
+        # run stop the build with SystemExit naming the fit, so a release
         # cannot ship a silently unweighted support fit.
         builder = _load_support_builder_module()
 
@@ -743,7 +744,7 @@ class TestBaseBuildWeightsAudit:
         monkeypatch.setattr(builder, "impute_us_puf_tax_detail_support", fake_impute)
 
         with (
-            _armed_stage_battery(builder, tmp_path),
+            _stage_check_run(builder, tmp_path),
             pytest.raises(SystemExit) as exc,
         ):
             builder.impute_and_audit_us_puf_support(
@@ -908,14 +909,18 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     assert frame_identity(source) == before
     assert "LKWEEKS" not in source.table("person")
     assert "ED_VAL" not in source.table("person")
+    assert "A_LFSR" not in source.table("person")
     assert "PAW_TYP" not in source.table("person")
     assert "PEN_VAL1" not in source.table("person")
     assert "PEN_VAL2" not in source.table("person")
     assert raw.table("person")["LKWEEKS"].tolist() == [7.0, -1.0, 12.0]
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
+    assert raw.table("person")["A_LFSR"].tolist() == [1, 3, 7]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
-    assert set(mappings) == {"ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"}
+    assert set(mappings) == {
+        "A_LFSR", "ED_VAL", "LKWEEKS", "PAW_TYP", "PEN_VAL1", "PEN_VAL2"
+    }
     assert all(
         mapping["operation"] == "exact_source_join"
         and mapping["join_keys"] == ["source_year", "PERIDNUM"]
@@ -924,14 +929,57 @@ def test_raw_stage_copy_adds_only_exact_source_mappings(
     builder.assert_operator_free_source_frame(raw, label="raw-stage fixture")
 
 
+def test_direct_builder_attaches_measured_labor_force_status_without_mutation() -> None:
+    builder = _load_support_builder_module()
+    source = _raw_asec_frame()
+    before = frame_identity(source)
+
+    attached = builder._with_asec_labor_force_status_source(
+        source,
+        _education_source(),
+    )
+
+    assert frame_identity(source) == before
+    assert "A_LFSR" not in source.table("person")
+    assert attached.table("person")["A_LFSR"].tolist() == [1, 3, 7]
+    assert np.array_equal(
+        attached.weights_for("household").values,
+        source.weights_for("household").values,
+    )
+
+
+def test_direct_immigration_path_uses_labor_force_status_ephemerally(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    builder = _load_support_builder_module()
+    source = _raw_asec_frame()
+    observed: list[list[int]] = []
+
+    def immigration(frame: Frame, *, seed: int, time_period: int) -> Frame:
+        observed.append(frame.table("person")["A_LFSR"].tolist())
+        return frame
+
+    monkeypatch.setattr(builder, "with_us_immigration_inputs", immigration)
+    result = builder._with_us_immigration_inputs_from_asec_source(
+        source,
+        _education_source(),
+        seed=7,
+        time_period=2024,
+    )
+
+    assert observed == [[1, 3, 7]]
+    assert "A_LFSR" not in source.table("person")
+    assert "A_LFSR" not in result.table("person")
+
+
 # SHA-256 of what checkpoints of the frames these steps build from the
 # fixtures below hold once read back (`_decoded_checkpoint_sha256`), recorded
 # with the steps as they were on main before they stopped copying every table:
-# the raw ASEC step at 794611a (merge of #1929), which has the pension join,
-# and the base H5 loader at 5842909 (merge of #1887). Both H5 formats give the
+# the raw ASEC step at 794611a (merge of #1929), with the pension join,
+# extended with measured A_LFSR for #767, and the base H5 loader at 5842909 (merge of #1887). Both H5 formats give the
 # loader the same data.
 _RAW_STAGE_CHECKPOINT_SHA256 = (
-    "afd5cce26f879df4cf8eadfca1eeee84c4e157ecf1644e8fe36b6971f51a8d66"
+    "6708a2e52671f9e28ec13a6e33b6956fb93a5441f2e9ac7da4c1ce275e942f4e"
 )
 _LOADED_BASE_CHECKPOINT_SHA256 = (
     "49fccc0927e192335ae49774af361723702353ac68f4adad11d948fa4197bf8d"
@@ -1037,7 +1085,7 @@ def test_raw_stage_copy_shares_every_table_the_source_joins_leave_alone(
         weeks_path=tmp_path / "asec_weeks.zip",
     )
 
-    # The four joins write a new person table; every other table, and the
+    # The five joins write a new person table; every other table, and the
     # weights, are the source's own memory.
     group_entities = [entity for entity in source.entities if entity != "person"]
     assert {
@@ -1238,10 +1286,10 @@ def test_spm_stage_receives_explicit_asec_source_paths(
     monkeypatch.setattr(builder, "with_us_spm_independence_role", capture_spm_stage)
     with pytest.raises(RuntimeError, match="SPM stage reached"):
         if execution == "all":
-            # _run_all arms the gate battery itself.
+            # _run_all opens the base part's check run itself.
             builder._run_all(args)
         else:
-            with _armed_stage_battery(builder, tmp_path):
+            with _stage_check_run(builder, tmp_path):
                 builder._pre_clone_enrichment_stage(
                     args,
                     frame,
@@ -1356,10 +1404,14 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
         "with_us_retirement_contribution_inputs",
         "with_us_retirement_distribution_inputs",
         "with_us_esi_premium_inputs",
-        "with_us_immigration_inputs",
     )
     for name in identity_transforms:
         monkeypatch.setattr(builder, name, lambda value, **_kwargs: value)
+    monkeypatch.setattr(
+        builder,
+        "_with_us_immigration_inputs_from_asec_source",
+        lambda value, _source, **_kwargs: value,
+    )
     passing_gate = SimpleNamespace(passed=True, failures=(), details={})
     for name in (
         "us_relationship_inputs_signal_gate",
@@ -1384,6 +1436,7 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
     assert source_checkpoint.path.read_bytes() == baseline_source.path.read_bytes()
     assert "ED_VAL" not in source_checkpoint.frame.table("person")
     assert "LKWEEKS" not in source_checkpoint.frame.table("person")
+    assert "A_LFSR" not in source_checkpoint.frame.table("person")
     assert "PAW_TYP" not in source_checkpoint.frame.table("person")
 
     raw_path = args.checkpoint_dir / builder.ASEC_RAW_STAGE_CHECKPOINT_FILENAME
@@ -1391,6 +1444,7 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
     assert raw_metadata["stage"] == "raw_source_mapping"
     assert raw.table("person")["LKWEEKS"].tolist() == [7.0, -1.0, 12.0]
     assert raw.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
+    assert raw.table("person")["A_LFSR"].tolist() == [1, 3, 7]
     assert raw.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert raw.table("person")["PERRP"].tolist() == [40, 43, 41]
     assert "age" not in raw.table("person")
@@ -1406,6 +1460,7 @@ def test_pooled_source_stage_dual_exports_without_changing_legacy_checkpoints(
     assert enriched.table("person")["age"].tolist() == [31, 29, 50]
     assert "ED_VAL" not in enriched.table("person")
     assert "LKWEEKS" not in enriched.table("person")
+    assert "A_LFSR" not in enriched.table("person")
     assert "PAW_TYP" not in enriched.table("person")
     assert sorted(path.name for path in args.checkpoint_dir.glob("*.frame.h5")) == [
         "000_source_construction.frame.h5",
@@ -1443,6 +1498,7 @@ def test_completed_source_stage_repairs_raw_auxiliary_without_rewriting_legacy(
     assert context_path.read_bytes() == expected_context
     repaired, _metadata = builder.load_asec_raw_stage_checkpoint(raw_path)
     assert repaired.table("person")["ED_VAL"].tolist() == [0.0, 500.0, 1_000.0]
+    assert repaired.table("person")["A_LFSR"].tolist() == [1, 3, 7]
     assert repaired.table("person")["PAW_TYP"].tolist() == [0, 1, 2]
     assert repaired.table("person")["PERRP"].tolist() == [40, 43, 41]
 
@@ -1540,10 +1596,14 @@ def test_source_and_preclone_stages_round_trip_design_weight_kind(
         "with_us_retirement_contribution_inputs",
         "with_us_retirement_distribution_inputs",
         "with_us_esi_premium_inputs",
-        "with_us_immigration_inputs",
     )
     for name in identity_transforms:
         monkeypatch.setattr(builder, name, lambda value, **_kwargs: value)
+    monkeypatch.setattr(
+        builder,
+        "_with_us_immigration_inputs_from_asec_source",
+        lambda value, _source, **_kwargs: value,
+    )
     passing_gate = SimpleNamespace(passed=True, failures=(), details={})
     for name in (
         "us_relationship_inputs_signal_gate",
@@ -2309,10 +2369,10 @@ def _patch_final_export_dependencies(
       ``_complete_steps_before_final_export`` records, so the step's
       runtime accepts the directory.
     - ``profile_stage``: does nothing.
-    - ``_armed_stage_gate_battery`` and ``_finish_gate_battery``: arm and
-      finish no gate battery, since the steps before were completed without
-      running their gates (test_us_puf_support_base_gate_battery.py drives
-      the battery across steps).
+    - ``_step_check_run`` and ``_finish_check_run``: open and finish no
+      check run, since the steps before were completed without running their
+      checks (test_us_puf_support_base_gate_battery.py drives the check run
+      across steps).
 
     Returns the list that receives each frame the export is given.
     """
@@ -2343,11 +2403,11 @@ def _patch_final_export_dependencies(
     )
 
     @contextmanager
-    def no_gate_battery(_args, _completed):
-        yield lambda: None
+    def no_check_run(_args, _completed):
+        yield SimpleNamespace(save=lambda: None)
 
-    monkeypatch.setattr(builder, "_armed_stage_gate_battery", no_gate_battery)
-    monkeypatch.setattr(builder, "_finish_gate_battery", lambda: None)
+    monkeypatch.setattr(builder, "_step_check_run", no_check_run)
+    monkeypatch.setattr(builder, "_finish_check_run", lambda: None)
     return exported_frames
 
 
@@ -2384,9 +2444,9 @@ def test_staged_final_export_records_the_previous_checkpoint_without_writing_one
         events.append(f"finish profiling {stage_name} without an error")
 
     @contextmanager
-    def recording_gate_battery(_args, _completed):
+    def recording_check_run(_args, _completed):
         # Saved only when the step calls it, as the real one is.
-        yield lambda: events.append("save gate outcomes")
+        yield SimpleNamespace(save=lambda: events.append("save check results"))
 
     complete_without_frame = builder.StageRuntime.complete_without_frame
 
@@ -2402,11 +2462,11 @@ def test_staged_final_export_records_the_previous_checkpoint_without_writing_one
 
     monkeypatch.setattr(builder, "_export_staged_result", recording_export)
     monkeypatch.setattr(builder, "profile_stage", recording_profiler)
-    monkeypatch.setattr(builder, "_armed_stage_gate_battery", recording_gate_battery)
+    monkeypatch.setattr(builder, "_step_check_run", recording_check_run)
     monkeypatch.setattr(
         builder,
-        "_finish_gate_battery",
-        lambda: events.append("finish the gate battery"),
+        "_finish_check_run",
+        lambda: events.append("finish the check run"),
     )
     monkeypatch.setattr(
         builder.StageRuntime,
@@ -2417,14 +2477,13 @@ def test_staged_final_export_records_the_previous_checkpoint_without_writing_one
 
     builder._run_outer_stage(args)
 
-    # The step runs inside the profiler, the gate battery finishes before the
-    # export, and the step's gate outcomes are saved before it is recorded as
-    # complete.
+    # The step runs inside the profiler, and the check run finishes, writing
+    # the part's check results, before the export. The step saves no stages of
+    # its own: finishing closed the run, and no later step carries them.
     assert events == [
         "start profiling final_export",
-        "finish the gate battery",
+        "finish the check run",
         "export",
-        "save gate outcomes",
         "record final_export as complete",
         f"link alias to {previous_checkpoint.name}",
         "finish profiling final_export without an error",
@@ -3338,8 +3397,8 @@ def test_main_runs_cps_only_inputs_before_clone_and_after_puf_then_fails_gate(
     )
     monkeypatch.setattr(
         builder,
-        "with_us_immigration_inputs",
-        lambda frame, *, seed, time_period: frame,
+        "_with_us_immigration_inputs_from_asec_source",
+        lambda frame, _source, *, seed, time_period: frame,
     )
     monkeypatch.setattr(
         builder,

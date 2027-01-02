@@ -28,7 +28,14 @@ def with_fragmented_table(frame: Frame, entity: str) -> Frame:
     ``fragment_padding_<n>``, each inserted on its own.
     """
 
-    table = frame.table(entity).copy(deep=False)
+    return frame.replace_tables(**{entity: fragmented_table(frame.table(entity))})
+
+
+def fragmented_table(table: pd.DataFrame) -> pd.DataFrame:
+    """``table`` split into more than 100 blocks, as :func:`with_fragmented_table`
+    splits a frame's table."""
+
+    table = table.copy(deep=False)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
         for padding_index in range(FRAGMENTED_PADDING_COLUMN_COUNT):
@@ -36,10 +43,10 @@ def with_fragmented_table(frame: Frame, entity: str) -> Frame:
     block_count = table._mgr.nblocks
     if block_count <= _PANDAS_BLOCK_WARNING_THRESHOLD:
         raise AssertionError(
-            f"the padded {entity} table holds {block_count} blocks, not more "
+            f"the padded table holds {block_count} blocks, not more "
             f"than {_PANDAS_BLOCK_WARNING_THRESHOLD}"
         )
-    return frame.replace_tables(**{entity: table})
+    return table
 
 
 def fragmentation_warning_messages(

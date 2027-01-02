@@ -36,6 +36,7 @@ from types import MappingProxyType, ModuleType
 TRANSPORT_COMPILE_MODULE_NAMES: tuple[str, ...] = (
     "microcosm.build.transport.graph_inputs",
     "microcosm.build.transport.artifact_types",
+    "microcosm.build.transport.fact_filters",
     "microcosm.build.country_spec",
     "microcosm.build.ledger_targets",
     "microcosm.build.ledger_artifact",
@@ -100,6 +101,13 @@ EXCLUDED_DIRECT_IMPORTS: Mapping[str, str] = MappingProxyType(
         "microcosm.diagnostics.schema": (
             "artifact_types imports the diagnostics schema version to declare "
             "the diagnostics output type; target compilation emits no diagnostics"
+        ),
+        "microcosm.diagnostics.check_constants": (
+            "country_spec's check file parser and target profile loader check "
+            "an entry's or a criticality tier's criticality, and an entry's "
+            "size-dependence class, against it; the "
+            "reference validators target compilation calls, "
+            "_validate_target_references and _carried_value_keys, do not read it"
         ),
         "microcosm.frame.bundle": (
             "the population container: graph_inputs.context_frame builds one, "

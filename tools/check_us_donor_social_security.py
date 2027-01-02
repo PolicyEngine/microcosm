@@ -32,10 +32,11 @@ IDs or row values. Error messages contain no record values.
 
 The exit status is 0 when the check passes, 1 when it fails or reads
 inconclusive, and 2 when the file is refused or cannot be checked, so a script
-can gate on it. The check registers nothing. After it passes on the published H5
-itself, add the donor's build ID to the ACS-local release tool's
-``DONORS_WITHOUT_SOCIAL_SECURITY_ERASURE`` by hand: a tag donor's
-``release_id``, or a build-folder donor's ``build``.
+can gate on it. The check registers nothing. The ACS-local release tool runs the
+same check at materialize on its donor, when the donor's H5 marks its
+PUF-support rows, and keeps the inherited erasure in its register unless the
+check passes. Marks that cannot be resolved, which this command refuses, keep
+the erasure there too.
 
     uv run python tools/check_us_donor_social_security.py populace_us_2024.h5 \
         --out donor-social-security.json
@@ -74,6 +75,7 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
 )
+from microcosm.data.us_stored_names import REPORTED_SOCIAL_SECURITY_NAMES, build_tables
 
 _CONSUMER = "check_us_donor_social_security"
 # Every column that can decide a record's support role, read when the file has
@@ -219,16 +221,26 @@ def _load_release_h5(fd: int, source: Path) -> tuple[pd.DataFrame, pd.Series, st
     _refuse_replaced_source(source, fd)
     os.lseek(fd, 0, os.SEEK_SET)
     with pd.HDFStore(path, mode="r") as store:
-        available = _hdf_columns(
-            store, "person", US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS
-        )
+        available = _hdf_columns(store, "person", ())
+        # A release file stores the four Social Security amounts under their
+        # ``_reported`` names; one written before stores the build names. The
+        # check reads them under the build names.
+        required = [
+            REPORTED_SOCIAL_SECURITY_NAMES[column]
+            if REPORTED_SOCIAL_SECURITY_NAMES.get(column) in available
+            else column
+            for column in US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS
+        ]
+        _hdf_columns(store, "person", required)
         household_columns = ["household_id", "household_weight"]
         _hdf_columns(store, "household", household_columns)
         wanted = [
-            *US_SOCIAL_SECURITY_ERASURE_REQUIRED_COLUMNS,
+            *required,
             *(c for c in _OPTIONAL_PERSON_COLUMNS if c in available),
         ]
-        person = store.select("person", columns=wanted)
+        person = build_tables({"person": store.select("person", columns=wanted)})[
+            "person"
+        ]
         household = store.select("household", columns=household_columns)
     os.lseek(fd, 0, os.SEEK_SET)
     assert_h5_unchanged(path, sha256, consumer=_CONSUMER)

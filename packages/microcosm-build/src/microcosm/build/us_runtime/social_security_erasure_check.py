@@ -6,9 +6,11 @@ so a zero prediction erased a reporter's benefit. #1186 restores the reported
 components after PUF placement
 (``puf_support._preserve_cps_reported_social_security``). A finished H5
 carries whichever behavior built it, and the ACS-local staging takes its donor
-as a finished file. A person runs this check on a donor and, once it passes,
-adds the donor to the ACS-local release tool's register by hand; no build calls
-it.
+as a finished file. The ACS-local release tool runs this check at materialize
+on its donor, when the donor's H5 marks its PUF-support rows, and keeps the
+inherited erasure in its register unless the check passes
+(``microcosm.build.us_runtime.donor_limitations``). A person can also run it on
+a donor with ``tools/check_us_donor_social_security.py``.
 
 A person reports Social Security on the CPS when ``SS_VAL > 0``, the rule #1186
 restores on. A missing ``SS_VAL`` is no report. The check refuses non-numeric

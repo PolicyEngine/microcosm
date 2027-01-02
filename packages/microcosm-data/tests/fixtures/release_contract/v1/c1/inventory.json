@@ -2,10 +2,13 @@
   "certification": {
     "file": "release_certification.json",
     "gate_battery_phases": [
-      "preflight",
-      "assembled",
-      "transferred",
-      "terminal"
+      "spine.assembled",
+      "spine.transferred",
+      "calibration.end",
+      "national.preflight",
+      "national.end",
+      "local.end",
+      "local_diagnostic.end"
     ],
     "kind": "uk_release_certification",
     "part_evidence_files": {

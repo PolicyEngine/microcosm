@@ -1759,15 +1759,12 @@ def test_object_storage_separates_differing_content() -> None:
 def test_object_storage_keeps_the_null_bitmap_separate_from_values() -> None:
     series = _object_series([_fresh_str("alpha"), None, _fresh_str("beta")])
 
-    values, bitmap = _storage_parts(series, _ALL_ROWS)
+    offsets, values, bitmap = _storage_parts(series, _ALL_ROWS)
 
     assert bitmap == np.array([False, True, False]).tobytes()
-    assert (
-        values
-        == _storage_parts(
-            _object_series([_fresh_str("alpha"), None, _fresh_str("beta")]), _ALL_ROWS
-        )[0]
-    )
+    assert (offsets, values) == _storage_parts(
+        _object_series([_fresh_str("alpha"), None, _fresh_str("beta")]), _ALL_ROWS
+    )[:2]
     # A moved null is a different column even though the value bytes of the
     # surviving labels are unchanged, exactly as in the StringDtype branch.
     moved = _object_series([None, _fresh_str("alpha"), _fresh_str("beta")])
@@ -1973,18 +1970,24 @@ def test_object_storage_normalizes_numpy_scalars_like_the_store_decoder(
 
 
 def test_object_storage_uses_the_content_store_leaf_encoding() -> None:
-    """The object encoding is the ContentStore's, not a second definition."""
+    """The object encoding is the ContentStore's, not a second definition.
 
-    leaves = [_fresh_str("alpha"), 7, None]
-    series = _object_series(leaves)
+    The parts are the offsets and bytes of the store's ``object-scalars-v1``
+    files, whether the column holds strings alone or other values too.
+    """
 
-    payload = bytearray()
-    for leaf in leaves:
-        body = _encode_object_scalar(leaf)
-        payload.extend(len(body).to_bytes(8, "little"))
-        payload.extend(body)
+    for leaves in ([_fresh_str("alpha"), 7, None], [_fresh_str("alpha"), "é"]):
+        series = _object_series(leaves)
+        offsets = [0]
+        payload = bytearray()
+        for leaf in leaves:
+            payload.extend(_encode_object_scalar(leaf))
+            offsets.append(len(payload))
 
-    assert _storage_parts(series, _ALL_ROWS)[0] == bytes(payload)
+        assert _storage_parts(series, np.ones(len(leaves), dtype=np.bool_))[:2] == (
+            np.asarray(offsets, dtype=np.int64).tobytes(),
+            bytes(payload),
+        )
 
 
 @pytest.mark.parametrize(
@@ -2000,7 +2003,7 @@ def test_object_storage_keeps_distinct_null_sentinels_apart(
     right = _object_series([right_leaf, _fresh_str("tail"), None])
 
     assert left.isna().tolist() == right.isna().tolist()
-    assert _storage_parts(left, _ALL_ROWS)[1] == _storage_parts(right, _ALL_ROWS)[1]
+    assert _storage_parts(left, _ALL_ROWS)[-1] == _storage_parts(right, _ALL_ROWS)[-1]
     assert _storage_parts(left, _ALL_ROWS) != _storage_parts(right, _ALL_ROWS)
 
 
@@ -2137,16 +2140,23 @@ def test_masked_storage_still_compares_bytes_beneath_the_null_mask() -> None:
     assert not storage_equal(direct, masked)
 
 
-def test_string_storage_encoding_stays_byte_identical() -> None:
+def test_string_storage_parts_are_the_store_s_utf8_files() -> None:
+    """The selected rows' offsets, UTF-8 bytes and null mask.
+
+    The arrays of the store's ``utf8-offsets-v1`` files for those rows: a
+    missing value has no bytes, and the mask tells it from an empty string.
+    """
+
     series = pd.Series(
         ["a", "bb", "c", None],
         dtype=pd.StringDtype(storage="python", na_value=pd.NA),
     )
     selected = np.array([True, True, False, True])
 
-    payload, bitmap = _storage_parts(series, selected)
+    offsets, payload, bitmap = _storage_parts(series, selected)
 
-    assert payload.hex() == ("020000000000000061030000000000000062620000000000000000")
+    assert offsets == np.asarray([0, 1, 3, 3], dtype=np.int64).tobytes()
+    assert payload == b"abb"
     assert bitmap.hex() == "000001"
 
 

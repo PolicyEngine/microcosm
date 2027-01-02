@@ -31,6 +31,9 @@ def test_production_operator_invocations_are_total_and_guarded(
             POOL_PRE_CLONE_SOURCE_OPERATOR_ORDER,
             {
                 "PoolStageOutput",
+                # Makes the hours-worked operator, which grades its output
+                # with the check the pool tool passes in.
+                "_gated_us_hours_worked_operator",
                 "_pool_bedroom_diagnostics",
                 "_pool_bedroom_household_mask",
                 "_run_source_operator_chain",
@@ -130,7 +133,7 @@ def test_production_operator_invocations_are_total_and_guarded(
         lambda current, _receipt: current,
     )
     frame = _source_frame()
-    multispine_pool_module.prepare_multispine_source_inputs_for_clone(
+    prepare_multispine_source_inputs_for_clone(
         frame,
         acs_rent_donor=pd.DataFrame(),
     )
@@ -266,8 +269,9 @@ def test_derive_stage_rejects_mutated_qbi_output_with_fresh_receipt(
 
     def mutate_kernel(frame: Frame) -> Frame:
         result = real_kernel(frame)
-        result.table("person").loc[0, "qualified_bdc_income"] = 0.25
-        return result
+        person = result.table("person")
+        person.loc[0, "qualified_bdc_income"] = 0.25
+        return result.replace_tables(person=person)
 
     monkeypatch.setattr(
         multispine_pool_module,

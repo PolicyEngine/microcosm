@@ -308,7 +308,7 @@ def test_the_engine_reads_only_listed_columns_while_it_computes_the_pass(
     frame = take_up_pass_frame()
     simulation = Microsimulation(
         dataset=builder._dataset_from_frame(
-            frame, assert_no_formula_owned_columns=False, period_only=True
+            frame, assert_no_formula_owned_columns=False, through_year=builder.PERIOD
         )
     )
     recording = True

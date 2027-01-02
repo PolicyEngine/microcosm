@@ -68,6 +68,9 @@ from microcosm.calibrate import (
 from microcosm.calibrate import solve as solve_module
 from microcosm.calibrate.matrix import build_constraint_matrix
 from microcosm.frame import EntitySchema, Frame, WeightKind, Weights
+from test_support.microcosm_calibrate.sparse_products import (
+    assert_matches_the_one_column_product,
+)
 from test_support.paths import paths_for
 
 _TEST_PATHS = paths_for("microcosm-calibrate")
@@ -784,7 +787,10 @@ _ORACLE_FUNCTION_SHA256 = (
 #: the pin was written), except that ``_apply_constraint`` and
 #: ``_relative_error_loss`` now begin with ``import torch``, so that importing
 #: ``solve`` does not import torch. Their computations are unchanged, so the
-#: oracle runs the pre-change closure exactly.
+#: oracle runs the pre-change closure exactly. ``_apply_constraint`` multiplies
+#: whatever operator it is given, so its digest does not cover the sparse
+#: operator's own gradient: the sparse cases below hand the oracle the plain
+#: CSR tensor the solver used before it cached the transpose.
 _HELPER_SOURCE_SHA256 = {
     "_apply_constraint": (
         "83c043a3e29353196cc38dbbac34b6f0a3158559e3a3fc4b298ea204917b1bf9"
@@ -828,13 +834,21 @@ _DEFAULT_CASES = {
 }
 
 
+@pytest.mark.parametrize("matrix_format", ["dense", "sparse_csr"])
 @pytest.mark.parametrize("case_id", sorted(_DEFAULT_CASES))
-def test_defaults_reproduce_the_pre_change_optimizer_bytes(case_id: str) -> None:
+def test_defaults_reproduce_the_pre_change_optimizer_bytes(
+    case_id: str, matrix_format: str, monkeypatch, record_property
+) -> None:
     """Regression pin: the default path is the bda72cb02 optimizer exactly.
 
     The oracle is the verbatim pre-change ``_optimize``; both sides get the
     same compiled inputs and seed, and every returned array must match byte
-    for byte, with the defaults implicit and with them spelled out.
+    for byte, with the defaults implicit and with them spelled out. The one
+    exception is the sparse cases where torch multiplies through MKL (Linux
+    x86_64): the solver's cached operator multiplies by a vector where the
+    oracle's plain CSR tensor multiplies by a one-column matrix, so there
+    weights and gate probabilities must be within 1e-5 of each of the oracle's
+    entries, and the loss history within 1e-5 of its largest value (#2264).
     """
     oracle = _pre_l2_basis_oracle()
     options = dict(_DEFAULT_CASES[case_id])
@@ -846,9 +860,16 @@ def test_defaults_reproduce_the_pre_change_optimizer_bytes(case_id: str) -> None
     epochs, learning_rate, seed = 120, 0.03, 3
 
     problem = build_constraint_matrix(frame, targets, "household")
+    if matrix_format == "sparse_csr":
+        monkeypatch.setattr(solve_module, "_SPARSE_MIN_CELLS", 0)
+        monkeypatch.setattr(solve_module, "_SPARSE_DENSITY_CUTOFF", 1.0)
+    old_matrix = solve_module._torch_constraint_matrix(problem.matrix)
+    if matrix_format == "sparse_csr":
+        old_matrix = old_matrix.matrix
+    assert type(old_matrix) is torch.Tensor
     torch.manual_seed(seed)
     old = oracle._optimize(
-        solve_module._torch_constraint_matrix(problem.matrix),
+        old_matrix,
         torch.tensor(problem.target_vector, dtype=torch.float32),
         None,
         torch.tensor(
@@ -880,17 +901,36 @@ def test_defaults_reproduce_the_pre_change_optimizer_bytes(case_id: str) -> None
         l2_anchor_weights=anchor_weights,
         **options,
     )
-    for spelled in (
-        {},
-        {
-            "l2_basis": L2_BASIS_RECORD,
-            "mass_parametrization": MASS_PARAMETRIZATION_PROJECTION,
-        },
+    for defaults, spelled in (
+        ("implicit_defaults", {}),
+        (
+            "spelled_defaults",
+            {
+                "l2_basis": L2_BASIS_RECORD,
+                "mass_parametrization": MASS_PARAMETRIZATION_PROJECTION,
+            },
+        ),
     ):
         result = calibrate(frame, targets, **common, **spelled)
-        assert result.weights.tobytes() == old_weights.tobytes()
-        assert result.loss_trajectory.tobytes() == old_trajectory.tobytes()
+        assert result.options["matrix_format"] == matrix_format
         if old_gates is None:
             assert result.gate_open_probabilities is None
-        else:
-            assert result.gate_open_probabilities.tobytes() == old_gates.tobytes()
+        compared = [
+            ("weights", result.weights, old_weights),
+            ("loss_trajectory", result.loss_trajectory, old_trajectory),
+        ]
+        if old_gates is not None:
+            compared.append(
+                ("gate_open_probabilities", result.gate_open_probabilities, old_gates)
+            )
+        for name, actual, expected in compared:
+            if matrix_format == "dense":
+                assert actual.tobytes() == expected.tobytes(), name
+            else:
+                assert_matches_the_one_column_product(
+                    actual,
+                    expected,
+                    name=f"{defaults}_{name}",
+                    record_property=record_property,
+                    against_largest_value=name == "loss_trajectory",
+                )

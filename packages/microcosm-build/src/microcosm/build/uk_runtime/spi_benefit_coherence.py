@@ -152,7 +152,7 @@ from microcosm.build.uk_runtime.take_up_contract import (
 from microcosm.build.uk_runtime.uc_capital_coherence import (
     _household_to_benunit_weights,
 )
-from microcosm.frame import Frame
+from microcosm.frame import Frame, copy_for_pandas_writes
 
 SPI_BENEFIT_COHERENCE_STAGE_NAME = "spi_benefit_coherence"
 SPI_BENEFIT_COHERENCE_ROWS = "spi_synthetic_support_channel"
@@ -546,9 +546,9 @@ def apply_spi_benefit_coherence(
     """Zero, restore and re-derive SPI-channel reports; redraw their UC take-up."""
 
     validate_uk_national_frame(frame)
-    person = frame.table("person").copy()
-    benunit = frame.table("benunit").copy()
-    household = frame.table("household").copy()
+    person = copy_for_pandas_writes(frame.table("person"))
+    benunit = frame.table("benunit")
+    household = frame.table("household")
     person_channel = support_channel_column("person")
     benunit_channel = support_channel_column("benunit")
     required_person = {
@@ -807,7 +807,7 @@ def _redraw_spi_uc_take_up(
     contract: UKTakeUpContract,
     population_policy: UKTakeUpPopulationPolicy,
 ) -> tuple[pd.DataFrame, dict[str, float]]:
-    benunit = benunit.copy()
+    benunit = copy_for_pandas_writes(benunit)
     spi_units = (
         benunit[support_channel_column("benunit")] == SPI_SYNTHETIC_SUPPORT_CHANNEL
     ).to_numpy()

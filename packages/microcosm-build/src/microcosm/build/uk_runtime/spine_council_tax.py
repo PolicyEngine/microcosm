@@ -200,7 +200,6 @@ from microcosm.build.uk_runtime.local_authority_input import (
     UK_LOCAL_AUTHORITY_CODE_COLUMN,
 )
 from microcosm.build.uk_runtime.national_frame import (
-    uk_household_mass_conservation_receipt,
     uk_time_period,
     validate_uk_national_frame,
 )
@@ -210,7 +209,13 @@ from microcosm.build.uk_runtime.receipt_counts import (
     record_source_households,
     rounded_count,
 )
-from microcosm.frame import Frame, Weights
+from microcosm.frame import (
+    Frame,
+    MassChange,
+    Weights,
+    copy_for_pandas_writes,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "COUNCIL_TAX_FRS_BILL_COLUMN",
@@ -1401,6 +1406,7 @@ class UKCouncilTaxLocaliseResult:
         }
 
 
+@fragmentation_warnings_silenced()
 def localise_uk_spine_council_tax(
     frame: Frame,
     *,
@@ -1445,31 +1451,24 @@ def localise_uk_spine_council_tax(
     localised = localise_uk_council_tax(
         household, person, definition=definition, supports=supports, band_d=band_d
     )
-    rewritten = household.copy()
+    rewritten = copy_for_pandas_writes(household)
     rewritten[_BILL_COLUMN] = localised.council_tax
     rewritten[_REBATE_COLUMN] = localised.council_tax_rebate
     rewritten[COUNCIL_TAX_FRS_BILL_COLUMN] = localised.council_tax_frs_bill
-    rewritten_person = person.copy()
+    rewritten_person = copy_for_pandas_writes(person)
     rewritten_person[_REDUCTION_COLUMN] = localised.council_tax_benefit_reported
-    tables = {entity: frame.table(entity) for entity in frame.entities}
-    tables["household"] = rewritten
-    tables["person"] = rewritten_person
-    # The household weights pass through unchanged. Annotated so the stage's
-    # static walk meets microcosm.frame's Weights module.
+    # The household weights pass through unchanged, under the stage's
+    # mass-conservation receipt (the record uk_household_mass_conservation_receipt
+    # makes). Annotated so the stage's static walk meets microcosm.frame's
+    # Weights module.
     weights: Weights = frame.weights_for("household")
-    result = Frame(
-        tables,
-        frame.schema,
-        {"household": weights},
-        frame.strata,
-        mass_log=(
-            *frame.mass_log,
-            uk_household_mass_conservation_receipt(
-                frame, UK_COUNCIL_TAX_LOCALISE_MASS_CONSERVATION_REASON
-            ),
+    result = frame.with_weights(
+        "household",
+        weights,
+        mass=MassChange(
+            factor=1.0, reason=UK_COUNCIL_TAX_LOCALISE_MASS_CONSERVATION_REASON
         ),
-        metadata=frame.metadata,
-    )
+    ).replace_tables(household=rewritten, person=rewritten_person)
     validate_uk_national_frame(result)
     great_britain = localised.references.great_britain
     members = _members(household, person)

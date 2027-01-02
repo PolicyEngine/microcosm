@@ -42,7 +42,12 @@ from functools import cached_property
 import numpy as np
 from scipy import sparse
 
-from microcosm.calibrate.matrix import CalibrationProblem, SkippedTarget, _compiled_row
+from microcosm.calibrate.matrix import (
+    CalibrationProblem,
+    SkippedTarget,
+    _compiled_row,
+    _stored_row_entries,
+)
 from microcosm.calibrate.monetary_binding import (
     _BINDING_MARKER_KEYS,
     _RECEIPT_KEYS,
@@ -354,37 +359,37 @@ def build_constraint_matrix_from_rows(
     compiled_rows: list[int | None] = []
     skipped: list[SkippedTarget] = []
     zeros_dropped = False
+    # Per call, as build_constraint_matrix keeps them: the stored rows'
+    # entity orders already compared with the frame, and each entity's
+    # positions within weight_entity's table.
+    checked_axes: dict[int, np.ndarray] = {}
+    positions_by_entity: dict[str, np.ndarray] = {}
     for target, row in zip(targets, stored_row_of, strict=True):
         if row is None:
-            frame_row = _compiled_row(target, frame, weight_entity, n_weights)
-            if isinstance(frame_row, SkippedTarget):
-                skipped.append(frame_row)
+            entries = _compiled_row(
+                target,
+                frame,
+                weight_entity,
+                n_weights,
+                checked_axes,
+                positions_by_entity,
+            )
+            if isinstance(entries, SkippedTarget):
+                skipped.append(entries)
                 continue
-            held = np.flatnonzero(frame_row)
-            row_data = frame_row[held].astype(np.float64, copy=False)
+            held, row_data = entries
             row_indices = held.astype(indices.dtype)
         else:
             start, stop = int(indptr[row]), int(indptr[row + 1])
-            row_data = data[start:stop]
-            row_indices = indices[start:stop]
-            nonzero = row_data != 0.0
-            if not bool(nonzero.all()):
-                zeros_dropped = True
-                row_data = row_data[nonzero]
-                row_indices = row_indices[nonzero]
-            finite = np.isfinite(row_data)
-            if not bool(finite.all()):
-                n_bad = int((~finite).sum())
-                skipped.append(
-                    SkippedTarget(
-                        target=target,
-                        reason=(
-                            f"compiled row has {n_bad} non-finite value(s) (a "
-                            "measure produced NaN/inf on the entity)."
-                        ),
-                    )
+            try:
+                row_indices, row_data = _stored_row_entries(
+                    indices[start:stop], data[start:stop]
                 )
+            except ValueError as error:
+                skipped.append(SkippedTarget(target=target, reason=str(error)))
                 continue
+            if len(row_data) != stop - start:
+                zeros_dropped = True
         data_parts.append(row_data)
         index_parts.append(row_indices)
         row_offsets.append(row_offsets[-1] + len(row_data))

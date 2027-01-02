@@ -36,7 +36,12 @@ from microcosm.build.us_runtime.support_provenance import (
     support_clone_index_column,
     support_source_id_column,
 )
-from microcosm.frame import US_SCHEMA, Frame, Weights
+from microcosm.frame import (
+    US_SCHEMA,
+    Frame,
+    Weights,
+    fragmentation_warnings_silenced,
+)
 
 __all__ = [
     "PUF_CAPITAL_GAINS_TAIL_APPLIED_COLUMN",
@@ -1610,6 +1615,7 @@ def _shift_person_references(person: pd.DataFrame, id_multiplier: int) -> None:
             ).astype(np.int64)
 
 
+@fragmentation_warnings_silenced()
 def _clone_and_transfer(
     frame: Frame,
     assignments: pd.DataFrame,
@@ -1661,7 +1667,7 @@ def _clone_and_transfer(
     before_rows: dict[str, int] = {}
     after_rows: dict[str, int] = {}
     for entity in frame.entities:
-        table = frame.table(entity).copy()
+        table = frame.table(entity)
         primary = frame.schema.entity_id_column(entity)
         selected_mask = table[primary].isin(selected_ids[entity]).to_numpy()
         selected_masks[entity] = selected_mask

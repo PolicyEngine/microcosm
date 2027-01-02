@@ -792,6 +792,193 @@ def test_the_command_fails_when_the_build_did_not_become_current(
     assert "is not current" in error
 
 
+#: What a run on Modal prints when the collector has no record of the build
+#: it made current: the command that sends the record again from a build
+#: machine (tracker task 3.1 · 6).
+RESEND_COMMAND = (
+    "microcosm-promote-release-build "
+    f"{UK_REPO_ID} {UK_NATIONAL_RELEASE_ID} {UK_NATIONAL_BUILD}"
+)
+
+
+def _collector_receipt(record_status: str | None, error_code: str | None = None):
+    """A collector receipt of a publication that made its build current: its
+    calibration diagnostics succeeded, and its ``releases-record`` submission
+    has ``record_status`` (None: the receipt lists no such submission)."""
+    submissions = [
+        {"kind": "calibration-diagnostics", "status": "succeeded", "error_code": None}
+    ]
+    if record_status is not None:
+        submissions.append(
+            {
+                "kind": "releases-record",
+                "status": record_status,
+                "error_code": error_code,
+            }
+        )
+    return {
+        "status": record_status or "succeeded",
+        "error_code": error_code,
+        "attempts": 1,
+        "submissions": submissions,
+    }
+
+
+def _publish_requiring_the_record(
+    national: Path,
+    artifact_root: Path,  # noqa: F811
+    monkeypatch,
+    capsys,
+    *,
+    collector_receipts,
+    options: tuple[str, ...] = ("--make-current", "--require-collector-record"),
+    release_receipts=None,
+) -> tuple[int, dict | None, str]:
+    client = FakeEmitterClient(
+        collector_receipts=collector_receipts, release_receipts=release_receipts
+    )
+    monkeypatch.setattr(release_publication, "_start_release_emitter", lambda: client)
+    return _run(
+        [
+            str(national),
+            "--repo-id",
+            UK_REPO_ID,
+            "--artifact-root",
+            str(artifact_root),
+            *options,
+        ],
+        capsys,
+    )
+
+
+@pytest.mark.parametrize(
+    ("collector_receipts", "named"),
+    [
+        ([_collector_receipt("pending")], "releases-record submission is pending"),
+        (
+            [_collector_receipt("rejected", "content_mismatch")],
+            "releases-record submission is rejected (content_mismatch)",
+        ),
+        (
+            [_collector_receipt("failed", "COLLECTOR_UNAVAILABLE")],
+            "releases-record submission is failed (COLLECTOR_UNAVAILABLE)",
+        ),
+        (
+            [
+                {
+                    "status": "skipped",
+                    "error_code": "COLLECTOR_DISABLED",
+                    "submissions": [],
+                }
+            ],
+            "the collector receipt (skipped) lists no releases-record submission",
+        ),
+        ([_collector_receipt(None)], "lists no releases-record submission"),
+        (None, "the emitter gave no collector receipt"),
+    ],
+    ids=[
+        "pending",
+        "rejected",
+        "failed",
+        "skipped",
+        "no-record-submission",
+        "no-receipt",
+    ],
+)
+def test_a_required_collector_record_fails_a_current_build_the_collector_lacks(
+    national: Path,
+    artifact_root: Path,  # noqa: F811
+    monkeypatch,
+    capsys,
+    clock: Clock,
+    collector_receipts,
+    named: str,
+) -> None:
+    """With --require-collector-record (a UK run on Modal, whose emitter's
+    event queue file goes with its container), an upload that made its build
+    current exits 3 unless the collector accepted its releases-record
+    submission, naming the build, what the receipt says and the command that
+    sends the record again from a build machine. The build stays uploaded and
+    current (tracker task 3.1 · 6)."""
+    code, output, error = _publish_requiring_the_record(
+        national,
+        artifact_root,
+        monkeypatch,
+        capsys,
+        collector_receipts=collector_receipts,
+    )
+
+    assert code == release_publication.COLLECTOR_RECORD_MISSING_EXIT == 3
+    assert output["status"] == "published"
+    assert output["current"] is True
+    assert f"build {UK_NATIONAL_BUILD} of {UK_NATIONAL_RELEASE_ID}" in error
+    assert named in error
+    assert RESEND_COMMAND in error
+
+
+@pytest.mark.parametrize("record_status", ["awaiting_final_status", "succeeded"])
+def test_a_required_collector_record_the_collector_accepted_exits_0(
+    national: Path,
+    artifact_root: Path,  # noqa: F811
+    monkeypatch,
+    capsys,
+    clock: Clock,
+    record_status: str,
+) -> None:
+    code, output, error = _publish_requiring_the_record(
+        national,
+        artifact_root,
+        monkeypatch,
+        capsys,
+        collector_receipts=[_collector_receipt(record_status)],
+    )
+
+    assert code == 0
+    assert output["current"] is True
+    assert RESEND_COMMAND not in error
+
+
+@pytest.mark.parametrize(
+    ("options", "release_receipts", "expected_code"),
+    [
+        # Without the option, a current build the collector lacks exits 0,
+        # as before: a build machine's event queue file sends the record.
+        (("--make-current",), None, 0),
+        # A build the upload was not asked to make current needs no record.
+        (("--require-collector-record",), None, 0),
+        # A build that did not become current fails as before.
+        (
+            ("--make-current", "--require-collector-record"),
+            [{"status": "published", "current": UK_EARLIER_BUILD}],
+            1,
+        ),
+    ],
+    ids=["not-required", "not-made-current", "not-current"],
+)
+def test_the_collector_record_is_required_only_of_a_build_made_current(
+    national: Path,
+    artifact_root: Path,  # noqa: F811
+    monkeypatch,
+    capsys,
+    clock: Clock,
+    options: tuple[str, ...],
+    release_receipts,
+    expected_code: int,
+) -> None:
+    code, _, error = _publish_requiring_the_record(
+        national,
+        artifact_root,
+        monkeypatch,
+        capsys,
+        collector_receipts=[_collector_receipt("pending")],
+        options=options,
+        release_receipts=release_receipts,
+    )
+
+    assert code == expected_code
+    assert RESEND_COMMAND not in error
+
+
 def test_the_command_promotes_with_promote(
     national: Path,
     artifact_root: Path,  # noqa: F811
@@ -1676,7 +1863,10 @@ def test_a_withdrawn_build_cannot_be_made_current() -> None:
 
     promotion = release_publication._hand_over(
         PromoteBuild(
-            repository=UK_REPO_ID, release=UK_NATIONAL_RELEASE_ID, build=UK_OTHER_BUILD
+            repository=UK_REPO_ID,
+            release=UK_NATIONAL_RELEASE_ID,
+            build=UK_OTHER_BUILD,
+            expected_current_build=UK_EARLIER_BUILD,
         ),
         client=client,
         wait_seconds=0,
@@ -1788,6 +1978,7 @@ def test_a_promotion_of_an_unlisted_build_is_explained_as_unpublished() -> None:
             repository=UK_REPO_ID,
             release=UK_NATIONAL_RELEASE_ID,
             build="uk-frs-calibration-attempt-20260101T000000Z-00000000",
+            expected_current_build=UK_EARLIER_BUILD,
         ),
         client=client,
         wait_seconds=0,
