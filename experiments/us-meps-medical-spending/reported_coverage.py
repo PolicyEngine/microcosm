@@ -144,10 +144,11 @@ def switched(
 def held_programs(
     table: pd.DataFrame, rows: pd.DataFrame, full_price: pd.Series
 ) -> pd.DataFrame:
-    """Who has each program as the match counts it.
+    """Who has each program, before the match makes a coverage class of it.
 
     ``table`` is what the match was given and ``rows`` the predictors it made of that.
     Full-price Marketplace plans count, and SSI counts from the age the match uses it.
+    A child's Medicare counts here, though under 19 it sets no Medicare class.
     """
 
     held = pd.DataFrame(
@@ -188,6 +189,24 @@ def spending_by_age(
         for spending in (drawn, mean)
     )
     return drawn, draw_table, mean_table
+
+
+def mean_at_each_step(
+    reported: pd.DataFrame,
+    calculated: pd.DataFrame,
+    predictors: Callable[[pd.DataFrame], pd.DataFrame],
+    mean_by_age: Callable[[pd.DataFrame], pd.DataFrame],
+) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
+    """The mean for all ages as each program switches, and each step's predictors.
+
+    ``mean_by_age`` hides the thin cells of the match it is given, so a step shows only
+    what its own draw supports.
+    """
+
+    rows = {REPORTED: predictors(reported)}
+    rows |= {step: predictors(table) for step, table in switched(reported, calculated)}
+    means = {step: mean_by_age(given)["all"] for step, given in rows.items()}
+    return pd.DataFrame(means), rows
 
 
 def main() -> None:
@@ -243,12 +262,12 @@ def main() -> None:
             "without_private": round(float(weight[medicaid & ~private].sum()) / 1e6, 2),
         }
 
-    steps = {REPORTED: mean_by_age[REPORTED]["all"]}
-    medicaid_people = {REPORTED: medicaid_classes(matched[REPORTED])}
-    for step, table in switched(reported, calculated):
-        rows = predictors(table)
-        medicaid_people[step] = medicaid_classes(rows)
-        steps[step] = by_age(rows)[2]["all"]
+    steps, rows_by_step = mean_at_each_step(
+        reported, calculated, predictors, lambda rows: by_age(rows)[2]
+    )
+    medicaid_people = {
+        step: medicaid_classes(rows) for step, rows in rows_by_step.items()
+    }
 
     paid = donors.meps_medicaid_paid_medical_spending
     groups = donors.coverage.astype(int)
@@ -311,7 +330,7 @@ def main() -> None:
         "calculated_coverage": engine,
         "drawn_by_age": {n: records(t) for n, t in drawn_by_age.items()},
         "mean_by_age": {n: records(t) for n, t in mean_by_age.items()},
-        "mean_by_step": records(pd.DataFrame(steps)),
+        "mean_by_step": records(steps),
         "millions_with_medicaid_by_step": medicaid_people,
         "meps_medicaid_dollars_per_person_by_class": {
             name: round(float(value)) for name, value in paid_per_person.items()
@@ -357,14 +376,14 @@ def main() -> None:
             "## One draw, $ billions, 2024",
             side_by_side(drawn_by_age),
             "## Mean over donors as each program switches to the calculated value",
-            tool.markdown(pd.DataFrame(steps).rename(index=tool.LABELS)),
+            tool.markdown(steps.rename(index=tool.LABELS)),
             "## People by coverage, millions",
             tool.markdown(wide),
             "## Where people moved, millions: reported class (rows) to calculated",
             tool.markdown(moves.rename(index=CLASSES, columns=CLASSES), 2),
             "## People by program, millions",
-            "As the match counts them: Marketplace coverage includes full-price plans, and "
-            "SSI counts from age 15.",
+            "Marketplace coverage includes full-price plans, and SSI counts from age 15. "
+            "Medicare includes children, whom the match puts in no Medicare class.",
             tool.markdown(pd.DataFrame(overlap).T, 2),
         ]
     )

@@ -154,3 +154,49 @@ def test_a_match_hides_what_its_own_draw_rests_on(script, respondents, shown):
     for table in (draw_table, mean_table):
         assert np.isfinite(table.loc[MEDICAID, "all"]) == shown
         assert np.isfinite(table.loc[MEDICAID, "19-44"]) == shown
+
+
+def test_a_step_is_judged_on_its_own_respondents(script):
+    """100, 20, then 100 respondents: only the middle step is hidden."""
+
+    tool = load_tool("build_us_meps_medical_spending")
+    classes = np.repeat([0, 4, 6], [100, 20, 100])
+    donors = pd.DataFrame(dict.fromkeys(stage.PREDICTORS, np.zeros(220, int))).assign(
+        meps_person_id=[f"{i:010d}" for i in range(220)],
+        weight=1.0,
+        coverage=classes,
+        **dict.fromkeys(stage.SPENDING_COLUMNS, 0.0),
+    )
+    donors[[MEDICAID, stage.TOTAL_COLUMN]] = 100.0
+    people = pd.RangeIndex(3_000)
+
+    def predictors(table: pd.DataFrame) -> pd.DataFrame:
+        rows = pd.DataFrame(dict.fromkeys(stage.PREDICTORS, 0), index=people)
+        medicaid, medicare = (
+            table.medicaid_enrolled.gt(0),
+            table.medicare_enrolled.gt(0),
+        )
+        return rows.assign(coverage=4 * medicaid + 2 * medicare)
+
+    def mean_by_age(rows: pd.DataFrame) -> pd.DataFrame:
+        return script.spending_by_age(
+            tool.enough_respondents,
+            rows,
+            donors,
+            pd.Series([f"2024:{i}" for i in people]),
+            pd.Series(1e6, index=people),
+            pd.Series(40, index=people),
+        )[2]
+
+    steps, rows = script.mean_at_each_step(
+        _coverage(3_000, 0.0), _coverage(3_000, 1.0), predictors, mean_by_age
+    )
+    shown = np.isfinite(steps.loc[MEDICAID])
+    assert shown.to_dict() == {
+        "Reported": True,
+        "+ medicaid": False,
+        "+ medicare": True,
+        "+ marketplace": True,
+        "+ ssi": True,
+    }
+    assert list(rows) == list(steps.columns)

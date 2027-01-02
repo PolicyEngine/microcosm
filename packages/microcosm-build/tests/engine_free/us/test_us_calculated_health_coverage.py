@@ -182,6 +182,13 @@ def test_members_of_a_plan_who_are_charged_nothing_are_enrolled(tool, engine):
     assert table.index[table[tool.WITHOUT_PREMIUM]].tolist() == [11]
     assert table.index[table.person_receives_aca].tolist() == [10, 20, 30]
 
+    # 11 in a tax unit of their own: a plan next door in the household is not theirs.
+    apart = _tables()
+    person = apart["person"]
+    person.loc[person.person_id.eq(11), "person_tax_unit_id"] = 6
+    apart["tax_unit"] = pd.DataFrame({"tax_unit_id": range(1, 7)})
+    assert not _run(tool, apart, factory)[tool.WITHOUT_PREMIUM].any()
+
 
 def test_full_price_plans_are_calculated_only_with_their_take_up_flag(tool, engine):
     engine_cls, factory = engine
@@ -290,6 +297,16 @@ def test_saved_batches_belong_to_everything_their_values_depend_on(
             patch.setattr(module, "__file__", str(changed))
             names.append(tool.run_folder("d" * 64, 5_000))
     assert len(set(names)) == len(names) == 8
+
+
+def test_one_run_at_a_time_uses_a_folder(tool, command, tmp_path):
+    pytest.importorskip("pyarrow")
+    with tool.only_run_in(tmp_path):
+        with pytest.raises(ValueError, match="Another run is using"):
+            command("2.145.3")
+        assert [path.name for path in tmp_path.iterdir()] == ["x.h5"]
+    command("2.145.3")
+    assert (tmp_path / tool.RECEIPT_NAME).is_file()
 
 
 def test_a_table_another_run_replaced_is_refused(tool, tmp_path, monkeypatch):

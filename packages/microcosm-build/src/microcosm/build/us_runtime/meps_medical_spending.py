@@ -18,8 +18,8 @@ MEPS level: MEPS undercounts the national accounts, and
 :func:`payer_age_table` with the pinned anchors measures by how much.
 
 **Predictors.** Donors and recipients match on coverage during the year, age,
-disability, SSI receipt and fair or poor health. A donor's are its MEPS answers. A
-recipient's Medicaid, CHIP, Medicare, Marketplace coverage and SSI are what
+disability, SSI receipt and fair or poor health. A donor's are its values in the
+MEPS public file. A recipient's Medicaid, CHIP, Medicare, Marketplace coverage and SSI are what
 PolicyEngine-US calculates for the build (:data:`CALCULATED_COVERAGE`), so a person
 takes the spending of someone with the coverage the model gives them. The match never
 reads what the person told the CPS about those programs.
@@ -179,7 +179,7 @@ _WEIGHT_RANGE = 1e9
 _AGE_BAND_STARTS = (1, 6, 13, 19, 26, 35, 45, 55, 65, 75, 85)
 _AGE_THIRD_STARTS = (19, 65)
 #: The CPS asks about difficulties from this age. SSI counts from it too: MEPS has 42
-#: younger respondents with SSI, spread over four age bands.
+#: younger respondents with SSI, spread over three age bands.
 _ADULT_ITEM_AGE = 15
 _ADULT_COVERAGE_AGE = 19
 #: HC-256 rounds each of its ten payer amounts and the total to whole dollars.

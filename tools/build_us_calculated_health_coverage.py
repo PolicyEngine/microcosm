@@ -24,7 +24,8 @@ The engine runs in batches of whole households, with the release's SPM selection
 as ``tools/us_household_measures.py`` does. Each batch is saved as it ends, in a folder
 in ``--out`` named for everything the values depend on: the H5, both engine packages,
 the SPM selection, the batch size and this code. A run that was stopped takes up from
-there when it is started again. The folder is removed at the end.
+there when it is started again. The folder is removed at the end. Only one run at a time
+may use ``--out``.
 
 The engine itself still reads some CPS answers about these programs. Which ones
 depends on its version, and this tool does not change them.
@@ -33,6 +34,7 @@ depends on its version, and this tool does not change them.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import gc
 import hashlib
 import json
@@ -42,7 +44,8 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -243,6 +246,22 @@ def weighted_people(
     }
 
 
+@contextmanager
+def only_run_in(out: Path) -> Iterator[None]:
+    """Hold ``out`` for this run. The system lets go when the run ends in any way."""
+
+    out.mkdir(parents=True, exist_ok=True)
+    folder = os.open(out, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError(f"Another run is using {out}.") from error
+        yield
+    finally:
+        os.close(folder)
+
+
 def write_coverage(
     table: pd.DataFrame, receipt: Mapping[str, Any], out: Path
 ) -> dict[str, Any]:
@@ -284,11 +303,16 @@ def main() -> None:
             f"policyengine-us {installed} is installed, not {args.engine_version}"
         )
 
-    dataset_sha256 = measures.sha256_file(args.dataset)
-    tables, year = measures.read_h5_tables(args.dataset)
-    saved = args.out / run_folder(dataset_sha256, args.batch_households)
+    with only_run_in(args.out):
+        run(args.dataset, installed, args.out, args.batch_households)
+
+
+def run(dataset: Path, installed: str, out: Path, batch_households: int) -> None:
+    dataset_sha256 = measures.sha256_file(dataset)
+    tables, year = measures.read_h5_tables(dataset)
+    saved = out / run_folder(dataset_sha256, batch_households)
     table = calculated_coverage(
-        tables, year, saved=saved, batch_households=args.batch_households
+        tables, year, saved=saved, batch_households=batch_households
     )
     receipt = {
         "generated": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -298,11 +322,11 @@ def main() -> None:
         "policyengine_core": measures._package_version("policyengine-core"),
         "python": platform.python_version(),
         "spm_selection": dict(measures.US_RELEASE_SPM_SELECTION),
-        "batch_households": args.batch_households,
+        "batch_households": batch_households,
         "persons": len(table),
         "millions_of_people": weighted_people(table, tables),
     }
-    written = write_coverage(table, receipt, args.out)
+    written = write_coverage(table, receipt, out)
     shutil.rmtree(saved)
     print(json.dumps(written, indent=1))
 

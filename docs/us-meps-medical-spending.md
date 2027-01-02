@@ -66,12 +66,13 @@ over-the-counter drugs.
 ## Predictors
 
 A person and a donor match on coverage, age, disability, SSI and health. The donor's
-side is always what the respondent told MEPS. The person's side depends on whether
-PolicyEngine-US calculates the trait:
+side is always the value in MEPS's public file, which AHRQ has edited and in part
+imputed. The person's side depends on whether PolicyEngine-US calculates the trait:
 
 - **What PolicyEngine-US calculates is taken from PolicyEngine-US.** The match does not
-  read the person's own CPS answer about such a program. In the build, that answer sets
-  a take-up flag.
+  read the person's own CPS answer about such a program. In the build, those answers
+  help set the take-up flags for Medicaid, Medicare, SSI and the Marketplace. CHIP has
+  no flag in the December build, so the model enrolls everyone who qualifies.
 - **What it takes as given comes from the CPS**, because the model reads the same
   kind of answer.
 
@@ -96,11 +97,15 @@ version the build was calibrated with**, which the release manifest names: the
 weights were fitted to that version's enrollment. The stage refuses a table made for
 another dataset or year.
 
-**CPS answers still reach the calculated values in two ways,** and the match inherits
-both. PolicyEngine-US 2.145.3 reads some interview answers when it decides who can get
-CHIP or the premium tax credit; its main branch no longer reads the Medicaid and CHIP
-answers there. And the build marks people under 65 who report SSI as meeting SSI's
-disability criteria (`meets_ssi_disability_criteria`), which the SSI rules read.
+**CPS answers also reach the calculated values in two other ways,** and the match
+inherits both:
+
+- PolicyEngine-US 2.145.3 reads some answers about coverage at interview when it
+  decides who can get CHIP or the premium tax credit. Its main branch no longer reads
+  the Medicaid and CHIP answers there.
+- The build marks people under 65 who report SSI as meeting SSI's disability criteria
+  (`meets_ssi_disability_criteria`), which the SSI rules read. It does so on the
+  person's own CPS row, not on a copy with incomes from tax records.
 
 The CPS values come from the pinned Census ASEC files by exact `PERIDNUM`, and
 the join checks household, person, line number and age. The release itself lacks
@@ -111,8 +116,8 @@ year (`UNINS24`).
 
 - The Basic Health Program (New York's Essential Plan, MinnesotaCare) and Healthier
   Oregon count as Medicaid. This is an approximation: MEPS does the same with other
-  public managed care, but only where the member pays nothing, and MinnesotaCare has
-  charged most members over 20 a premium again since July 2024.
+  public managed care, but only where the member pays nothing, and some MinnesotaCare
+  members have owed a premium again since July 2024.
 - The model has no take-up flag for OmniSalud or Healthier Oregon, so everyone eligible
   counts as covered.
 - A child born after the calendar year has no CPS answer for that year and takes
@@ -224,10 +229,10 @@ by matching class, which is not each survey's own coverage count: the rules unde
 
 **The release has too many people with no coverage: 39.9 million, against 22.0 million
 in MEPS.** They draw the low spending of people uninsured all year. Of them, 17.0
-million told the CPS they had Medicaid or CHIP in the year. In policyengine-us 2.145.3
-that answer also keeps people from CHIP and from the premium tax credit. Both are fixed
-on main since 2 January 2027 (policyengine-us#15445, policyengine-us#15462), not in this
-version.
+million told the CPS they had Medicaid or CHIP in the year. A separate CPS answer, on
+coverage at interview, keeps people from CHIP and from the premium tax credit in
+policyengine-us 2.145.3. Main has not read it there since 2 January 2027
+(policyengine-us#15445, policyengine-us#15462).
 
 The number of people with Medicaid or CHIP is close to MEPS's, but many are not the
 people who report it. Of the 68.0 million who told the CPS they had it in the year, 44.4
@@ -318,7 +323,9 @@ Switching one program at a time, in this order, shows where the change comes fro
   (policyengine-us#10457), so nobody under 65 has Medicare in the model. In MEPS about
   7 million do. The $14 billion left at ages 19 to 64 comes from MEPS respondents who
   have Medicare payments but no Medicare coverage recorded.
-- **That is most of the fall in the total:** $94 billion of $127 billion.
+- **That is most of the change.** Switching Medicare alone lowers Medicare spending by
+  $89 billion and, because Medicaid then pays more, total spending by $68 billion. Over
+  all the switches Medicare falls by $94 billion and the total by $127 billion.
 - **Having more people with Medicaid does not raise Medicaid spending here.** That step
   alone lowers it by $12 billion. It adds 15 million people who also have private
   coverage and takes 5 million out of Medicaid without private coverage. In MEPS,
@@ -333,7 +340,7 @@ from each kind of coverage to each other.
 Match again once a build carries the SSDI months (microcosm#2245) and has its weights
 and take-up flags fitted to the new CHIP and credit rules (microcosm#2241). Running a
 newer policyengine-us on this build would not do: it would put too many people on CHIP,
-and nobody newly eligible for the credit is flagged to take it up.
+and tax units that newly qualify for the credit are not flagged to take it up.
 
 ### Least sample and precision
 
