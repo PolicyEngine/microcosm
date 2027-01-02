@@ -114,6 +114,9 @@ from microcosm.build.uk_runtime.firm_headcount import (
     uk_firm_employees,
     uk_firm_small_headcount_diagnostics,
 )
+from microcosm.build.uk_runtime.firm_headcount_turnover_pairing import (
+    apply_uk_firm_headcount_turnover_pairing,
+)
 from microcosm.build.uk_runtime.firm_large_firm_stratum import (
     UK_FIRM_LARGE_FIRM_STRATUM_KEYS,
     UKFirmLargeFirmStratum,
@@ -232,6 +235,20 @@ UK_FIRM_SECONDARY_THRESHOLD_GBP = 175.0 * 52
 #: Version of the ``uk_firms.receipt.json`` layout.
 UK_FIRM_BUILD_RECEIPT_SCHEMA_VERSION = 1
 UK_FIRM_TABLE_FILE = "uk_firms.parquet"
+#: T10p-3's label that does not hold on the stratum, and its replacement (step
+#: RBP, rbp-seal.md section 6).
+UK_FIRM_STRATUM_PAIRING_LABEL_REPLACED = "does not fix the 1,000+ firms"
+UK_FIRM_STRATUM_PAIRING_LABEL_REPLACEMENT = (
+    "does not touch bodies of 250 or more staff; about a third of the private "
+    "ones still pay more than their turnover"
+)
+#: Labels step RBP adds to T10p-3's (rbp-seal.md section 6).
+UK_FIRM_STRATUM_PAIRING_LABELS = (
+    "re-base of T10p-3 on the large-firm stratum; the rule is unchanged",
+    "post hoc: the paper case was seen on seeds 42, 43 and 44 before the lines "
+    "were set",
+    "the strength 0.955 has no independent evidence",
+)
 #: The rule text ``rd_credit_netting`` writes into its receipt record.
 UK_FIRM_RD_CREDIT_NETTING_RULE = (
     "with rd_credit_netting on, right after the R&D draw, "
@@ -395,6 +412,7 @@ def build_uk_firm_dataset(
     large_firm_stratum_dir: str | Path | None = None,
     large_firm_stratum_spread: float | None = None,
     rd_credit_netting: bool = False,
+    headcount_turnover_pairing: bool = False,
 ) -> dict[str, Any]:
     """Build the UK firm table and its receipt into ``output_dir``.
 
@@ -550,6 +568,17 @@ def build_uk_firm_dataset(
     with other options, but only T5-ph's recipe was judged. The receipt
     gains ``uk_firm_rd_credit_netting`` and ``config.rd_credit_netting``;
     without the option nothing changes.
+    ``headcount_turnover_pairing`` (step RBP; opt-in, off by default; T10p-3's
+    rule, ``firm_headcount_turnover_pairing.py``, unchanged) gives the
+    headcounts of in-frame private firms outside the large-firm stratum to
+    firms in the order of their turnover, with noise, inside each SIC division
+    and legal status, right after the stratum's 250/249 hold and before
+    employees and pay. It needs ``large_firm_stratum``, ``bpe_dir``,
+    ``bpe_mid_headcount`` and ``legal_status_counts``; ``bpe_turnover`` and
+    ``bpe_large_headcount`` are refused by the stratum's own check. Stratum rows, weights,
+    turnover and statuses do not change. The receipt gains
+    ``uk_firm_headcount_turnover_pairing`` and
+    ``config.headcount_turnover_pairing``; without the option nothing changes.
     Returns ``table`` (the
     validated policyengine-uk firm table), ``receipt`` (the dict written as
     JSON), ``result`` (the ``UKFirmGenerationResult``), ``table_path`` and
@@ -592,6 +621,16 @@ def build_uk_firm_dataset(
             tax_totals_dir=tax_totals_dir,
             vat_composition_dir=vat_composition_dir,
         )
+    if headcount_turnover_pairing:
+        if not large_firm_stratum:
+            raise ValueError("headcount_turnover_pairing needs large_firm_stratum.")
+        if bpe_dir is None or not bpe_mid_headcount or not legal_status_counts:
+            raise ValueError(
+                "headcount_turnover_pairing needs bpe_dir, bpe_mid_headcount and "
+                "legal_status_counts."
+            )
+        # bpe_turnover and bpe_large_headcount are refused by
+        # _check_large_firm_stratum_options above.
     if rd_credit_netting:
         if large_firm_stratum:
             raise ValueError(
@@ -861,6 +900,15 @@ def build_uk_firm_dataset(
             file=sys.stderr,
             flush=True,
         )
+    headcount_turnover_pairing_record = None
+    if headcount_turnover_pairing:
+        firms, headcount_turnover_pairing_record = _pair_outside_stratum(
+            firms,
+            stratum_ids,
+            industry_groups=attribute_source.legal_status_employment["industry_group"],
+            seed=result.config.seed,
+        )
+        firms = population.update(firms)
     # The rows the paybill and pay split read: with bpe_dir their headcount
     # is employees (employment less the assumed working proprietors).
     pay_rows = firms
@@ -1419,6 +1467,11 @@ def build_uk_firm_dataset(
         )
         if stratum_rd_netting is not None:
             receipt["uk_firm_large_firm_stratum_rd_netting"] = stratum_rd_netting
+    if headcount_turnover_pairing_record is not None:
+        receipt["config"]["headcount_turnover_pairing"] = True
+        receipt["uk_firm_headcount_turnover_pairing"] = (
+            headcount_turnover_pairing_record
+        )
     if rd_credit_netting_record is not None:
         receipt["config"]["rd_credit_netting"] = True
         receipt["uk_firm_rd_credit_netting"] = rd_credit_netting_record
@@ -1568,6 +1621,40 @@ def _large_firm_stratum(
         "stops": uk_firm_large_firm_stratum_stops(built, inputs),
         "input_checks": uk_firm_large_firm_stratum_input_checks(built, inputs),
     }
+
+
+def _pair_outside_stratum(
+    firms: pd.DataFrame,
+    stratum_ids: np.ndarray,
+    *,
+    industry_groups: pd.Series,
+    seed: int,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """Step RBP: T10p-3's matching on the rows outside the large-firm stratum.
+
+    The rows outside the stratum go to ``apply_uk_firm_headcount_turnover_pairing``
+    in table order; only their ``employment`` is written back. Stratum rows and
+    every other column are returned unchanged. The record is the module's, with
+    T10p-3's 1,000+ label replaced and RBP's labels added.
+    """
+
+    rest = ~_stratum_rows(firms, stratum_ids)
+    matched, record = apply_uk_firm_headcount_turnover_pairing(
+        firms.loc[rest].reset_index(drop=True),
+        industry_groups=industry_groups,
+        seed=seed,
+    )
+    employment = firms["employment"].to_numpy().copy()
+    employment[rest] = matched["employment"].to_numpy()
+    record["labels"] = [
+        UK_FIRM_STRATUM_PAIRING_LABEL_REPLACEMENT
+        if label == UK_FIRM_STRATUM_PAIRING_LABEL_REPLACED
+        else label
+        for label in record["labels"]
+    ] + list(UK_FIRM_STRATUM_PAIRING_LABELS)
+    record["scope"] = "in-frame private rows outside the large-firm stratum"
+    record["stratum_rows_left_out"] = int((~rest).sum())
+    return firms.assign(employment=employment.astype(firms["employment"].dtype)), record
 
 
 def _stratum_rows(firms: pd.DataFrame, stratum_ids: np.ndarray) -> np.ndarray:

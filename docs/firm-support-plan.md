@@ -384,6 +384,36 @@ above firms' tax rises by about as much. The rest needs the R&D draw to take
 account of profit. Tables built with the option on are a different base from
 T5-ph, so byte checks against T5-ph do not apply to them.
 
+Headcount-to-turnover matching on the large-firm stratum (opt-in; step RBP;
+off by default; built on seeds 42, 43 and 44). `headcount_turnover_pairing=True` on
+`build_uk_firm_dataset` runs T10p-3's rule (`firm_headcount_turnover_pairing.py`,
+copied unchanged; strength 0.955) on the rows outside the large-firm stratum,
+right after the stratum's public staff hold and before employees and pay. It
+gives the existing headcounts of in-frame private firms to firms in the order of
+their turnover, with noise, inside each SIC division and legal status. Stratum
+bodies, weights, turnover, VAT columns, regions and statuses do not change; pay,
+the Employment Allowance, rateable value and the R&D draw read the new headcounts.
+It needs `large_firm_stratum`, `bpe_dir`, `bpe_mid_headcount` and
+`legal_status_counts`; the stratum's own check refuses `bpe_turnover` and
+`bpe_large_headcount`. T10p-3's profit repair is not carried, because the stratum
+already nets the R&D credit. The receipt gains `uk_firm_headcount_turnover_pairing`
+(the module's record, with T10p-3's 1,000+ label replaced by one about bodies of
+250 or more staff, and three labels of its own) and
+`config.headcount_turnover_pairing`. Built on seeds 42 to 44, every sealed line
+holds: with the option off, seed 42 builds the same bytes as the stratum base;
+turnover per head over BPE at 10 to 249 staff reads 0.82 to 1.19; and every
+stratum, VAT, weight, tax and Employment Allowance line holds as before. Private
+employers paying more than their turnover go from 28% to about 11% to 12%, and
+from about 77% to 11% at 10 to 249 staff. Some things get worse or do not
+improve. One-employee firms get worse, 10% to 18%: no firm's turnover changes,
+but the firms left at 0 to 1 staff are the ones with less turnover. Bodies of 250
+or more stay at about a third, and finance at about a half. Staff move between
+regions: among all private staff, Wales falls 8% to 10% and the South West 5% to
+8%, while London and the North East gain 3% to 5%; among the firms the rule
+touches, outside the stratum, the changes are about twice as large (Wales 14% to
+15% down). The lines were set after the paper case was seen, and the strength
+has no independent evidence.
+
 The VAT formula that the steps' saved builds use was written in steps 2 and 3.
 Those lines are kept, word for word, in
 `uk_runtime/firm_vat_liability_formula.py`.
