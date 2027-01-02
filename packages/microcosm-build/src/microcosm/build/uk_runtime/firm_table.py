@@ -87,6 +87,15 @@ The groups today:
   (``firm_vat_composition.py``). Columns only: no policyengine-uk input
   changes, so VAT is still scored on all-standard-rated supplies. It
   extends ``attributes``.
+- ``firm_turnover_outside_vat_base``: Microcosm-only
+  ``firm_turnover_outside_vat_base`` (``UK_FIRM_TURNOVER_OUTSIDE_VAT_BASE_COLUMN``,
+  pounds, float64, finite, non-negative), carried unchanged from the rows of
+  the large-firm stratum option (``firm_large_firm_stratum.py``, opt-in): a
+  stratum record's full turnover less ``firm_turnover``, which stays its VAT
+  base (at most 50 million pounds); 0 on every other record. Not reconciled
+  with the VAT base; not a tax base. It joins no other column's check: the
+  supplies and the three sales columns still sum to ``firm_turnover``. It
+  extends ``attributes``.
 
 ``UK_FIRM_POLICYENGINE_UK_INPUT_STATUS`` records, for every formula-less
 policyengine-uk firm input, whether the fullest table (every group) sets it.
@@ -930,6 +939,23 @@ def _validate_vat_composition_columns(df: pd.DataFrame) -> None:
             raise ValueError(f"UK firm {column} must be uniform within a SIC section.")
 
 
+#: The large-firm stratum's column (``firm_large_firm_stratum.py``, opt-in):
+#: the record's full turnover less ``firm_turnover``; 0 on every record
+#: outside the stratum. Not reconciled with the VAT base; not a tax base.
+UK_FIRM_TURNOVER_OUTSIDE_VAT_BASE_COLUMN = "firm_turnover_outside_vat_base"
+
+
+def _validate_turnover_outside_vat_base_columns(df: pd.DataFrame) -> None:
+    """``firm_turnover_outside_vat_base``: float64, finite, non-negative."""
+
+    column = df[UK_FIRM_TURNOVER_OUTSIDE_VAT_BASE_COLUMN]
+    if column.dtype != np.float64:
+        raise ValueError(
+            f"UK firm {UK_FIRM_TURNOVER_OUTSIDE_VAT_BASE_COLUMN} must be float64."
+        )
+    _non_negative(df, UK_FIRM_TURNOVER_OUTSIDE_VAT_BASE_COLUMN)
+
+
 def _validate_consumption_columns(df: pd.DataFrame) -> None:
     turnover = df["firm_turnover"].to_numpy(np.float64)
     parts = [df[column].to_numpy(np.float64) for column in UK_FIRM_CONSUMPTION_COLUMNS]
@@ -1121,6 +1147,15 @@ UK_FIRM_EXPORT_GROUPS: tuple[UKFirmExportGroup, ...] = (
         requires=("attributes",),
         columns=_vat_composition_group_columns,
         validate=_validate_vat_composition_columns,
+    ),
+    UKFirmExportGroup(
+        name="firm_turnover_outside_vat_base",
+        source_columns=(UK_FIRM_TURNOVER_OUTSIDE_VAT_BASE_COLUMN,),
+        policyengine_uk_columns=(),
+        microcosm_columns=(UK_FIRM_TURNOVER_OUTSIDE_VAT_BASE_COLUMN,),
+        requires=("attributes",),
+        columns=_single_column(UK_FIRM_TURNOVER_OUTSIDE_VAT_BASE_COLUMN),
+        validate=_validate_turnover_outside_vat_base_columns,
     ),
 )
 
@@ -1536,6 +1571,7 @@ __all__ = [
     "UK_FIRM_SIC_SECTION_UNKNOWN",
     "UK_FIRM_TABLE_COLUMNS",
     "UK_FIRM_TABLE_LAYOUTS",
+    "UK_FIRM_TURNOVER_OUTSIDE_VAT_BASE_COLUMN",
     "UKFirmExportGroup",
     "build_candidate_rules_table",
     "to_policyengine_uk_firm_table",
