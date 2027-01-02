@@ -1964,8 +1964,9 @@ one either, so run it on the full base or leave it out.
 | `target_family_loss_multiplier` | dry run, build | A list of `FAMILY=MULTIPLIER` strings, for example `["ssa=4"]`. Each entry passes one `--target-family-loss-multiplier`. |
 
 A plan sets exactly one of `dense_default_dataset` and `l0_target_records`.
-The runner refuses the flags that Route A refuses in `RELEASE_EXTRA_ARGS`, and
-the flags that name another donor file. One of Route A's is `--checks`, so a
+The runner refuses the flags that Route A refuses in `RELEASE_EXTRA_ARGS`, the
+flags that name another donor file, and `--heating-cost`, because a build with
+it can't run in the cloud yet. One of Route A's is `--checks`, so a
 Modal build's checks always run in full, as with `ROUTE_A_CHECKS=enforce`.
 
 **Exit codes.** The receipt says `FAILED` for every code but 0, so read its

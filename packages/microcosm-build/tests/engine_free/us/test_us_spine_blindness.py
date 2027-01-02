@@ -402,6 +402,9 @@ _OTHER_US_RUNTIME_MODULES = frozenset(
         "acs_local_spm_units.py",
         "acs_multispine.py",
         "acs_pums.py",
+        # Optional utility cost flag for SNAP, from the ACS's own answers or
+        # its shares; no spine or support-channel column.
+        "heating_cost.py",
         "acs_release_predictors.py",  # Pinned release join; provenance owner.
         "acs_sources.py",
         "acs_transfer_bank.py",  # Bounded checkpoint I/O; no population treatment.
