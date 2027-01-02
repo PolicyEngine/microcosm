@@ -5,7 +5,7 @@ the draws with the exact expectation. Run from the repository root, with the
 same inputs as ``tools/build_us_meps_medical_spending.py``:
 
     uv run python experiments/us-meps-medical-spending/seeds.py \
-        --dataset H5 --build-id ID --asec-source 2023=ZIP ... --out FILE
+        --dataset H5 --build-id ID --asec-source 2023=ZIP ... --coverage DIR --out FILE
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from microcosm.build.us_runtime.meps_medical_spending import (
     impute_meps_medical_spending,
     load_meps_medical_spending_donors,
     person_medical_spending_predictors,
+    read_calculated_coverage,
 )
 
 _TOOL = (
@@ -43,13 +44,20 @@ def main() -> None:
     parser.add_argument(
         "--asec-source", type=tool._asec_source, action="append", required=True
     )
+    parser.add_argument("--coverage", type=Path, required=True)
     parser.add_argument("--seeds", type=int, default=30)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
     donors = load_meps_medical_spending_donors(fetch_meps_public_file())
     persons = tool.read_persons(args.dataset)
-    predictors = person_medical_spending_predictors(persons, dict(args.asec_source))
+    dataset_sha256 = tool._sha256(args.dataset)
+    calculated, engine = read_calculated_coverage(
+        args.coverage, persons.person_id, dataset_sha256
+    )
+    predictors = person_medical_spending_predictors(
+        persons, dict(args.asec_source), calculated
+    )
     identity = persons.source_year.astype(str) + ":" + persons.PERIDNUM.astype(str)
 
     def totals(spending: pd.DataFrame) -> pd.Series:
@@ -77,7 +85,8 @@ def main() -> None:
         "generated": datetime.now(UTC).isoformat(timespec="seconds"),
         "microcosm_commit": tool._commit(),
         "build_id": args.build_id,
-        "dataset_sha256": tool._sha256(args.dataset),
+        "dataset_sha256": dataset_sha256,
+        "policyengine_us": engine["policyengine_us"],
         "seeds": args.seeds,
         "billions": json.loads(table.to_json(orient="index")),
     }

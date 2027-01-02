@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import importlib.util
 import io
+import json
 import zipfile
 from dataclasses import replace
 
@@ -55,13 +56,25 @@ def _asec_rows(rows: int = 3, **overrides) -> pd.DataFrame:
         "A_LINENO": [1] * rows,
         "A_AGE": [40] * rows,
         "HEA": [2] * rows,
-        "SSI_YN": [2] * rows,
         **{column: [2] * rows for column in stage._ASEC_COVERAGE},
         **{column: [2] * rows for column in stage._ASEC_COVERAGE.values()},
         **{column: [2] * rows for column in stage._ASEC_DIFFICULTIES},
     }
     values |= overrides
     return pd.DataFrame(values)
+
+
+def _engine_rows(rows: int = 3, **overrides) -> pd.DataFrame:
+    """What PolicyEngine-US calculates for people it gives nothing."""
+
+    values = {column: [False] * rows for column in stage.CALCULATED_COLUMNS}
+    return pd.DataFrame(values | {"ssi": [0.0] * rows} | overrides)
+
+
+def _recipients(asec: pd.DataFrame, **calculated) -> pd.DataFrame:
+    return stage.asec_medical_spending_predictors(
+        asec, _engine_rows(len(asec), **calculated)
+    )
 
 
 # --- Donors -----------------------------------------------------------------
@@ -131,16 +144,18 @@ def test_coverage_classes_agree_between_the_surveys(age, held, coverage):
     donors = stage.meps_medical_spending_donors(_meps_rows(AGELAST=[age] * 3, **flags))
     assert donors.coverage.tolist() == [coverage] * 3
 
-    in_asec = {
+    reported = {
         "PRVEV24": "GRP",
-        "MCREV24": "MCARE",
-        "MCDEV24": "CAID",
         "TRIEV24": "MIL",
         "VAEV24": "VACARE",
         "GVAEV24": "OTHMT",
     }
-    people = stage.asec_medical_spending_predictors(
-        _asec_rows(A_AGE=[age] * 3, **{in_asec[c]: [1] * 3 for c in held})
+    calculated = {"MCREV24": "medicare_enrolled", "MCDEV24": "medicaid_enrolled"}
+    people = _recipients(
+        _asec_rows(
+            A_AGE=[age] * 3, **{reported[c]: [1] * 3 for c in held if c in reported}
+        ),
+        **{calculated[c]: [True] * 3 for c in held if c in calculated},
     )
     assert people.coverage.tolist() == [coverage] * 3
 
@@ -152,16 +167,15 @@ def test_any_one_difficulty_counts_from_age_15(position):
     donors = stage.meps_medical_spending_donors(
         _meps_rows(AGELAST=[14, 15, 70], **meps)
     )
-    people = stage.asec_medical_spending_predictors(
-        _asec_rows(A_AGE=[14, 15, 70], **asec)
-    )
+    people = _recipients(_asec_rows(A_AGE=[14, 15, 70], **asec))
     assert donors.disabled.tolist() == people.disabled.tolist() == [0, 1, 1]
     assert len(set(stage._MEPS_DIFFICULTIES)) == len(set(stage._ASEC_DIFFICULTIES)) == 6
 
 
 def test_any_ssi_income_counts():
     donors = stage.meps_medical_spending_donors(_meps_rows(SSIP24X=[0, 1, 9000]))
-    assert donors.ssi.tolist() == [0, 1, 1]
+    people = _recipients(_asec_rows(), ssi=[0.0, 0.5, 9000.0])
+    assert donors.ssi.tolist() == people.ssi.tolist() == [0, 1, 1]
 
 
 def test_health_reads_the_latest_answered_round():
@@ -236,51 +250,95 @@ def test_both_surveys_give_one_person_the_same_predictors():
             RTHLTH53=[4, 2, 5],
         )
     )
-    asec = stage.asec_medical_spending_predictors(
+    asec = _recipients(
         _asec_rows(
-            A_AGE=[40, 70, 10],
-            GRP=[1, 2, 2],
-            MCARE=[2, 1, 2],
-            CAID=[2, 1, 2],
-            PCHIP=[2, 2, 1],
-            PEDISPHY=[1, 2, -1],
-            SSI_YN=[2, 1, 0],
-            HEA=[4, 2, 5],
-        )
+            A_AGE=[40, 70, 10], GRP=[1, 2, 2], PEDISPHY=[1, 2, -1], HEA=[4, 2, 5]
+        ),
+        medicare_enrolled=[False, True, False],
+        medicaid_enrolled=[False, True, False],
+        chip_enrolled=[False, False, True],
+        ssi=[0.0, 9000.0, 9000.0],
     )
     predictors = list(stage.PREDICTORS)
     pd.testing.assert_frame_equal(meps[predictors], asec[predictors], check_dtype=False)
     assert asec.coverage.tolist() == [1, 6, 4]
-    # The CPS asks about difficulties and SSI from 15, so a child of 10 has neither.
+    # Difficulties and SSI count from 15, so a child of 10 has neither.
     assert asec.disabled.tolist() == [1, 0, 0]
     assert asec.ssi.tolist() == [0, 1, 0]
 
 
 @pytest.mark.parametrize("column", ["MIL", "CHAMPVA", "VACARE"])
 def test_military_care_counts_only_without_other_coverage(column):
-    alone = stage.asec_medical_spending_predictors(_asec_rows(**{column: [1] * 3}))
-    beside = stage.asec_medical_spending_predictors(
-        _asec_rows(**{column: [1] * 3, "DIR": [1] * 3})
-    )
+    alone = _recipients(_asec_rows(**{column: [1] * 3}))
+    beside = _recipients(_asec_rows(**{column: [1] * 3, "NONM": [1] * 3}))
     assert alone.coverage.tolist() == [8] * 3
     assert beside.coverage.tolist() == [1] * 3
 
 
-def test_infant_born_after_the_year_takes_coverage_at_interview():
-    raw = _asec_rows(A_AGE=[0] * 3, NOW_CAID=[1] * 3)
+@pytest.mark.parametrize(
+    ("column", "coverage"),
+    [
+        ("medicaid_enrolled", 4),
+        ("chip_enrolled", 4),
+        ("basic_health_program_enrolled", 4),
+        ("or_healthier_oregon_eligible", 4),
+        ("medicare_enrolled", 2),
+        ("person_receives_aca", 1),
+        ("aca_enrollee_without_premium", 1),
+        ("co_omnisalud_eligible", 1),
+        ("ssi", 0),
+    ],
+)
+def test_each_calculated_program_sets_its_own_class(column, coverage):
+    people = _recipients(_asec_rows(), **{column: [1.0, 0.0, 1.0]})
+    assert people.coverage.tolist() == [coverage, 0, coverage]
+    assert people.ssi.tolist() == ([1, 0, 1] if column == "ssi" else [0, 0, 0])
+
+
+def test_calculated_marketplace_enrollment_replaces_the_answer_on_full_price_plans():
+    """Without the build's take-up flag nobody calculates who pays full price."""
+
+    asec = _asec_rows(MRKUN=[1, 1, 2])
+    assert _recipients(asec).coverage.tolist() == [1, 1, 0]
+    people = _recipients(asec, marketplace_enrolled=[True, False, True])
+    assert people.coverage.tolist() == [1, 0, 1]
+    with pytest.raises(ValueError, match="must be true or false"):
+        _recipients(asec, marketplace_enrolled=[0.5, 0.0, 0.0])
+
+
+#: CPS answers about programs PolicyEngine-US calculates, for the year and now.
+ANSWERS_ABOUT_CALCULATED_PROGRAMS = [
+    f"{prefix}{item}"
+    for prefix in ("", "NOW_")
+    for item in ("CAID", "PCHIP", "MCAID", "MCARE", "MRK", "MRKS", "DIR", "PUB", "COV")
+] + ["SSI_YN", "SSI_VAL"]
+
+
+@pytest.mark.parametrize("answer", ANSWERS_ABOUT_CALCULATED_PROGRAMS)
+def test_a_survey_answer_about_a_calculated_program_changes_nothing(answer):
+    """Whatever else reads such an answer, the match does not."""
+
+    assert answer not in stage.ASEC_PREDICTOR_COLUMNS
+    asec = _asec_rows(A_AGE=[0, 40, 70])
+    pd.testing.assert_frame_equal(
+        _recipients(asec.assign(**{answer: 1})), _recipients(asec)
+    )
+
+
+def test_infant_born_after_the_year_takes_employer_coverage_at_interview():
+    raw = _asec_rows(A_AGE=[0] * 3, NOW_GRP=[1] * 3)
     for column in stage._ASEC_COVERAGE:
         raw[column] = [0, 2, 0]
-    assert stage.asec_medical_spending_predictors(raw).coverage.tolist() == [4, 0, 4]
+    people = _recipients(raw, medicaid_enrolled=[False, True, True])
+    assert people.coverage.tolist() == [1, 4, 5]
 
 
 @pytest.mark.parametrize(
     ("column", "coverage"),
     [
         ("NOW_GRP", 1),
-        ("NOW_DIR", 1),
-        ("NOW_MCARE", 4),
-        ("NOW_CAID", 4),
-        ("NOW_PCHIP", 4),
+        ("NOW_MRKUN", 1),
+        ("NOW_NONM", 1),
         ("NOW_MIL", 8),
         ("NOW_CHAMPVA", 8),
         ("NOW_VACARE", 8),
@@ -290,29 +348,53 @@ def test_infant_born_after_the_year_takes_coverage_at_interview():
 def test_each_interview_answer_sets_an_infants_own_class(column, coverage):
     unasked = {held: [0] * 3 for held in stage._ASEC_COVERAGE}
     raw = _asec_rows(A_AGE=[0] * 3, **unasked, **{column: [1] * 3})
-    people = stage.asec_medical_spending_predictors(raw)
-    assert people.coverage.tolist() == [coverage] * 3
+    assert _recipients(raw).coverage.tolist() == [coverage] * 3
 
 
 @pytest.mark.parametrize(
     ("column", "value"),
-    [("CAID", 3), ("HEA", 0), ("SSI_YN", 9), ("PEDISDRS", 0), ("GRP", np.nan)],
+    [("NONM", 3), ("HEA", 0), ("OTHMT", 9), ("PEDISDRS", 0), ("GRP", np.nan)],
 )
 def test_unknown_asec_codes_are_refused(column, value):
     raw = _asec_rows()
     raw[column] = [value, *raw[column][1:]]
     with pytest.raises(ValueError, match=f"ASEC {column} has codes outside"):
-        stage.asec_medical_spending_predictors(raw)
+        _recipients(raw)
+
+
+@pytest.mark.parametrize(
+    ("column", "values", "message"),
+    [
+        ("medicaid_enrolled", [1.0, 0.0, 0.5], "must be true or false"),
+        ("medicaid_enrolled", [1.0, 0.0, 2.0], "must be true or false"),
+        ("ssi", [0.0, -1.0, 0.0], "finite and nonnegative"),
+        ("ssi", [0.0, np.nan, 0.0], "finite and nonnegative"),
+        ("chip_enrolled", [np.nan, 0.0, 0.0], "finite and nonnegative"),
+    ],
+)
+def test_impossible_calculated_values_are_refused(column, values, message):
+    with pytest.raises(ValueError, match=message):
+        _recipients(_asec_rows(), **{column: values})
+
+
+def test_calculated_coverage_must_cover_the_same_people():
+    asec, engine = _asec_rows(), _engine_rows()
+    with pytest.raises(ValueError, match="missing columns .'ssi'"):
+        stage.asec_medical_spending_predictors(asec, engine.drop(columns="ssi"))
+    for other in (engine.iloc[:2], engine.iloc[::-1], engine.set_axis([1, 2, 3])):
+        with pytest.raises(ValueError, match="one row per person, in their order"):
+            stage.asec_medical_spending_predictors(asec, other)
 
 
 @pytest.fixture
 def pooled(tmp_path):
-    """Two pinned toy ASEC years and a build that pools them, out of order."""
+    """Two pinned toy ASEC years, a build that pools them out of order, and what the
+    engine gives its persons."""
 
     sources, pins = {}, {}
-    for year, caid in ((2023, [1, 2, 2]), (2024, [2, 1, 2])):
+    for year, group_plan in ((2023, [1, 2, 2]), (2024, [2, 1, 2])):
         path = tmp_path / f"{year}.csv"
-        _asec_rows(CAID=caid).to_csv(path, index=False)
+        _asec_rows(GRP=group_plan).to_csv(path, index=False)
         sources[year] = path
         pins[year] = replace(
             ASEC_SPM_ROLE_SOURCES[year],
@@ -321,6 +403,7 @@ def pooled(tmp_path):
         )
     persons = pd.DataFrame(
         {
+            "person_id": [101, 102, 103, 104],
             "source_year": [2024, 2023, 2024, 2023],
             "PERIDNUM": [f"{i:022d}" for i in (1, 0, 0, 2)],
             "source_household_id": [2, 1, 1, 3],
@@ -330,14 +413,36 @@ def pooled(tmp_path):
         },
         index=[11, 7, 5, 3],
     )
-    return persons, sources, pins
+    engine = _engine_rows(4, medicaid_enrolled=[True, False, True, False])
+    engine["person_id"] = persons.person_id.tolist()
+    return persons, sources, engine.set_axis(persons.index), pins
 
 
-def test_persons_join_their_own_source_year(pooled):
-    persons, sources, pins = pooled
-    got = stage.person_medical_spending_predictors(persons, sources, pins=pins)
-    assert got.coverage.to_dict() == {11: 4, 7: 4, 5: 0, 3: 0}
+def test_persons_join_their_own_source_year_and_calculated_coverage(pooled):
+    persons, sources, engine, pins = pooled
+    got = stage.person_medical_spending_predictors(persons, sources, engine, pins=pins)
+    assert got.coverage.to_dict() == {11: 5, 7: 1, 5: 4, 3: 0}
     assert got.index.tolist() == persons.index.tolist()
+    # The last has the right index, but each row is another person's.
+    for other in (engine.sort_index(), engine.iloc[::-1].set_axis(engine.index)):
+        with pytest.raises(ValueError, match="one row per person, in their order"):
+            stage.person_medical_spending_predictors(persons, sources, other, pins=pins)
+    with pytest.raises(ValueError, match="missing columns .'person_id'"):
+        stage.person_medical_spending_predictors(
+            persons, sources, engine.drop(columns="person_id"), pins=pins
+        )
+
+
+def test_clones_of_one_respondent_can_hold_different_calculated_coverage(pooled):
+    persons, sources, engine, pins = pooled
+    clones = pd.concat([persons, persons], ignore_index=True)
+    clones["person_id"] = range(8)
+    given = pd.concat([engine, engine.assign(medicaid_enrolled=False)])
+    given["person_id"] = range(8)
+    got = stage.person_medical_spending_predictors(
+        clones, sources, given.reset_index(drop=True), pins=pins
+    )
+    assert got.coverage.tolist() == [5, 1, 4, 0, 1, 1, 0, 0]
 
 
 @pytest.mark.parametrize(
@@ -354,10 +459,53 @@ def test_persons_join_their_own_source_year(pooled):
 def test_a_person_the_census_file_does_not_confirm_is_refused(
     pooled, column, value, message
 ):
-    persons, sources, pins = pooled
+    persons, sources, engine, pins = pooled
     persons.loc[11, column] = value
     with pytest.raises(ValueError, match=message):
-        stage.person_medical_spending_predictors(persons, sources, pins=pins)
+        stage.person_medical_spending_predictors(persons, sources, engine, pins=pins)
+
+
+def _write_coverage(folder, person_id, **receipt):
+    pytest.importorskip("pyarrow")
+    folder.mkdir(exist_ok=True)
+    table = _engine_rows(len(person_id), ssi=[float(i) for i in person_id])
+    path = folder / stage.CALCULATED_COVERAGE_FILE
+    table.assign(person_id=person_id).to_parquet(path, index=False)
+    receipt = {
+        "dataset_sha256": "d" * 64,
+        "period": 2024,
+        "policyengine_us": "2.145.3",
+        "file_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    } | receipt
+    text = json.dumps(receipt)
+    (folder / stage.CALCULATED_COVERAGE_RECEIPT).write_text(text)
+    return folder
+
+
+def test_calculated_coverage_is_read_by_person_id(tmp_path):
+    folder = _write_coverage(tmp_path / "c", [30, 10, 20])
+    persons = pd.Series([10, 20, 30], index=[7, 8, 9])
+    table, receipt = stage.read_calculated_coverage(folder, persons, "d" * 64)
+    assert table.ssi.to_dict() == {7: 10.0, 8: 20.0, 9: 30.0}
+    assert table.person_id.to_dict() == persons.to_dict()
+    assert set(table.columns) == {"person_id", *stage.CALCULATED_COLUMNS}
+    assert receipt["policyengine_us"] == "2.145.3"
+
+
+def test_calculated_coverage_of_another_dataset_year_or_file_is_refused(tmp_path):
+    persons = pd.Series([1, 2, 3])
+    for receipt, message in (
+        ({"dataset_sha256": "e" * 64}, "for another dataset"),
+        ({"period": 2026}, "for 2026, not 2024"),
+        ({"file_sha256": "0" * 64}, "differs from its receipt"),
+    ):
+        folder = _write_coverage(tmp_path / "c", [1, 2, 3], **receipt)
+        with pytest.raises(ValueError, match=message):
+            stage.read_calculated_coverage(folder, persons, "d" * 64)
+    for ids in ([1, 2], [1, 2, 4], [1, 2, 3, 4], [1, 2, 3, 3]):
+        folder = _write_coverage(tmp_path / "c", ids)
+        with pytest.raises(ValueError, match="exactly the dataset's persons"):
+            stage.read_calculated_coverage(folder, persons, "d" * 64)
 
 
 # --- Draw -------------------------------------------------------------------
@@ -737,6 +885,7 @@ def test_tool_refuses_to_write_person_rows_inside_a_repository(
     )
     for out in ("repository", "repository/new/folder", "link/new"):
         arguments = ["--dataset=x.h5", "--build-id=b", "--asec-source=2024=x.zip"]
+        arguments.append("--coverage=c")
         monkeypatch.setattr("sys.argv", ["tool", *arguments, f"--out={tmp_path / out}"])
         with pytest.raises(SystemExit):
             tool.main()
@@ -765,6 +914,7 @@ def toy_run(tool, tmp_path, monkeypatch):
         "fetch_meps_public_file": None,
         "load_meps_medical_spending_donors": donors,
         "read_persons": persons,
+        "read_calculated_coverage": (None, {"policyengine_us": "2.145.3"}),
         "person_medical_spending_predictors": donors[list(stage.PREDICTORS)],
         "_commit": "0" * 40,
     }.items():
@@ -772,6 +922,7 @@ def toy_run(tool, tmp_path, monkeypatch):
     (tmp_path / "x.h5").write_bytes(b"")
     out = tmp_path / "out"
     arguments = [f"--dataset={tmp_path / 'x.h5'}", "--build-id=b", f"--out={out}"]
+    arguments.append("--coverage=c")
     monkeypatch.setattr("sys.argv", ["tool", *arguments, "--asec-source=2024=x.zip"])
     return donors, persons, out
 

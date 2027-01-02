@@ -1,14 +1,18 @@
 # US medical spending by payer, from MEPS
 
-Code: `microcosm.build.us_runtime.meps_medical_spending`. Tool:
-`tools/build_us_meps_medical_spending.py`. Results and the holdout script:
-`experiments/us-meps-medical-spending/`.
+Code: `microcosm.build.us_runtime.meps_medical_spending`. Tools:
+`tools/build_us_calculated_health_coverage.py`, which runs PolicyEngine-US, then
+`tools/build_us_meps_medical_spending.py`. Results, the holdout and the comparison
+with the earlier match: `experiments/us-meps-medical-spending/`.
 
 The stage gives every person in a built US dataset one respondent from the
 Medical Expenditure Panel Survey's household component (MEPS-HC) and copies what
-each payer paid for that respondent's care in 2024. It writes a companion file
-keyed by `person_id`. It does not change the dataset, and no release tool runs
-it.
+each payer paid for that respondent's care in 2024. People are matched on the
+coverage PolicyEngine-US calculates for them, so that a person takes the spending of
+someone with the coverage they have in the model. That does not tie every dollar to
+that coverage: MEPS records payments from programs a respondent did not report having.
+The stage writes a companion file keyed by `person_id`. It does not change the dataset,
+and no release tool runs it.
 
 ## Who reads each output
 
@@ -35,7 +39,7 @@ Two things it does not do:
   from a description, not from a person record, so they need spending by age
   and coverage directly from MEPS.
 - **It does not give the cost of covering someone under a reform.** The amounts
-  reflect the coverage each person had in 2024.
+  reflect the coverage the model gives each person under 2024 law.
 
 ## Donors
 
@@ -61,49 +65,86 @@ over-the-counter drugs.
 
 ## Predictors
 
-A person and a donor match on five traits that both surveys measure.
+A person and a donor match on coverage, age, disability, SSI and health. The donor's
+side is always the value in MEPS's public file, which AHRQ has edited and in part
+imputed. The person's side depends on whether PolicyEngine-US calculates the trait:
 
-| Trait | MEPS | CPS ASEC |
-|---|---|---|
-| Private coverage in the year | `PRVEV24` | `GRP` or `DIR` |
-| Medicare in the year | `MCREV24` | `MCARE` |
-| Medicaid or CHIP in the year | `MCDEV24` | `CAID` or `PCHIP` |
-| TRICARE, CHAMPVA or VA care, with none of the above | `TRIEV24`, `VAEV24` | `MIL`, `CHAMPVA`, `VACARE` |
-| Another public program, with none of the above | `GVAEV24` | `OTHMT` |
-| Age, in 12 bands | `AGELAST` | `A_AGE` |
-| Any of six difficulties, from age 15 | `DF*42` | `PEDIS*` |
-| SSI, from age 15 | `SSIP24X` | `SSI_YN` |
-| Fair or poor health | `RTHLTH53`, or an earlier round | `HEA` |
+- **What PolicyEngine-US calculates is taken from PolicyEngine-US.** The match does not
+  read the person's own CPS answer about such a program. In the build, those answers
+  help set the take-up flags for Medicaid, Medicare, SSI and the Marketplace. CHIP has
+  no flag in the December build, so the model enrolls everyone who qualifies.
+- **What it takes as given comes from the CPS**, because the model reads the same
+  kind of answer.
+
+| Trait | MEPS | Person in the dataset | Source |
+|---|---|---|---|
+| Medicaid or CHIP in the year | `MCDEV24` | `medicaid_enrolled`, `chip_enrolled`, `basic_health_program_enrolled` or `or_healthier_oregon_eligible` | calculated |
+| Medicare in the year | `MCREV24` | `medicare_enrolled` | calculated |
+| Private coverage: Marketplace | `PRVEV24` | `person_receives_aca`: a plan held by someone eligible for the premium tax credit. `aca_enrollee_without_premium` adds children beyond the three oldest, who are in the plan but cost nothing extra | calculated |
+| Private coverage: Colorado's OmniSalud | `PRVEV24` | `co_omnisalud_eligible` | calculated |
+| Private coverage: full-price Marketplace | `PRVEV24` | `MRKUN`, or the calculated enrollment if the build has a take-up flag for it | CPS |
+| Private coverage: employer, or bought off the Marketplace | `PRVEV24` | `GRP`, `NONM` | CPS |
+| TRICARE, CHAMPVA or VA care, with none of the above | `TRIEV24`, `VAEV24` | `MIL`, `CHAMPVA`, `VACARE` | CPS |
+| Another public program, with none of the above | `GVAEV24` | `OTHMT` | CPS |
+| SSI, from age 15 | `SSIP24X` | `ssi` above $0 | calculated |
+| Age, in 12 bands | `AGELAST` | `A_AGE` | CPS |
+| Any of six difficulties, from age 15 | `DF*42` | `PEDIS*` | CPS |
+| Fair or poor health | `RTHLTH53`, or an earlier round | `HEA` | CPS |
+
+`tools/build_us_calculated_health_coverage.py` runs the engine on the dataset for its
+own year and writes the calculated columns with a receipt. **Use the PolicyEngine-US
+version the build was calibrated with**, which the release manifest names: the
+weights were fitted to that version's enrollment. The stage refuses a table made for
+another dataset or year.
+
+**CPS answers also reach the calculated values in two other ways,** and the match
+inherits both:
+
+- PolicyEngine-US 2.145.3 reads some answers about coverage at interview when it
+  decides who can get CHIP or the premium tax credit. Its main branch no longer reads
+  the Medicaid and CHIP answers there.
+- The build marks people under 65 who report SSI as meeting SSI's disability criteria
+  (`meets_ssi_disability_criteria`), which the SSI rules read. It does so on the
+  person's own CPS row, not on a copy with incomes from tax records.
 
 The CPS values come from the pinned Census ASEC files by exact `PERIDNUM`, and
 the join checks household, person, line number and age. The release itself lacks
-health status and calendar-year employer, direct-purchase, CHIP, VA and other
-public coverage. A person with none of the coverage listed is in the no-coverage
-class. In MEPS, and in the CPS above age 0, that class is exactly the people whom
-the survey's own flag calls uninsured all year (`UNINS24`, `COV_CYR`).
+health status and calendar-year employer, direct-purchase, VA and other public
+coverage. A person with none of the coverage listed is in the no-coverage class. In
+MEPS that class is exactly the people whom the survey's own flag calls uninsured all
+year (`UNINS24`).
 
-- A child born after the calendar year has no answer for that year and takes
-  coverage at interview.
+- The Basic Health Program (New York's Essential Plan, MinnesotaCare) and Healthier
+  Oregon count as Medicaid. This is an approximation: MEPS does the same with other
+  public managed care, but only where the member pays nothing, and some MinnesotaCare
+  members have owed a premium again since July 2024.
+- The model has no take-up flag for OmniSalud or Healthier Oregon, so everyone eligible
+  counts as covered.
+- A child born after the calendar year has no CPS answer for that year and takes
+  coverage at interview for the CPS items.
 - Among people with none of private coverage, Medicare or Medicaid, military
   coverage comes before other public programs: someone with both is in the
   TRICARE, CHAMPVA or VA class.
 - Under 19, Medicare does not define a class: 24 MEPS children report it.
   Alone it counts as Medicaid; beside any other coverage it is ignored.
-- The CPS asks about difficulties and SSI only from age 15, so MEPS's answers for
-  younger children are not used.
+- The CPS asks about difficulties only from age 15, so MEPS's answers for younger
+  children are not used. SSI counts from 15 too: MEPS has 42 younger respondents with
+  SSI, spread over three age bands.
 - Region and income relative to poverty are shared too, and are left out. The
   stage has not been tested on spending by income or region.
 - Reported out-of-pocket spending is left out on purpose. It would help only if
   CPS and MEPS reports rank people alike, which neither survey can show. In the
-  holdout it improves the score for total spending from 0.978 to 0.888 if they
+  holdout it improves the score for total spending from 0.978 to 0.889 if they
   agree perfectly and to 0.954 if their ranks correlate at 0.7 (on a normal
   scale), and worsens it to 1.012 at 0.4.
 
 ## Draw
 
 A person draws from the donors in the same cell, in proportion to MEPS weights.
-The draw is keyed on `(source_year, PERIDNUM)`, so copies of one CPS respondent
-agree and row order does not matter.
+The draw is keyed on `(source_year, PERIDNUM)`, so row order does not matter and
+copies of one CPS respondent agree when their traits do. In the December build 30% of
+CPS respondents have more than one row, with different incomes. The model can give the
+copies different coverage, and then they draw from different cells.
 
 Cells with fewer than 20 donors are handled in two passes:
 
@@ -115,8 +156,8 @@ Cells with fewer than 20 donors are handled in two passes:
    healthier on average, loosening the same traits in the same order. The last
    step takes everyone with the same coverage, whatever their age.
 
-Coverage never gives way. In the release, 92.5% of people match on every trait,
-5.6% draw from pooled small cells and 1.9% fall back to full cells.
+Coverage never gives way. In the release, 92.7% of people match on every trait,
+5.7% draw from pooled small cells and 1.6% fall back to full cells.
 
 Matching MEPS to itself shows what this costs. The first pass keeps each payer's
 total for the people it serves, so the whole difference comes from the fallback:
@@ -165,50 +206,68 @@ usually gives a person far fewer donors (a median of 31, against 354 for the sta
 and its score is worse. The chosen cells beat coverage, age and sex by only 2% on
 that score: **use the output for groups, not for individuals.**
 
-The holdout stays inside MEPS, so it cannot show whether the CPS measures a trait
-the same way. The two surveys disagree on how many people have several of them,
+The holdout stays inside MEPS, so it cannot show whether the calculated coverage or
+the CPS answers mean the same as the MEPS answers. MEPS asks whether someone had
+coverage at any time in 2024; the model gives one status for the year. The two sides
+disagree on how many people have several of them,
 and each difference moves the imputed totals. The table counts millions of people
 by matching class, which is not each survey's own coverage count: the rules under
-"Predictors" decide the class, and 0.09 million of the release's no-coverage class
-are newborns classed by coverage at interview.
+"Predictors" decide the class. The two small groups under "Private" change little: 0.08 of
+their 0.21 million people have other private coverage too, and counting both groups raises
+total spending by $0.4 billion.
 
-| | MEPS | Release |
-|---|---:|---:|
-| All | 339.8 | 343.1 |
-| Medicaid or CHIP | 78.2 | 68.3 |
-| Medicare | 69.7 | 64.8 |
-| Private | 213.8 | 210.1 |
-| TRICARE, CHAMPVA or VA | 4.2 | 6.8 |
-| Other public program | 1.3 | 0.7 |
-| No coverage | 22.0 | 27.8 |
-| Fair or poor health | 37.4 | 40.5 |
-| Disabled, 15 and over | 46.5 | 39.5 |
-| SSI | 6.6 | 8.2 |
+| | MEPS | Release, CPS answers | Release, calculated |
+|---|---:|---:|---:|
+| All | 339.8 | 343.1 | 343.1 |
+| Medicaid or CHIP | 78.2 | 68.3 | 78.8 |
+| Medicare | 69.7 | 64.8 | 58.3 |
+| Private | 213.8 | 210.1 | 206.2 |
+| of which children on a Marketplace plan at no extra premium | – | – | 0.165 |
+| of which Colorado's OmniSalud | – | – | 0.041 |
+| TRICARE, CHAMPVA or VA | 4.2 | 6.8 | 5.8 |
+| Other public program | 1.3 | 0.7 | 0.2 |
+| No coverage | 22.0 | 27.8 | 39.7 |
+| Fair or poor health | 37.4 | 40.5 | 40.5 |
+| Disabled, 15 and over | 46.5 | 39.5 | 39.5 |
+| SSI | 6.6 | 8.2 | 7.8 |
+
+**The release has too many people with no coverage: 39.7 million, against 22.0 million
+in MEPS.** They draw the low spending of people uninsured all year. By the CPS answers
+the earlier match used, 17.0 million of them have Medicaid or CHIP: in the year or, for a
+child born after it, at interview. The answer about coverage at interview also keeps
+people from CHIP and from the premium tax credit in policyengine-us 2.145.3. Main has not
+read it there since 2 January 2027 (policyengine-us#15445, policyengine-us#15462).
+
+The number of people with Medicaid or CHIP is close to MEPS's, but many are not the
+people who report it. Of the 68.0 million with it by those CPS answers, 44.4 million have
+it in the model. And 20 million have it beside private coverage, against 14 million in
+MEPS and 7 million by the CPS answers.
 
 ## Imputed totals against published totals
 
-Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`, microcosm
-`96988b9c0b15`, run 2 January 2027 (UTC). Billions of dollars, 2024.
+Dataset build `populace-us-2024-3b3de63-5f8ee819d241-20261216T170247Z`, coverage
+calculated with policyengine-us 2.145.3, microcosm `b04eb02a6f80`, run 2 January 2027
+(UTC). Billions of dollars, 2024.
 
 | | MEPS | MEPS matched to itself | Imputed, mean | Imputed, drawn | Accounts in MEPS scope | Accounts as published | Drawn / in scope | Drawn / published |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| Out of pocket | 379.6 | 378.8 | 381.9 | 386.7 | 366.8 | 556.0 | 1.05 | 0.70 |
-| Private insurance | 1,216.3 | 1,202.9 | 1,180.3 | 1,146.9 | 1,327.6 | 1,457.0 | 0.86 | 0.79 |
-| Medicare | 740.4 | 740.0 | 698.1 | 698.8 | 835.3 | 1,053.2 | 0.84 | 0.66 |
-| Medicaid and CHIP | 363.4 | 364.0 | 370.2 | 376.7 | 498.4 | 879.3 | 0.76 | 0.43 |
-| Other payers | 136.4 | 135.5 | 140.1 | 143.8 | 228.6 | 596.1 | 0.63 | 0.24 |
-| Total | 2,836.1 | 2,821.4 | 2,770.5 | 2,752.8 | 3,256.8 | 4,541.7 | 0.85 | 0.61 |
+| Out of pocket | 379.6 | 378.8 | 366.6 | 370.9 | 366.8 | 556.0 | 1.01 | 0.67 |
+| Private insurance | 1,216.3 | 1,202.9 | 1,150.6 | 1,121.9 | 1,327.6 | 1,457.0 | 0.85 | 0.77 |
+| Medicare | 740.4 | 740.0 | 604.2 | 618.0 | 835.3 | 1,053.2 | 0.74 | 0.59 |
+| Medicaid and CHIP | 363.4 | 364.0 | 390.1 | 393.8 | 498.4 | 879.3 | 0.79 | 0.45 |
+| Other payers | 136.4 | 135.5 | 132.6 | 134.5 | 228.6 | 596.1 | 0.59 | 0.23 |
+| Total | 2,836.1 | 2,821.4 | 2,644.1 | 2,639.1 | 3,256.8 | 4,541.7 | 0.81 | 0.58 |
 
 Reading across separates four steps:
 
 - **MEPS to MEPS matched to itself** is the cost of falling back to full cells,
   described under "Draw".
-- **That to the imputed mean** is the difference between the two populations as
-  each survey measures them, shown above.
+- **That to the imputed mean** is the difference between the two populations, shown
+  above: MEPS's as its respondents describe it, the release's as the model covers it.
 - **Mean to drawn** is chance from drawing one donor per person. Over 100 seeds
-  each payer's draws average within $1.5 billion of the mean. Their standard
-  deviation is $27 billion for the total, $18 billion for private insurance and
-  $15 billion for Medicaid (`seeds.json`). The draw shown is the default seed, 0.
+  each payer's draws average within $2.2 billion of the mean. Their standard
+  deviation is $25 billion for the total, $16 billion for private insurance and
+  $14 billion for Medicaid (`seeds.json`). The draw shown is the default seed, 0.
 - **MEPS to the accounts in its scope** is the survey's shortfall. For the total it
   is $421 billion, the largest of the four. Out of pocket is the one payer where
   MEPS is above the accounts.
@@ -229,12 +288,63 @@ ratios cannot separate that from MEPS's undercount.
 
 | | 0-18 | 19-44 | 45-64 | 65-84 | 85+ |
 |---|---:|---:|---:|---:|---:|
-| Out of pocket | 39.4 / 43.2 (0.91) | 100.6 / 110.5 (0.91) | 118.5 / 169.1 (0.70) | 107.5 / 175.2 (0.61) | 20.7 / 58.1 (0.36) |
-| Private insurance | 108.2 / 158.5 (0.68) | 366.6 / 432.3 (0.85) | 501.4 / 629.0 (0.80) | 156.9 / 200.6 (0.78) | 13.7 / 36.7 (0.37) |
-| Medicare | too few / 0.1 | 27.9 / 32.6 (0.86) | 70.5 / 155.4 (0.45) | 510.7 / 716.3 (0.71) | 89.4 / 148.8 (0.60) |
-| Medicaid and CHIP | 118.2 / 191.9 (0.62) | 112.9 / 270.2 (0.42) | 121.9 / 238.9 (0.51) | 21.5 / 128.0 (0.17) | 2.3 / 50.2 (0.05) |
-| Other payers | 11.5 / 44.1 (0.26) | 30.8 / 174.2 (0.18) | 41.0 / 210.9 (0.19) | 47.6 / 135.9 (0.35) | 12.8 / 31.0 (0.41) |
-| Total | 277.6 / 437.9 (0.63) | 638.9 / 1,019.9 (0.63) | 853.3 / 1,403.2 (0.61) | 844.2 / 1,356.1 (0.62) | 138.8 / 324.8 (0.43) |
+| Out of pocket | 34.6 / 43.2 (0.80) | 99.7 / 110.5 (0.90) | 112.9 / 169.1 (0.67) | 104.3 / 175.2 (0.60) | 19.4 / 58.1 (0.33) |
+| Private insurance | 98.0 / 158.5 (0.62) | 364.6 / 432.3 (0.84) | 491.2 / 629.0 (0.78) | 156.2 / 200.6 (0.78) | 11.8 / 36.7 (0.32) |
+| Medicare | too few / 0.1 | 2.7 / 32.6 (0.08) | 10.4 / 155.4 (0.07) | 516.2 / 716.3 (0.72) | 88.2 / 148.8 (0.59) |
+| Medicaid and CHIP | 133.6 / 191.9 (0.70) | 117.2 / 270.2 (0.43) | 112.7 / 238.9 (0.47) | 26.6 / 128.0 (0.21) | 3.7 / 50.2 (0.07) |
+| Other payers | 8.0 / 44.1 (0.18) | 27.5 / 174.2 (0.16) | 39.9 / 210.9 (0.19) | 47.0 / 135.9 (0.35) | 12.0 / 31.0 (0.39) |
+| Total | 274.7 / 437.9 (0.63) | 611.8 / 1,019.9 (0.60) | 767.1 / 1,403.2 (0.55) | 850.4 / 1,356.1 (0.63) | 135.2 / 324.8 (0.42) |
+
+### Against the match on CPS answers
+
+The stage first matched people on the coverage and SSI they reported to the CPS
+(microcosm#2470). `reported_coverage.py` runs both matches and first checks that the
+earlier one still gives its merged totals. Each cell is that match → this one: the mean
+over donors, in billions of dollars, so chance in the draw plays no part.
+
+| | 0-18 | 19-44 | 45-64 | 65-84 | 85+ | All |
+|---|---:|---:|---:|---:|---:|---:|
+| Out of pocket | 39.7 → 35.5 | 99.7 → 96.3 | 116.1 → 111.2 | 108.7 → 106.7 | 17.8 → 16.9 | 381.9 → 366.6 |
+| Private insurance | 105.7 → 95.3 | 380.2 → 376.2 | 518.2 → 505.0 | 161.6 → 159.8 | 14.5 → 14.3 | 1,180.3 → 1,150.6 |
+| Medicare | too few | 27.3 → 2.5 | 79.5 → 11.5 | 500.2 → 499.4 | 90.8 → 90.5 | 698.1 → 604.2 |
+| Medicaid and CHIP | 119.1 → 131.1 | 112.2 → 116.8 | 116.6 → 113.1 | 19.4 → 24.6 | 2.9 → 4.5 | 370.2 → 390.1 |
+| Other payers | 10.1 → 7.3 | 29.5 → 26.8 | 41.8 → 40.3 | 47.6 → 47.5 | 11.1 → 10.6 | 140.1 → 132.6 |
+| Total | 275.0 → 269.5 | 648.8 → 618.6 | 872.2 → 781.1 | 837.4 → 838.0 | 137.1 → 137.0 | 2,770.5 → 2,644.1 |
+
+Switching one program at a time, in this order, shows where the change comes from:
+
+| | CPS answers | + Medicaid and CHIP | + Medicare | + Marketplace | + SSI |
+|---|---:|---:|---:|---:|---:|
+| Out of pocket | 381.9 | 372.7 | 369.0 | 366.9 | 366.6 |
+| Private insurance | 1,180.3 | 1,164.8 | 1,171.3 | 1,148.1 | 1,150.6 |
+| Medicare | 698.1 | 693.6 | 604.8 | 604.5 | 604.2 |
+| Medicaid and CHIP | 370.2 | 357.9 | 380.0 | 385.8 | 390.1 |
+| Other payers | 140.1 | 137.0 | 133.2 | 133.1 | 132.6 |
+| Total | 2,770.5 | 2,726.1 | 2,658.4 | 2,638.5 | 2,644.1 |
+
+- **Medicare under 65 almost disappears. Do not use it from this build.** Medicare
+  through disability needs the number of months on SSDI, which the file lacks
+  (policyengine-us#10457), so nobody under 65 has Medicare in the model. In MEPS 7.7
+  million do. The $14 billion left at ages 19 to 64 comes from MEPS respondents who
+  have Medicare payments but no Medicare coverage recorded.
+- **That is most of the change.** Switching Medicare alone lowers Medicare spending by
+  $89 billion and, because Medicaid then pays more, total spending by $68 billion. Over
+  all the switches Medicare falls by $94 billion and the total by $126 billion.
+- **Having more people with Medicaid does not raise Medicaid spending here.** That step
+  alone lowers it by $12 billion. It adds 15 million people who also have private
+  coverage and takes 5 million out of Medicaid without private coverage. In MEPS,
+  Medicaid pays about $2,600 a year for someone with both and $5,000 for someone with
+  Medicaid alone.
+- **Losing Medicare under 65 raises it by $22 billion,** as people who had both are
+  left with Medicaid.
+
+`reported_coverage.md` also has one draw by payer and age, and how many people moved
+from each kind of coverage to each other.
+
+Match again once a build carries the SSDI months (microcosm#2245) and has its weights
+and take-up flags fitted to the new CHIP and credit rules (microcosm#2241). Running a
+newer policyengine-us on this build would not do: it would put too many people on CHIP,
+and tax units that newly qualify for the credit are not flagged to take it up.
 
 ### Least sample and precision
 
@@ -265,11 +375,11 @@ billion of the $888.6 billion.
 
 | | MEPS | Imputed, drawn | MACPAC, fiscal 2024 | Drawn / MACPAC |
 |---|---:|---:|---:|---:|
-| Child | 108.6* | 108.1 | 135.0 | 0.80 |
-| Adult | 94.3 | 89.8 | 284.4 | 0.32 |
-| Disabled | 126.3 | 155.0 | 265.3 | 0.58 |
-| Aged | 34.2 | 23.8 | 203.9 | 0.12 |
-| All | 363.4 | 376.7 | 888.6 | 0.42 |
+| Child | 108.6* | 124.2 | 135.0 | 0.92 |
+| Adult | 94.3 | 92.9 | 284.4 | 0.33 |
+| Disabled | 126.3 | 146.5 | 265.3 | 0.55 |
+| Aged | 34.2 | 30.3 | 203.9 | 0.15 |
+| All | 363.4 | 393.8 | 888.6 | 0.44 |
 
 \* The standard error is 31% of the value.
 
@@ -279,6 +389,9 @@ billion of the $888.6 billion.
   spread nursing home spending over people living in households. An analysis that
   needs program totals should pick a factor and say so; the Medicaid level for
   adults and for people 65 and over is too low to use without one.
+- **On this build, Medicare under 65 is missing and too many people have no
+  coverage.** See "Against the match on CPS answers" and the count of people under
+  "Holdout".
 - **They do not agree with the person's own CPS out-of-pocket report.** Do not
   combine `meps_out_of_pocket_medical_spending` with `other_medical_expenses`.
 - **They are for 2024.** The tool refuses a dataset for another year.
@@ -293,13 +406,25 @@ Other HC-256 items, such as spending by type of service, can be joined on
 
 ## Running it
 
+First calculate coverage, in an environment with the PolicyEngine-US version that the
+release's `release_manifest.json` names under `built_with_model_package`. It can be
+older than microcosm's own pin. The engine runs in batches of whole households and
+saves each one, so a run that is stopped takes up where it ended.
+
+```bash
+python tools/build_us_calculated_health_coverage.py \
+  --dataset microcosm_us_2024.h5 --engine-version VERSION --out COVERAGE
+```
+
+Then match, in microcosm's own environment:
+
 ```bash
 uv run python tools/build_us_meps_medical_spending.py \
   --dataset microcosm_us_2024.h5 --build-id BUILD_ID \
   --asec-source 2023=asecpub24csv.zip \
   --asec-source 2024=asecpub25csv.zip \
   --asec-source 2025=asecpub26csv.zip \
-  --out DIRECTORY
+  --coverage COVERAGE --out DIRECTORY
 ```
 
 `DIRECTORY` must be outside any git working copy, or the tool refuses it. Copy only
@@ -309,7 +434,7 @@ the receipt and the tables from there.
 
 1. **Should MEPS replace the CPS for out-of-pocket spending?** The release's
    `other_medical_expenses` totals $307.9 billion, all from the CPS; the same
-   people get $386.7 billion here. Replacing it would move the Supplemental
+   people get $370.9 billion here. Replacing it would move the Supplemental
    Poverty Measure, the itemized medical deduction and SNAP, so it needs its own
    proposal and impact run.
 2. **Should a release carry these columns?** Only once something reads them, and only
