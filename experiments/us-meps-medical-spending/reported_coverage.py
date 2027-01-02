@@ -175,14 +175,38 @@ def main() -> None:
         for name, rows in matched.items()
     }
 
+    def medicaid_classes(rows: pd.DataFrame) -> dict[str, float]:
+        """Millions with Medicaid, by whether private coverage is beside it."""
+
+        code = rows.coverage.astype(int)
+        medicaid, private = code.between(4, 7), code.isin([5, 7])
+        return {
+            "with_private": round(float(weight[medicaid & private].sum()) / 1e6, 2),
+            "without_private": round(float(weight[medicaid & ~private].sum()) / 1e6, 2),
+        }
+
     steps, table = {REPORTED: mean_by_age[REPORTED]["all"]}, reported.copy()
+    medicaid_people = {REPORTED: medicaid_classes(matched[REPORTED])}
     for program, given in CALCULATED_COVERAGE.items():
         if program == "marketplace" and MARKETPLACE_COLUMN in calculated:
             given = (*given, MARKETPLACE_COLUMN)
         for name in given:
             table[name] = calculated[name].astype(float)
-        mean = expected_medical_spending(predictors(table), donors)
+        rows = predictors(table)
+        medicaid_people[f"+ {program}"] = medicaid_classes(rows)
+        mean = expected_medical_spending(rows, donors)
         steps[f"+ {program}"] = by_age(mean, CALCULATED)["all"]
+
+    paid = donors.meps_medicaid_paid_medical_spending
+    groups = donors.coverage.astype(int)
+    paid_per_person = (
+        (paid * donors.weight)
+        .groupby(groups)
+        .sum()
+        .div(donors.weight.groupby(groups).sum())
+    )
+    enough = paid.gt(0).groupby(groups).sum() >= MINIMUM_REPORTED_RESPONDENTS
+    paid_per_person = paid_per_person[enough].rename(index=CLASSES)
 
     def people(rows: pd.DataFrame, weights: pd.Series, least: int = 0) -> pd.Series:
         groups = weights.groupby(rows.coverage)
@@ -240,6 +264,10 @@ def main() -> None:
         "drawn_by_age": {n: records(t) for n, t in drawn_by_age.items()},
         "mean_by_age": {n: records(t) for n, t in mean_by_age.items()},
         "mean_by_step": records(pd.DataFrame(steps)),
+        "millions_with_medicaid_by_step": medicaid_people,
+        "meps_medicaid_dollars_per_person_by_class": {
+            name: round(float(value)) for name, value in paid_per_person.items()
+        },
         "millions_by_class": records(by_class.rename(index=CLASSES)),
         "millions_by_class_reported_then_calculated": records(
             moves.rename(index=CLASSES, columns=CLASSES)
