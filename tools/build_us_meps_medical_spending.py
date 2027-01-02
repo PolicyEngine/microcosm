@@ -266,8 +266,9 @@ def render(tables: dict[str, pd.DataFrame], stamp: str) -> str:
         [
             stamp,
             f'"{TOO_FEW.capitalize()}" marks a cell resting on fewer than '
-            f"{MINIMUM_REPORTED_RESPONDENTS} MEPS respondents with a positive amount, "
-            "AHRQ's least sample for a published MEPS estimate. Totals include it.",
+            f"{MINIMUM_REPORTED_RESPONDENTS} MEPS respondents with a positive amount. "
+            "AHRQ asks for at least that many sample persons behind a published MEPS "
+            "estimate. Totals include the cell.",
             "## By payer, $ billions, 2024",
             markdown(tables["payer"]),
             "## By payer and age, $ billions, 2024: imputed / accounts (ratio)",
