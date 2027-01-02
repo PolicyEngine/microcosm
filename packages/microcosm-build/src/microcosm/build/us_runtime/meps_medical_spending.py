@@ -35,7 +35,8 @@ matter.
 
 **Keep the result private.** Each row holds one MEPS respondent's amounts. The
 table, or any file with its rows, must not go into a public repository, release
-or pull request. Publish group results only.
+or pull request. Publish group results only. Never join National Health
+Interview Survey records to HC-256 or to this table.
 """
 
 from __future__ import annotations

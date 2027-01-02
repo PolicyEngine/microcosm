@@ -285,6 +285,8 @@ billion of the $888.6 billion.
 - **Keep the companion file private.** Each row holds one MEPS respondent's amounts,
   so it must not go into a public repository, release or pull request. Publish
   group results only.
+- **Never join National Health Interview Survey records** to HC-256 or to the
+  companion file.
 
 Other HC-256 items, such as spending by type of service, can be joined on
 `meps_person_id` without drawing again.
