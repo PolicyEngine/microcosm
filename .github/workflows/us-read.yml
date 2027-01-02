@@ -1,0 +1,40 @@
+name: Read a public US file
+on:
+  push:
+    branches: ["us-read-iy-homes-*"]
+permissions:
+  contents: read
+jobs:
+  pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        us: ["policyengine-us==2.247.2 policyengine-core==3.49.44"]
+        part: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/us-read
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: |
+          set +e -uo pipefail
+          sudo fallocate -l 16G /swap16 && sudo chmod 600 /swap16 && sudo mkswap -q /swap16 && sudo swapon /swap16
+          t=$RUNNER_TEMP; mkdir -p "$t/seal" "$t/up"; uv venv --quiet --python 3.13 "$t/v" && VIRTUAL_ENV="$t/v" uv pip install --quiet ${{ matrix.us }} tables || exit 1
+          curl -sSfL --retry 3 -o "$t/file.h5" "https://huggingface.co/datasets/policyengine/populace-us/resolve/main/releases/microcosm-us-2024-national/populace-us-2024-f50bd5d-36d85b031e01-20261216T174945Z/microcosm_us_2024.h5" || exit 1
+          g=$(ls -d "$t"/v/lib/python3.13/site-packages/policyengine_us/parameters/gov)
+          sed -i "/has_medicaid_health_coverage_at_interview/d" "$g/hhs/chip/disqualifying_health_coverage.yaml" "$g/aca/qualifying_non_marketplace_health_coverage.yaml"
+          sed -i "/has_chip_health_coverage_at_interview/d" "$g/aca/qualifying_non_marketplace_health_coverage.yaml"
+          grep -c "has_medicaid_health_coverage_at_interview" "$g/hhs/chip/disqualifying_health_coverage.yaml" "$g/aca/qualifying_non_marketplace_health_coverage.yaml" | sed "s#.*/##"
+          cp .github/us-read/pair.py "$t/pair.py"; cd "$t"
+          v/bin/python -B pair.py file.h5 ${{ matrix.part }} 6 "$t/seal/pair.json" > "$t/seal/log.txt" 2> "$t/seal/errors.txt"; R=$?; echo "exit code $R"
+          grep -E "^(yes|NO |policyengine-us)" "$t/seal/log.txt"; grep -E "^[A-Za-z.]*(Error|Exception)" "$t/seal/errors.txt" | cut -c1-90
+          cd "$GITHUB_WORKSPACE"; bash .github/us-read/seal.sh "$t/seal" "$t/up/part.bin"; exit $R
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sealed-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/up/part.bin
+          retention-days: 14
